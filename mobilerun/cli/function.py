@@ -535,7 +535,7 @@ def _poll_until(
     client, item, fetch, is_final, first_pause=1, pause=2, resource_id=None
 ):
     import httpx
-    from mobilerun_sdk import APIError
+    from mobilerun_sdk import APIConnectionError, APIError
 
     # Retried requests could outlive the wait budget.
     poller = client.with_options(max_retries=0)
@@ -555,6 +555,8 @@ def _poll_until(
                 resource_id or item.id,
                 httpx.Timeout(min(remaining, POLL_REQUEST_SECONDS)),
             )
+        except APIConnectionError:
+            break
         except APIError as exc:
             click.echo(f"Created {resource_id or item.id}; polling failed.", err=True)
             converted = convert_api_error(exc)

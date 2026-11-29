@@ -1074,3 +1074,17 @@ def test_review_pull_link_fallback_preserves_racing_file(sdk, tmp_path, monkeypa
     assert result.exit_code == 1
     assert "already exists" in result.stderr
     assert destination.read_text() == "racing file"
+
+
+def test_review_validation_poll_timeout_stays_pending(sdk, file, clock):
+    from mobilerun_sdk import APITimeoutError
+
+    sdk.functions.validations.create.return_value.data = validation(
+        status="pending", valid=None
+    )
+    request = httpx.Request("GET", "https://example.test/v1/validations")
+    sdk.functions.validations.retrieve.side_effect = APITimeoutError(request=request)
+    result = check(file)
+    assert result.exit_code == 124, result.output
+    assert result.stdout == f"{ID1}\n"
+    assert "still pending" in result.stderr
