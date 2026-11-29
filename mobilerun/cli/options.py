@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import difflib
+import errno
 import json
 import logging
 import os
@@ -259,7 +260,10 @@ def convert_api_error(exc):
         # redaction as the top-level message to every nested string.
         def clean_details(value):
             if isinstance(value, dict):
-                return {clean(key): clean_details(item) for key, item in value.items()}
+                return {
+                    redact(str(key), sensitive): clean_details(item)
+                    for key, item in value.items()
+                }
             if isinstance(value, list):
                 return [clean_details(item) for item in value]
             return clean(value) if isinstance(value, str) else value
@@ -714,6 +718,8 @@ def print_issues(document):
         for issue in errors:
             if isinstance(issue, dict):
                 click.echo(_issue_line(issue), err=True)
+            else:
+                click.echo(str(issue), err=True)
     else:
         code = document.get("code")
         message = document.get("message", "")
@@ -745,11 +751,28 @@ def write_file(path, data, *, force):
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
+        mask = os.umask(0)
+        os.umask(mask)
+        os.chmod(temporary, 0o666 & ~mask)
         if force:
             os.replace(temporary, path)
         else:
             # Linking publishes the complete file only if the destination is free.
-            os.link(temporary, path)
+            try:
+                os.link(temporary, path)
+            except OSError as exc:
+                if exc.errno not in {
+                    errno.EPERM,
+                    errno.ENOTSUP,
+                    errno.EOPNOTSUPP,
+                    errno.EXDEV,
+                }:
+                    raise
+                fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666)
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(data)
+                    stream.flush()
+                    os.fsync(stream.fileno())
     except FileExistsError:  # lost the race after the pre-check
         raise click.ClickException(
             f"{path} already exists; use --force to overwrite it."

@@ -20,6 +20,7 @@ from mobilerun.cli.options import (
     no_input_option,
     print_models,
     refuse_existing,
+    stdout,
     verbose_option,
     write_file,
 )
@@ -157,18 +158,26 @@ def exec_sandbox(
         params["cwd"] = cwd
     if env:
         params["env"] = _env(env)
+    from mobilerun_sdk import APIConnectionError, APIError
+
     with cloud_client(api_url) as client:
         result = client.compute.sandboxes.exec(sandbox_id, **params).data
         deadline = time.monotonic() + timeout_s + EXEC_WAIT_GRACE_SECONDS
         while result.status == "running" and time.monotonic() < deadline:
-            result = client.compute.sandboxes.commands.retrieve(
-                result.command_id, sandbox_id=sandbox_id, wait_s=EXEC_POLL_SECONDS
-            ).data
+            try:
+                result = client.compute.sandboxes.commands.retrieve(
+                    result.command_id, sandbox_id=sandbox_id, wait_s=EXEC_POLL_SECONDS
+                ).data
+            except APIConnectionError:
+                break
+            except APIError:
+                click.echo(f"Command {result.command_id}: polling failed.", err=True)
+                raise
     if json_output:
         emit(result.model_dump(mode="json", by_alias=True), json_output=True)
     else:
         if result.stdout:
-            emit(result.stdout.rstrip("\n"))
+            click.echo(result.stdout, file=stdout(), nl=False)
         if result.stderr:
             click.echo(result.stderr, err=True, nl=False)
     if result.status == "running":

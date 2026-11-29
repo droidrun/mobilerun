@@ -1,5 +1,6 @@
 """Cloud function contracts against a fake generated SDK client, without network."""
 
+import errno
 import hashlib
 import json
 from datetime import datetime, timezone
@@ -416,7 +417,7 @@ def test_check_remote_pending_after_deadline(sdk, file, clock):
 
     sdk.functions.validations.retrieve.side_effect = long_poll
     result = check(file)
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == 124, result.output
     assert result.stdout == f"{ID1}\n"
     assert "still pending" in result.stderr
     assert clock.sleeps[:3] == [0, 1, 1]
@@ -451,6 +452,7 @@ def test_push_creates_and_preserves_source(sdk, file):
 
 
 def test_push_existing_name_appends_version(sdk, file):
+    sdk.functions.versions.create.return_value.data = record().latest_version
     result = invoke("push", file, "-j")
     assert result.exit_code == 0, result.output
     sdk.functions.versions.create.assert_called_once_with(ID2, source=SOURCE)
@@ -461,10 +463,13 @@ def test_push_existing_name_appends_version(sdk, file):
 def test_push_waits_for_inspection(sdk, file, clock, status, expected):
     sdk.functions.list.return_value = page()
     sdk.functions.create.return_value.data = record(status="pending_inspection")
-    sdk.functions.retrieve.return_value.data = record(status=status)
+    sdk.functions.versions.retrieve.return_value.data = record(
+        status=status
+    ).latest_version
     result = invoke("push", file, "-j")
     assert result.exit_code == expected, result.output
     assert clock.sleeps == [1]
+    assert sdk.functions.versions.retrieve.call_args.args == (2,)
     assert json.loads(result.stdout)["latestVersion"]["status"] == status
 
 
@@ -878,3 +883,194 @@ def test_list_rejects_name_with_search(sdk):
     assert result.exit_code == 2
     assert "--name or --search" in result.stderr
     sdk.factory.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", ["connection", "timeout", "forbidden"])
+def test_review_run_wait_error_keeps_id(sdk, monkeypatch, failure):
+    from mobilerun_sdk import APIConnectionError, APITimeoutError, Run
+
+    request = httpx.Request("GET", "https://example.test/v1/runs")
+    errors = {
+        "connection": APIConnectionError(request=request),
+        "timeout": APITimeoutError(request=request),
+        "forbidden": APIStatusError(
+            "denied", response=httpx.Response(403, request=request), body={}
+        ),
+    }
+    sdk.functions.runs.create.return_value.data = run_record("running")
+    monkeypatch.setattr(Run, "wait", Mock(side_effect=errors[failure]))
+    result = invoke("run", ID2, "--input", "{}", "--wait")
+    assert result.exit_code == 1
+    assert ID1 in result.stderr
+    assert f"mobilerun function logs {ID1}" in result.stderr
+
+
+def test_review_terminal_create_skips_completion_wait(sdk, monkeypatch):
+    from mobilerun_sdk import Run
+
+    sdk.functions.runs.create.return_value.data = run_record()
+    wait = Mock(side_effect=AssertionError("already terminal"))
+    monkeypatch.setattr(Run, "wait", wait)
+    monkeypatch.setattr(
+        Run, "wait_logs", Mock(side_effect=RuntimeError("logs unavailable"))
+    )
+    result = invoke("run", ID2, "--input", "{}", "--wait")
+    assert result.exit_code == 0, result.output
+    wait.assert_not_called()
+
+
+def test_review_log_wait_shares_command_deadline(sdk, monkeypatch, clock):
+    from mobilerun_sdk import Run, WaitTimeoutError
+
+    sdk.functions.runs.create.return_value.data = run_record("running")
+
+    def complete(**kwargs):
+        clock.now += 1.5
+        return SimpleNamespace(data=run_record())
+
+    def slow_logs(*, timeout, poll_interval):
+        clock.now += timeout
+        raise WaitTimeoutError("logs pending")
+
+    monkeypatch.setattr(Run, "wait", Mock(side_effect=complete))
+    logs = Mock(side_effect=slow_logs)
+    monkeypatch.setattr(Run, "wait_logs", logs)
+    result = invoke("run", ID2, "--input", "{}", "--wait", "--timeout", "2")
+    assert result.exit_code == 0, result.output
+    logs.assert_called_once_with(timeout=0.5, poll_interval=1)
+    assert clock.now == 2
+
+
+def test_review_validation_poll_denied_keeps_id(sdk, file, clock):
+    sdk.functions.validations.create.return_value.data = validation(
+        status="pending", valid=None
+    )
+    request = httpx.Request("GET", "https://example.test/v1/validations")
+    sdk.functions.validations.retrieve.side_effect = APIStatusError(
+        "denied",
+        response=httpx.Response(403, request=request),
+        body={"message": "Denied"},
+    )
+    result = check(file)
+    assert result.exit_code == 1
+    assert ID1 in result.stderr
+    assert "Denied (HTTP 403)" in result.stderr
+    assert "scopes" in result.stderr
+
+
+def test_review_push_pending_deadline(sdk, file, clock):
+    sdk.functions.list.return_value = page()
+    sdk.functions.create.return_value.data = record(status="pending_inspection")
+    sdk.functions.versions.retrieve.return_value.data = record(
+        status="pending_inspection"
+    ).latest_version
+    result = invoke("push", file)
+    assert result.exit_code == 124, result.output
+    assert ID2 in result.stdout
+    assert "still pending" in result.stderr
+
+
+def test_review_push_polls_created_version(sdk, file, clock):
+    sdk.functions.versions.create.return_value.data = record(
+        status="pending_inspection"
+    ).latest_version
+    sdk.functions.retrieve.return_value.data = record(version=3)
+    sdk.functions.versions.retrieve.return_value.data = record(
+        status="rejected"
+    ).latest_version
+    result = invoke("push", file, "-j")
+    assert result.exit_code == 1, result.output
+    assert json.loads(result.stdout)["latestVersion"]["version"] == 2
+    assert json.loads(result.stdout)["latestVersion"]["status"] == "rejected"
+    assert sdk.functions.versions.retrieve.call_args.args == (2,)
+    assert sdk.functions.versions.retrieve.call_args.kwargs["function_id"] == ID2
+
+
+def test_review_details_keys_preserve_whitespace(sdk):
+    request = httpx.Request("GET", "https://example.test/v1/functions")
+    sdk.functions.list.side_effect = APIStatusError(
+        "bad",
+        response=httpx.Response(422, request=request),
+        body={"details": {"a  b": "first", "a b": "second"}},
+    )
+    result = invoke("list", "-j")
+    assert result.exit_code == 1
+    assert json.loads(result.stdout)["details"] == {"a  b": "first", "a b": "second"}
+
+
+def test_review_show_null_version(sdk):
+    sdk.functions.versions.retrieve.return_value.data = None
+    result = invoke("show", ID2, "--version", "2")
+    assert result.exit_code == 1
+    assert "Version not found" in result.stderr
+
+
+@pytest.mark.parametrize("link_errno", [errno.EPERM, errno.ENOTSUP, errno.EXDEV])
+def test_review_pull_link_fallback_and_umask(sdk, tmp_path, monkeypatch, link_errno):
+    import os
+
+    from mobilerun.cli import options
+
+    monkeypatch.setattr(
+        options.os, "link", Mock(side_effect=OSError(link_errno, "unsupported"))
+    )
+    destination = tmp_path / "out.py"
+    previous = os.umask(0o027)
+    try:
+        result = invoke("pull", ID2, "-o", destination)
+    finally:
+        os.umask(previous)
+    assert result.exit_code == 0, result.output
+    assert destination.read_text() == SOURCE.replace("\r\n", "\n")
+    assert destination.stat().st_mode & 0o777 == 0o640
+
+
+@pytest.mark.parametrize("force", [False, True])
+def test_review_pull_mode_follows_umask(sdk, tmp_path, force):
+    import os
+
+    destination = tmp_path / "out.py"
+    previous = os.umask(0o027)
+    try:
+        result = invoke("pull", ID2, "-o", destination, *(["--force"] if force else []))
+    finally:
+        os.umask(previous)
+    assert result.exit_code == 0, result.output
+    assert destination.stat().st_mode & 0o777 == 0o640
+
+
+def test_review_exhausted_budget_skips_logs(sdk, monkeypatch, clock):
+    from mobilerun_sdk import Run
+
+    sdk.functions.runs.create.return_value.data = run_record("running")
+
+    def complete(**kwargs):
+        clock.now += 2
+        return SimpleNamespace(data=run_record())
+
+    monkeypatch.setattr(Run, "wait", Mock(side_effect=complete))
+    logs = Mock(side_effect=AssertionError("no wait budget"))
+    monkeypatch.setattr(Run, "wait_logs", logs)
+    result = invoke("run", ID2, "--input", "{}", "--wait", "--timeout", "2")
+    assert result.exit_code == 0, result.output
+    assert f"mobilerun function logs {ID1}" in result.stderr
+    logs.assert_not_called()
+    assert clock.now == 2
+
+
+def test_review_pull_link_fallback_preserves_racing_file(sdk, tmp_path, monkeypatch):
+    import errno
+
+    from mobilerun.cli import options
+
+    destination = tmp_path / "out.py"
+
+    def unsupported(*args):
+        destination.write_text("racing file")
+        raise OSError(errno.EPERM, "unsupported")
+
+    monkeypatch.setattr(options.os, "link", unsupported)
+    result = invoke("pull", ID2, "-o", destination)
+    assert result.exit_code == 1
+    assert "already exists" in result.stderr
+    assert destination.read_text() == "racing file"

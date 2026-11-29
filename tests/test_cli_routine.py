@@ -495,6 +495,7 @@ def test_run_enqueue_failure_is_not_success(sdk):  # noqa: F811
     assert result.exit_code == 1
     assert json.loads(result.stdout)["enqueueFailed"] is True
     assert "could not enqueue" in result.stderr
+    assert f"mobilerun routine runs {FLOW_ID}" in result.stderr
 
 
 @pytest.mark.parametrize(
@@ -520,3 +521,69 @@ def test_documents_reject_ambiguous_or_expanding_values(
     assert result.exit_code == 1
     assert message in json.loads(result.stdout)["error"]
     sdk.factory.assert_not_called()
+
+
+def test_review_pull_json_suffix_roundtrip(sdk, tmp_path):  # noqa: F811
+    sdk.client.workflows.flows.retrieve_document.return_value.data = DOCUMENT
+    sdk.client.workflows.flows.validate_document.return_value = verdict(True)
+    target = tmp_path / "r.json"
+    pulled = invoke("pull", FLOW_ID, "-o", target)
+    assert pulled.exit_code == 0, pulled.output
+    assert json.loads(target.read_text()) == DOCUMENT
+    checked = invoke("check", target)
+    assert checked.exit_code == 0, checked.output
+    sdk.client.workflows.flows.validate_document.assert_called_once_with(
+        document=DOCUMENT
+    )
+
+
+def test_review_pull_format_contradicts_suffix(sdk, tmp_path):  # noqa: F811
+    result = invoke("pull", FLOW_ID, "-o", tmp_path / "r.json", "--format", "yaml")
+    assert result.exit_code == 2
+    assert "contradicts" in result.stderr
+    sdk.factory.assert_not_called()
+
+
+def test_review_push_text_issue(sdk, document_file):  # noqa: F811
+    request = httpx.Request("POST", "https://example.test/v1/flows")
+    sdk.client.workflows.flows.create_from_document.side_effect = APIStatusError(
+        "bad", response=httpx.Response(422, request=request), body={"details": ["text"]}
+    )
+    result = invoke("push", document_file)
+    assert result.exit_code == 3
+    assert "text" in result.stderr
+
+
+@pytest.mark.parametrize("value", ["!!float 1:30", "!!int 1:30"])
+def test_review_explicit_yaml_numeric_tags(sdk, tmp_path, value):  # noqa: F811
+    target = tmp_path / "routine.yaml"
+    target.write_text("value: " + value)
+    result = invoke("check", target)
+    assert result.exit_code == 1
+    assert "Invalid YAML 1.2" in result.stderr
+    sdk.factory.assert_not_called()
+
+
+def test_review_documents_import_is_lazy():
+    import subprocess
+    import sys
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; import mobilerun.cli.documents; assert 'yaml' not in sys.modules",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_review_pyyaml_is_direct_dependency():
+    import tomllib
+    from pathlib import Path
+
+    project = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())
+    assert "pyyaml>=6.0.3" in project["project"]["dependencies"]

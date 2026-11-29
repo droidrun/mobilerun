@@ -343,3 +343,33 @@ def test_exec_help_documents_timeout_exit():
     result = invoke("exec", "--help")
     assert result.exit_code == 0
     assert "124" in result.stdout
+
+
+@pytest.mark.parametrize("failure", ["connection", "timeout", "forbidden"])
+def test_review_exec_poll_error_keeps_command(sdk, failure):  # noqa: F811
+    from mobilerun_sdk import APIConnectionError, APITimeoutError
+
+    request = httpx.Request("GET", "https://example.test/v1/commands")
+    errors = {
+        "connection": APIConnectionError(request=request),
+        "timeout": APITimeoutError(request=request),
+        "forbidden": APIStatusError(
+            "denied", response=httpx.Response(403, request=request), body={}
+        ),
+    }
+    sdk.client.compute.sandboxes.exec.return_value = command(
+        status="running", exitCode=None
+    )
+    sdk.client.compute.sandboxes.commands.retrieve.side_effect = errors[failure]
+    result = invoke("exec", ID, "sleep 10")
+    assert (
+        result.exit_code == {"connection": 124, "timeout": 124, "forbidden": 1}[failure]
+    )
+    assert "cmd-1" in result.stderr
+
+
+def test_review_exec_preserves_stdout(sdk):  # noqa: F811
+    sdk.client.compute.sandboxes.exec.return_value = command(stdout="X\n\n")
+    result = invoke("exec", ID, "printf 'X\n\n'")
+    assert result.exit_code == 0, result.output
+    assert result.stdout == "X\n\n"

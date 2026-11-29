@@ -172,6 +172,17 @@ def pull_routine(
     flow_id, output, force, document_format, api_url, json_output, verbose
 ):
     """Download a routine as a document."""
+    suffix_format = {".json": "json", ".yaml": "yaml", ".yml": "yaml"}.get(
+        output.suffix.lower() if output else ""
+    )
+    explicit_format = (
+        click.get_current_context().get_parameter_source("document_format")
+        == click.core.ParameterSource.COMMANDLINE
+    )
+    if suffix_format:
+        if explicit_format and document_format != suffix_format:
+            raise click.UsageError("--format contradicts the output file suffix.")
+        document_format = suffix_format
     if output is not None:
         refuse_existing(output, force)
     with cloud_client(api_url) as client:
@@ -234,7 +245,7 @@ def run_routine(flow_id, input_json, api_url, json_output, verbose):
         raise click.exceptions.Exit(1)
     if result.enqueue_failed:
         raise click.ClickException(
-            "The API could not enqueue all executions; check `mobilerun routine runs ID`."
+            f"The API could not enqueue all executions; check `mobilerun routine runs {flow_id}`."
         )
 
 

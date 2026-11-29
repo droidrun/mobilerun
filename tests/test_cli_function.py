@@ -372,6 +372,7 @@ def test_run_cloud_device(monkeypatch, source, flags):
         monkeypatch.setenv("MOBILERUN_TARGET", "cloud")
     monkeypatch.setenv("MOBILERUN_API_KEY", "unit-function-env-key")
     monkeypatch.setenv("SCRIPT_CUSTOM_VAR", "inherited")
+    monkeypatch.setenv("MOBILERUN_BASE_URL", "https://inherited.invalid")
 
     def run(command, **kwargs):
         assert "unit-function-env-key" not in " ".join(command)
@@ -380,6 +381,7 @@ def test_run_cloud_device(monkeypatch, source, flags):
         assert command[-4:] == ["--device-target", "cloud", "--device-id", CLOUD_ID]
         assert kwargs["env"]["MOBILERUN_API_KEY"] == "unit-function-env-key"
         assert kwargs["env"]["MOBILERUN_API_BASE_URL"] == "https://api.example.com/v1"
+        assert kwargs["env"]["MOBILERUN_BASE_URL"] == "https://api.example.com/v1"
         assert kwargs["env"]["SCRIPT_CUSTOM_VAR"] == "inherited"
         Path(command[command.index("--result-file") + 1]).write_text('{"ok": true}')
         return subprocess.CompletedProcess(command, 0)
@@ -439,3 +441,45 @@ def test_check_remote_rejects_python(source):
     )
     assert result.exit_code == 2, result.output
     assert "--remote and --python cannot be combined" in result.stderr
+
+
+def test_review_check_missing_package_json(monkeypatch, source):
+    monkeypatch.setattr(
+        function.subprocess,
+        "run",
+        Mock(return_value=subprocess.CompletedProcess([], 1)),
+    )
+    result = CliRunner().invoke(cli, ["function", "check", source, "-j"])
+    assert result.exit_code == 1
+    assert "mobilerun-functions is not installed" in json.loads(result.stdout)["error"]
+
+
+def test_review_platform_alone_selects_device(monkeypatch, source):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from mobilerun.cli import selection
+
+    select = AsyncMock(
+        return_value=SimpleNamespace(backend="local", platform="ios", device="phone")
+    )
+    monkeypatch.setattr(selection, "select_device", select)
+    monkeypatch.setattr(selection, "portal_token", Mock(return_value=None))
+    child = Mock(
+        side_effect=[
+            subprocess.CompletedProcess([], 0),
+            subprocess.CompletedProcess([], 9),
+        ]
+    )
+    monkeypatch.setattr(function.subprocess, "run", child)
+    result = CliRunner().invoke(
+        cli, ["function", "run", source, "--local", "--input", "{}", "-P", "ios"]
+    )
+    assert result.exit_code == 9, result.output
+    select.assert_awaited_once_with(device=None, target="local", platform="ios")
+    assert child.call_args.args[0][-4:] == [
+        "--device-platform",
+        "ios",
+        "--device-id",
+        "phone",
+    ]

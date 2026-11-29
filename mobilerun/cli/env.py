@@ -50,6 +50,9 @@ def resolved_environment(config_path=None):
     )
     cloud_credential = resolve_cloud_credential()
     credentials = deviceauth.load_credentials() or {}
+    base_url = os.environ.get("MOBILERUN_BASE_URL") or os.environ.get(
+        "MOBILERUN_API_BASE_URL"
+    )
     values = {
         "MOBILERUN_TARGET": ("local", "default", False),
         "MOBILERUN_DEVICE": (
@@ -61,6 +64,11 @@ def resolved_environment(config_path=None):
             cloud_credential.value,
             cloud_credential.source,
             True,
+        ),
+        "MOBILERUN_BASE_URL": (
+            base_url or DEFAULT_API_URL,
+            "env" if base_url else "default",
+            False,
         ),
         "MOBILERUN_API_BASE_URL": (DEFAULT_API_URL, "default", False),
         "MOBILERUN_AUTH_URL": (

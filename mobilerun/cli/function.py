@@ -54,7 +54,7 @@ python_option = click.option(
 )
 
 
-def _interpreter(python_path):
+def _interpreter(python_path, json_output=False):
     if python_path:
         interpreter = python_path
     elif os.environ.get("VIRTUAL_ENV"):
@@ -70,11 +70,14 @@ def _interpreter(python_path):
         check=False,
     )
     if result.returncode:
-        click.echo(
+        message = (
             f"mobilerun-functions is not installed in {interpreter}. "
-            'Install it with: pip install "mobilerun[functions]"',
-            err=True,
+            'Install it with: pip install "mobilerun[functions]"'
         )
+        if json_output:
+            emit({"error": message}, json_output=True)
+        else:
+            click.echo(message, err=True)
         raise click.exceptions.Exit(1)
     return interpreter
 
@@ -119,7 +122,7 @@ def _emit_summary(document):
 
 
 def _check_local(path, python_path, json_output):
-    interpreter = _interpreter(python_path)
+    interpreter = _interpreter(python_path, json_output)
     result = subprocess.run(
         [interpreter, "-m", "mobilerun_functions", "inspect", path],
         capture_output=True,
@@ -170,6 +173,8 @@ def _check_remote(path, wait, api_url, json_output):
             f"Validation still pending; run `mobilerun function check {path} --remote` again.",
             err=True,
         )
+        if wait:
+            raise click.exceptions.Exit(TIMEOUT_EXIT_CODE)
         return
     if item.status == "failed":
         print_issues(document if item.errors else {"message": "Validation failed"})
@@ -210,7 +215,7 @@ def check_function(path, python_path, remote, wait, api_url, json_output, verbos
 def _device_flags(
     device, target, platform, api_url
 ) -> tuple[list[str], dict[str, str] | None]:
-    if not (device or target == "cloud"):
+    if not (device or target == "cloud" or platform):
         return [], None
 
     from mobilerun_core.connection.cloud import BEARER_ENV_VAR
@@ -230,6 +235,7 @@ def _device_flags(
         return ["--device-target", "cloud", "--device-id", selection.device], {
             **os.environ,
             BEARER_ENV_VAR: require_cloud_api_key(),
+            "MOBILERUN_BASE_URL": api_url,
             "MOBILERUN_API_BASE_URL": api_url,
         }
 
@@ -357,6 +363,7 @@ def _run_cloud(path, data, input_json, version, wait, timeout_s, api_url, json_o
         raise click.BadParameter(
             "Expected a JSON object.", param_hint=_input_option(input_json)
         )
+    deadline = time.monotonic() + timeout_s
     with cloud_client(api_url) as client:
         item = _resolve_function(client, path)
         # Creation must not consume the completion wait budget on the server.
@@ -370,7 +377,10 @@ def _run_cloud(path, data, input_json, version, wait, timeout_s, api_url, json_o
 
             handle = Run(client, run.id)
             try:
-                run = handle.wait(timeout=timeout_s, poll_interval=1).data
+                if run.status not in {"done", "failed"}:
+                    run = handle.wait(
+                        timeout=max(0, deadline - time.monotonic()), poll_interval=1
+                    ).data
             except WaitFailureError as exc:
                 run = exc.response.data
             except WaitTimeoutError:
@@ -381,8 +391,20 @@ def _run_cloud(path, data, input_json, version, wait, timeout_s, api_url, json_o
                     err=True,
                 )
                 raise click.exceptions.Exit(TIMEOUT_EXIT_CODE) from None
+            except Exception as exc:
+                click.echo(
+                    f"Run {run.id}: check `mobilerun function logs {run.id}`.", err=True
+                )
+                converted = convert_api_error(exc)
+                message = converted[0] if converted else redact_secrets(str(exc), ctx)
+                raise click.ClickException(message) from None
             try:
-                run, log_download = _run_logs(client, run.id)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise click.ClickException(
+                        f"Wait budget exhausted; use `mobilerun function logs {run.id}`."
+                    )
+                run, log_download = _run_logs(client, run.id, timeout=remaining)
             except Exception as exc:
                 converted = convert_api_error(exc)
                 message = converted[0] if converted else redact_secrets(str(exc), ctx)
@@ -509,7 +531,9 @@ def _emit_run(run, json_output, *, log_download=None):
             emit(f"Logs: {log_download.url}")
 
 
-def _poll_until(client, item, fetch, is_final, first_pause=1, pause=2):
+def _poll_until(
+    client, item, fetch, is_final, first_pause=1, pause=2, resource_id=None
+):
     import httpx
     from mobilerun_sdk import APIError
 
@@ -527,11 +551,14 @@ def _poll_until(client, item, fetch, is_final, first_pause=1, pause=2):
             break
         try:
             item = fetch(
-                poller, item.id, httpx.Timeout(min(remaining, POLL_REQUEST_SECONDS))
+                poller,
+                resource_id or item.id,
+                httpx.Timeout(min(remaining, POLL_REQUEST_SECONDS)),
             )
-        except APIError:
-            # The upload succeeded: retain its identity even if polling fails.
-            break
+        except APIError as exc:
+            click.echo(f"Created {resource_id or item.id}; polling failed.", err=True)
+            converted = convert_api_error(exc)
+            raise click.ClickException(converted[0]) from None
         delay = pause
     return item
 
@@ -596,22 +623,24 @@ def push_function(
                 raise click.UsageError(
                     "--description applies only when creating a function; omit it for a new version."
                 )
-            client.compute.functions.versions.create(item.id, **params)
-            item = client.compute.functions.retrieve(item.id).data
+            pushed = client.compute.functions.versions.create(item.id, **params).data
+            item.latest_version = pushed
         else:
             if description is not None:
                 params["description"] = description
             item = client.compute.functions.create(name=name, **params).data
-        if wait:
-            item = _poll_until(
+        pushed = item.latest_version
+        if wait and pushed is not None:
+            pushed = _poll_until(
                 client,
-                item,
-                lambda poller, item_id, timeout: poller.compute.functions.retrieve(
-                    item_id, timeout=timeout
+                pushed,
+                lambda poller, item_id, timeout: poller.compute.functions.versions.retrieve(
+                    pushed.version, function_id=item.id, timeout=timeout
                 ).data,
-                lambda value: value.latest_version is not None
-                and value.latest_version.status != "pending_inspection",
+                lambda value: value.status != "pending_inspection",
+                resource_id=item.id,
             )
+            item.latest_version = pushed
     _print_function(item, json_output)
     latest = item.latest_version
     if latest and latest.status == "rejected":
@@ -626,6 +655,7 @@ def push_function(
             f"Inspection still pending; use `mobilerun function show {item.id}`.",
             err=True,
         )
+        raise click.exceptions.Exit(TIMEOUT_EXIT_CODE)
 
 
 @function_cli.command("list", epilog=examples("mobilerun function list -j"))
@@ -662,6 +692,8 @@ def show_function(name_or_id, version, api_url, json_output, verbose):
             item = client.compute.functions.versions.retrieve(
                 version, function_id=item.id
             ).data
+    if item is None:
+        raise click.ClickException("Version not found.")
     print_model(item, json_output)
 
 
@@ -729,12 +761,12 @@ def pull_function(name_or_id, version, output, force, api_url, json_output, verb
     )
 
 
-def _run_logs(client, run_id):
+def _run_logs(client, run_id, timeout=WAIT_SECONDS):
     from mobilerun_sdk import Run, WaitFailureError, WaitTimeoutError
 
     handle = Run(client, run_id)
     try:
-        info = handle.wait_logs(timeout=WAIT_SECONDS, poll_interval=1)
+        info = handle.wait_logs(timeout=timeout, poll_interval=1)
     except WaitTimeoutError:
         raise click.ClickException(
             f"Logs for {run_id} are not available yet; retry `mobilerun function logs {run_id}` shortly."
