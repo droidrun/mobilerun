@@ -19,8 +19,8 @@ dependencies = [
     "tomlkit>=0.13",
     "requests>=2.0",
     "aiofiles>=25.1.0",
-    "mobilerun-sdk==6.4.0",
-    "mobilerun-core[local]==2.0.0",
+    "mobilerun-sdk>=6.4.0,<7",
+    "mobilerun-core[local]>=2.0.0,<3",
     # Security floors also protect installations from the published wheel.
     "anyio>=4.14.2",
     "certifi>=2026.10.19",
@@ -57,7 +57,7 @@ Documentation = "https://docs.mobilerun.ai/"
 
 [project.optional-dependencies]
 sandbox = [
-    "mobilerun-functions[device]==0.1.0",
+    "mobilerun-functions[device]>=0.1.0,<0.2",
     "jsonschema>=4",
 ]
 dev = [

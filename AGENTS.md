@@ -139,8 +139,10 @@ security checks (`bandit -r mobilerun`, `safety scan`) and external docs updates
   only by that file's base class. Use a classmethod for an instance builder.
 - Use one interface per concept. Call it directly: no pass-through wrappers or
   one-caller hops. Keep config/settings modules declarative.
-- Pin Mobilerun-owned packages exactly; give third-party dependencies a lower
-  bound only.
+- Give Mobilerun-owned packages a compatible range: a lower bound at the tested
+  version and an upper bound below the next major (or next minor for 0.x).
+  Exact versions live in `uv.lock` and CI. Give third-party dependencies a lower
+  bound only, without an exact pin or upper bound.
 - Put framework core tunables in `mobilerun/config/settings.py` and feature
   tunables in the feature's `settings.py`.
 - Ship each feature or fix with unit tests using fakes, without devices or cost.
