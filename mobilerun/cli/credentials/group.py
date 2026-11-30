@@ -91,29 +91,32 @@ def _resolve(package, name, field=None, *, need_field=False, local=False):
     return package, name, field
 
 
-def _installed_packages():
-    async def fetch():
-        from mobilerun.cli.devices.base.selection import connect_target
+def _installed_packages() -> list[str]:
+    async def fetch() -> list[str]:
+        from mobilerun_core import AsyncMobilerun
+
         from mobilerun.config.loader import ConfigLoader
 
-        config = ConfigLoader.load(None)
-        serial = config.device.serial
+        config = ConfigLoader.load(None).device
+        serial = config.serial
         if not serial:
             return []
-        device = await connect_target(serial, config=config, allow_auto_setup=False)
-        try:
-            apps = await device.list_apps()
-            return [
-                package
-                for item in apps
-                if (
-                    package := item.get("package")
-                    or item.get("package_name")
-                    or item.get("packageName")
+        async with AsyncMobilerun() as run:
+            if serial.lower().startswith(("http://", "https://")):
+                token = config.resolve_auth_token("android")
+                if not token:
+                    return []
+                device = await run.connect(
+                    backend="local-android-http", url=serial, token=token
                 )
-            ]
-        finally:
-            await device.close()
+            else:
+                device = await run.connect(
+                    serial,
+                    backend="local-android-adb",
+                    use_tcp=config.use_tcp,
+                    portal_mode=config.portal_mode,
+                )
+            return [item.identity.app_id for item in await device.list_apps()]
 
     try:
         return asyncio.run(asyncio.wait_for(fetch(), timeout=1.5))

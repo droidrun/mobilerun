@@ -2,8 +2,10 @@
 
 import argparse
 
+from mobilerun_core import CloudPlan
+
 from mobilerun.config.settings import get_settings
-from mobilerun.models import Billing, Plan
+from mobilerun.models import Billing
 
 BILLING_HELP = "included = included quota only, never charges; paid = included first, then charges (default: configured billing)."
 PLAN_HELP = "auto = subscription slot first, then per-minute; minute = always per-minute; subscription = included slot only."
@@ -27,10 +29,22 @@ def billing_value(value: str | None) -> Billing:
 
 
 def check_phone_plan(billing: Billing, plan: str | None) -> None:
-    if billing == Billing.INCLUDED and plan in (Plan.AUTO, Plan.MINUTE):
+    if billing == Billing.INCLUDED and plan in ("auto", "minute"):
         raise ValueError(
             "--billing included requires --plan subscription (or omit --plan)"
         )
+
+
+def temporary_phone_plan(billing: Billing, plan: str | None) -> CloudPlan:
+    """Resolve a core phone plan that cannot overrun billing or skip cleanup."""
+    check_phone_plan(billing, plan)
+    if billing == Billing.NO_COMMERCE:
+        raise ValueError("Configured billing no_commerce blocks phone creation.")
+    if billing != Billing.PAID or plan not in (None, "minute"):
+        raise ValueError(
+            "A temporary cloud phone requires --billing paid --plan minute."
+        )
+    return "minute"
 
 
 def confirmation(billing: Billing) -> str:

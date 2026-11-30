@@ -17,6 +17,7 @@ from click.testing import CliRunner
 from mobilerun.addons import plugins
 from mobilerun.cli.app import _run_agent_macro, cli
 from mobilerun.config.user_config import MobileConfig
+from mobilerun.core.operator import Operator
 from tests.support.paths import REPO_ROOT
 
 
@@ -70,12 +71,12 @@ def test_missing_plugin_message_names_plugin_and_only_agent_has_hint(monkeypatch
 
     monkeypatch.setattr(plugins, "discover", lambda group: {})
     with pytest.raises(plugins.MissingPlugin) as caught:
-        plugins.load("mobilerun.operators", name)
+        plugins.load("mobilerun.cli", name)
     message = str(caught.value)
     assert f"Command '{name}' is not installed." in message
     assert (
         "Install the mobilerun-agents add-on (see README: Agent add-on)." in message
-    ) == (name != "other")
+    ) == (name == "agent")
     assert "pip install" not in message
 
 
@@ -160,12 +161,20 @@ def test_plugin_list_is_lazy_and_reports_shadowed_and_check_status(monkeypatch):
     good = Entry("extra", click.Command("extra"))
     bad = Entry("bad", ValueError("sensitive"))
     shadow = Entry("doctor", click.Command("doctor"))
-    operator = Entry("agent_macro", lambda **kwargs: None)
-    for entry in (good, bad, shadow, operator):
+    operator = Entry("inventory", type("Inventory", (Operator,), {}))
+    invalid = Entry("not_operator", lambda **kwargs: None)
+    broken = Entry("broken_operator", ImportError("sensitive"))
+    handoff = Entry("agent_macro", lambda **kwargs: None)
+    all_entries = (good, bad, shadow, operator, invalid, broken, handoff)
+    for entry in all_entries:
         entry.dist = SimpleNamespace(metadata={"Name": "demo-plugin"}, version="1.2")
 
     def entries(*, group):
-        return [good, bad, shadow] if group == "mobilerun.cli" else [operator]
+        return {
+            "mobilerun.cli": [good, bad, shadow],
+            "mobilerun.operators": [operator, invalid, broken],
+            "mobilerun.macro_handoff": [handoff],
+        }[group]
 
     monkeypatch.setattr(plugins.metadata, "entry_points", entries)
     result = CliRunner().invoke(cli, ["plugins", "list", "--json"])
@@ -178,19 +187,26 @@ def test_plugin_list_is_lazy_and_reports_shadowed_and_check_status(monkeypatch):
         "extra": "not checked",
         "bad": "not checked",
         "doctor": "shadowed",
+        "inventory": "not checked",
+        "not_operator": "not checked",
+        "broken_operator": "not checked",
         "agent_macro": "not checked",
     }
-    assert sum(entry.loads for entry in (good, bad, shadow, operator)) == 0
+    assert sum(entry.loads for entry in all_entries) == 0
     result = CliRunner().invoke(cli, ["plugins", "list", "--json", "--check"])
     assert result.exit_code == 0, result.output
     assert {row["name"]: row["status"] for row in json.loads(result.output)} == {
         "extra": "ok",
         "bad": "broken",
         "doctor": "shadowed",
+        "inventory": "ok",
+        "not_operator": "broken",
+        "broken_operator": "broken",
         "agent_macro": "ok",
     }
     assert "sensitive" not in result.output
     assert shadow.loads == 0
+    assert CliRunner().invoke(cli, ["--help"]).exit_code == 0
 
 
 def test_first_party_plugin_wins_duplicate_and_list_agrees(monkeypatch):
@@ -224,19 +240,60 @@ def test_first_party_commands_are_entry_points():
     )
 
 
-def test_macro_replay_plugin_dispatches_operator_entry_point(monkeypatch, tmp_path):
+def test_fake_addon_operator_and_macro_handoff(monkeypatch, tmp_path):
     from importlib import metadata
 
+    from mobilerun_core import AsyncMobilerun
+
+    from mobilerun.config.loader import ConfigLoader
+    from mobilerun.config.user_config import MobileConfig
+    from mobilerun.core.extensions import Extension
+    from mobilerun.core.operator import load_operator
+    from mobilerun.macro import MacroOperator
+    from mobilerun.macro.cli.replay import run_replay
+    from tests.support.devices import FakeDriver, fake_device
     from tests.support.macro import write_macro
 
+    class Inventory(Operator):
+        pass
+
+    driver = FakeDriver()
+
+    async def open_target(run, target, *, backend, **kwargs):
+        assert target == "fake"
+        assert backend == "local-android-adb"
+        return fake_device(driver=driver)
+
+    config = MobileConfig()
+    config.device.auto_setup = False
+    monkeypatch.setattr(ConfigLoader, "load", lambda _: config)
+    monkeypatch.setattr(AsyncMobilerun, "connect", open_target)
+
     received = {}
-    operator = Entry("agent_macro", lambda **kwargs: received.update(kwargs))
+
+    def replay_handoff(*, provider, model, **options):
+        received.update(options)
+        run_replay(MacroOperator, **options)
+
+    operator = Entry("inventory", Inventory)
+    stale = Entry("agent_macro", AssertionError("legacy handoff loaded"))
+    handoff = Entry("agent_macro", replay_handoff)
     original = metadata.entry_points
+    groups_read = []
 
     def entries(*, group):
-        return [operator] if group == "mobilerun.operators" else original(group=group)
+        groups_read.append(group)
+        if group == "mobilerun.operators":
+            return [operator, stale]
+        if group == "mobilerun.macro_handoff":
+            return [handoff]
+        return original(group=group)
 
     monkeypatch.setattr(plugins.metadata, "entry_points", entries)
+    extension = Extension()
+    assert load_operator("inventory")(extensions=[extension]).extensions == (extension,)
+    assert groups_read == ["mobilerun.operators"]
+    groups_read.clear()
     path = write_macro(tmp_path)
     result = CliRunner().invoke(
         cli,
@@ -244,7 +301,13 @@ def test_macro_replay_plugin_dispatches_operator_entry_point(monkeypatch, tmp_pa
     )
     assert result.exit_code == 0, result.output
     assert received["path"] == str(path)
-    assert operator.loads == 1
+    assert "Replay completed" in result.output
+    assert [call for call in driver.calls if call[0] == "tap"] == [
+        ("tap", (10, 20), {})
+    ]
+    assert handoff.loads == 1
+    assert stale.loads == 0
+    assert set(groups_read) == {"mobilerun.cli", "mobilerun.macro_handoff"}
 
 
 def test_fake_agent_entry_point_is_discovered(monkeypatch):

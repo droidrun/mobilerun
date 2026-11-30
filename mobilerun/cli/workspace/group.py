@@ -19,15 +19,16 @@ from mobilerun.core.workspace import Workspace
 def file_choices(ctx: click.Context) -> list[SelectChoice]:
     return [
         SelectChoice(item.id, item.name, item.id)
-        for item in asyncio.run(Workspace.list_files())
+        for item in asyncio.run(Workspace().list_files())
     ]
 
 
 def app_choices(ctx: click.Context) -> list[SelectChoice]:
     return [
-        SelectChoice(item.id, item.name or item.package, item.id)
-        for item in asyncio.run(Workspace.list_apps())
-        if item.id is not None
+        SelectChoice(
+            item.resource_id, item.name or item.identity.app_id, item.resource_id
+        )
+        for item in asyncio.run(Workspace().list_apps())
     ]
 
 
@@ -53,7 +54,7 @@ async def upload_files(paths: tuple[str, ...], as_json: bool) -> None:
     for path in paths:
         click.echo(f"Uploading {path}…", err=True)
         try:
-            item = await Workspace.upload_file(path)
+            item = await Workspace().upload_file(path)
         except (click.Abort, click.exceptions.Exit):
             raise
         except Exception as exc:
@@ -78,7 +79,7 @@ async def upload_files(paths: tuple[str, ...], as_json: bool) -> None:
 @coro
 async def list_files(as_json: bool) -> None:
     """List workspace files."""
-    items = await Workspace.list_files()
+    items = await Workspace().list_files()
     if as_json:
         click.echo(json.dumps([asdict(item) for item in items], default=str))
     else:
@@ -102,7 +103,7 @@ async def list_files(as_json: bool) -> None:
 async def download_file(file_id: str, dest: str, as_json: bool) -> None:
     """Download a workspace file."""
     click.echo(f"Downloading {file_id}…", err=True)
-    path = await Workspace.download_file(file_id, dest)
+    path = await Workspace().download_file(file_id, dest)
     click.echo(
         json.dumps({"id": file_id, "status": "downloaded", "path": str(path)})
         if as_json
@@ -121,7 +122,7 @@ async def delete_file(file_id: tuple[str, ...], yes: bool, as_json: bool) -> Non
     """Delete workspace files."""
 
     async def remove(item_id: str) -> str:
-        await Workspace.delete_file(item_id)
+        await Workspace().delete_file(item_id)
         return "deleted"
 
     await cleanup(
@@ -154,9 +155,24 @@ def apps() -> None:
 @coro
 async def list_apps(as_json: bool) -> None:
     """List workspace apps."""
-    items = await Workspace.list_apps()
+    items = await Workspace().list_apps()
     if as_json:
-        click.echo(json.dumps([asdict(item) for item in items], default=str))
+        click.echo(
+            json.dumps(
+                [
+                    {
+                        "id": item.resource_id,
+                        "name": item.name,
+                        "package": item.identity.app_id,
+                        "version": item.identity.version_name or "",
+                        "version_code": item.identity.version_code,
+                        "path": item.path,
+                    }
+                    for item in items
+                ],
+                default=str,
+            )
+        )
     else:
         if not items:
             render.empty(
@@ -168,9 +184,9 @@ async def list_apps(as_json: bool) -> None:
         render.table(
             [
                 [
-                    item.name or item.package,
-                    render.secondary(item.package if item.name else ""),
-                    render.secondary(item.id),
+                    item.name or item.identity.app_id,
+                    render.secondary(item.identity.app_id if item.name else ""),
+                    render.secondary(item.resource_id),
                 ]
                 for item in items
             ]
@@ -186,21 +202,26 @@ async def list_apps(as_json: bool) -> None:
 async def upload_app(apk: str, as_json: bool) -> None:
     """Upload an APK to the workspace."""
     click.echo(f"Uploading {apk}…", err=True)
-    item = await Workspace.upload_app(apk)
+    item = await Workspace().upload_app(apk)
     if as_json:
         click.echo(
             json.dumps(
                 {
-                    "id": item.id,
+                    "id": item.resource_id,
                     "status": "uploaded",
                     "name": item.name,
-                    "package": item.package,
+                    "package": item.identity.app_id,
                 }
             )
         )
     else:
-        render.success(f"Uploaded {item.name or item.package}")
-        render.kv([("Package", item.package), ("App ID", render.secondary(item.id))])
+        render.success(f"Uploaded {item.name or item.identity.app_id}")
+        render.kv(
+            [
+                ("Package", item.identity.app_id),
+                ("App ID", render.secondary(item.resource_id)),
+            ]
+        )
 
 
 @apps.command("remove")
@@ -214,7 +235,7 @@ async def delete_app(app_id: tuple[str, ...], yes: bool, as_json: bool) -> None:
     """Delete apps from the workspace."""
 
     async def remove(item_id: str) -> str:
-        await Workspace.delete_app(item_id)
+        await Workspace().delete_app(item_id)
         return "deleted"
 
     await cleanup(

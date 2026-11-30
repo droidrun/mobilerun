@@ -660,7 +660,7 @@ wheels = [
 
 [[package]]
 name = "mobilerun"
-version = "0.7.4"
+version = "0.9.0"
 source = { editable = "." }
 dependencies = [
     { name = "aiofiles" },
@@ -672,6 +672,7 @@ dependencies = [
     { name = "httpx" },
     { name = "inquirerpy" },
     { name = "jinja2" },
+    { name = "mobilerun-core" },
     { name = "mobilerun-core-local", extra = ["cloud"] },
     { name = "mobilerun-sdk" },
     { name = "pillow" },
@@ -725,7 +726,8 @@ requires-dist = [
     { name = "inquirerpy", specifier = ">=0.3.4" },
     { name = "jinja2", specifier = ">=3.1.6" },
     { name = "jsonschema", marker = "extra == 'sandbox'", specifier = ">=4,<5" },
-    { name = "mobilerun-core-local", extras = ["cloud"], specifier = ">=0.6.3" },
+    { name = "mobilerun-core", specifier = ">=1.12.1,<2" },
+    { name = "mobilerun-core-local", extras = ["cloud"], specifier = ">=0.7.3" },
     { name = "mobilerun-functions", extras = ["device"], marker = "extra == 'sandbox'", specifier = "==0.1.0" },
     { name = "mobilerun-sdk", specifier = ">=6.3.1,<7" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.0.0" },
@@ -756,19 +758,19 @@ dev = [
 
 [[package]]
 name = "mobilerun-core"
-version = "1.12.0"
+version = "1.12.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "mobilerun-sdk" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a7/f4/356f9ad9af849c1152fe466967cffd8f5973ffef62aa40f7e607d4646603/mobilerun_core-1.12.0.tar.gz", hash = "sha256:cca13d678ffb715dfcbd76d1166bdd5f44799bcb6920eb7129531e43dd5a13d3", size = 123751, upload-time = "2026-11-12T19:05:12.957Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b3/69/4f75c7d2138bfd9aeaa57144e48c25947b804cc41e8171f4e9d8fbfb5119/mobilerun_core-1.12.1.tar.gz", hash = "sha256:77fb2faf34678ee768533faeb243a7fdb717e6bd974b61550e315dd6cab13506", size = 185329, upload-time = "2026-11-27T12:47:05.659Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/29/76/593c82c4c0dfdf22e75dfc1b8d248c591033aeba7ba28c744cc2349917ac/mobilerun_core-1.12.0-py3-none-any.whl", hash = "sha256:2f754c26712ee5fc42e30c1ab08154134b497d19579a2bba3c63dda081305190", size = 63833, upload-time = "2026-11-12T19:05:11.268Z" },
+    { url = "https://files.pythonhosted.org/packages/51/91/8f59cfe3b4eb032c9c51ab4e4f9616fa2b27eda9b731d6e877fb160caa2a/mobilerun_core-1.12.1-py3-none-any.whl", hash = "sha256:503a4d8fcd206c49525b5584f49954e5e6445a8371c9b641547d47decabdd42f", size = 94980, upload-time = "2026-11-27T12:47:04.208Z" },
 ]
 
 [[package]]
 name = "mobilerun-core-local"
-version = "0.6.3"
+version = "0.7.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "async-adbutils" },
@@ -776,9 +778,9 @@ dependencies = [
     { name = "requests" },
     { name = "rich" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/db/ce/288ebd92a732d314d5122186863c72ed72b33cab70cce3073d5aaf8130e3/mobilerun_core_local-0.6.3.tar.gz", hash = "sha256:f7187d42f060767e58037c3aa3bdbf774920ea4e4519879c301c9b2bc7a00458", size = 54914, upload-time = "2026-10-13T17:02:26.808Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/20/f3/ff1b8502aa9d0eb9ee11dc82e57980fe2a93e86f24cf4e8b6c6cc03fe3cc/mobilerun_core_local-0.7.3.tar.gz", hash = "sha256:35afb599cbc476df9cd3e39cfbe20e18cd4c060838e24bd47ba3b1807b59b254", size = 88644, upload-time = "2026-11-27T11:59:46.83Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/dc/9b/19572366a08eef8c8c475693d71432af16ed5e12efcdc610cb2cad51356d/mobilerun_core_local-0.6.3-py3-none-any.whl", hash = "sha256:91364da308591a3c50911f481e4a6d783cde9ae91cc948bbfe4f9ea72c6e2d4a", size = 52246, upload-time = "2026-10-13T17:02:25.282Z" },
+    { url = "https://files.pythonhosted.org/packages/c6/26/79074c5363ab6400941ea51e3e67872fb8dc35eeb8bb270a9e4d8c7cf3df/mobilerun_core_local-0.7.3-py3-none-any.whl", hash = "sha256:b2a5931ea8fe65feee5b63b5e91e47ead867f816d8ecedca64cdbdb726a31cad", size = 64765, upload-time = "2026-11-27T11:59:45.638Z" },
 ]
 
 [package.optional-dependencies]

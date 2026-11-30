@@ -6,12 +6,29 @@ import time
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 
 _CODE = re.compile(r"(?<!\d)\d{4,8}(?!\d)")
-_SPLIT_CODE = re.compile(r"(?<!\d)\d{2,4}(?:\s*-\s*|[ \t]+)\d{2,4}(?!\d)")
+_NUMBER_RUN = re.compile(r"\d+(?:(?:[ \t]*-[ \t]*|[ \t]+)\d+)*")
+_DIGIT_GROUP = re.compile(r"\d+")
 
 
 def extract_code(text: str | None) -> str | None:
     match = _CODE.search(text or "")
     return match.group() if match else None
+
+
+def _code_candidates(text: str) -> Iterator[str]:
+    """Yield all contiguous and grouped readings for conservative masking."""
+    yield from _CODE.findall(text)
+    for run in _NUMBER_RUN.finditer(text):
+        groups = [m.span() for m in _DIGIT_GROUP.finditer(text, *run.span())]
+        for i, (start, _) in enumerate(groups):
+            total = 0
+            for begin, end in groups[i : i + 4]:
+                width = end - begin
+                total += width
+                if not 2 <= width <= 4 or total > 8:
+                    break
+                if begin != start:
+                    yield text[start:end]
 
 
 def verification_read_codes(role: str, action: str, result: object) -> Iterator[str]:
@@ -31,11 +48,7 @@ def verification_read_codes(role: str, action: str, result: object) -> Iterator[
         return
     for item in result if isinstance(result, (list, tuple)) else (result,):
         if isinstance(item, str):
-            yield from (
-                m.group()
-                for pattern in (_CODE, _SPLIT_CODE)
-                for m in pattern.finditer(item)
-            )
+            yield from _code_candidates(item)
             continue
         get = (
             item.get
@@ -45,14 +58,10 @@ def verification_read_codes(role: str, action: str, result: object) -> Iterator[
         code = get("code")
         if isinstance(code, str) and code:
             yield code
-        for field in ("body", "text", "subject", "html"):
+        for field in ("body", "text", "subject", "html", "preview"):
             text = get(field)
             if isinstance(text, str):
-                yield from (
-                    m.group()
-                    for pattern in (_CODE, _SPLIT_CODE)
-                    for m in pattern.finditer(text)
-                )
+                yield from _code_candidates(text)
 
 
 async def wait_for_code(

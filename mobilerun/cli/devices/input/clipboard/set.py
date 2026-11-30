@@ -1,21 +1,19 @@
 import click
+from mobilerun_core import AsyncDevice
 
 from mobilerun.cli.base import render
-from mobilerun.cli.base.menu import PromptingArgument
-from mobilerun.cli.base.run import coro
-from mobilerun.cli.devices.base.options import DeviceTarget, device_command
+from mobilerun.cli.devices.base.device import device_command
+from mobilerun.cli.devices.utils.labels import display_label
+from mobilerun.cli.devices.utils.prompts.pickers import require_text
 
 
 @click.command("set")
-@click.argument("text", cls=PromptingArgument)
+@click.argument("text", required=False)
 @device_command
-@coro
-async def clipboard_set(text: str, target: DeviceTarget) -> None:
+async def clipboard_set(text: str | None, device: AsyncDevice) -> None:
     """Set clipboard text on a cloud device."""
-    if target.kind != "cloud":
+    if device.info().backend != "cloud":
         raise click.UsageError("Clipboard commands require a cloud device ID.")
-    async with target.open() as device:
-        if device is None:
-            raise click.UsageError("Missing argument 'DEVICE'.")
-        await device.set_clipboard(text)
-        render.success(f"Clipboard set on {target}")
+    text = await require_text(text, "text")
+    await device.set_clipboard(text)
+    render.success(f"Clipboard set on {display_label(device.device_id)}")

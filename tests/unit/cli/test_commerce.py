@@ -9,14 +9,25 @@ from unittest.mock import AsyncMock
 import click
 import pytest
 from click.testing import CliRunner
+from mobilerun_core import (
+    ConnectProxyRef,
+    DeviceDescriptor,
+    ProxyAlreadyConfigured,
+    ProxyStatus,
+)
 
 from mobilerun.cli.app import cli
 from mobilerun.cli.base import billing, choices, menu, safety
+from mobilerun.cli.devices.base import device, selection
+from mobilerun.cli.devices.utils import approval
+from mobilerun.cli.devices.utils.prompts import pickers
 from mobilerun.cli.mailbox import group as mailbox
 from mobilerun.cli.phone_number import group as number
 from mobilerun.cli.proxy import group as proxy
 from mobilerun.errors import CloudAuthenticationError, CloudPermissionDenied
-from mobilerun.models.billing import Billing
+from tests.support.devices import fake_device
+
+PHONE_ID = "aa111111-1111-1111-1111-111111111111"
 
 
 @pytest.fixture
@@ -45,7 +56,7 @@ def fake_number_client(monkeypatch):
 def test_create_forwards_plan(monkeypatch, group, module, name, fake_number_client):
     create = AsyncMock(return_value=NS(id="id"))
     monkeypatch.setattr(module, name, lambda **kwargs: create(**kwargs))
-    client = module.cloud_numbers if group == "number" else module.cloud_mailboxes
+    client = module.Numbers if group == "number" else module.Mailboxes
     data = NS(phone_number=None, address=None, state="active", status="active")
     monkeypatch.setattr(client, "retrieve", AsyncMock(return_value=NS(data=data)))
     result = CliRunner().invoke(
@@ -116,7 +127,7 @@ def test_number_included_without_country_lists_all_counts(
         NS(country="gb", name="United Kingdom", in_stock=False),
     ]
     monkeypatch.setattr(
-        number.cloud_numbers,
+        number.Numbers,
         "countries",
         AsyncMock(return_value=NS(data=NS(items=countries))),
     )
@@ -157,7 +168,7 @@ def test_number_create_picker_shows_included_counts_and_hides_out_of_stock(
     ]
     monkeypatch.setattr(number, "is_interactive", lambda: True)
     monkeypatch.setattr(
-        number.cloud_numbers,
+        number.Numbers,
         "countries",
         AsyncMock(return_value=NS(data=NS(items=countries))),
     )
@@ -183,7 +194,7 @@ def test_country_capacity_partial_failure(monkeypatch, command, fake_number_clie
         for c, n in [("us", "United States"), ("gb", "United Kingdom")]
     ]
     monkeypatch.setattr(
-        number.cloud_numbers,
+        number.Numbers,
         "countries",
         AsyncMock(return_value=NS(data=NS(items=countries))),
     )
@@ -209,7 +220,7 @@ def test_country_capacity_partial_failure(monkeypatch, command, fake_number_clie
         ready = NS(id="n1")
         monkeypatch.setattr(number, "complete_checkout", AsyncMock(return_value=ready))
         monkeypatch.setattr(
-            number.cloud_numbers,
+            number.Numbers,
             "retrieve",
             AsyncMock(return_value=NS(data=NS(state="active", phone_number="+1555"))),
         )
@@ -242,7 +253,7 @@ def test_country_capacity_auth_error_is_not_swallowed(
 ):
     countries = [NS(country="us", name="United States", in_stock=True)]
     monkeypatch.setattr(
-        number.cloud_numbers,
+        number.Numbers,
         "countries",
         AsyncMock(return_value=NS(data=NS(items=countries))),
     )
@@ -269,7 +280,7 @@ def test_country_capacity_auth_error_is_not_swallowed(
 @pytest.mark.parametrize("command", ["included", "create"])
 def test_empty_country_inventory(monkeypatch, command, fake_number_client):
     monkeypatch.setattr(
-        number.cloud_numbers,
+        number.Numbers,
         "countries",
         AsyncMock(return_value=NS(data=NS(items=[]))),
     )
@@ -287,7 +298,7 @@ def test_country_capacity_concurrency_is_bounded_and_client_reused(
 ):
     countries = [NS(country=str(i), name=str(i), in_stock=True) for i in range(5)]
     monkeypatch.setattr(
-        number.cloud_numbers,
+        number.Numbers,
         "countries",
         AsyncMock(return_value=NS(data=NS(items=countries))),
     )
@@ -318,7 +329,7 @@ def test_country_capacity_concurrency_is_bounded_and_client_reused(
 def test_country_capacity_failure_human_table(monkeypatch, fake_number_client):
     countries = [NS(country="gb", name="United Kingdom", in_stock=True)]
     monkeypatch.setattr(
-        number.cloud_numbers,
+        number.Numbers,
         "countries",
         AsyncMock(return_value=NS(data=NS(items=countries))),
     )
@@ -337,27 +348,10 @@ def test_country_capacity_failure_human_table(monkeypatch, fake_number_client):
     assert result.stderr.count("Warning:") == 1 and "private" not in result.stderr
 
 
-def test_cloud_devices_order_labels_and_no_commerce(monkeypatch):
-    listing = AsyncMock(
-        return_value=[
-            NS(id="d1", name="Sleeping", state="stopped"),
-            NS(id="d2", name="Ready", state="running"),
-        ]
-    )
-    monkeypatch.setattr(choices, "list_devices", listing, raising=False)
-    result = choices.cloud_devices(click.Context(click.Command("test")))
-    assert [item.value for item in result] == ["d2", "d1"]
-    assert "Ready" in result[0].label and "running" in (
-        result[0].hint or result[0].label
-    )
-    assert "stopped" in (result[1].hint or result[1].label)
-    listing.assert_awaited_once_with(billing=Billing.NO_COMMERCE, base_url=None)
-
-
 def test_resource_picker_status_and_order(monkeypatch):
     monkeypatch.setattr(
-        choices,
-        "list_mailboxes",
+        choices.Mailboxes,
+        "list",
         AsyncMock(
             return_value=[
                 NS(id="m1", address="a", status="failed"),
@@ -366,8 +360,8 @@ def test_resource_picker_status_and_order(monkeypatch):
         ),
     )
     monkeypatch.setattr(
-        choices,
-        "list_numbers",
+        choices.Numbers,
+        "list",
         AsyncMock(
             return_value=[
                 NS(id="n1", phone_number="1", state="failed"),
@@ -387,7 +381,7 @@ def test_resource_picker_status_and_order(monkeypatch):
             ),
         ]
     )
-    monkeypatch.setattr(choices, "list_proxies", listing)
+    monkeypatch.setattr(choices.Proxies, "list", listing)
     ctx = click.Context(click.Command("test"))
     proxy_choices = choices.proxies(ctx)
     for result, ids, status in [
@@ -401,118 +395,136 @@ def test_resource_picker_status_and_order(monkeypatch):
     assert listing.await_count == 2
 
 
-def test_proxy_bind_picks_device_and_reports_progress(monkeypatch):
-    monkeypatch.setattr(menu, "is_interactive", lambda: True)
-    monkeypatch.setattr(
-        choices,
-        "list_devices",
-        AsyncMock(return_value=[NS(id="dev", name="Phone", state="running")]),
-        raising=False,
+@pytest.fixture
+def proxy_phone(monkeypatch):
+    phone = fake_device()
+    closed = AsyncMock()
+    write = AsyncMock()
+    prompt = AsyncMock()
+
+    @asynccontextmanager
+    async def owner(*, hitl_gate, **kwargs):
+        async def connect(identifier=None, *, backend):
+            assert identifier == PHONE_ID and backend == "cloud"
+            return phone
+
+        async def set_proxy(value, *, replace):
+            if not replace and state.occupied:
+                raise ProxyAlreadyConfigured("occupied")
+            assert await hitl_gate("device.set_proxy", {"replace": replace})
+            await write(value, replace=replace)
+
+        monkeypatch.setattr(phone, "set_proxy", set_proxy)
+        try:
+            yield NS(connect=connect, list_cloud_devices=state.list_cloud_devices)
+        finally:
+            await closed(PHONE_ID)
+
+    state = NS(
+        occupied=False,
+        closed=closed,
+        write=write,
+        prompt=prompt,
+        list_cloud_devices=AsyncMock(),
+        core_prompt=AsyncMock(return_value=True),
     )
+    monkeypatch.setattr(selection, "AsyncMobilerun", owner)
+    monkeypatch.setattr(
+        selection.LoginStore, "resolve_api_key", lambda self: "fake-key"
+    )
+    monkeypatch.setattr(phone, "device_id", PHONE_ID)
+    monkeypatch.setattr(proxy, "confirm_prompt_async", prompt)
+    monkeypatch.setattr(approval, "confirm_prompt_async", state.core_prompt)
+    monkeypatch.setattr(
+        phone,
+        "proxy_status",
+        AsyncMock(return_value=ProxyStatus(True, "socks5", "proxy")),
+    )
+    return state
+
+
+def test_proxy_bind_picks_device_and_reports_progress(monkeypatch, proxy_phone):
+    monkeypatch.setattr(device, "is_interactive", lambda: True)
+    monkeypatch.setattr(pickers, "is_interactive", lambda: True)
+    monkeypatch.setattr(menu, "is_interactive", lambda: True)
+    proxy_phone.list_cloud_devices.return_value = [
+        DeviceDescriptor(PHONE_ID, "cloud", name="Phone")
+    ]
     seen = []
 
-    def select(label, options):
-        seen.append((label, [item.value for item in options]))
-        return options[0].value
+    async def catalogue():
+        proxy_phone.list_cloud_devices.assert_awaited_once_with()
+        yield NS(ref=ConnectProxyRef("proxy"), status="active", country="US")
 
-    monkeypatch.setattr(menu, "select_prompt", select)
-    phone = NS(close=AsyncMock())
-    extension = NS(bind=AsyncMock(), status=AsyncMock(return_value=NS(connected=True)))
-    monkeypatch.setattr(proxy, "CloudDevice", lambda **kwargs: phone)
-    monkeypatch.setattr(proxy, "CloudFixedProxy", lambda proxy_id: extension)
-    result = CliRunner().invoke(proxy.proxy, ["bind", "proxy"])
+    async def select(label, choices):
+        seen.append((label, [item.value for item in choices]))
+        return choices[0].value
+
+    monkeypatch.setattr(proxy, "list_connect_proxies", catalogue)
+    monkeypatch.setattr(pickers, "select_prompt_async", select)
+    result = CliRunner().invoke(proxy.proxy, ["bind", "--yes"])
     assert result.exit_code == 0, result.output
-    assert seen == [("Cloud device ID", ["dev"])]
-    assert (
-        "Binding proxy" in result.output and "Waiting for connection" in result.output
-    )
-    assert "✓ Bound proxy proxy to dev" in result.output
-    extension.bind.assert_awaited_once_with(phone, force=False)
+    assert seen == [("proxy ID", ["proxy", "__manual__"])]
+    assert "Binding proxy" in result.stderr
+    assert f"✓ Bound proxy proxy to {PHONE_ID}" in result.stdout
+    proxy_phone.write.assert_awaited_once_with(ConnectProxyRef("proxy"), replace=False)
+    proxy_phone.prompt.assert_not_awaited()
+    proxy_phone.closed.assert_awaited_once_with(PHONE_ID)
 
 
-def test_proxy_bind_conflict_asks_before_retry(monkeypatch):
-    from mobilerun.core.proxy import UnmanagedProxyConflict
-
+@pytest.mark.parametrize("approved", [True, False])
+def test_proxy_bind_conflict_confirmation_or_clean_cancellation(
+    monkeypatch, proxy_phone, approved
+):
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
-    phone = NS(close=AsyncMock())
-    extension = NS(
-        bind=AsyncMock(
-            side_effect=[
-                UnmanagedProxyConflict(
-                    "Device has an unmanaged active proxy; use force=True to take over"
-                ),
-                None,
-            ]
-        ),
-        status=AsyncMock(return_value=NS(connected=True)),
-    )
-    monkeypatch.setattr(proxy, "CloudDevice", lambda **kwargs: phone)
-    monkeypatch.setattr(proxy, "CloudFixedProxy", lambda proxy_id: extension)
-    monkeypatch.setattr(
-        proxy, "confirm_prompt_async", AsyncMock(return_value=True), raising=False
-    )
-    result = CliRunner().invoke(proxy.proxy, ["bind", "proxy", "dev"])
+    monkeypatch.setattr(approval, "is_interactive", lambda: True)
+    proxy_phone.occupied = True
+
+    async def approve(message, *, default):
+        proxy_phone.write.assert_not_awaited()
+        assert default is False
+        return approved
+
+    proxy_phone.prompt.side_effect = approve
+    result = CliRunner().invoke(proxy.proxy, ["bind", "proxy", PHONE_ID])
     assert result.exit_code == 0, result.output
-    assert [call.kwargs["force"] for call in extension.bind.await_args_list] == [
-        False,
-        True,
-    ]
-
-
-def test_proxy_bind_conflict_declined(monkeypatch):
-    from mobilerun.core.proxy import UnmanagedProxyConflict
-
-    monkeypatch.setattr(menu, "is_interactive", lambda: True)
-    phone = NS(close=AsyncMock())
-    extension = NS(
-        bind=AsyncMock(
-            side_effect=UnmanagedProxyConflict(
-                "Device has an unmanaged active proxy; use force=True to take over"
-            )
+    proxy_phone.prompt.assert_awaited_once()
+    if approved:
+        proxy_phone.core_prompt.assert_awaited_once()
+        proxy_phone.write.assert_awaited_once_with(
+            ConnectProxyRef("proxy"), replace=True
         )
-    )
-    monkeypatch.setattr(proxy, "CloudDevice", lambda **kwargs: phone)
-    monkeypatch.setattr(proxy, "CloudFixedProxy", lambda proxy_id: extension)
-    monkeypatch.setattr(proxy, "confirm_prompt_async", AsyncMock(return_value=False))
-    result = CliRunner().invoke(proxy.proxy, ["bind", "proxy", "dev"])
-    assert result.exit_code == 0
-    assert "Cancelled" in result.output
-    extension.bind.assert_awaited_once_with(phone, force=False)
-    phone.close.assert_awaited_once()
+    else:
+        proxy_phone.core_prompt.assert_not_awaited()
+        assert "Cancelled.\n" in result.stderr
+        assert not result.stdout
+        proxy_phone.write.assert_not_awaited()
+    proxy_phone.closed.assert_awaited_once_with(PHONE_ID)
 
 
-def test_proxy_bind_noninteractive_conflict_recommends_force(monkeypatch):
-    from mobilerun.core.proxy import UnmanagedProxyConflict
-
+def test_proxy_bind_noninteractive_conflict_recommends_force(monkeypatch, proxy_phone):
     monkeypatch.setattr(menu, "is_interactive", lambda: False)
-    phone = NS(close=AsyncMock())
-    extension = NS(
-        bind=AsyncMock(
-            side_effect=UnmanagedProxyConflict(
-                "Device has an unmanaged active proxy; use force=True to take over"
-            )
-        )
-    )
-    monkeypatch.setattr(proxy, "CloudDevice", lambda **kwargs: phone)
-    monkeypatch.setattr(proxy, "CloudFixedProxy", lambda proxy_id: extension)
-    result = CliRunner().invoke(proxy.proxy, ["bind", "proxy", "dev"])
+    proxy_phone.occupied = True
+    result = CliRunner().invoke(proxy.proxy, ["bind", "proxy", PHONE_ID])
     assert result.exit_code != 0
     assert "--force" in result.output
     assert "force=True" not in result.output
+    proxy_phone.prompt.assert_not_awaited()
+    proxy_phone.write.assert_not_awaited()
 
 
-def test_proxy_bind_force_skips_confirmation(monkeypatch):
-    monkeypatch.setattr(menu, "is_interactive", lambda: True)
-    phone = NS(close=AsyncMock())
-    extension = NS(bind=AsyncMock(), status=AsyncMock(return_value=NS(connected=True)))
-    prompt = AsyncMock()
-    monkeypatch.setattr(proxy, "CloudDevice", lambda **kwargs: phone)
-    monkeypatch.setattr(proxy, "CloudFixedProxy", lambda proxy_id: extension)
-    monkeypatch.setattr(proxy, "confirm_prompt_async", prompt)
-    result = CliRunner().invoke(proxy.proxy, ["bind", "proxy", "dev", "--force"])
-    assert result.exit_code == 0
-    extension.bind.assert_awaited_once_with(phone, force=True)
-    prompt.assert_not_awaited()
+def test_proxy_bind_force_replaces_unattended_without_confirmation(
+    monkeypatch, proxy_phone
+):
+    monkeypatch.setattr(approval, "is_interactive", lambda: False)
+    proxy_phone.occupied = True
+    runner = CliRunner()
+    args = ["bind", "proxy", PHONE_ID, "--force", "--yes"]
+
+    approved = runner.invoke(proxy.proxy, args)
+    assert approved.exit_code == 0, approved.output
+    proxy_phone.write.assert_awaited_once_with(ConnectProxyRef("proxy"), replace=True)
+    proxy_phone.prompt.assert_not_awaited()
 
 
 def test_proxy_confirmation_default_and_escape(monkeypatch):
@@ -550,7 +562,7 @@ def test_code_timeout_validation():
 
 def test_status_commands_show_resource(monkeypatch):
     monkeypatch.setattr(
-        number.cloud_numbers,
+        number.Numbers,
         "retrieve",
         AsyncMock(
             return_value=NS(
@@ -563,10 +575,10 @@ def test_status_commands_show_resource(monkeypatch):
             )
         ),
     )
-    from mobilerun.clients.cloud import mailboxes as cloud_mailboxes
+    from mobilerun.clients.cloud.mailboxes import Mailboxes
 
     monkeypatch.setattr(
-        cloud_mailboxes,
+        Mailboxes,
         "retrieve",
         AsyncMock(
             return_value=NS(data=NS(id="m1", status="active", address="a@example.com"))
@@ -596,7 +608,7 @@ def test_code_timeout_is_actionable(monkeypatch):
         (number, number.number, "n1"),
         (mailbox, mailbox.mailbox, "m1"),
     ):
-        client = number.cloud_numbers if module is number else mailbox.cloud_mailboxes
+        client = number.Numbers if module is number else mailbox.Mailboxes
         monkeypatch.setattr(
             client, "retrieve", AsyncMock(side_effect=RuntimeError("offline"))
         )
@@ -610,13 +622,9 @@ def test_code_timeout_is_actionable(monkeypatch):
             group, ["code", resource, "--timeout", "2", "--sender", "example"]
         )
         assert result.exit_code != 0
-        assert (
-            resource in result.output
-            and "example" in result.output
-            and "2" in result.output
-            and "retry" in result.output.lower()
-        )
-        assert "Waiting" in result.stderr
+        fake.wait_for_code.assert_awaited_once_with(sender="example", timeout=2)
+        assert resource in result.stderr and "2s" in result.stderr
+        assert "--timeout" in result.stderr and not result.stdout
 
 
 def test_number_messages_countries_and_send(monkeypatch):
@@ -628,9 +636,9 @@ def test_number_messages_countries_and_send(monkeypatch):
     messages = AsyncMock(return_value=[Message(body="hello")])
     countries = AsyncMock(return_value=NS(data=NS(items=[Message(body="US")])))
     send = AsyncMock()
-    monkeypatch.setattr(number.cloud_numbers, "messages", messages)
-    monkeypatch.setattr(number.cloud_numbers, "countries", countries)
-    monkeypatch.setattr(number.cloud_numbers, "send", send)
+    monkeypatch.setattr(number.Numbers, "messages", messages)
+    monkeypatch.setattr(number.Numbers, "countries", countries)
+    monkeypatch.setattr(number.Numbers, "send", send)
     runner = CliRunner()
     result = runner.invoke(number.number, ["messages", "n1", "--json"])
     assert result.exit_code == 0, result.output
@@ -642,7 +650,7 @@ def test_number_messages_countries_and_send(monkeypatch):
         number.number, ["send", "n1", "+123", "Hi", "--billing", "paid", "--yes"]
     )
     assert result.exit_code == 0, result.output
-    send.assert_awaited_once_with("n1", "+123", "Hi", billing=Billing.PAID)
+    send.assert_awaited_once_with("n1", "+123", "Hi")
 
 
 def test_create_reports_address_and_state(monkeypatch):
@@ -666,7 +674,7 @@ def test_create_reports_address_and_state(monkeypatch):
         monkeypatch.setattr(
             module, "complete_checkout", AsyncMock(return_value=NS(id=resource))
         )
-        client = number.cloud_numbers if module is number else mailbox.cloud_mailboxes
+        client = number.Numbers if module is number else mailbox.Mailboxes
         monkeypatch.setattr(client, "retrieve", AsyncMock(return_value=NS(data=data)))
         result = CliRunner().invoke(group, ["create", "--yes", "--json"])
         assert result.exit_code == 0, result.output
@@ -678,8 +686,8 @@ def test_create_reports_address_and_state(monkeypatch):
         )
 
 
-def test_proxy_json_buy_bind(monkeypatch):
-    monkeypatch.setattr(billing, "billing_prompt_is_interactive", lambda: True)
+def test_proxy_json_buy_bind(monkeypatch, proxy_phone):
+    monkeypatch.setattr(billing, "can_prompt", lambda _stream: True)
 
     async def confirm(message, **kwargs):
         print(message)
@@ -689,13 +697,9 @@ def test_proxy_json_buy_bind(monkeypatch):
 
     async def buy(*a, **k):
         print("Complete payment: example")
-        return NS(id="p1", status="active")
+        return NS(ref=ConnectProxyRef("p1"), status="active")
 
-    monkeypatch.setattr(proxy, "buy_proxy", buy)
-    phone = NS(close=AsyncMock())
-    extension = NS(bind=AsyncMock(), status=AsyncMock(return_value=NS(connected=True)))
-    monkeypatch.setattr(proxy, "CloudDevice", lambda **k: phone)
-    monkeypatch.setattr(proxy, "CloudFixedProxy", lambda *a: extension)
+    monkeypatch.setattr(proxy, "purchase_connect_proxy", buy)
     runner = CliRunner()
     result = runner.invoke(
         proxy.proxy,
@@ -705,20 +709,21 @@ def test_proxy_json_buy_bind(monkeypatch):
     assert json.loads(result.stdout)["id"] == "p1"
     assert "Buy Connect proxy with paid billing (charges may apply)?" in result.stderr
     assert "Complete payment" in result.stderr
-    result = runner.invoke(proxy.proxy, ["bind", "p1", "d1", "--json"])
+    result = runner.invoke(proxy.proxy, ["bind", "p1", PHONE_ID, "--json", "--yes"])
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout) == {
         "id": "p1",
         "status": "connected",
-        "device_id": "d1",
+        "device_id": PHONE_ID,
     }
-    assert "Waiting" in result.stderr
+    assert "Binding proxy" in result.stderr
+    proxy_phone.write.assert_awaited_once_with(ConnectProxyRef("p1"), replace=False)
 
 
 def test_create_retrieval_failure_preserves_success(monkeypatch):
     for module, group, name, client in (
-        (number, number.number, "PhoneNumber", number.cloud_numbers),
-        (mailbox, mailbox.mailbox, "Mailbox", mailbox.cloud_mailboxes),
+        (number, number.number, "PhoneNumber", number.Numbers),
+        (mailbox, mailbox.mailbox, "Mailbox", mailbox.Mailboxes),
     ):
         monkeypatch.setattr(module, name, lambda *a, **k: object())
         monkeypatch.setattr(
@@ -739,13 +744,13 @@ def test_create_retrieval_failure_preserves_success(monkeypatch):
         )
 
 
-def test_timeout_resolves_address_and_falls_back(monkeypatch):
+def test_timeout_does_not_echo_contact_details(monkeypatch):
     for module, group, name, client, attr, address in (
         (
             number,
             number.number,
             "PhoneNumber",
-            number.cloud_numbers,
+            number.Numbers,
             "phone_number",
             "+123",
         ),
@@ -753,7 +758,7 @@ def test_timeout_resolves_address_and_falls_back(monkeypatch):
             mailbox,
             mailbox.mailbox,
             "Mailbox",
-            mailbox.cloud_mailboxes,
+            mailbox.Mailboxes,
             "address",
             "a@example.com",
         ),
@@ -763,16 +768,13 @@ def test_timeout_resolves_address_and_falls_back(monkeypatch):
             name,
             lambda *a, **k: NS(wait_for_code=AsyncMock(side_effect=TimeoutError())),
         )
-        monkeypatch.setattr(
-            client, "retrieve", AsyncMock(return_value=NS(data=NS(**{attr: address})))
-        )
+        retrieve = AsyncMock(return_value=NS(data=NS(**{attr: address})))
+        monkeypatch.setattr(client, "retrieve", retrieve)
         result = CliRunner().invoke(group, ["code", "r1", "--timeout", "2"])
-        assert address in result.output
-        monkeypatch.setattr(
-            client, "retrieve", AsyncMock(side_effect=RuntimeError("offline"))
-        )
-        result = CliRunner().invoke(group, ["code", "r1", "--timeout", "2"])
-        assert "r1" in result.output and "Retry" in result.output
+        assert result.exit_code == 1
+        assert "r1" in result.stderr and "--timeout" in result.stderr
+        assert address not in result.output and not result.stdout
+        retrieve.assert_not_awaited()
 
 
 def test_create_warning_does_not_expose_unexpected_exception_text(monkeypatch):
@@ -781,7 +783,7 @@ def test_create_warning_does_not_expose_unexpected_exception_text(monkeypatch):
         number, "complete_checkout", AsyncMock(return_value=NS(id="n1"))
     )
     monkeypatch.setattr(
-        number.cloud_numbers,
+        number.Numbers,
         "retrieve",
         AsyncMock(side_effect=RuntimeError("secret-token")),
     )
@@ -792,7 +794,7 @@ def test_create_warning_does_not_expose_unexpected_exception_text(monkeypatch):
 
 
 def test_confirmed_number_mailbox_create_json_and_checkout_stderr(monkeypatch):
-    monkeypatch.setattr(billing, "billing_prompt_is_interactive", lambda: True)
+    monkeypatch.setattr(billing, "can_prompt", lambda _stream: True)
 
     async def confirm(message, **kwargs):
         print(message)
@@ -800,8 +802,8 @@ def test_confirmed_number_mailbox_create_json_and_checkout_stderr(monkeypatch):
 
     monkeypatch.setattr(safety, "confirm_prompt_async", confirm)
     for module, group, name, client in (
-        (number, number.number, "PhoneNumber", number.cloud_numbers),
-        (mailbox, mailbox.mailbox, "Mailbox", mailbox.cloud_mailboxes),
+        (number, number.number, "PhoneNumber", number.Numbers),
+        (mailbox, mailbox.mailbox, "Mailbox", mailbox.Mailboxes),
     ):
 
         async def purchase():

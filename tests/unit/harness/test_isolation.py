@@ -1,21 +1,18 @@
 """Isolation and offline safety contracts for the pytest harness."""
 
-import asyncio
 import os
 import subprocess
 import sys
-from contextlib import nullcontext
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
 import platformdirs
 import pytest
+from mobilerun_core import ConnectProxyRef, DeviceDescriptor
 
-from mobilerun.clients.cloud import devices
 from mobilerun.config.settings import get_settings
-from mobilerun.core.devices import CloudDevice
-from mobilerun.models import Billing, Plan
 from tests.support import smoke_phone
 from tests.support.paths import REPO_ROOT
 
@@ -25,7 +22,7 @@ NAME = "smoke run-123"
 
 
 def test_user_paths_are_isolated(tmp_path):
-    from mobilerun.clients.local.login_store import credential_path
+    from mobilerun.clients.local.login_store import LoginStore
     from mobilerun.config.loader import ConfigLoader
 
     settings = get_settings()
@@ -33,7 +30,7 @@ def test_user_paths_are_isolated(tmp_path):
     for path in (
         settings.MOBILERUN_USER_CONFIG_DIR,
         ConfigLoader.get_user_config_path(),
-        credential_path(),
+        LoginStore.from_settings().path,
     ):
         assert path.is_relative_to(tmp_path)
 
@@ -243,90 +240,112 @@ def test_smoke_apk_defaults_to_user_cache_and_respects_override(monkeypatch, tmp
     assert get_settings().MOBILERUN_SMOKE_APK == override
 
 
-def phone(id, name=NAME, billing="minute"):
-    return NS(id=id, name=name, billing_strategy=billing)
+PROXY = ConnectProxyRef(id="existing-proxy")
 
 
 @pytest.fixture
-def inventory(monkeypatch):
-    listed, terminate = AsyncMock(), AsyncMock()
-    monkeypatch.setattr(devices, "list_devices", listed)
-    monkeypatch.setattr(devices, "terminate", terminate)
-    monkeypatch.setattr(smoke_phone, "cloud_client", lambda **kw: nullcontext(None))
-    monkeypatch.setattr(smoke_phone.asyncio, "sleep", AsyncMock())
-    return listed, terminate
+def phone_run():
+    # Factory fakes model the public lease contract. A second phone
+    # with the same name makes name-based deletion/verification observable.
+    inventory = {
+        "borrowed": DeviceDescriptor("borrowed", "cloud", name=NAME, state="ready")
+    }
 
+    @asynccontextmanager
+    async def borrowed_lease(device_id):
+        yield NS(device_id=device_id)
 
-def lost_phone():
-    return NS(cloud_id=None, name=None, close=AsyncMock())
-
-
-def test_single_exact_minute_match_terminated_and_verified(inventory):
-    listed, terminate = inventory
-    other = phone("other", NAME + "-other")
-    listed.side_effect = [[other], [other, phone("owned")], [other]]
-    asyncio.run(smoke_phone.close_smoke_phone(lost_phone(), NAME))
-    terminate.assert_awaited_once_with("owned", billing=Billing.INCLUDED, client=None)
-    assert listed.await_count == 3
-
-
-@pytest.mark.parametrize(
-    "matches",
-    [
-        [phone("one"), phone("two")],
-        [phone("one"), phone("two", billing="subscription")],
-        [phone("subscription-id", billing="subscription")],
-    ],
-)
-def test_unsafe_matches_never_deleted(inventory, matches):
-    listed, terminate = inventory
-    listed.return_value = matches
-    with pytest.raises(AssertionError) as caught:
-        asyncio.run(smoke_phone.close_smoke_phone(lost_phone(), NAME))
-    assert NAME in str(caught.value)
-    assert all(item.id in str(caught.value) for item in matches)
-    terminate.assert_not_awaited()
-
-
-def test_readiness_failure_rolled_back_without_scanning(monkeypatch, inventory):
-    listed, terminate = inventory
-    failure = TimeoutError("readiness failed")
-    monkeypatch.setattr(devices, "create", AsyncMock(return_value=phone("owned")))
-    monkeypatch.setattr(devices, "wait_ready", AsyncMock(side_effect=failure))
-
-    async def exercise():
-        device = CloudDevice(
-            api_key="fake", billing=Billing.PAID, plan=Plan.MINUTE, name=NAME
+    async def create_cloud(**kwargs):
+        inventory["owned"] = DeviceDescriptor(
+            "owned", "cloud", name=NAME, state="ready"
         )
-        try:
-            await device
-        finally:
-            await smoke_phone.close_smoke_phone(device, NAME)
 
-    with pytest.raises(TimeoutError) as caught:
-        asyncio.run(exercise())
-    assert caught.value is failure and not getattr(failure, "__notes__", [])
-    listed.assert_not_awaited()
-    terminate.assert_awaited_once()
+        async def close_owned():
+            del inventory["owned"]
 
+        return NS(device_id="owned", aclose=close_owned)
 
-def test_missing_phone_preserves_create_failure_with_unresolved_note(inventory):
-    listed, terminate = inventory
-    listed.return_value = []
-    failure = TimeoutError("create response lost")
+    async def list_cloud_devices():
+        return list(inventory.values())
 
-    async def exercise():
-        try:
-            raise failure
-        finally:
-            await smoke_phone.close_smoke_phone(lost_phone(), NAME)
-
-    with pytest.raises(TimeoutError) as caught:
-        asyncio.run(exercise())
-    assert caught.value is failure
-    assert any(
-        f"unresolved: phone named {NAME!r} may exist" in note
-        for note in failure.__notes__
+    return NS(
+        connect=AsyncMock(return_value=borrowed_lease("borrowed")),
+        create_cloud=AsyncMock(side_effect=create_cloud),
+        list_cloud_devices=AsyncMock(side_effect=list_cloud_devices),
     )
-    assert 1 < listed.await_count <= 30
-    terminate.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_smoke_phone_borrows_id_without_creating_or_cleaning_up(phone_run):
+    async with smoke_phone.open_smoke_phone(phone_run, device_id="borrowed") as phone:
+        assert phone.device_id == "borrowed"
+    phone_run.connect.assert_awaited_once_with("borrowed", backend="cloud")
+    phone_run.create_cloud.assert_not_awaited()
+    phone_run.list_cloud_devices.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_smoke_phone_checks_owned_id_after_body_failure(phone_run, monkeypatch):
+    monkeypatch.setenv("MOBILERUN_BILLING", "no_commerce")
+    failure = RuntimeError("smoke body failed")
+    with pytest.raises(RuntimeError) as caught:
+        async with smoke_phone.open_smoke_phone(
+            phone_run, name=NAME, proxy=PROXY
+        ) as phone:
+            assert phone.device_id == "owned"
+            raise failure
+    assert caught.value is failure
+    phone_run.create_cloud.assert_awaited_once()
+    arguments = phone_run.create_cloud.await_args.kwargs
+    assert arguments["name"] == NAME
+    assert arguments["proxy"] == PROXY
+    assert arguments["plan"] == "minute" and arguments["keep"] is False
+    phone_run.connect.assert_not_awaited()
+    phone_run.list_cloud_devices.assert_awaited_once()
+    assert [item.device_id for item in await phone_run.list_cloud_devices()] == [
+        "borrowed"
+    ]
+
+
+@pytest.mark.anyio
+async def test_smoke_phone_reports_owned_id_still_in_inventory(phone_run, monkeypatch):
+    monkeypatch.setattr(smoke_phone, "_VERIFY_TIMEOUT_S", 0.01)
+    phone_run.list_cloud_devices.side_effect = None
+    phone_run.list_cloud_devices.return_value = [
+        DeviceDescriptor("owned", "cloud", state="ready")
+    ]
+    with pytest.raises(AssertionError, match="owned"):
+        async with smoke_phone.open_smoke_phone(phone_run, name=NAME, proxy=PROXY):
+            pass
+
+
+@pytest.mark.anyio
+async def test_smoke_phone_reports_lease_cleanup_failure(phone_run):
+    failure = RuntimeError("lease cleanup failed")
+
+    async def failed_cleanup():
+        raise failure
+
+    phone_run.create_cloud.side_effect = None
+    phone_run.create_cloud.return_value = NS(device_id="owned", aclose=failed_cleanup)
+    with pytest.raises(RuntimeError) as caught:
+        async with smoke_phone.open_smoke_phone(phone_run, name=NAME, proxy=PROXY):
+            pass
+    assert caught.value is failure
+    assert any("owned" in note for note in failure.__notes__)
+
+
+@pytest.mark.anyio
+async def test_smoke_phone_preserves_unknown_create_failure_without_scanning(phone_run):
+    failure = TimeoutError("create response lost")
+    failure.add_note("Cloud create outcome unknown; request key test-request")
+    phone_run.create_cloud.side_effect = failure
+    with pytest.raises(TimeoutError) as caught:
+        async with smoke_phone.open_smoke_phone(phone_run, name=NAME, proxy=PROXY):
+            pytest.fail("must not yield without a confirmed lease")
+    assert caught.value is failure
+    assert failure.__notes__ == [
+        "Cloud create outcome unknown; request key test-request"
+    ]
+    phone_run.create_cloud.assert_awaited_once()
+    phone_run.list_cloud_devices.assert_not_awaited()

@@ -1,4 +1,4 @@
-"""Task-local redaction of sensitive values in logs."""
+"""Run-local masking for text, JSON values and log records."""
 
 import json
 import logging
@@ -8,26 +8,20 @@ from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 from urllib.parse import quote, quote_plus, urlsplit, urlunsplit
-from weakref import WeakSet
 
 from pydantic import JsonValue
 
 # A period immediately following a digit only joins another digit, not a new
 # sentence. Possessive runs consume each span of spaces/digits without backtracking.
-_NUMERIC_RUN = re.compile(r"\d++(?:(?: ++(?:[./-] *+)?|[/-] *+|\.)\d++)*")
+_NUMERIC_RUN = re.compile(r"\d++(?:(?:[ \t]++(?:[./-][ \t]*+)?|[/-][ \t]*+|\.)\d++)*")
 
 
 @dataclass(frozen=True, repr=False)
 class _Variants:
     literals: frozenset[str]
     digits: frozenset[str]
-
-
-_active_secrets: ContextVar[_Variants | None] = ContextVar(
-    "mobilerun_input_secrets", default=None
-)
 
 
 def _variants(values: tuple[str, ...], parent: _Variants | None) -> _Variants | None:
@@ -45,7 +39,7 @@ def _variants(values: tuple[str, ...], parent: _Variants | None) -> _Variants | 
         except UnicodeEncodeError:
             pass  # Lone surrogates have no UTF-8 URL encoding.
         digits = "".join(c for c in value if c.isdecimal())
-        if len(digits) >= 4 and all(c.isdecimal() or c in " ./-" for c in value):
+        if len(digits) >= 4 and all(c.isdecimal() or c in " \t./-" for c in value):
             numbers.add(digits)
             if _NUMERIC_RUN.fullmatch(value):
                 # Numeric literals use group boundaries too, e.g. 12/27 in a date.
@@ -92,10 +86,6 @@ def _numeric_spans(text: str, numbers: frozenset[str]) -> Iterator[tuple[int, in
                     yield start, ends[stop]
 
 
-def _redact_secrets(text: str) -> str:
-    return _redact_variants(text, _active_secrets.get())
-
-
 def _redact_variants(text: str, variants: _Variants | None) -> str:
     if not variants:
         return text
@@ -116,82 +106,145 @@ def _redact_variants(text: str, variants: _Variants | None) -> str:
     return "".join([*parts, text[end:]])
 
 
-class KnownCodes:
-    """Device-local verification codes retained only in memory."""
+class Redactor:
+    """Remember sensitive values and UI taint for one run or device.
+
+    Use a fresh instance for an independent run. Values come from trusted
+    ingress, not from opaque secret holders. Activate it with ``secret_scope``
+    to apply the same redaction to module-level ``redact`` and logging.
+    """
 
     def __init__(self) -> None:
         self._variants: _Variants | None = None
-        self.sensitive_values: set[str] = set()
-        self.observed_secrets: set[str] = set()
+        self._sensitive_ui = False
 
-    def remember(self, *codes: str) -> None:
-        self._variants = _variants(codes, self._variants)
-        if self._variants is not None:
-            self._enable_log_masking()
+    def __bool__(self) -> bool:
+        """Whether this redactor has any values registered for masking."""
+        return self._variants is not None
 
-    def remember_sensitive(self, values: Iterable[str]) -> None:
-        self.sensitive_values.update(filter(None, values))
-        if self.sensitive_values:
-            self._enable_log_masking()
+    @property
+    def sensitive_ui(self) -> bool:
+        """Whether this run or device has touched sensitive UI."""
+        return self._sensitive_ui
 
-    def _enable_log_masking(self) -> None:
-        _known_codes.add(self)
-        _install_secret_factory()
-        _install_extra_redaction()
+    def mark_sensitive(self) -> None:
+        """Mark the UI as sensitive for the rest of this redactor's lifetime."""
+        self._sensitive_ui = True
+
+    def remember_codes(self, *codes: str) -> None:
+        """Remember runtime verification codes, including grouped digit forms."""
+        self.remember_sensitive(codes)
+
+    def remember_sensitive(self, values: Iterable[str] | str) -> None:
+        """Remember plain text received at a trusted secret boundary."""
+        values = (values,) if isinstance(values, str) else tuple(values)
+        if not all(isinstance(value, str) for value in values):
+            raise TypeError("Redaction values must be strings")
+        self._variants = _variants(values, self._variants)
 
     def redact(self, text: str) -> str:
+        """Replace matching spans with ``***`` in text, including error messages."""
         return _redact_variants(text, self._variants)
 
-    def redact_sensitive_text(self, text: str, *, include_observed: bool = True) -> str:
-        values = (
-            self.sensitive_values | self.observed_secrets
-            if include_observed
-            else self.sensitive_values
-        )
-        for value in sorted(values, key=len, reverse=True):
-            text = re.sub(rf"(?<!\w){re.escape(value)}(?!\w)", "***", text)
-        return text
+    def redact_json(self, value: JsonValue, *, whole_value: bool = False) -> JsonValue:
+        """Copy a JSON tree with masked values, leaving dictionary keys intact.
+
+        Set ``whole_value`` to replace an entire matching scalar with ``***``
+        (e.g. recorded action arguments). Matching non-string scalars always
+        become ``***``. Do not use sensitive text as a dictionary key.
+        """
+        return _mask_json(value, self.redact, whole_value=whole_value)
 
 
-_known_codes: WeakSet[KnownCodes] = WeakSet()
+def _mask_json(
+    value: JsonValue,
+    redact_text: Callable[[str], str],
+    *,
+    whole_value: bool,
+    mask_keys: bool = False,
+    contains_code: Callable[[str], bool] | None = None,
+) -> JsonValue:
+    def mask_key(key: str) -> str:
+        if not mask_keys:
+            return key
+        if contains_code is not None and contains_code(key):
+            return "***"
+        return redact_text(key)
+
+    def mask(value: JsonValue) -> JsonValue:
+        if isinstance(value, dict):
+            return {mask_key(key): mask(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [mask(item) for item in value]
+        if value is not None:
+            text = str(value)
+            masked = redact_text(text)
+            if masked != text or (contains_code is not None and contains_code(text)):
+                return "***" if whole_value or not isinstance(value, str) else masked
+        return value
+
+    return mask(value)
 
 
-def _redact_log(text: str) -> str:
-    text = _redact_secrets(text)
-    for codes in tuple(_known_codes):
-        text = codes.redact(codes.redact_sensitive_text(text, include_observed=False))
-    return text
+@dataclass(repr=False)
+class _SecretScope:
+    redactor: Redactor
+    parent: "_SecretScope | None"
+    recording: bool
+    inherits_masks: bool
+    active: bool = True
+
+
+_active_secrets: ContextVar[_SecretScope | None] = ContextVar(
+    "mobilerun_input_secrets", default=None
+)
+
+
+def _scoped_redactors(*, recording_ingress: bool = False) -> Iterator[Redactor]:
+    scope = _active_secrets.get()
+    seen: set[Redactor] = set()
+    while scope is not None:
+        if scope.active:
+            if (
+                not recording_ingress or not seen or scope.recording
+            ) and scope.redactor not in seen:
+                seen.add(scope.redactor)
+                yield scope.redactor
+            if not recording_ingress and not scope.inherits_masks:
+                break
+        scope = scope.parent
+
+
+def redact(text: str) -> str:
+    """Mask text using the current redaction scope, or return it unchanged."""
+    variants: _Variants | None = None
+    for redactor in _scoped_redactors():
+        if (other := redactor._variants) is not None:
+            variants = (
+                other
+                if variants is None
+                else _Variants(
+                    variants.literals | other.literals, variants.digits | other.digits
+                )
+            )
+    return _redact_variants(text, variants)
+
+
+def remember_scoped_secrets(*values: str) -> None:
+    """Register trusted secret values in the current scope and enclosing recorders."""
+    if values:
+        for redactor in _scoped_redactors(recording_ingress=True):
+            redactor.remember_sensitive(values)
 
 
 def mask_step_args(
     args: dict[str, JsonValue], *, contains_code: Callable[[str], bool] | None = None
 ) -> dict[str, JsonValue]:
-    """Mask active secrets and device-known codes throughout a JSON argument tree."""
-
-    def mask_dict(values: dict[str, JsonValue]) -> dict[str, JsonValue]:
-        return {
-            (
-                "***"
-                if contains_code is not None and contains_code(key)
-                else _redact_secrets(key)
-            ): mask(value)
-            for key, value in values.items()
-        }
-
-    def mask(value: JsonValue) -> JsonValue:
-        if isinstance(value, dict):
-            return mask_dict(value)
-        if isinstance(value, list):
-            return [mask(item) for item in value]
-        if value is not None:
-            text = str(value)
-            if _redact_secrets(text) != text or (
-                contains_code is not None and contains_code(text)
-            ):
-                return "***"
-        return value
-
-    return mask_dict(args)
+    """Mask scoped secrets and caller-supplied matches in a JSON argument tree."""
+    safe = _mask_json(
+        args, redact, whole_value=True, mask_keys=True, contains_code=contains_code
+    )
+    return cast(dict[str, JsonValue], safe)  # A dict remains a dict.
 
 
 def is_secure_ui_node(node: dict[str, JsonValue]) -> bool:
@@ -222,9 +275,12 @@ def is_secure_ui_node(node: dict[str, JsonValue]) -> bool:
 
 
 def mask_secure_ui(
-    ui: dict[str, JsonValue], *, retain_targeting: bool = False
+    ui: dict[str, JsonValue],
+    *,
+    retain_targeting: bool = False,
+    raw_state: JsonValue = None,
 ) -> dict[str, JsonValue]:
-    """Remove secure values and their copies; optionally keep live targets."""
+    """Mask secure values and copies; inspect raw state without returning it."""
     protected = False
     values: set[str] = set()
     targeting = (
@@ -263,6 +319,7 @@ def mask_secure_ui(
 
     elements = remove(ui.get("elements"))
     remove(ui.get("phone_state"))
+    remove(raw_state)
     if not protected:
         return ui
     # Both summaries are independently rendered and may repeat a password.
@@ -286,18 +343,18 @@ def _install_secret_factory() -> None:
 
     def factory(*args: Any, **kwargs: Any) -> logging.LogRecord:
         record = previous(*args, **kwargs)
-        if _active_secrets.get() or _known_codes:
-            record.msg = _redact_log(record.getMessage())
+        if any(_scoped_redactors()):
+            record.msg = redact(record.getMessage())
             record.args = ()
             if record.exc_info:
-                record.exc_text = _redact_log(
+                record.exc_text = redact(
                     "".join(traceback.format_exception(*record.exc_info))
                 )
                 record.exc_info = None
             elif record.exc_text:
-                record.exc_text = _redact_log(record.exc_text)
+                record.exc_text = redact(record.exc_text)
             if record.stack_info:
-                record.stack_info = _redact_log(record.stack_info)
+                record.stack_info = redact(record.stack_info)
         return record
 
     setattr(factory, "_mobilerun_secret_redaction", True)  # noqa: B010
@@ -325,16 +382,16 @@ def _install_extra_redaction() -> None:
         record = previous(
             self, name, level, fn, lno, msg, args, exc_info, func, extra, sinfo
         )
-        if extra and (_active_secrets.get() or _known_codes):
+        if extra and any(_scoped_redactors()):
             for key in extra:
                 value = record.__dict__[key]
                 rendered = str(value)
-                redacted = _redact_log(rendered)
+                redacted = redact(rendered)
                 if rendered != redacted:
                     record.__dict__[key] = redacted
                 elif not isinstance(value, str):
                     representation = repr(value)
-                    redacted_repr = _redact_log(representation)
+                    redacted_repr = redact(representation)
                     if representation != redacted_repr:
                         record.__dict__[key] = redacted_repr
         return record
@@ -344,18 +401,42 @@ def _install_extra_redaction() -> None:
 
 
 @contextmanager
-def secret_scope(*values: str) -> Iterator[None]:
-    """Redact values in this task; use asyncio.to_thread for blocking work.
+def secret_scope(
+    *values: str, redactor: Redactor | None = None, recording: bool = False
+) -> Iterator[Redactor]:
+    """Activate a redactor for this context and restore the prior scope on exit.
 
-    Bare run_in_executor does not propagate context variables. If it must be
-    used, submit contextvars.copy_context().run with the callable instead.
+    Pass a fresh redactor to start an independent run, even inside another
+    scope. Without one, a new redactor inherits the active scope's masks and
+    taint. Positional values are temporary: when supplied alongside an
+    explicit redactor they are added to a copy, not to that redactor.
+
+    A recording scope keeps enclosing masks visible and receives secrets from
+    ``remember_scoped_secrets`` even inside a nested scope.
+
+    ``asyncio.to_thread`` propagates this context; bare ``run_in_executor``
+    does not. Do not share an instance across independent runs.
     """
     _install_secret_factory()
     _install_extra_redaction()
-    token = _active_secrets.set(_variants(values, _active_secrets.get()))
+    active = redactor
+    if active is None or values:
+        parent = active if active is not None else next(_scoped_redactors(), None)
+        active = Redactor()
+        if parent is not None:
+            active._variants = parent._variants
+            active._sensitive_ui = parent.sensitive_ui
+        if values:
+            active.remember_sensitive(values)
+    scope = _SecretScope(
+        active, _active_secrets.get(), recording, recording or redactor is None
+    )
+    token = _active_secrets.set(scope)
     try:
-        yield
+        yield active
     finally:
+        if recording:
+            scope.active = False
         _active_secrets.reset(token)
 
 

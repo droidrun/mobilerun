@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, ClassVar
 
 from mobilerun.errors.base import MobilerunError
-from mobilerun.errors.cloud import CloudAPIError
+from mobilerun.errors.cloud import BillingRequired, CloudAPIError
 
 if TYPE_CHECKING:
     from .models import OwnershipReceipt
@@ -71,6 +71,10 @@ class SandboxDeploymentConflict(SandboxDeploymentError):
     """Observed resources conflict with recorded ownership."""
 
 
+class WebhookBindingError(SandboxDeploymentError):
+    """Value-safe explanation of why the endpoint cannot be used."""
+
+
 class SandboxRunError(SandboxError):
     """A sandbox invocation or execution failed."""
 
@@ -89,3 +93,17 @@ class SandboxRunError(SandboxError):
 
 class SandboxRunTimeout(SandboxRunError, TimeoutError):
     """A sandbox run exceeded its deadline."""
+
+
+class TargetedBillingRequired(BillingRequired):
+    """Billing confirmation that identifies the affected targets."""
+
+    def __init__(self, error: BillingRequired, target_summary: str) -> None:
+        super().__init__(
+            needed=error.needed, given=error.given, operation=error.operation
+        )
+        self.target_summary = target_summary
+
+    @property
+    def confirmation(self) -> str:
+        return f"{self.target_summary}. {super().confirmation}"

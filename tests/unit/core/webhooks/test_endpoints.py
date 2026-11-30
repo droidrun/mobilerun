@@ -58,8 +58,7 @@ def test_url_accepts_canonical_length_at_limit_after_trimming_slash():
 
 @pytest.fixture
 def service(monkeypatch):
-    from mobilerun.clients.cloud import webhooks
-    from mobilerun.core.webhooks import CloudWebhooks
+    from mobilerun.core.webhooks import CloudWebhooks, cloud
 
     requests = []
     clients = []
@@ -117,7 +116,7 @@ def service(monkeypatch):
         clients.append(client)
         return client
 
-    monkeypatch.setattr(webhooks, "cloud_client", factory)
+    monkeypatch.setattr(cloud, "cloud_client", factory)
     return CloudWebhooks(billing="no_commerce"), requests, clients
 
 

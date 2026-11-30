@@ -1,111 +1,42 @@
-"""Public Python and CLI contracts: exports, imports, device behavior, and command names."""
+"""Public Python and CLI contracts: exports, imports, and command names."""
 
 import asyncio
 import importlib.util
 import inspect
 import subprocess
 import sys
-from unittest.mock import AsyncMock, Mock
 
 import pytest
 from click.testing import CliRunner
 
-from mobilerun import AndroidDevice, RecordingDevice, StealthDevice
 from mobilerun.cli.app import cli
-from mobilerun.core.devices import Device
-from mobilerun.core.devices.components.wrapper import DriverDevice
-from mobilerun.core.state import StateProvider, StateProviderOptions, UIState
-from mobilerun.errors import DeviceNotReady, DeviceOperationNotSupported
 
-DEVICE_NAMES = {
-    "supported_operations",
-    "extensions",
-    "actions",
-    "context",
-    "cloud_id",
-    "unbind_extension",
-    "close",
-    "connect",
-    "delete_file",
-    "do",
-    "drag",
-    "expect",
-    "get_clipboard",
-    "get_location",
-    "get_language",
-    "get_timezone",
-    "identifier",
-    "input_text",
-    "install_apk",
-    "install_app",
-    "known_codes_redactor",
-    "register_sensitive_values",
-    "list_apps",
-    "list_files",
-    "mailbox",
-    "number",
-    "open_url",
-    "platform",
-    "recording_allowed",
-    "recording_device",
-    "press_button",
-    "press_key_code",
-    "pull_file",
-    "push_file",
-    "reset_location",
-    "screenshot",
-    "set_clipboard",
-    "set_language",
-    "set_location",
-    "set_timezone",
-    "start_app",
-    "state",
-    "stop_app",
-    "supported_buttons",
-    "swipe",
-    "tap",
-    "tap_element",
-    "uninstall_app",
-    "wait",
+CORE_EXPORTS = {
+    "Workspace": "workspace",
+    "CloudFixedProxy": "proxy.cloud_fixed",
+    "CloudRotatingProxy": "proxy.cloud_rotating",
+    "CloudSocks5Proxy": "proxy.cloud_socks5",
 }
-
-
-def test_exact_device_cloud_and_pool_surfaces():
-    from mobilerun import CloudDevice, DevicePool
-
-    assert {n for n in dir(Device) if not n.startswith("_")} == DEVICE_NAMES
-    assert {n for n in dir(CloudDevice) if not n.startswith("_")} == DEVICE_NAMES | {
-        "info",
-        "name",
-        "reboot",
-        "rename",
-        "reset",
-        "resume",
-        "stop",
-        "terminate",
-        "wait_ready",
-    }
-    pool = DevicePool([Device()])
-    assert {n for n in dir(pool) if not n.startswith("_")} == (
-        DEVICE_NAMES
-        - {
-            "identifier",
-            "pull_file",
-            "cloud_id",
-            "known_codes_redactor",
-            "register_sensitive_values",
-            "recording_device",
-            "recording_allowed",
-        }
-    ) | {"devices", "bind_each"}
 
 
 def test_exact_root_and_core_exports():
     import mobilerun
     import mobilerun.core
-    import mobilerun.core.devices
+    import mobilerun.core.proxy
+    from mobilerun import PLUGIN_API_VERSION
+    from mobilerun.version import PLUGIN_API_VERSION as declared_plugin_api_version
 
-    devices = {
+    assert set(mobilerun.core.__all__) == set(CORE_EXPORTS)
+    assert set(mobilerun.__all__) == CORE_EXPORTS.keys() | {
+        "__version__",
+        "DeviceConfig",
+        "LoggingConfig",
+        "MobileConfig",
+        "PLUGIN_API_VERSION",
+    }
+    assert type(PLUGIN_API_VERSION) is int
+    assert PLUGIN_API_VERSION == declared_plugin_api_version
+    for name in {
         "Device",
         "AndroidDevice",
         "CloudDevice",
@@ -114,78 +45,20 @@ def test_exact_root_and_core_exports():
         "DevicePool",
         "RecordingDevice",
         "StealthDevice",
-    }
-    proxies = {
-        "CloudRotatingProxy",
-        "CloudFixedProxy",
-        "CloudSocks5Proxy",
-        "LocalProxy",
-    }
-    assert set(mobilerun.core.devices.__all__) == devices
-    assert set(mobilerun.core.__all__) == devices | proxies | {"Workspace"}
-    assert set(mobilerun.__all__) == devices | proxies | {
-        "Workspace",
-        "__version__",
-        "DeviceConfig",
-        "LoggingConfig",
-        "MobileConfig",
+        "AndroidDriver",
+        "DeviceDriver",
+        "RecordingDriver",
+        "VisualRemoteDevice",
         "TelemetryConfig",
         "TracingConfig",
-    }
-    for name in mobilerun.__all__:
-        assert getattr(mobilerun, name) is not None
-    for name in proxies:
-        assert getattr(mobilerun, name) is getattr(mobilerun.core, name)
-        assert getattr(mobilerun, name) is getattr(mobilerun.core.proxy, name)
+    }:
+        assert not hasattr(mobilerun, name)
+        assert not hasattr(mobilerun.core, name)
     for prefix in ("Rotating", "Fixed", "Socks5", "Http"):
         name = prefix + "Proxy"
         assert not hasattr(mobilerun, name)
         assert not hasattr(mobilerun.core, name)
         assert not hasattr(mobilerun.core.proxy, name)
-    for name in {
-        "AndroidDriver",
-        "DeviceDriver",
-        "RecordingDriver",
-        "VisualRemoteDevice",
-    }:
-        assert name not in vars(mobilerun)
-
-
-def test_device_has_no_public_plumbing():
-    removed = {
-        "attach_state_provider",
-        "attach_state_provider_factory",
-        "default_state_provider",
-        "use_default_state_provider",
-        "attach_operator",
-        "default_operator",
-        "operator",
-        "unwrap",
-        "initialize",
-        "ensure_connected",
-        "needs_initialization",
-        "get_apps",
-        "list_packages",
-        "ui_state",
-        "recording",
-        "state_recovery",
-        "input_coordinate_size",
-        "get_ui_tree",
-        "get_date",
-        "is_cloud",
-        "push_workspace_file",
-        "supported",
-    }
-    assert removed.isdisjoint(dir(Device))
-    assert {
-        "connect",
-        "state",
-        "supported_operations",
-        "tap",
-        "tap_element",
-        "do",
-        "expect",
-    } <= set(dir(Device))
 
 
 def test_legacy_agent_root_export_is_absent():
@@ -196,7 +69,7 @@ def test_legacy_agent_root_export_is_absent():
         _ = mobilerun.MobileAgentState
 
 
-def test_workspace_methods_are_classmethods():
+def test_workspace_operations_use_bound_connection_settings():
     from mobilerun import Workspace
 
     expected = {
@@ -209,12 +82,12 @@ def test_workspace_methods_are_classmethods():
         "get_app",
         "delete_app",
         "push_file",
+        "pull_file",
     }
     assert {name for name in vars(Workspace) if not name.startswith("_")} == expected
-    assert all(
-        isinstance(inspect.getattr_static(Workspace, name), classmethod)
-        for name in expected
-    )
+    for name in expected:
+        parameters = inspect.signature(getattr(Workspace(), name)).parameters
+        assert not {"api_key", "base_url", "billing", "client"}.intersection(parameters)
 
 
 @pytest.mark.parametrize("suffix", ["telemetry", "credential_manager"])
@@ -270,44 +143,28 @@ def test_simple_import_does_not_load_backends(statement: str) -> None:
 import sys
 {statement}
 for prefix in ('mobilerun_sdk', 'adbutils', 'async_adbutils', 'httpx', 'PIL',
-               'mobilerun.core.devices.android', 'mobilerun.clients.cloud'):
+               'mobilerun_core_local', 'mobilerun.clients.cloud.client'):
     loaded = [name for name in sys.modules if name == prefix or name.startswith(prefix + '.')]
     assert not loaded, (prefix, loaded)
 """)
 
 
 def test_public_exports_resolve_to_original_objects() -> None:
-    run_python("""
-import mobilerun
-from importlib import import_module
-modules = {
-    'Device': 'devices.base', 'AndroidDevice': 'devices.android',
-    'CloudDevice': 'devices.cloud', 'IOSDevice': 'devices.ios',
-    'RemoteDevice': 'devices.remote', 'DevicePool': 'devices.pool',
-    'RecordingDevice': 'devices.recording', 'StealthDevice': 'devices.stealth',
-    'Workspace': 'workspace', 'CloudFixedProxy': 'proxy.cloud_fixed',
-    'CloudRotatingProxy': 'proxy.cloud_rotating',
-    'CloudSocks5Proxy': 'proxy.cloud_socks5', 'LocalProxy': 'proxy.local',
-}
-assert set(mobilerun._CORE_EXPORTS) == set(modules)
-assert all(getattr(mobilerun, name) is not None for name in mobilerun.__all__)
-for name, module in modules.items():
-    assert getattr(mobilerun, name) is getattr(import_module('mobilerun.core.' + module), name)
-assert set(mobilerun.__all__) <= set(dir(mobilerun))
-namespace = {}
-exec('from mobilerun import *', namespace)
-assert all(namespace[name] is getattr(mobilerun, name) for name in mobilerun.__all__)
-""")
+    import mobilerun
+    import mobilerun.core
 
-
-def test_generic_device_does_not_import_concrete_backends() -> None:
-    run_python("""
-import sys
-from mobilerun import Device
-assert Device.__name__ == 'Device'
-assert 'mobilerun.core.devices.android' not in sys.modules
-assert 'mobilerun.clients.cloud' not in sys.modules
-""")
+    namespace: dict[str, object] = {}
+    exec("from mobilerun import *", namespace)
+    assert set(mobilerun.__all__) <= set(dir(mobilerun))
+    assert set(mobilerun.core.__all__) <= set(dir(mobilerun.core))
+    for name in mobilerun.__all__:
+        assert namespace[name] is getattr(mobilerun, name) is not None
+    for name, module in CORE_EXPORTS.items():
+        defining_module = importlib.import_module(f"mobilerun.core.{module}")
+        assert getattr(mobilerun, name) is getattr(mobilerun.core, name)
+        assert getattr(mobilerun, name) is getattr(defining_module, name)
+        if module.startswith("proxy."):
+            assert getattr(mobilerun, name) is getattr(mobilerun.core.proxy, name)
 
 
 @pytest.mark.parametrize("option", ["--help", "--version"])
@@ -344,111 +201,9 @@ def test_async_prompt_loader_renders_file(tmp_path):
     )
 
 
-@pytest.mark.parametrize("wrapper", [RecordingDevice, StealthDevice])
-def test_explicit_wrapper_factory_replaces_inherited_provider(wrapper):
-    inner = Device(state_provider=StateProvider(Device()))
-    factory = Mock(side_effect=lambda device, options: StateProvider(device))
-    options = StateProviderOptions(vision=True)
-    outer = wrapper(inner, state_provider_factory=factory, state_options=options)
-    assert outer.state._resolved_provider._device is outer
-    factory.assert_called_once_with(outer, options)
-
-
-@pytest.mark.parametrize("wrapper", [RecordingDevice, StealthDevice])
-def test_wrapper_rejects_conflicting_explicit_provider_and_factory(wrapper):
-    with pytest.raises(TypeError, match="state_provider or state_provider_factory"):
-        wrapper(
-            Device(),
-            state_provider=StateProvider(Device()),
-            state_provider_factory=lambda device, options: StateProvider(device),
-        )
-
-
-def test_state_controller_caches_returned_snapshot():
-    snapshot = UIState(
-        elements=[],
-        formatted_text="ready",
-        focused_text="",
-        phone_state={},
-        screen_width=100,
-        screen_height=200,
-    )
-    provider = StateProvider(Device())
-    provider.get_state = AsyncMock(return_value=snapshot)
-    phone = Device(state_provider=provider)
-    with pytest.raises(DeviceNotReady, match="refresh"):
-        _ = phone.state.current
-    assert asyncio.run(phone.state.refresh()) is snapshot
-    assert phone.state.current is snapshot
-    assert {name for name in dir(phone.state) if not name.startswith("_")} == {
-        "refresh",
-        "current",
-        "capabilities",
-    }
-
-
-def test_driver_connect_is_idempotent_and_translates_unsupported():
-    raw = Mock()
-    raw.connect = AsyncMock(side_effect=NotImplementedError("no connect"))
-
-    def factory(device, options):
-        return StateProvider(device)
-
-    phone = DriverDevice(raw, state_provider_factory=factory)
-    with pytest.raises(DeviceOperationNotSupported, match="no connect"):
-        asyncio.run(phone.connect())
-    raw.connect.side_effect = None
-    asyncio.run(phone.connect())
-    asyncio.run(phone.connect())
-    assert raw.connect.await_count == 2
-
-
-def test_android_constructor_exposes_typed_state_configuration():
-    names = inspect.signature(AndroidDevice).parameters
-    assert {
-        "state_provider",
-        "state_provider_factory",
-        "state_options",
-        "operator",
-    } <= names.keys()
-
-
-def test_ios_cannot_cache_wrong_provider_before_detection(monkeypatch):
-    from mobilerun import IOSDevice
-    from mobilerun.core.state.android import AndroidStateProvider
-
-    phone = IOSDevice("http://local")
-    with pytest.raises(DeviceNotReady):
-        _ = phone.state.capabilities
-    monkeypatch.setattr(
-        "mobilerun.core.devices.ios.detect_ios_portal_kind",
-        AsyncMock(return_value="portal-http"),
-    )
-    monkeypatch.setattr(phone, "_ensure_connected", AsyncMock())
-    asyncio.run(phone.connect())
-    assert isinstance(phone.state._resolved_provider, AndroidStateProvider)
-
-
-def test_android_text_boundary_matches_raw_driver_signature(monkeypatch):
-    typed = []
-
-    async def input_text(self, text, clear=False):
-        typed.append((text, clear))
-        return True
-
-    monkeypatch.setattr(
-        "mobilerun.core.devices.android.AndroidDriver.input_text", input_text
-    )
-    phone = AndroidDevice("fake")
-    phone._driver.ensure_connected = AsyncMock()
-    assert asyncio.run(phone.input_text("hello", clear=True))
-    assert typed == [("hello", True)]
-
-
 @pytest.mark.parametrize(
     "command",
     [
-        "run",
         "configure",
         "devices",
         "login",
@@ -469,6 +224,7 @@ def test_android_text_boundary_matches_raw_driver_signature(monkeypatch):
         "device press",
         "device apps",
         "device start",
+        "device action",
     ],
 )
 def test_removed_cli_alias(command):

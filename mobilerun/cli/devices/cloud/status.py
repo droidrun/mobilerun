@@ -1,44 +1,44 @@
+import json
+
 import click
+from mobilerun_core import CloudDeviceHandle
 
 from mobilerun.cli.base import render
-from mobilerun.cli.base.run import coro
-from mobilerun.cli.devices.base.options import DeviceTarget, device_command
-from mobilerun.clients.cloud import devices
-from mobilerun.clients.cloud.client import cloud_client
-from mobilerun.config.settings import get_settings
+from mobilerun.cli.devices.base.device import cloud_command
+from mobilerun.cli.devices.utils.labels import display_label
 
 
 @click.command()
 @click.option("--json", "as_json", is_flag=True)
-@device_command(cloud_only=True)
-@coro
-async def status(target: DeviceTarget, as_json: bool) -> None:
+@cloud_command
+async def status(device: CloudDeviceHandle, as_json: bool) -> None:
     """Print cloud phone status."""
-    billing = get_settings().MOBILERUN_BILLING
-    async with cloud_client(base_url=target.base_url, billing=billing) as client:
-        info = await devices.retrieve(target.identifier, billing=billing, client=client)
+    info = await device.refresh()
     if as_json:
         click.echo(
-            info.model_dump_json(
-                include={
-                    "id",
-                    "name",
-                    "platform",
-                    "type",
-                    "state",
-                    "stop_reason",
-                    "billing_strategy",
-                }
+            json.dumps(
+                {
+                    "id": info.device_id,
+                    "name": info.name,
+                    "platform": info.platform,
+                    "state": info.state,
+                    "type": info.device_type,
+                    "billing_strategy": info.billing_strategy,
+                    "stop_reason": info.stop_reason,
+                },
+                ensure_ascii=False,
+                separators=(",", ":"),
             )
         )
     else:
-        name = getattr(info, "name", None)
+        name = info.name
+        label = display_label(device.device_id)
         render.table(
             [
                 [
-                    name or str(target),
+                    name or label,
                     render.status(info.state),
-                    render.secondary(str(target)) if name else "",
+                    render.secondary(label) if name else "",
                 ]
             ]
         )

@@ -1,38 +1,37 @@
 """Choose a default device, optionally connecting an ADB network address."""
 
-import re
-import uuid
-
 import click
-from async_adbutils import adb
+from mobilerun_core import AsyncMobilerun, HitlDenied
 
 from mobilerun.cli.base import render
+from mobilerun.cli.base.errors import safe_error_message
 from mobilerun.cli.base.menu import is_interactive
 from mobilerun.cli.base.prompts import SelectChoice
 from mobilerun.cli.base.prompts import select_prompt_async as select_prompt
 from mobilerun.cli.base.prompts import text_prompt_async as text_prompt
-from mobilerun.cli.base.run import coro
-from mobilerun.cli.devices.base.default import save_default_device
-from mobilerun.cli.devices.base.discovery import discover_devices
-from mobilerun.errors.base import MobilerunError
+from mobilerun.cli.devices.base.device import run_command
+from mobilerun.cli.devices.utils.connection.default import save_default_device
+from mobilerun.cli.devices.utils.connection.discovery import discover_devices
+from mobilerun.cli.devices.utils.labels import display_label
+from mobilerun.cli.devices.utils.targets import adb_tcp_address, classify_target
 
 
 @click.command(short_help="Choose default device")
 @click.argument("target", required=False)
-@coro
-async def connect(target: str | None) -> None:
+@run_command
+async def connect(target: str | None, run: AsyncMobilerun) -> None:
     """Choose the device Mobilerun uses by default (picker, ID, or host:port for network devices)."""
     if target is None and not is_interactive():
         raise click.ClickException("Pass a device id or host:port.")
-    devices = await discover_devices()
+    devices = await discover_devices(run=run)
     if target is None:
         choices = [
             SelectChoice(
-                device.id,
-                f"{device.id}"
+                device.device_id,
+                display_label(device.device_id)
                 + (f" ({device.name})" if device.name else "")
                 + (f" [{device.state}]" if device.state else "")
-                + f" {device.source}"
+                + (" cloud" if device.backend == "cloud" else " local")
                 + (" (not ready)" if not device.ready else ""),
             )
             for device in devices
@@ -48,25 +47,22 @@ async def connect(target: str | None) -> None:
                 target = await text_prompt("Device address (host[:port])")
         except (KeyboardInterrupt, click.Abort, EOFError):
             click.get_current_context().exit(130)
-    if not any(device.id == target for device in devices):
+    if not any(device.device_id == target for device in devices):
+        address = adb_tcp_address(target, default_port=5555)
+        if address is None or classify_target(target) == "cloud":
+            raise click.ClickException(
+                f"Device {display_label(target)} is not available."
+            )
         try:
-            uuid.UUID(target)
-        except ValueError:
-            is_id = False
-        else:
-            is_id = True
-        if is_id or not re.fullmatch(
-            r"(?:[A-Za-z0-9][A-Za-z0-9.-]*|\[[0-9A-Fa-f:]+\])(?::[0-9]{1,5})?", target
-        ):
-            raise click.ClickException(f"Device {target} is not available.")
-        try:
-            response = await adb.connect(target)
-        except MobilerunError as exc:
-            raise click.ClickException(f"Failed to connect to {target}: {exc}") from exc
-        prefixes = ("connected to ", "already connected to ")
-        prefix = next((item for item in prefixes if response.startswith(item)), None)
-        if prefix is None:
-            raise click.ClickException(f"Failed to connect to {target}: {response}")
-        target = response[len(prefix) :].strip()
+            result = await run.local.connect_android(address)
+        except HitlDenied:
+            raise
+        except Exception as exc:
+            raise click.ClickException(
+                f"Failed to connect to {target}: {safe_error_message(exc)}"
+            ) from exc
+        if not result.success:
+            raise click.ClickException(f"Failed to connect to {target}")
+        target = result.facts.get("transport_serial", result.serial)
     save_default_device(target)
-    render.success(f"Connected {target} (default device)")
+    render.success(f"Connected {display_label(target)} (default device)")

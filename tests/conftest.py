@@ -3,6 +3,7 @@
 import os
 import tempfile
 from pathlib import Path
+from typing import Never
 
 import platformdirs
 import pytest
@@ -157,17 +158,29 @@ def isolate_user_configuration(tmp_path, monkeypatch, request):
 
 
 @pytest.fixture(autouse=True)
-def isolate_device_discovery(monkeypatch, request):
-    """Never enumerate real devices during unit tests."""
+def isolate_device_discovery(
+    monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> None:
+    """Require explicit fakes for unit tests that probe real device seams."""
     if request.node.get_closest_marker("smoke"):
         return
     from unittest.mock import AsyncMock
 
-    from mobilerun.clients.portal import discovery
+    from mobilerun_core import AsyncMobilerun, LocalDevices
 
-    monkeypatch.setattr(discovery.adb, "list", AsyncMock(return_value=[]))
+    monkeypatch.setattr(AsyncMobilerun, "list_devices", AsyncMock(return_value=[]))
     monkeypatch.setattr(
-        discovery,
-        "discover_ios_device",
-        AsyncMock(side_effect=ValueError("No iOS device found")),
+        LocalDevices, "list_android_devices", AsyncMock(return_value=[])
     )
+    monkeypatch.setattr(
+        LocalDevices,
+        "discover_ios",
+        AsyncMock(side_effect=RuntimeError("No iOS device found")),
+    )
+
+    async def block_discovery(*args: object, **kwargs: object) -> Never:
+        pytest.fail("unit test reached real device discovery: fake it")
+
+    monkeypatch.setattr(AsyncMobilerun, "list_cloud_devices", block_discovery)
+    monkeypatch.setattr(LocalDevices, "diagnose_android", block_discovery)
+    monkeypatch.setattr(LocalDevices, "ping_portal", block_discovery)

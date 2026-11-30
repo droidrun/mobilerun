@@ -1,38 +1,42 @@
-"""Rotating residential Mobilerun Connect proxy selection."""
+"""Choose existing rotating residential Connect capacity."""
 
-from typing import Self
+from typing import ClassVar, Self
 
-from mobilerun.config.settings import get_settings
-from mobilerun.core.proxy.base import CloudProxy
-from mobilerun.core.proxy.target import ProxyTarget
-from mobilerun.models.proxy import ProxyStatus
+from mobilerun_core import AsyncDevice
+
+from mobilerun.core.proxy.account import list_connect_proxies
+from mobilerun.core.proxy.cloud_fixed import CloudFixedProxy
+from mobilerun.models.billing import Billing
+from mobilerun.models.proxy import ProxyProductType
 
 
-class CloudRotatingProxy(CloudProxy):
-    def __init__(
-        self, country: str, smart_ip: bool = True, *, name: str | None = None
-    ) -> None:
-        super().__init__(name=name)
-        if not country:
-            raise ValueError("A country is required for a rotating proxy")
-        self.country = country
-        self.smart_ip = smart_ip
+class CloudRotatingProxy(CloudFixedProxy):
+    """Choose a residential proxy by country, without making a purchase."""
+
+    _purchase_type: ClassVar[ProxyProductType] = "residential"
 
     @classmethod
-    def _from_settings(cls) -> Self:
-        settings = get_settings()
-        return cls(
-            country=settings.MOBILERUN_CLOUD_PROXY_COUNTRY,
-            smart_ip=settings.MOBILERUN_CLOUD_PROXY_SMART_IP,
-        )
-
-    def _parameters(self) -> dict[str, object]:
-        return {
-            "connect": {"country": self.country},
-            "smart_ip": self.smart_ip,
-        }
-
-    async def _apply(self, target: ProxyTarget) -> ProxyStatus:
-        return await target.connect_rotating(
-            country=self.country, smart_ip=self.smart_ip
+    async def select(
+        cls,
+        country: str,
+        *,
+        device: AsyncDevice | None = None,
+        name: str | None = None,
+        billing: Billing | str = Billing.NO_COMMERCE,
+    ) -> Self:
+        """Select the first active residential proxy in this country."""
+        country = country.strip().lower()
+        if len(country) != 2 or not country.isascii() or not country.isalpha():
+            raise ValueError("Expected a two-letter proxy country code")
+        async for item in list_connect_proxies(
+            country=country, proxy_type="residential", billing=billing
+        ):
+            if (
+                item.status == "active"
+                and item.type == "residential"
+                and item.country.lower() == country
+            ):
+                return cls(item.ref, device=device, name=name)
+        raise LookupError(
+            "No active residential Connect proxy found in the requested country"
         )

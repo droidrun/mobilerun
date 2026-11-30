@@ -1,32 +1,21 @@
-"""Static Pyright fixture: injected Device is absent from caller signatures."""
+"""Static typing fixture: declaring tools preserves their Python signatures."""
 
 from typing import assert_type
 
-from mobilerun.core.devices import Device
-from mobilerun.core.extensions import Extension, action, device_action
+from mobilerun.core.extensions import Extension, function
 
 
-class TypedActions(Extension):
-    @action
-    async def list(self, package: str) -> str:
-        """Read standalone metadata."""
+class TypedTools(Extension):
+    @function
+    async def list_packages(self, package: str) -> str:
         return package
 
-    @device_action
-    async def type_field(self, device: Device, package: str, field: str) -> None:
-        """Use the nonoptional injected device."""
-        assert_type(device, Device)
-        await device.input_text(package + field)
-
-    @device_action(public=False)
-    async def configured(self, device: Device, value: int = 1) -> int:
-        """Exercise configured decorator inference."""
-        assert_type(device, Device)
+    @function(name="count")
+    async def configured(self, value: int = 1) -> int:
         return value
 
 
-async def check_public_signatures(vault: TypedActions) -> None:
-    assert_type(await vault.list("pkg"), str)
-    assert_type(await vault.type_field("pkg", "username"), None)
+async def check_public_signatures(vault: TypedTools) -> None:
+    assert_type(await vault.list_packages("pkg"), str)
     assert_type(await vault.configured(), int)
-    assert_type(await vault.configured(2), int)
+    assert_type(await vault.configured(value=2), int)

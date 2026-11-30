@@ -230,10 +230,12 @@ async def test_invocation_lookup_and_recent_runs_use_paginated_boundary(
     )
 
     @asynccontextmanager
-    async def client(*args):
+    async def client(**kwargs):
         yield sdk
 
-    monkeypatch.setattr(clients, "_sdk", client)
+    from mobilerun.sandbox.clients.helpers import transport
+
+    monkeypatch.setattr(transport, "cloud_client", client)
     monkeypatch.setattr(clients, "list_executions", LIST_EXECUTIONS)
     assert (
         await sandbox_execution.resolve_execution(
@@ -706,7 +708,7 @@ async def test_missing_function_step_never_fires_or_enables(remote):
 
 def test_sandbox_extra_declares_plain_validator_without_optional_formats():
     project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
-    assert "jsonschema>=4,<5" in project["project"]["optional-dependencies"]["sandbox"]
+    assert "jsonschema>=4" in project["project"]["optional-dependencies"]["sandbox"]
 
 
 @pytest.mark.anyio

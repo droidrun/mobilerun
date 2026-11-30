@@ -15,10 +15,10 @@ from mobilerun.cli.base.prompts import SelectChoice, confirm_prompt, select_prom
 from mobilerun.core.webhooks import (
     DEFAULT_WEBHOOK_EVENT,
     CloudWebhooks,
-    WebhookEndpoint,
     validate_webhook_url,
 )
 from mobilerun.errors.cloud import CloudConflict, CloudValidationError
+from mobilerun.models import WebhookEndpoint
 from mobilerun.utils.redaction import mask_url
 
 

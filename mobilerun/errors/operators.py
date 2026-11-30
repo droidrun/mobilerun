@@ -1,6 +1,6 @@
 """Operator, extension, and expectation errors."""
 
-from mobilerun.errors.base import CredentialError, DeviceError, OperatorError
+from mobilerun.errors.base import DeviceError, OperatorError
 from mobilerun.models.results import (
     ExecutionResult,
     ExpectationResult,
@@ -8,36 +8,10 @@ from mobilerun.models.results import (
 )
 
 
-class ExtensionConflict(DeviceError):
-    """A name or exclusive binding is already occupied."""
-
-    value_safe = True
-
-
-class UnmanagedProxyConflict(ExtensionConflict):
-    """An active unmanaged cloud proxy requires explicit replacement."""
-
-
 class ExtensionNotSupported(DeviceError):
     """Declared device facts do not satisfy an extension."""
 
     value_safe = True
-
-
-class ExtensionNotBound(DeviceError):
-    """The extension is detached, closing, or uncertain."""
-
-    value_safe = True
-
-
-class ExtensionActionError(DeviceError):
-    """An action failed without exposing arguments or provider responses."""
-
-    value_safe = True
-
-    def __init__(self, message: str, *, cause_type: str = "") -> None:
-        super().__init__(message)
-        self.cause_type = cause_type
 
 
 class ExtensionClosed(DeviceError):
@@ -71,7 +45,3 @@ class ExpectationInconclusive(DeviceError):
         super().__init__(
             "Could not determine whether the expectation holds: no structured verdict"
         )
-
-
-class PlaceholderError(CredentialError, ValueError):
-    pass

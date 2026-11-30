@@ -1,5 +1,17 @@
-"""Shared disk-backed recording and task-local recording policy."""
+"""Scoped device recording, screen evidence and task-local recording policy."""
 
-from .writer import RunWriter, recording_policy, recording_scope
+from mobilerun.utils.screen.fingerprint import observation_fingerprint
 
-__all__ = ["RunWriter", "recording_policy", "recording_scope"]
+from .helpers.policy import recording_policy, recording_scope
+from .recording import ActionRecording
+from .screen import ScreenRecording
+from .writer import RunWriter
+
+__all__ = [
+    "ActionRecording",
+    "ScreenRecording",
+    "RunWriter",
+    "observation_fingerprint",
+    "recording_policy",
+    "recording_scope",
+]

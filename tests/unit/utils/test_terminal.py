@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from mobilerun.cli.base import menu
-from mobilerun.clients.cloud import billing
+from mobilerun.cli.base.billing import BillingConsentError, require_consent_possible
 from mobilerun.utils.terminal import can_prompt
 
 
@@ -39,6 +39,12 @@ def test_cli_and_billing_checks_differ_only_by_stream(
     monkeypatch.setattr(sys, "stdin", _stream(True))
     monkeypatch.setattr(sys, "stdout", _stream(stdout))
     monkeypatch.setattr(sys, "stderr", _stream(stderr))
-    results = menu.is_interactive(), billing.billing_prompt_is_interactive()
+    try:
+        require_consent_possible(yes=False)
+    except BillingConsentError:
+        can_bill = False
+    else:
+        can_bill = True
+    results = menu.is_interactive(), can_bill
     monkeypatch.undo()
     assert results == (menu_prompts, billing_prompts)

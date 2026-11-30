@@ -165,13 +165,16 @@ class NewsDevice:
 
     def ui(self):
         return SimpleNamespace(
-            nodes=self.screens[self.stack[-1] if self.stack else self.page]
+            elements=tuple(
+                SimpleNamespace(**{"hidden": False, "offscreen": False, **node})
+                for node in self.screens[self.stack[-1] if self.stack else self.page]
+            )
         )
 
     def tap_node(self, node, *, humanize):
         assert not humanize
-        assert node in self.ui().nodes
-        row = node["resource_id"].removeprefix("story:")
+        assert node in self.ui().elements
+        row = node.resource_id.removeprefix("story:")
         self.actions.append(("tap", row))
         if row == self.failed_story:
             raise RuntimeError("unavailable")
@@ -295,7 +298,7 @@ def test_collects_device_snapshot_and_opens_requested_app(tmp_path):
     device = Mock(device_id="fake-device")
     device.screenshot.return_value = str(shot)
     device.ui.return_value = SimpleNamespace(
-        nodes=[{"text": "Hello"}, {"text": ""}, {"text": "World"}]
+        elements=[SimpleNamespace(text=text) for text in ("Hello", "", "World")]
     )
     log = Mock()
     ctx = SimpleNamespace(
@@ -393,7 +396,9 @@ def run_device(tmp_path):
         device.screenshot.return_value = str(path)
         device.current_app_id.return_value = app
         device.ui.return_value = SimpleNamespace(
-            nodes=[{"text": "Settings"}, {"text": ""}, {"text": "Network"}]
+            elements=[
+                SimpleNamespace(text=text) for text in ("Settings", "", "Network")
+            ]
         )
         ctx = SimpleNamespace(device=lambda: device, log=Mock(), partial=Mock())
         return run_settings(ctx), device, ctx

@@ -75,34 +75,6 @@ def fit_dimensions_to_max_side(
     return max(1, round(width * scale)), max(1, round(height * scale))
 
 
-def resize_image_to_max_side(image: bytes, max_side: int) -> bytes:
-    """Resize image bytes to the same coordinate space exposed to vision agents."""
-    width, height = image_dimensions(image)
-    target_width, target_height = fit_dimensions_to_max_side(width, height, max_side)
-    if (target_width, target_height) == (width, height):
-        return image
-
-    with Image.open(BytesIO(image)) as source:
-        resized = source.convert("RGBA").resize(
-            (target_width, target_height),
-            Image.Resampling.LANCZOS,
-        )
-        output = BytesIO()
-        resized.save(output, format="PNG")
-        return output.getvalue()
-
-
-def resize_image_to_max_side_with_grid(
-    image: bytes, max_side: int, divisions: int = 10
-) -> bytes:
-    """Resize image and overlay a model-only coordinate grid."""
-    width, height = image_dimensions(image)
-    target_width, target_height = fit_dimensions_to_max_side(width, height, max_side)
-    return resize_image_to_dimensions_with_grid(
-        image, target_width, target_height, divisions=divisions
-    )
-
-
 def resize_image_to_dimensions_with_grid(
     image: bytes, target_width: int, target_height: int, divisions: int = 10
 ) -> bytes:

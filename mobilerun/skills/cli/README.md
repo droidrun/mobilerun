@@ -19,13 +19,12 @@ Keep skill command presentation here; skill installation logic lives in `skills/
 
 ## Files
 
-- `__init__.py` — Exports `skills`.
-- `common.py` — `options` — shared skill command options.
-- `group.py` — `skills` — commands for installing bundled coding-agent skills.
-- `install.py` — `install_command`.
-- `list.py` — `list_command`.
-- `show.py` — `show_command`.
-- `uninstall.py` — `uninstall_command`.
+| File | Purpose |
+| --- | --- |
+| `__init__.py`, `group.py` | Expose the skills command group. |
+| `common.py` | Shared skill command options. |
+| `install.py`, `uninstall.py` | Install or remove managed skills. |
+| `list.py`, `show.py` | Discover skills and inspect their contents. |
 
 **Depends on / used by:** Uses `skills`, `config.settings` and `cli.base`; registered by the main CLI.
 

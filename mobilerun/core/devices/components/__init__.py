@@ -1,1 +1,0 @@
-"""Internal device components."""

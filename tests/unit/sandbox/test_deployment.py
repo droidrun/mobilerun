@@ -10,8 +10,8 @@ import pytest
 from mobilerun_functions.schema import output_schema
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
-from mobilerun.core.webhooks import WebhookEndpoint
 from mobilerun.errors.cloud import BillingRequired, CloudResourceNotFound
+from mobilerun.models import WebhookEndpoint
 from mobilerun.sandbox import cleanup as sandbox_cleanup
 from mobilerun.sandbox import deployment as deploy
 from mobilerun.sandbox import documents as sandbox_documents
@@ -24,6 +24,7 @@ from mobilerun.sandbox.errors import (
     SandboxDeploymentConflict,
     SandboxDeploymentError,
 )
+from mobilerun.sandbox.helpers import deployment as deployment_helpers
 from mobilerun.sandbox.models import Artifact, CloudDeclaration, OwnershipReceipt
 from tests.support.sandbox_fakes import ProcessInterrupted
 from tests.support.sandbox_fixtures import setup_deploy as setup_deploy
@@ -367,8 +368,8 @@ def test_sdk_declined_deploy_writes_no_receipt_and_makes_no_cloud_calls(
 ):
     from functools import partial
 
-    from mobilerun.clients.cloud.billing import with_billing_retry
     from mobilerun.sandbox import app
+    from mobilerun.utils.billing.retry import with_billing_retry
 
     monkeypatch.setattr(app, "package", lambda _: env.artifact)
     prompt = AsyncMock(return_value=False)
@@ -656,7 +657,9 @@ async def test_same_source_not_ready_never_activates(env, status, monkeypatch):
     owned(env)
     env.fake.get_version.return_value = {"version": 1, "status": status}
     times = iter([0.0, 121.0])
-    monkeypatch.setattr(deploy.time, "monotonic", lambda: next(times, 121.0))
+    monkeypatch.setattr(
+        deployment_helpers.time, "monotonic", lambda: next(times, 121.0)
+    )
     with pytest.raises(SandboxDeploymentError):
         await deploy.deploy_file(env.path)
     env.fake.enable_flow.assert_not_awaited()
@@ -802,7 +805,7 @@ async def test_pending_initial_intent_cannot_be_changed(initial_cloud, monkeypat
 @pytest.mark.anyio
 async def test_ready_response_after_inspection_deadline_is_rejected(env, monkeypatch):
     clock = [0.0]
-    monkeypatch.setattr(deploy.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(deployment_helpers.time, "monotonic", lambda: clock[0])
 
     async def late(*args, **kwargs):
         clock[0] = 121.0
@@ -810,7 +813,7 @@ async def test_ready_response_after_inspection_deadline_is_rejected(env, monkeyp
 
     env.fake.get_version.side_effect = late
     with pytest.raises(SandboxDeploymentError, match="timed out"):
-        await deploy._wait_ready("f", 1, deploy.Billing.PAID, owned(env))
+        await deployment_helpers.wait_ready("f", 1, deploy.Billing.PAID, owned(env))
 
 
 @pytest.mark.anyio
@@ -827,11 +830,13 @@ async def test_inspection_request_is_bounded_by_remaining_deadline(env, monkeypa
     async def slow(*args, **kwargs):
         await asyncio.Event().wait()
 
-    monkeypatch.setattr(deploy.asyncio, "wait_for", bounded)
+    monkeypatch.setattr(deployment_helpers.asyncio, "wait_for", bounded)
     env.fake.get_version.side_effect = slow
     # The outer test guard fails fast if production forgets to bound the request.
     with pytest.raises(SandboxDeploymentError, match="timed out"):
-        await original(deploy._wait_ready("f", 1, deploy.Billing.PAID, owned(env)), 0.1)
+        await original(
+            deployment_helpers.wait_ready("f", 1, deploy.Billing.PAID, owned(env)), 0.1
+        )
     assert len(budgets) == 1 and 0 < budgets[0] <= 120
 
 

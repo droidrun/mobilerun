@@ -1,4 +1,4 @@
-"""File value types shared by workspace and device operations."""
+"""Workspace file metadata."""
 
 from dataclasses import dataclass
 from datetime import datetime
@@ -11,11 +11,3 @@ class WorkspaceFile:
     mime_type: str
     size_bytes: int
     created_at: datetime
-
-
-@dataclass(frozen=True)
-class DeviceFile:
-    path: str
-    name: str
-    size_bytes: int | None
-    modified_at: datetime | None

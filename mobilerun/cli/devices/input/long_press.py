@@ -1,24 +1,21 @@
 import click
+from mobilerun_core import AsyncDevice
 
 from mobilerun.cli.base import render
-from mobilerun.cli.base.menu import PromptingArgument
-from mobilerun.cli.base.run import coro
-from mobilerun.cli.devices.base.options import DeviceTarget, device_command
+from mobilerun.cli.devices.base.device import device_command
+from mobilerun.cli.devices.utils.coordinates import require_coordinate
+from mobilerun.cli.devices.utils.labels import display_label
 
 
 @click.command("long-press")
-@click.argument("x", type=int, cls=PromptingArgument, prompt_label="X coordinate")
-@click.argument("y", type=int, cls=PromptingArgument, prompt_label="Y coordinate")
+@click.argument("x", type=int, required=False)
+@click.argument("y", type=int, required=False)
 @device_command
-@coro
-async def long_press(
-    x: int,
-    y: int,
-    target: DeviceTarget,
-) -> None:
+async def long_press(x: int | None, y: int | None, device: AsyncDevice) -> None:
     """Long press at screen coordinates."""
-    if target.kind == "ios":
+    if device.info().platform == "ios":
         raise click.ClickException("long-press is not supported on iOS")
-    async with target.open() as device:
-        await device.swipe(x, y, x, y, 1000)
-        render.success(f"{target}: Long pressed ({x}, {y})")
+    x = await require_coordinate(x, "X coordinate")
+    y = await require_coordinate(y, "Y coordinate")
+    await device.swipe(x, y, x, y, ms=1000)
+    render.success(f"{display_label(device.device_id)}: Long pressed ({x}, {y})")

@@ -6,11 +6,8 @@ import json
 import os
 import runpy
 import stat
-import sys
-from copy import deepcopy
 from enum import Enum
 from pathlib import Path
-from types import ModuleType
 from typing import Any, get_args
 
 import pytest
@@ -21,10 +18,12 @@ from pydantic import BaseModel, SecretStr, ValidationError
 
 from mobilerun.cli.app import cli
 from mobilerun.config.env import Secrets
-from mobilerun.config.loader import ConfigFile, ConfigLoader, OutdatedConfigError
-from mobilerun.config.migrations import CURRENT_VERSION, migrate
+from mobilerun.config.file import ConfigFile
+from mobilerun.config.loader import ConfigLoader
+from mobilerun.config.migrations import CURRENT_VERSION
 from mobilerun.config.settings import Settings, get_settings
 from mobilerun.config.user_config import MobileConfig
+from mobilerun.errors.config import OutdatedConfigError
 from mobilerun.macro.settings import MacroSettings
 from mobilerun.mcp.settings import MCPSettings
 from mobilerun.utils import paths
@@ -39,137 +38,141 @@ def test_resolve_still_finds_bundled_assets(tmp_path, monkeypatch):
     assert asset.is_file()
 
 
-def test_legacy_prompt_handles_addon_without_spec(tmp_path, monkeypatch):
-
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setitem(sys.modules, "mobilerun_agents", ModuleType("mobilerun_agents"))
-    prompt = "config/prompts/missing.jinja2"
-    assert PathResolver.resolve(prompt) == tmp_path / prompt
-    with pytest.raises(FileNotFoundError):
-        PathResolver.resolve(prompt, must_exist=True)
-
-
-def test_legacy_prompt_propagates_other_finder_errors(monkeypatch):
-
-    def broken_finder(name):
-        raise ValueError("broken finder")
-
-    monkeypatch.delitem(sys.modules, "mobilerun_agents", raising=False)
-    monkeypatch.setattr(paths, "find_spec", broken_finder)
-    with pytest.raises(ValueError, match="broken finder"):
-        paths.PathResolver.resolve("config/prompts/missing.jinja2")
-
-
-@pytest.mark.parametrize("bundle_location", ["base", "addon", "base_shadowed"])
-def test_v8_preserves_bundled_prompt_resolution(tmp_path, monkeypatch, bundle_location):
-    base = tmp_path / "base"
-    addon = tmp_path / "mobilerun_agents"
-    asset = "assets/prompts/split.jinja2"
-    legacy = "config/prompts/split.jinja2"
-    bundled = (addon if bundle_location == "addon" else base) / asset
-    bundled.parent.mkdir(parents=True)
-    bundled.touch()
-    addon.mkdir(exist_ok=True)
-    (addon / "__init__.py").write_text("raise AssertionError('unexpected import')")
-    if bundle_location == "base_shadowed":
-        shadow = tmp_path / asset
-        shadow.parent.mkdir(parents=True)
-        shadow.touch()
-    monkeypatch.setattr(PathResolver, "get_project_root", lambda: base)
-    monkeypatch.delitem(sys.modules, "mobilerun_agents", raising=False)
-    monkeypatch.syspath_prepend(str(tmp_path))
-    monkeypatch.chdir(tmp_path)
-    config = {
-        "_version": 7,
-        "agent": {"fast": {"system_prompt": legacy, "user_prompt": legacy}},
-    }
-
-    assert PathResolver.resolve(legacy, must_exist=True) == bundled
-    migrated = migrate(config)["agent"]["fast"]
-    for key in ("system_prompt", "user_prompt"):
-        assert PathResolver.resolve(migrated[key], must_exist=True) == bundled
-        assert migrated[key] == (asset if bundle_location == "base" else legacy)
-
-
-@pytest.mark.parametrize("missing", ["mobilerun_agents", "other_dependency"])
-def test_blocked_addon_is_treated_as_missing_only_for_its_own_name(
-    monkeypatch, missing
+@pytest.mark.parametrize("version", range(1, 9))
+def test_legacy_sections_survive_base_load_migration_and_save(
+    tmp_path, monkeypatch, version
 ):
+    monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path))
+    path = tmp_path / "config.yaml"
+    unknown = {
+        "agent": {
+            "codeact": {"vision": True},
+            "manager": {"system_prompt": "config/prompts/manager/system.jinja2"},
+            "scripter": {"system_prompt": "config/prompts/scripter/system.jinja2"},
+        },
+        "llm_profiles": {"codeact": {"provider": "example", "model": "x"}},
+        "tools": {"disabled_tools": None},
+        "external_agents": {"mai_ui": {"enabled": False}, "autoglm": None},
+        "telemetry": {"enabled": False, "future_setting": [0, False, "0"]},
+        "tracing": {"enabled": True, "provider": "example"},
+        "mcp": ["not interpreted"],
+        "future_extension": {"payload": [None, False, "value"]},
+    }
+    unknown_logging = {
+        "save_trajectory": "all",
+        "trajectory_path": "old-runs",
+        "rich_text": True,
+        "trajectory_gifs": False,
+        "future_format": {"options": []},
+    }
+    credentials = {"enabled": True, "file_path": "credentials.yaml"}
+    path.write_text(
+        yaml.safe_dump(
+            {
+                "_version": version,
+                "device": {"serial": "original"},
+                "credentials": credentials,
+                "logging": {"debug": True, "level": "verbose", **unknown_logging},
+                **unknown,
+            }
+        )
+    )
 
-    def blocked(name):
-        assert name == "mobilerun_agents"
-        raise ModuleNotFoundError(name=missing)
-
-    monkeypatch.setattr(paths, "find_spec", blocked)
-    prompt = Path("config/prompts/blocked-test.jinja2")
-    if missing != "mobilerun_agents":
-        with pytest.raises(ModuleNotFoundError):
-            paths.PathResolver.bundled_asset(prompt)
+    config = ConfigLoader.load(str(path))
+    assert config.device.serial == "original"
+    assert config.device.auto_setup is True
+    assert config.credentials == credentials
+    assert (config.logging.debug, config.logging.level) == (True, "verbose")
+    assert not any(hasattr(config, key) for key in unknown)
+    assert not any(hasattr(config.logging, key) for key in unknown_logging)
+    assert "future_setting" not in repr(config)
+    migrated = yaml.safe_load(path.read_text())
+    assert migrated["_version"] == 8
+    if version < 3:
+        assert migrated["device"]["auto_setup"] is True
     else:
-        assert paths.PathResolver.bundled_asset(prompt) is None
+        assert "auto_setup" not in migrated["device"]
+    for key, value in unknown.items():
+        assert migrated[key] == value
+    for key, value in unknown_logging.items():
+        assert migrated["logging"][key] == value
+
+    config.device.serial = "updated"
+    config.logging.level = "debug"
+    assert ConfigLoader.save(config) == path
+    saved = yaml.safe_load(path.read_text())
+    assert saved["_version"] == 8
+    assert saved["device"]["serial"] == "updated"
+    assert saved["credentials"] == credentials
+    assert saved["logging"] == {"debug": True, "level": "debug", **unknown_logging}
+    for key, value in unknown.items():
+        assert saved[key] == value
 
 
-def test_v8_leaves_missing_prompt_unchanged_and_is_idempotent(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(PathResolver, "get_project_root", lambda: tmp_path)
-    monkeypatch.setattr(paths, "find_spec", lambda name: None)
-    config = {
-        "_version": 7,
-        "agent": {"fast_agent": {"user_prompt": "config/prompts/custom.jinja2"}},
-    }
-    result = migrate(config)
-    assert (
-        result["agent"]["fast_agent"]["user_prompt"] == "config/prompts/custom.jinja2"
+def test_save_fresh_config_preserves_unknown_values_already_on_disk(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path))
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "_version: 8\nfuture: null\nlogging:\n  level: quiet\n  future: false\n"
     )
-    assert migrate(deepcopy(result)) == result
+
+    ConfigLoader.save(MobileConfig())
+
+    saved = yaml.safe_load(path.read_text())
+    assert saved["future"] is None
+    assert saved["logging"] == {"debug": False, "level": "normal", "future": False}
 
 
-def test_v6_chain_keeps_manager_auto_selection():
-    result = migrate(
-        {
-            "_version": 6,
-            "agent": {
-                "manager": {"system_prompt": "config/prompts/manager/system.jinja2"}
-            },
-        }
+def test_save_stale_model_preserves_newer_unmodeled_values_on_disk(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path))
+    path = tmp_path / "config.yaml"
+    path.write_text("_version: 8\nfuture: old\nlogging: {future: old}\n")
+    config = ConfigLoader.load(str(path))
+    path.write_text("_version: 8\nfuture: new\nlogging: {future: new}\n")
+    config.logging.level = "quiet"
+
+    ConfigLoader.save(config)
+
+    saved = yaml.safe_load(path.read_text())
+    assert saved["future"] == "new"
+    assert saved["logging"] == {"debug": False, "level": "quiet", "future": "new"}
+
+
+def test_save_to_new_path_preserves_values_even_when_aliased_to_base_sections(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path))
+    source = tmp_path / "old.yaml"
+    source.write_text(
+        "_version: 2\n"
+        "device: &device {serial: original}\n"
+        "logging: &logging {debug: true, future: false}\n"
+        "credentials: &credentials {enabled: true}\n"
+        "other: {device: *device, logging: *logging, credentials: *credentials}\n"
     )
-    assert result["agent"]["manager"]["system_prompt"] is None
-    assert result["_version"] == 8
 
+    config = ConfigLoader.load(str(source))
+    config.logging.debug = False
+    config.device.serial = "new"
+    config.credentials["enabled"] = False
+    saved_path = ConfigLoader.save(config)
 
-def test_migration_preserves_cwd_override(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    prompt = "config/prompts/system.jinja2"
-    local = tmp_path / prompt
-    local.parent.mkdir(parents=True)
-    local.touch()
-    package = tmp_path / "package"
-    bundled = package / "assets/prompts/system.jinja2"
-    bundled.parent.mkdir(parents=True)
-    bundled.touch()
-    monkeypatch.setattr(PathResolver, "get_project_root", lambda: package)
-    config = {
-        "_version": 7,
-        "agent": {"fast_agent": {"system_prompt": prompt}},
+    original_other = {
+        "device": {"serial": "original"},
+        "logging": {"debug": True, "future": False},
+        "credentials": {"enabled": True},
     }
-    assert migrate(config)["agent"]["fast_agent"]["system_prompt"] == prompt
-
-
-def test_legacy_app_card_path_is_not_redirected(tmp_path, monkeypatch):
-    addon = tmp_path / "mobilerun_agents"
-    (addon / "assets/app_cards").mkdir(parents=True)
-    (addon / "__init__.py").touch()
-    monkeypatch.delitem(sys.modules, "mobilerun_agents", raising=False)
-    monkeypatch.syspath_prepend(str(tmp_path))
-    monkeypatch.chdir(tmp_path)
-    legacy_path = "config/app_cards"
-    config = {
-        "_version": 7,
-        "agent": {"app_cards": {"app_cards_dir": legacy_path}},
-    }
-
-    assert PathResolver.resolve(legacy_path) == tmp_path / legacy_path
-    assert migrate(config)["agent"]["app_cards"]["app_cards_dir"] == legacy_path
+    assert yaml.safe_load(source.read_text())["other"] == original_other
+    saved = yaml.safe_load(saved_path.read_text())
+    assert saved["other"] == original_other
+    assert saved["logging"] == {"debug": False, "level": "normal", "future": False}
+    assert saved["device"]["serial"] == "new"
+    assert saved["device"]["auto_setup"] is True
+    assert saved["credentials"] == {"enabled": False}
 
 
 def test_default_config_is_written_on_first_load(tmp_path, monkeypatch):
@@ -313,6 +316,25 @@ def test_config_update_does_not_write_or_back_up_when_edit_fails(tmp_path, monke
     assert (tmp_path / "config.yaml.v1.bak").read_text() == original
 
 
+def test_config_update_edits_env_file_preserving_unmodeled_settings(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path / "defaults"))
+    path = tmp_path / "custom.yaml"
+    original = "device:\n  serial: old\nagent:\n  name: custom\n"
+    path.write_text(original)
+    monkeypatch.setenv("MOBILERUN_CONFIG", str(path))
+
+    assert (
+        ConfigLoader.update(lambda config: setattr(config.device, "serial", "new"))
+        == path
+    )
+    assert (tmp_path / "custom.yaml.v1.bak").read_text() == original
+    assert not (tmp_path / "defaults").exists()
+    assert yaml.safe_load(path.read_text())["agent"] == {"name": "custom"}
+    assert ConfigLoader.load().device.serial == "new"
+
+
 def test_config_overrides_are_scoped_per_subclass(
     addon_config_file, tmp_path, monkeypatch
 ):
@@ -348,7 +370,8 @@ def test_unversioned_config_migrates_and_preserves_original(tmp_path):
     assert config.device.serial == "my-device"
     data = yaml.safe_load(path.read_text())
     assert data["_version"] == CURRENT_VERSION
-    assert data["agent"]["fast_agent"]["vision"] is True
+    assert data["agent"] == {"codeact": {"vision": True}}
+    assert data["device"]["auto_setup"] is True
     backup = tmp_path / "config.yaml.v1.bak"
     assert backup.read_text() == original
     if os.name != "nt":
@@ -460,32 +483,7 @@ def test_standalone_resolver_reads_package_asset(tmp_path, monkeypatch):
     bundled = tmp_path / "assets/prompts/test.jinja2"
     bundled.parent.mkdir(parents=True)
     bundled.write_text("bundled")
-    assert resolver.resolve("config/prompts/test.jinja2", must_exist=True) == bundled
-
-
-def test_move_into_project_after_migration(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    prompt = "config/prompts/system.jinja2"
-    addon = tmp_path / "split" / "mobilerun_agents"
-    bundled = addon / "assets/prompts/system.jinja2"
-    bundled.parent.mkdir(parents=True)
-    (addon / "__init__.py").write_text("raise AssertionError('unexpected import')")
-    bundled.write_text("bundled")
-    monkeypatch.delitem(sys.modules, "mobilerun_agents", raising=False)
-    monkeypatch.syspath_prepend(str(tmp_path / "split"))
-    project = tmp_path / "project"
-    local = project / prompt
-    local.parent.mkdir(parents=True)
-    local.write_text("local")
-    path = tmp_path / "user.yaml"
-    path.write_text(f"_version: 7\nagent:\n  fast:\n    system_prompt: {prompt}\n")
-
-    ConfigLoader.load(str(path))
-    stored = yaml.safe_load(path.read_text())["agent"]["fast"]["system_prompt"]
-    assert stored == prompt
-    assert PathResolver.resolve(stored, must_exist=True) == bundled
-    monkeypatch.chdir(project)
-    assert PathResolver.resolve(stored, must_exist=True) == local
+    assert resolver.resolve("assets/prompts/test.jinja2", must_exist=True) == bundled
 
 
 @pytest.mark.parametrize("dotenv", [False, True])

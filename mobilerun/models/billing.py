@@ -17,16 +17,3 @@ class ResourcePlan(StrEnum):
     AUTO = "auto"
     INCLUDED = "included"
     RENT = "rent"
-
-
-class Plan(StrEnum):
-    """Cloud phone billing plans.
-
-    AUTO uses a subscription first, then falls back to minutes.
-    MINUTE uses per-minute balance only; exhaustion raises MINUTE_BALANCE_EXHAUSTED.
-    SUBSCRIPTION uses a subscription slot only, never minutes.
-    """
-
-    AUTO = "auto"
-    MINUTE = "minute"
-    SUBSCRIPTION = "subscription"

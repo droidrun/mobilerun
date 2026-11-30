@@ -1,21 +1,21 @@
 """Clear the default device or disconnect a specific ADB TCP device."""
 
-import re
-
 import click
-from async_adbutils import adb
+from mobilerun_core import AsyncMobilerun, HitlDenied
 
 from mobilerun.cli.base import render
-from mobilerun.cli.base.run import coro
-from mobilerun.cli.devices.base.default import save_default_device
+from mobilerun.cli.base.errors import safe_error_message
+from mobilerun.cli.devices.base.device import run_command
+from mobilerun.cli.devices.utils.connection.default import save_default_device
+from mobilerun.cli.devices.utils.labels import display_label
+from mobilerun.cli.devices.utils.targets import adb_tcp_address
 from mobilerun.config.loader import ConfigLoader
-from mobilerun.errors.base import MobilerunError
 
 
 @click.command()
 @click.argument("target", required=False)
-@coro
-async def disconnect(target: str | None) -> None:
+@run_command
+async def disconnect(target: str | None, run: AsyncMobilerun) -> None:
     """Clear the default, or disconnect a specific network device."""
     default = ConfigLoader.load(None).device.serial
     if target is None:
@@ -23,21 +23,21 @@ async def disconnect(target: str | None) -> None:
             click.echo("No default device.")
             return
         target = default
-    is_tcp = (
-        re.fullmatch(
-            r"(?:[A-Za-z0-9][A-Za-z0-9.-]*|\[[0-9A-Fa-f:]+\]):[0-9]{1,5}", target
-        )
-        is not None
-    )
-    if target != default and not is_tcp:
-        raise click.ClickException(f"{target} is not a TCP device address.")
-    if is_tcp:
+    address = adb_tcp_address(target)
+    label = display_label(target)
+    if target != default and address is None:
+        raise click.ClickException(f"{label} is not a TCP device address.")
+    if address is not None:
         try:
-            response = await adb.disconnect(target, raise_error=True)
-        except MobilerunError as exc:
-            raise click.ClickException(f"Failed to disconnect {target}: {exc}") from exc
-        if not response or not response.startswith("disconnected "):
-            raise click.ClickException(f"Failed to disconnect {target}: {response}")
+            result = await run.local.disconnect_android(address)
+        except HitlDenied:
+            raise
+        except Exception as exc:
+            raise click.ClickException(
+                f"Failed to disconnect {label}: {safe_error_message(exc)}"
+            ) from exc
+        if not result.success:
+            raise click.ClickException(f"Failed to disconnect {label}")
     if target == default:
         save_default_device(None)
-    render.success(f"Disconnected {target}")
+    render.success(f"Disconnected {label}")

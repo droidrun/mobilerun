@@ -8,7 +8,7 @@ from pydantic import SecretStr
 
 @dataclass(frozen=True)
 class WebhookEndpoint:
-    """A destination, not proof of ownership. A signing secret is returned only on creation."""
+    """Endpoint metadata; the signing secret is returned only on creation."""
 
     id: str
     kind: Literal["http", "integration"]

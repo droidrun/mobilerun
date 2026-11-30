@@ -8,9 +8,7 @@ from mobilerun.core.extensions import Extension
 
 
 class PhoneNumber(Extension, ABC):
-    role = "phone_number"
     default_name = "sms"
-    exclusive = "phone_number"
 
     @property
     @abstractmethod

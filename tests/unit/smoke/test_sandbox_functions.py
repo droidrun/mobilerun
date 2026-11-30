@@ -72,7 +72,9 @@ def test_device_free_sandbox_webhook(real_env, tmp_path, monkeypatch):
     from mobilerun.errors.cloud import CloudResourceNotFound
     from mobilerun.models.billing import Billing
 
-    hooks = CloudWebhooks(billing=Billing.PAID)
+    # Deployment and execution are paid; registering/deleting this endpoint is not.
+    # Unlike the CLI, direct registration rejects duplicate URLs rather than adopting one.
+    hooks = CloudWebhooks(billing=Billing.NO_COMMERCE)
     endpoint = asyncio.run(hooks.register(webhook, event_types=[DEFAULT_WEBHOOK_EVENT]))
     try:
         print(f"smoke webhook endpoint: {endpoint.id}", flush=True)

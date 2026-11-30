@@ -2,17 +2,18 @@
 
 ## Quick example
 
-A cloud mailbox receives email and extracts codes.
+A cloud mailbox receives email and extracts codes without a phone.
 
 Creating a mailbox may incur charges. This waits for an email sent to its address.
 
 ```python
+from mobilerun.core.extensions import compile_tools
 from mobilerun.core.mailbox import CloudMailbox
 
 async with CloudMailbox(billing="paid") as mailbox:
     print(mailbox.address)
     code = await mailbox.wait_for_code(timeout=60)
-    print(code)
+    tools = compile_tools([mailbox])  # email.messages, email.wait_for_code
 ```
 
 See [phone numbers](../phone_number/README.md) and [extensions](../extensions/README.md).
@@ -32,17 +33,28 @@ timeout names the resource and asks you to check the dashboard.
 
 `Mailbox` defines address and code waiting. Await `CloudMailbox(billing=...)` to
 create an owned mailbox, or pass an id to retrieve one. `keep=True` retains it.
+Closing an existing mailbox handle does not release that mailbox. For raw SDK
+responses without handle ownership, use the [bound Mailboxes adapter](../../clients/cloud/README.md).
 
-There is no server mailbox binding API. `await mailbox.bind(device)` and
-`await mailbox.unbind()` attach and detach a local extension.
-This works on cloud and local typing devices, including through wrappers.
-`phone.mailbox` is read-only. Code polling shares the SMS timeout helper.
+Pass `extensions=[mailbox]` to a local operator to use the same tools. The
+caller owns the mailbox and must close it. A closed handle cannot be reopened or
+used for backend operations. `messages()` and `wait_for_code()` register code
+candidates with recordings active in the current task context so later action
+arguments are masked. Treat return values as live results; don't print or store
+verification codes. Cloud task inputs are unchanged.
 
 ### Included quota and billing plan
 
 `await CloudMailbox.included_available()` returns remaining included mailboxes;
-it is a snapshot, not a reservation. Create with `plan="included"` to avoid
+it returns `None` for unlimited capacity and is a snapshot, not a reservation.
+Create with `plan="included"` to avoid
 renting, default `plan="auto"` to use included quota first (renting only when
 billing is paid), or `plan="rent"` to always rent with `billing="paid"`.
 Unlike cloud phone `plan="auto"`, resource `auto` also accepts included billing.
 Import `ResourcePlan` from `mobilerun.models` for enum values.
+
+| File | Purpose |
+| --- | --- |
+| `base.py` | Shared resource contract |
+| `cloud.py` | Cloud lifecycle and email tools |
+| `__init__.py` | Public exports |

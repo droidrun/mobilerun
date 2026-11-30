@@ -1,6 +1,7 @@
 """Resource release, batch cleanup and workspace mutations through Click."""
 
 import json
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
@@ -18,7 +19,7 @@ from mobilerun.cli.workspace import group as workspace
 
 def test_proxy_release_continues_after_failure_and_returns_json_array(monkeypatch):
     cancel = AsyncMock(side_effect=[RuntimeError("secret"), None])
-    monkeypatch.setattr(proxy, "cancel_proxy", cancel)
+    monkeypatch.setattr(proxy, "release_connect_proxy", cancel)
     result = CliRunner().invoke(
         cli, ["proxy", "release", "one", "two", "--yes", "--json"]
     )
@@ -40,7 +41,7 @@ def test_proxy_release_selects_multiple_and_confirms_once(monkeypatch):
 
     cancel = AsyncMock()
     confirm = AsyncMock(return_value=True)
-    monkeypatch.setattr(proxy, "cancel_proxy", cancel)
+    monkeypatch.setattr(proxy, "release_connect_proxy", cancel)
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
     argument = proxy.proxy.commands["release"].params[0]
     monkeypatch.setattr(
@@ -66,7 +67,7 @@ def test_proxy_release_empty_selection_aborts(monkeypatch):
     from mobilerun.cli.base.prompts import SelectChoice
 
     cancel = AsyncMock()
-    monkeypatch.setattr(proxy, "cancel_proxy", cancel)
+    monkeypatch.setattr(proxy, "release_connect_proxy", cancel)
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
     argument = proxy.proxy.commands["release"].params[0]
     monkeypatch.setattr(argument, "choices", lambda ctx: [SelectChoice("one", "one")])
@@ -84,7 +85,7 @@ def test_proxy_release_empty_selection_aborts(monkeypatch):
 )
 def test_click_signal_stops_batch(monkeypatch, signal, code):
     cancel = AsyncMock(side_effect=[signal, None])
-    monkeypatch.setattr(proxy, "cancel_proxy", cancel)
+    monkeypatch.setattr(proxy, "release_connect_proxy", cancel)
     result = CliRunner().invoke(cli, ["proxy", "release", "one", "two", "--yes"])
     assert result.exit_code == code
     assert cancel.await_count == 1
@@ -92,7 +93,7 @@ def test_click_signal_stops_batch(monkeypatch, signal, code):
 
 def test_duplicate_ids_are_processed_once(monkeypatch):
     cancel = AsyncMock()
-    monkeypatch.setattr(proxy, "cancel_proxy", cancel)
+    monkeypatch.setattr(proxy, "release_connect_proxy", cancel)
     result = CliRunner().invoke(
         cli, ["proxy", "release", "one", "two", "one", "--yes", "--json"]
     )
@@ -105,7 +106,7 @@ def test_picker_output_does_not_contaminate_json(monkeypatch):
     from mobilerun.cli.base import menu
     from mobilerun.cli.base.prompts import SelectChoice
 
-    monkeypatch.setattr(proxy, "cancel_proxy", AsyncMock())
+    monkeypatch.setattr(proxy, "release_connect_proxy", AsyncMock())
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
     argument = proxy.proxy.commands["release"].params[0]
     monkeypatch.setattr(argument, "choices", lambda ctx: [SelectChoice("one", "one")])
@@ -151,7 +152,7 @@ def test_batch_commands_process_in_order_with_billing_and_safe_json(
     operation = AsyncMock(side_effect=process)
     billing = Billing.NO_COMMERCE
     if command == ("proxy", "release"):
-        monkeypatch.setattr(proxy, "cancel_proxy", operation)
+        monkeypatch.setattr(proxy, "release_connect_proxy", operation)
     elif command == ("number", "release") or command == ("mailbox", "release"):
         module, name = (
             (number, "PhoneNumber") if command[0] == "number" else (mailbox, "Mailbox")
@@ -165,18 +166,31 @@ def test_batch_commands_process_in_order_with_billing_and_safe_json(
 
         monkeypatch.setattr(module, name, factory)
     elif command == ("number", "unbind"):
-        client = AsyncMock()
-        client.__aenter__.return_value = client
-        monkeypatch.setattr(number, "cloud_client", lambda **kwargs: client)
-
-        async def retrieve(item_id, **kwargs):
-            assert kwargs == {"billing": billing, "client": client}
-            return NS(data=NS(device_binding=NS(device_id=f"device-{item_id}")))
-
-        monkeypatch.setattr(
-            number.cloud_numbers, "retrieve", AsyncMock(side_effect=retrieve)
+        client = NS(
+            numbers=NS(
+                retrieve=AsyncMock(
+                    side_effect=lambda item_id: NS(
+                        data=NS(device_binding=NS(device_id=f"device-{item_id}"))
+                    )
+                )
+            ),
+            devices=NS(
+                number=NS(
+                    retrieve=AsyncMock(
+                        side_effect=lambda device_id: NS(
+                            binding=NS(number_id=device_id.removeprefix("device-"))
+                        )
+                    ),
+                    unbind=operation,
+                )
+            ),
         )
-        monkeypatch.setattr(number.devices, "unbind_number", operation)
+
+        def open_client(*, billing):
+            assert billing is Billing.NO_COMMERCE
+            return nullcontext(client)
+
+        monkeypatch.setattr(number, "cloud_client", open_client)
     else:
         monkeypatch.setattr(
             workspace.Workspace,
@@ -208,10 +222,8 @@ def test_batch_commands_process_in_order_with_billing_and_safe_json(
     )
     assert [item for item, _ in calls] == expected_ids
     for _, kwargs in calls:
-        if command[0] == "workspace":
+        if command[0] == "workspace" or command == ("number", "unbind"):
             assert kwargs == {}
-        elif command == ("number", "unbind"):
-            assert kwargs == {"billing": billing, "client": client}
         else:
             assert kwargs == {"billing": billing}
 
@@ -291,7 +303,7 @@ def test_workspace_download_and_rm_alias(monkeypatch):
 
 def test_proxy_release_confirmation_and_json(monkeypatch):
     cancel = AsyncMock()
-    monkeypatch.setattr(proxy, "cancel_proxy", cancel, raising=False)
+    monkeypatch.setattr(proxy, "release_connect_proxy", cancel)
     runner = CliRunner()
     assert runner.invoke(proxy.proxy, ["release", "p1"]).exit_code != 0
     cancel.assert_not_awaited()
@@ -376,15 +388,17 @@ def test_proxy_cancel_wrapper_sdk_and_error_mapping(monkeypatch):
     import pytest
     from mobilerun_sdk import APIStatusError
 
-    from mobilerun.clients.cloud import proxies as client_proxies
+    from mobilerun.clients.cloud import client as connection
+    from mobilerun.clients.cloud.proxies import Proxies
     from mobilerun.errors.cloud import CloudResourceNotFound
     from mobilerun.models.billing import Billing
 
     cancel = AsyncMock()
     context = AsyncMock()
     context.__aenter__.return_value = NS(connect=NS(proxies=NS(cancel=cancel)))
-    monkeypatch.setattr(client_proxies, "cloud_client", lambda *a, **k: context)
-    asyncio.run(client_proxies.cancel_proxy("p1", billing=Billing.NO_COMMERCE))
+    monkeypatch.setattr(connection, "cloud_client", lambda *a, **k: context)
+    proxies = Proxies(billing=Billing.NO_COMMERCE)
+    asyncio.run(proxies.cancel("p1"))
     cancel.assert_awaited_once_with("p1")
     response = httpx.Response(
         404, request=httpx.Request("DELETE", "https://example.test/proxy")
@@ -393,7 +407,7 @@ def test_proxy_cancel_wrapper_sdk_and_error_mapping(monkeypatch):
         "secret server response", response=response, body=None
     )
     with pytest.raises(CloudResourceNotFound) as exc:
-        asyncio.run(client_proxies.cancel_proxy("p1", billing=Billing.NO_COMMERCE))
+        asyncio.run(proxies.cancel("p1"))
     assert "secret server response" not in str(exc.value)
 
 
@@ -430,14 +444,17 @@ def test_confirmed_number_and_mailbox_release_json_is_clean(monkeypatch):
 
 
 def test_workspace_apps_mutation_json(monkeypatch, tmp_path):
+    from mobilerun_core import AppIdentity
+
     from mobilerun.cli.base import menu
+    from mobilerun.models import App
 
     apk = tmp_path / "a.apk"
     apk.write_bytes(b"apk")
     monkeypatch.setattr(
         workspace.Workspace,
         "upload_app",
-        AsyncMock(return_value=NS(id="a1", name="App", package="pkg")),
+        AsyncMock(return_value=App(AppIdentity("pkg"), "App", "a1")),
     )
     monkeypatch.setattr(workspace.Workspace, "delete_app", AsyncMock())
     monkeypatch.setattr(menu, "is_interactive", lambda: True)

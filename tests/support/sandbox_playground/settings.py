@@ -63,8 +63,8 @@ def main(input: Input, ctx: Context) -> Output:
         ctx.log.info(f"Settled in {time.monotonic() - t:.2f}s")
         screenshot, captured = capture()
         t = time.monotonic()
-        nodes = device.ui().nodes
-        texts = [node["text"] for node in nodes if node.get("text")][:20]
+        nodes = device.ui().elements or ()
+        texts = [node.text for node in nodes if node.text][:20]
         ctx.log.info(f"UI read: {len(nodes)} nodes in {time.monotonic() - t:.2f}s")
         t = time.monotonic()
         app_id = device.current_app_id() or ""

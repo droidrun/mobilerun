@@ -1,14 +1,17 @@
 """Versioned macros keep only replayable evidence."""
 
+import json
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from pathlib import Path
 from threading import Barrier
 
 import pytest
 
 from mobilerun.macro import builder
-from mobilerun.macro.errors import MacroError
+from mobilerun.macro.errors import MacroError, OlderMacroError
 from mobilerun.models import Fingerprint
-from tests.support.macro import write_steps
+from tests.support.macro import write_macro, write_steps
 
 
 @pytest.fixture(autouse=True)
@@ -29,25 +32,59 @@ def test_selected_export_omits_failed_masked_and_run_only_data(tmp_path):
         {
             "i": 6,
             "action": "extension_call",
-            "args": {"name": "vault.type_field", "arguments": {"name": "login"}},
+            "args": {"name": "vault.type_secret", "arguments": {"name": "login"}},
             "note": "Type credential",
             "target": "login field",
             "screens": {"after": {"png": "screens/6.after.png"}},
+            "result": "run-only output",
         },
     )
     output = builder.build_macro(path, "routine", step_ids={2, 3, 4, 6, 1})
 
     rows = builder.load_macro(output)
     assert [row.i for row in rows] == [1, 6]
-    assert rows[1].args == {
-        "name": "vault.type_field",
+    assert rows[1].action.name == "extension_call"
+    assert rows[1].action.scope == "extension"
+    assert rows[1].action.arguments == {
+        "name": "vault.type_secret",
         "arguments": {"name": "login"},
     }
+    assert json.loads(output.read_text().splitlines()[1]) == {
+        "schema_version": 2,
+        "i": 6,
+        "action": "extension_call",
+        "args": {"name": "vault.type_secret", "arguments": {"name": "login"}},
+        "started_at": "2026-11-27T00:00:00Z",
+        "note": "Type credential",
+        "target": "login field",
+    }
     assert (rows[1].note, rows[1].target) == ("Type credential", "login field")
+    assert rows[1].action.started_at == datetime(2026, 11, 27, tzinfo=timezone.utc)
     assert (
-        not {"started_at", "finished_at", "ok", "error", "by", "screens"}
+        not {"finished_at", "ok", "error", "by", "screens", "result"}
         & rows[1].model_dump().keys()
     )
+
+
+def test_macro_without_action_timestamps_still_loads(tmp_path):
+    path = write_macro(tmp_path)
+
+    (step,) = builder.load_macro(path)
+
+    assert step.action.started_at is None
+    assert "started_at" not in step.model_dump(exclude_defaults=True)
+
+
+def test_export_omits_successful_actions_outside_replay_vocabulary(tmp_path):
+    path = write_steps(
+        tmp_path,
+        {"i": 1, "action": "tap", "args": {"x": 10, "y": 20}},
+        {"i": 2, "action": "uninstall_app", "args": {"app_id": "example.app"}},
+    )
+
+    output = builder.build_macro(path, "routine")
+
+    assert [row.i for row in builder.load_macro(output)] == [1]
 
 
 def test_latest_is_numeric_and_file_pins_version(tmp_path):
@@ -120,7 +157,55 @@ def test_v2_is_not_a_macro_or_run(tmp_path):
     old = tmp_path / "macro.json"
     old.write_text('{"macro_schema_version": "2.0", "actions": []}')
     for target in (old, tmp_path):
-        with pytest.raises(MacroError, match="Unsupported macro schema"):
+        with pytest.raises(
+            OlderMacroError, match="^recorded with an older Mobilerun; re-record it$"
+        ):
             builder.load_macro(target)
-    with pytest.raises(MacroError, match="Unsupported macro schema"):
+    with pytest.raises(
+        OlderMacroError, match="^recorded with an older Mobilerun; re-record it$"
+    ):
         builder.build_macro(old, "routine")
+
+
+def test_explicit_unsupported_schema_requires_rerecording(tmp_path):
+    old = tmp_path / "v1.jsonl"
+    old.write_text('{"schema_version":1,"i":1,"action":"tap","args":{"x":10,"y":20}}\n')
+    with pytest.raises(OlderMacroError) as caught:
+        builder.load_macro(old)
+    assert str(caught.value) == "recorded with an older Mobilerun; re-record it"
+
+
+def test_head_run_and_macro_load_without_rewriting_legacy_files():
+    # Produced by RunWriter.append and build_macro from commit 7341bde.
+    fixtures = Path(__file__).parent / "fixtures" / "head-7341bde"
+    old_run, old_macro = fixtures / "steps.jsonl", fixtures / "v1.jsonl"
+    originals = [path.read_bytes() for path in (old_run, old_macro)]
+    exported = builder.build_macro(old_run, "from-head")
+    points = {"x1": 1, "y1": 2, "x2": 3, "y2": 4}
+    expected = [
+        ("tap", {"x": 10, "y": 20}),
+        ("key", {"name_or_code": "back"}),
+        ("key", {"name_or_code": 3}),
+        ("swipe", {**points, "ms": 500}),
+        ("drag", {**points, "ms": 1250}),
+        ("wait", {"seconds": 0.25}),
+        ("type", {"text": "hello", "clear": True}),
+        ("start_app", {"app_id": "org.example", "activity": None}),
+        ("stop_app", {"app_id": "org.example"}),
+        (
+            "extension_call",
+            {
+                "name": "vault.type_secret",
+                "arguments": {"package": None, "field": "password", "name": "fixture"},
+            },
+        ),
+    ]
+    for path in (old_macro, exported):
+        rows = builder.load_macro(path)
+        assert [(row.action.name, row.action.arguments) for row in rows] == expected
+        assert all(row.schema_version == 2 for row in rows)
+    assert all(
+        json.loads(line)["schema_version"] == 2
+        for line in exported.read_text().splitlines()
+    )
+    assert [path.read_bytes() for path in (old_run, old_macro)] == originals

@@ -21,7 +21,6 @@ mobilerun
 ├── credentials: delete, list, path, save, update
 ├── device
 │   ├── list, connect, disconnect, ping, setup
-│   ├── action: call, extensions, list
 │   ├── app: install, list, open, start, stop, uninstall
 │   ├── cloud: reboot, resume, status, stop, terminate
 │   ├── file: list, pull, push, rm
@@ -47,7 +46,7 @@ Overwriting an existing credential requires an interactive confirmation.
 
 Even in `paid` mode, the CLI asks before buying a proxy (`proxy buy`), creating
 a number or mailbox that may rent (`number create`, `mailbox create`), sending SMS
-(`number send`, `device action call sms.send`), or resuming a metered device
+(`number send`), or resuming a metered device
 (`device cloud resume`). Explicit `--plan included` skips paid confirmation
 because it cannot rent. If billing must escalate to `paid`, the retry prompt is
 the only one. The prompt defaults to No, which cancels with exit status 1.

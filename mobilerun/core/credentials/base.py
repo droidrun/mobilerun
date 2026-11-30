@@ -3,27 +3,98 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
-from typing import TYPE_CHECKING, cast
+from collections import defaultdict
+from collections.abc import Awaitable, Callable, Iterable
+from re import fullmatch
+from typing import cast
 
-from mobilerun.core.credentials.masking import CredentialMasks, current_masks
-from mobilerun.core.credentials.policy import CredentialPolicy
-from mobilerun.core.extensions import Extension, action, device_action
-from mobilerun.errors import (
+from mobilerun_core import AsyncDevice, Secret
+
+from mobilerun.core.extensions import Extension, bind_atomic, function
+from mobilerun.errors import CredentialError
+from mobilerun.errors.credentials import (
+    CredentialDeviceRequired,
     CredentialFieldNotFound,
-    ExtensionActionError,
+    CredentialReadError,
 )
-from mobilerun.errors.credentials import CredentialFormatError
 from mobilerun.models.context import ContextItem, JSONValue
-from mobilerun.models.credentials import Credential, CredentialMetadata
+from mobilerun.models.credentials import (
+    Credential,
+    CredentialMetadata,
+    CredentialPolicy,
+)
+from mobilerun.utils.credentials.masking import CredentialMasks
+from mobilerun.utils.redaction import remember_scoped_secrets, secret_scope
 
-if TYPE_CHECKING:
-    from mobilerun.core.devices.base import Device
+
+def _secret_tools(
+    bound: Callable[..., Awaitable[None]],
+) -> Iterable[Callable[[], Awaitable[None]]]:
+    vault = cast(CredentialProvider, getattr(bound, "__self__", None))
+
+    def encode(value: str) -> str:
+        return value.encode("utf-8", errors="surrogatepass").hex()
+
+    def alias(
+        name: str, package: str | None, *, qualified: bool
+    ) -> Callable[[], Awaitable[None]]:
+        arguments: dict[str, JSONValue] = {"name": name}
+        if qualified:
+            if package is None:
+                arguments["unscoped"] = True
+            else:
+                arguments["package"] = package
+
+        async def invoke() -> None:
+            await bound(**arguments)
+
+        if qualified:
+            # The legacy `_encoded_` suffixes contain only hex digits after the prefix.
+            scope = "u" if package is None else "p" + encode(package)
+            suffix = f"_encoded_{scope}_n{encode(name)}"
+            location = " without a package" if package is None else f" in {package!r}"
+        else:
+            suffix = (
+                name
+                if fullmatch(r"[A-Za-z0-9_]+", name)
+                and not name.startswith("_encoded_")
+                else "_encoded_" + encode(name)
+            )
+            location = ""
+        invoke.__name__ = f"type_secret_{suffix}"
+        invoke.__doc__ = (
+            f"Type the {name!r} credential{location} into the focused field."
+        )
+        return bind_atomic(invoke, arguments)
+
+    packages_by_name: dict[str, set[str | None]] = defaultdict(set)
+    for name, package in vault._known_entries():
+        packages_by_name[name].add(package)
+    return tuple(
+        alias(name, package, qualified=len(packages) > 1)
+        for name, packages in sorted(packages_by_name.items())
+        for package in sorted(packages, key=lambda item: (item is not None, item or ""))
+    )
 
 
 class CredentialProvider(Extension, ABC):
     default_name = "vault"
     policies: tuple[CredentialPolicy, ...] = ()
+
+    def __init__(
+        self, *, device: AsyncDevice | None = None, name: str | None = None
+    ) -> None:
+        super().__init__(name=name)
+        self._target = device
+
+    @property
+    def device(self) -> AsyncDevice | None:
+        """The device bound to this vault for protected typing, if any."""
+        return self._target
+
+    @abstractmethod
+    def _known_entries(self) -> Iterable[tuple[str, str | None]]:
+        """Return public (name, package) pairs already available without I/O."""
 
     def requires_approval(
         self, package: str | None, field: str, name: str | None
@@ -53,15 +124,6 @@ class CredentialProvider(Extension, ABC):
                     masks.register(credential.name, credential.fields[policy.field])
 
     @abstractmethod
-    async def _find(
-        self,
-        package: str | None = None,
-        field: str = "password",
-        name: str | None = None,
-    ) -> Credential | None:
-        """Return the first matching credential, or None."""
-
-    @abstractmethod
     async def _list_credentials(self, package: str | None = None) -> list[Credential]:
         """Read credentials internally."""
 
@@ -73,31 +135,80 @@ class CredentialProvider(Extension, ABC):
             for item in await self._list_credentials(package)
         ]
 
-    @action()
+    @function
     async def list(self, package: str | None = None) -> list[CredentialMetadata]:
         """List available credential names and fields without their values."""
         return await self._credential_metadata(package)
 
-    @device_action()
-    async def type_field(
-        self, device: Device, package: str | None, field: str, name: str | None = None
+    @function(name="type_secret", to_atomic=_secret_tools)
+    async def _type_secret_tool(
+        self,
+        name: str,
+        *,
+        package: str | None = None,
+        field: str | None = None,
+        unscoped: bool = False,
     ) -> None:
-        """Type a credential field directly into the bound device."""
-        if self.requires_approval(package, field, name):
-            raise ExtensionActionError("Credential input requires host approval")
+        """Type a stored credential into the focused field."""
+        if unscoped:
+            if package is not None:
+                raise CredentialFieldNotFound("An unscoped credential has no package")
+            await self._type_matching_secret(name, package, field, unscoped=True)
+        else:
+            await self.type_secret(name, package=package, field=field)
+
+    async def type_secret(
+        self, name: str, *, package: str | None = None, field: str | None = None
+    ) -> None:
+        """Type a password or sole field, or select a field explicitly."""
+        await self._type_matching_secret(name, package, field)
+
+    async def _type_matching_secret(
+        self,
+        name: str,
+        package: str | None,
+        field: str | None,
+        *,
+        unscoped: bool = False,
+    ) -> None:
+        device = self._target
+        if device is None:
+            raise CredentialDeviceRequired("Pass device= when constructing the vault")
+        matches: list[Credential] | None
         try:
-            credential = await self._find(package, field, name)
+            matches = [
+                item
+                for item in await self._list_credentials(package)
+                if item.name == name
+                and (not unscoped or item.package is None)
+                and (field is None or field in item.fields)
+            ]
         except Exception:
-            # The resolver can include a value in its exception before the device
-            # has registered it for redaction. Never forward that traceback.
-            raise ExtensionActionError("Credential lookup failed") from None
-        if credential is None:
-            raise CredentialFieldNotFound("Credential field not found")
-        masks = current_masks.get()
+            # Resolver errors may contain values before they could be registered.
+            matches = None
+        if matches is None:
+            raise CredentialReadError("Credential lookup failed") from None
+        if len(matches) != 1:
+            raise CredentialFieldNotFound(
+                "Credential not found or ambiguous; specify its package and field"
+            )
+        credential = matches[0]
+        if field is None:
+            if "password" in credential.fields:
+                field = "password"
+            elif len(credential.fields) == 1:
+                field = next(iter(credential.fields))
+            else:
+                raise CredentialFieldNotFound("Specify the credential field to type")
+        if self.requires_approval(package, field, credential.name):
+            raise CredentialError("Credential input requires host approval")
+        value = credential.fields[field]
+        masks = CredentialMasks.current.get()
         if masks is not None:
-            masks.register(credential.name, credential.fields[field])
-        if not await device._input_secret(credential.fields[field]):
-            raise ExtensionActionError("Device rejected credential input")
+            masks.register(credential.name, value)
+        remember_scoped_secrets(value)
+        with secret_scope(value):
+            await device.type_secret(Secret(value))
 
     async def context(self) -> tuple[ContextItem, ...]:
         return (
@@ -107,25 +218,3 @@ class CredentialProvider(Extension, ABC):
                 {"credentials": cast(JSONValue, await self._credential_metadata())},
             ),
         )
-
-
-def normalize(mapping: Mapping[str, object]) -> list[Credential]:
-    """Convert flat names or package → name → fields into one model."""
-    result = []
-    for key, value in mapping.items():
-        if isinstance(value, str):
-            result.append(Credential(None, key, {"password": value}))
-        elif isinstance(value, dict):
-            for name, fields in value.items():
-                if not isinstance(fields, dict) or not all(
-                    isinstance(v, str) for v in fields.values()
-                ):
-                    raise CredentialFormatError(
-                        "Credential fields must map field types to strings"
-                    )
-                result.append(Credential(key, name, fields.copy()))
-        else:
-            raise CredentialFormatError(
-                "Credentials must be strings or package mappings"
-            )
-    return result

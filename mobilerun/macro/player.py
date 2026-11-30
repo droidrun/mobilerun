@@ -1,40 +1,54 @@
-"""Deterministic, guarded replay on a caller-owned device."""
+"""Deterministic, guarded replay on a caller-owned core device."""
 
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Iterator, Sequence
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import Any
+from typing import cast
+
+from mobilerun_core import AsyncDevice, DeviceDisconnectedError
+from pydantic import JsonValue
 
 from mobilerun.core.credentials import CredentialProvider
-from mobilerun.core.credentials.masking import CredentialMasks, masking_scope
-from mobilerun.core.devices import Device
-from mobilerun.core.state.base import StateProvider
-from mobilerun.errors.base import DeviceError
-from mobilerun.macro.errors import MacroError, MacroMismatch, MismatchPhase
-from mobilerun.macro.models import MacroStep
-from mobilerun.macro.settings import get_macro_settings
-from mobilerun.macro.utils import (
-    capture_fingerprint,
-    compare_states,
-    has_masked_arguments,
+from mobilerun.core.extensions import Extension, Tool, compile_tools
+from mobilerun.core.runs import ActionRecording, observation_fingerprint
+from mobilerun.errors.tools import ToolArgumentsError, ToolCompilationError
+from mobilerun.macro.errors import (
+    MacroError,
+    MacroHandoffRefused,
+    MacroMismatch,
+    MacroPreflightError,
+    MacroSecretError,
+    MismatchPhase,
 )
+from mobilerun.macro.models import MacroStep
+from mobilerun.macro.replay_actions import ExtensionCall, MaskedSecret, validate_action
+from mobilerun.macro.settings import get_macro_settings
+from mobilerun.macro.utils import compare_states
 from mobilerun.models import Fingerprint
+from mobilerun.utils.credentials.masking import CredentialMasks
+from mobilerun.utils.redaction import Redactor, mask_step_args
 
 logger = logging.getLogger("mobilerun-macro")
-
-_OBSERVATION_ERRORS = (DeviceError, OSError, NotImplementedError)
-_Credential = tuple[CredentialProvider, str | None, str, str | None]
 
 
 @dataclass
 class _ReplayMasks:
     masks: CredentialMasks
+    redactor: Redactor
     prepared: bool = False
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+
+@dataclass(frozen=True)
+class _PreparedAction:
+    step: MacroStep
+    arguments: dict[str, object] = field(repr=False)
+    tool: Tool | None = None
+    credential: bool = False
 
 
 class MacroPlayer:
@@ -42,14 +56,21 @@ class MacroPlayer:
 
     def __init__(
         self,
-        device: Device | None = None,
+        device: AsyncDevice,
         delay_between_actions: float | None = None,
         state_timeout: float | None = None,
         state_threshold: float | None = None,
         state_poll_interval: float | None = None,
+        *,
+        extensions: Sequence[Extension] = (),
+        recorder: ActionRecording | None = None,
     ) -> None:
+        if recorder is not None and recorder.device is not device:
+            raise ValueError("Macro recorder belongs to a different device")
         settings = get_macro_settings()
-        self.driver = device
+        self.device = device
+        self.extensions = tuple(extensions)
+        self._recorder = recorder
         self.delay_between_actions = (
             settings.MOBILERUN_MACRO_DELAY
             if delay_between_actions is None
@@ -70,7 +91,6 @@ class MacroPlayer:
             if state_poll_interval is None
             else state_poll_interval
         )
-        self.state_provider: StateProvider | None = None
         self.executed_steps = 0
         self._tainted = False
         self._replay_masks: ContextVar[_ReplayMasks | None] = ContextVar(
@@ -79,8 +99,10 @@ class MacroPlayer:
 
     @property
     def tainted(self) -> bool:
-        """Whether this player may have dispatched sensitive input; sticky."""
-        return self._tainted
+        """Whether the player or its recorder has seen sensitive input; sticky."""
+        return self._tainted or (
+            self._recorder is not None and self._recorder.redactor.sensitive_ui
+        )
 
     @contextmanager
     def replay_scope(self) -> Iterator[None]:
@@ -94,42 +116,23 @@ class MacroPlayer:
         if existing is not None:
             yield existing
             return
-        with masking_scope() as masks:
-            state = _ReplayMasks(masks)
+        redactor = self._recorder.redactor if self._recorder is not None else Redactor()
+        with CredentialMasks.scope(redactor=redactor) as masks:
+            state = _ReplayMasks(masks, redactor)
             token = self._replay_masks.set(state)
             try:
                 yield state
             finally:
                 self._replay_masks.reset(token)
 
-    def _device(self) -> Device:
-        if self.driver is None:
-            raise MacroError("MacroPlayer requires a Device")
-        return self.driver
-
     async def get_current_fingerprint(self) -> Fingerprint | None:
-        """Read the best available structural screen evidence, without UI text."""
-        driver = self._device()
-        if self.state_provider is not None:
-            try:
-                observed = capture_fingerprint(await self.state_provider.get_state())
-            except _OBSERVATION_ERRORS:
-                pass
-            else:
-                if observed is not None:
-                    return observed
-        view = driver.state
-        if view is not None:
-            try:
-                observed = capture_fingerprint(await view.refresh())
-            except _OBSERVATION_ERRORS:
-                pass
-            else:
-                if observed is not None:
-                    return observed
+        """Read the same structural guard as the screen recorder."""
+        state = self._replay_masks.get()
         try:
-            return capture_fingerprint(await driver._get_ui_tree())
-        except _OBSERVATION_ERRORS:
+            return observation_fingerprint(
+                await self.device.observe(), redactor=state.redactor if state else None
+            )
+        except (DeviceDisconnectedError, OSError, NotImplementedError):
             return None
 
     async def _wait_for_guard(
@@ -146,133 +149,129 @@ class MacroPlayer:
             # Engine polling is not an authored device wait.
             await asyncio.sleep(min(remaining, self.state_poll_interval))
 
-    def _preflight(self, step: MacroStep) -> _Credential | None:
-        """Validate credential and redaction constraints before device observation."""
-        args: dict[str, Any] = step.args
-        if has_masked_arguments(args):
-            raise MacroError("Cannot replay redacted action arguments")
-        driver = self._device()
-        if step.action not in {"extension_call", "type_secret"}:
-            return None
-        if args.get("protected", False) is not False:
-            raise MacroError("Protected credential replay requires host approval")
-        if step.action == "extension_call":
-            qualified = args.get("name")
-            arguments = args.get("arguments")
-            if not isinstance(qualified, str) or not isinstance(arguments, dict):
-                raise MacroError("Invalid extension_call action")
-            owner, dot, method = qualified.partition(".")
-            if not owner or not dot or not method:
-                raise MacroError("Invalid extension_call action")
-            bound = driver.extensions.get(owner)
-            if bound is None:
-                raise MacroError("Extension is not bound for macro replay")
-            entry = driver.actions.get(qualified)
-            if entry.sensitive_parameters & arguments.keys():
-                raise MacroError("Cannot replay sensitive extension arguments")
-            if method != "type_field" or not isinstance(bound, CredentialProvider):
-                return None
-            vault = bound
-        else:
-            arguments = args
-            default_vault = driver.extensions.get("vault")
-            if isinstance(default_vault, CredentialProvider):
-                vault = default_vault
-            else:
-                candidates = [
-                    v
-                    for v in driver.extensions.values()
-                    if isinstance(v, CredentialProvider)
-                ]
-                if len(candidates) != 1:
-                    raise MacroError("Bind one vault to replay a secret action")
-                vault = candidates[0]
-        package, name = arguments.get("package"), arguments.get("name")
-        field = arguments.get("field", "password")
-        if not any(isinstance(v, str) and v.strip() for v in (package, name)):
-            raise MacroError("Credential action requires a package or name")
-        if (
-            (package is not None and not isinstance(package, str))
-            or (name is not None and not isinstance(name, str))
-            or not isinstance(field, str)
-            or not field.strip()
-        ):
-            raise MacroError("Invalid credential reference")
-        if vault.requires_approval(package, field, name):
-            raise MacroError("Protected credential replay requires host approval")
-        return vault, package, field, name
-
-    async def _prepare_masks(self, masks: CredentialMasks) -> None:
-        try:
-            for extension in self._device().extensions.values():
-                if isinstance(extension, CredentialProvider):
-                    await extension.prepare_masks(masks)
-            return
-        except Exception:
-            pass
-        # Provider exceptions can contain values; don't attach their traceback.
-        raise MacroError("Could not prepare credential masking")
-
-    async def _prepare_once(self, state: _ReplayMasks) -> CredentialMasks:
-        async with state.lock:
-            if not state.prepared:
-                await self._prepare_masks(state.masks)
-                state.prepared = True
-        return state.masks
-
-    async def _dispatch(
-        self, step: MacroStep, credential: _Credential | None
-    ) -> object:
-        driver = self._device()
-        args: dict[str, Any] = step.args
-        operation: Awaitable[object]
-        match step.action:
-            case "tap":
-                operation = driver.tap(args["x"], args["y"])
-            case "swipe":
-                operation = driver.swipe(
-                    args["start_x"],
-                    args["start_y"],
-                    args["end_x"],
-                    args["end_y"],
-                    args["duration_ms"],
-                )
-            case "drag":
-                operation = driver.drag(
-                    args["start_x"],
-                    args["start_y"],
-                    args["end_x"],
-                    args["end_y"],
-                    args["duration"],
-                )
-            case "input_text":
-                options = {
-                    key: args[key] for key in ("clear", "stealth", "wpm") if key in args
+    async def _preflight(self, steps: Sequence[MacroStep]) -> list[_PreparedAction]:
+        parsed = [(step, validate_action(step)) for step in steps]
+        tools: dict[str, Tool] = {}
+        if any(isinstance(args, ExtensionCall) for _, args in parsed):
+            try:
+                tools = {
+                    tool.canonical_name: tool
+                    for tool in compile_tools(self.extensions, expand_atomics=False)
                 }
-                operation = driver.input_text(args["text"], **options)
-            case "start_app":
-                operation = driver.start_app(args["package"], args.get("activity"))
-            case "stop_app":
-                operation = driver.stop_app(args["package"])
-            case "open_url":
-                operation = driver.open_url(args["url"])
-            case "press_key_code":
-                operation = driver.press_key_code(args["key_code"])
-            case "button_press":
-                operation = driver.press_button(args["button"])
-            case "wait":
-                operation = driver.wait(args["duration"])
-            case "extension_call":
-                operation = driver.actions.call(
-                    args["name"], args["arguments"], audience="operator"
+            except ToolCompilationError:
+                raise MacroPreflightError(
+                    "Could not compile macro extensions"
+                ) from None
+        vaults = {
+            f"{extension.name}.type_secret": extension
+            for extension in self.extensions
+            if isinstance(extension, CredentialProvider)
+        }
+        prepared = []
+        for step, args in parsed:
+            if isinstance(args, MaskedSecret):
+                raise MacroSecretError(
+                    f"No credential reference for masked secret at step {step.i}; "
+                    "re-record it using a credentials extension"
                 )
-            case "type_secret":
-                assert credential is not None
-                vault, package, field, name = credential
-                operation = vault.type_field(package, field, name)
-            case _:
-                raise MacroError("Unknown macro action")
-        return await operation
+            if not isinstance(args, ExtensionCall):
+                prepared.append(_PreparedAction(step, dict(args)))
+                continue
+            tool = tools.get(args.name)
+            if tool is None:
+                error = (
+                    MacroSecretError
+                    if args.name.endswith(".type_secret")
+                    else MacroPreflightError
+                )
+                raise error(f"Extension tool is unavailable at step {step.i}")
+            if tool.sensitive_parameters & args.arguments.keys():
+                raise MacroPreflightError(
+                    f"Cannot replay sensitive extension arguments at step {step.i}"
+                )
+            try:
+                with ExitStack() as scope:
+                    values = dict(tool.validate_arguments(args.arguments, scope=scope))
+            except ToolArgumentsError:
+                raise MacroPreflightError(
+                    f"Invalid extension arguments at step {step.i}"
+                ) from None
+            vault = vaults.get(args.name)
+            if vault is not None:
+                if vault.device is not self.device:
+                    raise MacroSecretError(
+                        f"Credential provider must use the same device at step {step.i}"
+                    )
+                await self._validate_credential(vault, values, step.i)
+            prepared.append(
+                _PreparedAction(
+                    step, dict(args.arguments), tool, credential=vault is not None
+                )
+            )
+        return prepared
+
+    @staticmethod
+    async def _validate_credential(
+        vault: CredentialProvider, values: dict[str, object], index: int
+    ) -> None:
+        name, package, field_name = (
+            values.get("name"),
+            values.get("package"),
+            values.get("field"),
+        )
+        unscoped = values.get("unscoped") is True
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or (package is not None and not isinstance(package, str))
+            or (field_name is not None and not isinstance(field_name, str))
+            or (unscoped and package is not None)
+        ):
+            raise MacroSecretError(f"Invalid credential reference at step {index}")
+        try:
+            metadata = await vault.list(package)
+        except Exception:
+            metadata = None
+        if metadata is not None:
+            match_package = unscoped or package is not None
+            matches = [
+                item
+                for item in metadata
+                if item["name"] == name
+                and (not match_package or item["package"] == package)
+                and (field_name is None or field_name in item["fields"])
+            ]
+            if len(matches) == 1:
+                fields = matches[0]["fields"]
+                if field_name is None:
+                    field_name = (
+                        "password"
+                        if "password" in fields
+                        else (fields[0] if len(fields) == 1 else None)
+                    )
+                if field_name is not None:
+                    if vault.requires_approval(package, field_name, name):
+                        raise MacroSecretError(
+                            "Protected credential replay requires host approval"
+                        )
+                    return
+        # Resolver errors can include values: do not attach an exception chain.
+        raise MacroSecretError(f"Could not resolve the credential at step {index}")
+
+    async def _prepare_once(self, state: _ReplayMasks) -> None:
+        async with state.lock:
+            if state.prepared:
+                return
+            try:
+                for extension in self.extensions:
+                    if isinstance(extension, CredentialProvider):
+                        await extension.prepare_masks(state.masks)
+            except Exception:
+                state.prepared = False
+            else:
+                state.prepared = True
+                return
+            raise MacroSecretError("Could not prepare credential masking")
 
     def _stop(
         self,
@@ -282,32 +281,49 @@ class MacroPlayer:
         masks: CredentialMasks,
     ) -> MacroMismatch:
         if masks.active or self.tainted:
-            # A repair add-on must not be handed a device with visible credentials.
-            raise MacroError(
-                f"Macro mismatch at step {step.i} ({phase}) during credential replay; handoff refused"
-            )
+            # A repair add-on must not be handed a device with visible secrets.
+            raise MacroHandoffRefused(step.i, phase)
         return MacroMismatch(step, phase, observed)
 
-    async def _play_step(
-        self, step: MacroStep, credential: _Credential | None, masks: CredentialMasks
-    ) -> None:
+    async def _play_step(self, action: _PreparedAction, masks: CredentialMasks) -> None:
+        step = action.step
         before = None
         if step.before is not None:
             matched, before = await self._wait_for_guard(step.before)
             if not matched:
                 raise self._stop(step, "before", before, masks)
+        if action.credential:
+            self._tainted = True
         try:
-            try:
-                ok = await self._dispatch(step, credential) is not False
-            finally:
-                if masks.active:
-                    self._tainted = True
-        except MacroError:
-            raise
+            if action.tool is not None:
+                if self._recorder is None:
+                    result = await action.tool.invoke(action.arguments)
+                else:
+                    # Preflight validated these source JSON arguments. Keep omitted defaults omitted.
+                    arguments = mask_step_args(
+                        cast(dict[str, JsonValue], action.arguments)
+                    )
+                    async with self._recorder.extension_call(
+                        action.tool.canonical_name, arguments
+                    ) as outcome:
+                        try:
+                            result = await action.tool.invoke(action.arguments)
+                            outcome.set_result(result)
+                        finally:
+                            if action.credential or masks.active:
+                                self._recorder.redactor.mark_sensitive()
+            else:
+                # Only names admitted by the closed argument-model table reach here.
+                result = await getattr(self.device, step.action.name)(
+                    **action.arguments
+                )
         except Exception:
-            # Never attach backend exception text or a credential traceback.
-            ok = False
-        if not ok:
+            # Backend error text and credential tracebacks are not replay evidence.
+            result = False
+        finally:
+            if masks.active:
+                self._tainted = True
+        if result is False:
             raise self._stop(step, "action", before, masks)
         if step.after is not None:
             matched, after = await self._wait_for_guard(step.after)
@@ -316,11 +332,11 @@ class MacroPlayer:
         self.executed_steps += 1
 
     async def play_step(self, step: MacroStep) -> None:
-        """Check the before guard, dispatch the action, then check the after guard."""
-        credential = self._preflight(step)
+        """Preflight one standalone step, then play it with its guards."""
+        (action,) = await self._preflight([step])
         with self._mask_scope() as state:
-            masks = await self._prepare_once(state)
-            await self._play_step(step, credential, masks)
+            await self._prepare_once(state)
+            await self._play_step(action, state.masks)
 
     async def replay_macro(
         self,
@@ -328,23 +344,20 @@ class MacroPlayer:
         start_from_step: int = 0,
         max_steps: int | None = None,
     ) -> bool:
-        """Replay selected rows; the zero-based offset is a position, not an ID."""
+        """Preflight the entire file, then replay the requested positional slice."""
         self.executed_steps = 0
         if start_from_step < 0 or (max_steps is not None and max_steps < 0):
             raise MacroError("Step limits must not be negative")
         end = None if max_steps is None else start_from_step + max_steps
-        selected = steps[start_from_step:end]
-        credentials = [self._preflight(step) for step in selected]
+        selected = (await self._preflight(steps))[start_from_step:end]
         if not selected:
             return True
         with self._mask_scope() as state:
-            masks = await self._prepare_once(state)
-            for index, (step, credential) in enumerate(
-                zip(selected, credentials, strict=True)
-            ):
+            await self._prepare_once(state)
+            for index, action in enumerate(selected):
                 if index:
                     # Only explicit macro waits are recorded as device actions.
                     await asyncio.sleep(self.delay_between_actions)
-                logger.info("Replaying macro step %s", step.i)
-                await self._play_step(step, credential, masks)
+                logger.info("Replaying macro step %s", action.step.i)
+                await self._play_step(action, state.masks)
         return True

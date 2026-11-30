@@ -1,26 +1,64 @@
 # operator/
 
-**Purpose:** The contract for operators that execute device tasks.
+**Purpose:** Execute tasks on a `mobilerun_core.AsyncDevice` with caller-owned extensions.
 
 **What belongs here / what doesn't:** Put the operator interface here, not concrete agent implementations.
 
 **Contents:**
 
-- `__init__.py` — Operator export.
-- `base.py` — Abstract operator interface.
+| File | Purpose |
+| --- | --- |
+| `__init__.py` | Operator and plugin loader exports. |
+| `base.py` | Operator interface, borrowed extensions, tool compilation and context. |
+| `cloud.py` | Server-side task operator. |
+| `helpers/plugins.py` | Lazy loader for installed operator classes. |
 
 **Examples:**
 
 ```python
-from mobilerun.core.operator import Operator
+from mobilerun.core.operator.cloud import CloudTaskOperator
 
-# Implement Operator to supply task execution to a device.
+# Given a core cloud phone, SDK client, and cloud credentials:
+operator = CloudTaskOperator(client=client, extensions=[vault], billing="included")
+result = await operator.do(phone, "Open the inventory screen", max_steps=10)
+verdict = await operator.expect(phone, "Inventory is visible", timeout=30)
 ```
 
-**Depends on / used by:** Uses shared task result types; used by device implementations and operators.
+Cloud tasks may consume included quota or credits. The operator borrows the SDK
+client and extensions; the caller closes both. The operator streams progress,
+polls for the result and attempts to stop the task on cancellation or timeout
+through its bound `Tasks` adapter. Cloud tasks use only reference
+inputs from supplied cloud-native extensions. Other extensions raise
+`OperatorNotSupported` before any task is submitted. An optional
+`on_task_started(task_id)` callback receives the submitted task ID.
 
-Operators may override `check(device)` to reject incompatible devices at pairing.
-`CloudTaskOperator` requires a cloud client. For local LLM execution, install
-`mobilerun-agents` and use its `AgentOperator`.
+Use `operator.do(phone, instruction, output=..., timeout=...)` for tasks and
+`operator.expect(phone, condition, timeout=...)` for a structured verdict.
+For a negative verdict or a missing verdict, `expect()` raises
+`ExpectationFailed` or `ExpectationInconclusive`, respectively.
 
-See [devices](../devices/README.md) and the separate `mobilerun-agents` package.
+Implementers override `_execute(device, ...)` and can override `check(device)`
+to reject incompatible pairings before execution. Local implementations can use
+`operator.tools()` to compile [declared extension functions](../extensions/README.md)
+and `await operator.context()` to collect extension context in caller-provided
+order. Cloud submission does not compile tools. For local LLM execution, use
+`AgentOperator` from the separate `mobilerun-agents` package.
+
+## Installed operators
+
+Register a concrete `Operator` subclass under `mobilerun.operators`. The class
+must accept `extensions=` without any other required arguments. The loader
+imports only the selected entry and does not construct it:
+
+```python
+from mobilerun.core.operator import load_operator
+
+operator_type = load_operator("inventory")
+operator = operator_type(extensions=[vault, mailbox])
+```
+
+Unknown names, invalid entries, and failed imports raise `OperatorPluginError`
+from `mobilerun.errors.operator_plugins`. An unknown name lists available
+operators; import failures retain the original exception as their cause.
+See [add-on registration](../../addons/README.md#write-a-plugin) and
+`mobilerun plugins list --check` to inspect installed entries.

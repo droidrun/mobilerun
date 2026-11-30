@@ -4,32 +4,39 @@ import argparse
 import asyncio
 import logging
 import sys
+from contextlib import AsyncExitStack
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
+from mobilerun_core import AsyncDevice, AsyncMobilerun  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
-from mobilerun.clients.cloud.apps import upload_app  # noqa: E402
+from mobilerun import Workspace  # noqa: E402
+from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
+from mobilerun.clients.cloud.billing_policy import BillingPolicy  # noqa: E402
+from mobilerun.clients.cloud.client import cloud_client  # noqa: E402
+from mobilerun.clients.local.login_store import LoginStore  # noqa: E402
 from mobilerun.config.settings import get_settings  # noqa: E402
 from mobilerun.core.credentials import CloudCredentials, DictCredentials  # noqa: E402
-from mobilerun.core.devices import (  # noqa: E402
-    AndroidDevice,
-    CloudDevice,
-    Device,
-    DevicePool,
-    RecordingDevice,
-)
+from mobilerun.core.operator.cloud import CloudTaskOperator  # noqa: E402
+from mobilerun.core.proxy import CloudRotatingProxy  # noqa: E402
+from mobilerun.core.runs import ActionRecording  # noqa: E402
 from mobilerun.macro import MacroOperator, build_macro  # noqa: E402
 from mobilerun.models import Billing  # noqa: E402
 from mobilerun.sandbox import cloud  # noqa: E402
 from mobilerun.skills import list_skills  # noqa: E402
 from tests.demos.demo_billing import confirmation  # noqa: E402
+from tests.support.demo_cli import add_mode, choose_cloud, run_live  # noqa: E402
+from tests.support.devices import fake_device  # noqa: E402
 
-LOCAL_SERIAL = "emulator-5554"
-CLOUD_DEVICE_ID = "86f8d29f-9f59-4e42-ba02-1043c721774e"  # Tester 1
+if TYPE_CHECKING:
+    from mobilerun.core.operator.base import Operator
+    from mobilerun.models.results import ExecutionResult
+
 AGENT = True  # do() and expect() use LLM time and cloud credits.
 APK = get_settings().MOBILERUN_SMOKE_APK
 NEW_CLOUD_DEVICE = False  # Creates a cloud phone, costs credits.
@@ -40,7 +47,7 @@ class AndroidVersion(BaseModel):
     version: str
 
 
-def AgentOperator():
+def AgentOperator() -> "Operator":
     """Load the optional operator only when the agent demo is enabled."""
     from mobilerun_agents import AgentOperator as operator
 
@@ -61,18 +68,17 @@ def hello(input: GreetingInput) -> GreetingOutput:
     return GreetingOutput(message=f"Hello, {input.name}!")
 
 
-async def local_basics(device: Device) -> None:
+async def local_basics(device: AsyncDevice) -> None:
     # Take a screenshot, count apps, and go home.
-    Path("local-screenshot.png").write_bytes(await device.screenshot())
+    Path("local-screenshot.png").write_bytes(await device.screenshot_bytes())
     print("local apps:", len(await device.list_apps()))
-    await device.press_button("home")
+    await device.key("home")
 
 
-async def cloud_basics(cloud: Device) -> None:
-    # CloudDevice uses CloudTaskOperator by default.
-    Path("cloud-screenshot.png").write_bytes(await cloud.screenshot())
+async def cloud_basics(cloud: AsyncDevice) -> None:
+    Path("cloud-screenshot.png").write_bytes(await cloud.screenshot_bytes())
     print("cloud apps:", len(await cloud.list_apps()))
-    await cloud.press_button("home")
+    await cloud.key("home")
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -80,25 +86,24 @@ async def cloud_basics(cloud: Device) -> None:
 # ════════════════════════════════════════════════════════════════════════════
 
 
-async def macro_demo(device: Device) -> None:
+async def macro_demo(device: AsyncDevice) -> None:
     print("── macro demo: start ──")
 
     # Step 1: record actions while they happen on the device.
     # UI state can differ between runs, so leave these demo actions unguarded.
-    recording = RecordingDevice(device, capture="actions")
-    await recording.start_app("com.android.settings")
-    await recording.wait(2)
-    await recording.swipe(500, 1600, 500, 500, 500)
-    await recording.wait(1)
-    await recording.press_button("back")
-    recording.finish("succeeded")
-    assert recording.run_dir is not None
+    async with ActionRecording(device) as recording:
+        await device.start_app("com.android.settings")
+        await device.wait(2)
+        await device.swipe(500, 1600, 500, 500, ms=500)
+        await device.wait(1)
+        await device.key("back")
+        recording.finish("succeeded")
     # Step 2: publish a version without replacing any previous demo macro.
     path = build_macro(recording.run_dir / "steps.jsonl", "intro-demo")
 
     # Step 3: return home, then replay with a one-call operator.
-    await device.press_button("home")
-    result = await device.do("Replay", operator=MacroOperator(path))
+    await device.key("home")
+    result: ExecutionResult[BaseModel] = await MacroOperator(path).do(device, "Replay")
     print("macro replay:", result.success)
 
     print("── macro demo: done ──")
@@ -109,25 +114,41 @@ async def macro_demo(device: Device) -> None:
 # ════════════════════════════════════════════════════════════════════════════
 
 
-async def credentials_demo(device: Device) -> None:
+async def credentials_demo(device: AsyncDevice) -> None:
     print("── credentials demo: start ──")
 
-    # Step 1: attach a local credential provider.
-    vault = DictCredentials({"demo_password": "not-a-real-secret"})
-    await vault.bind(device)
+    vault = DictCredentials({"demo_password": "not-a-real-secret"}, device=device)
+    try:
+        # Open Settings and focus its search field.
+        await device.start_app("com.android.settings")
+        await device.wait(2)
+        state = await device.observe()
+        if state.focused_input is None:
+            search = next(
+                (
+                    item
+                    for item in state.elements or ()
+                    if any(
+                        "search" in (value or "").lower()
+                        for value in (
+                            item.text,
+                            item.content_description,
+                            item.resource_id,
+                        )
+                    )
+                ),
+                None,
+            )
+            if search is None:
+                raise RuntimeError("Settings search entry not found")
+            await device.tap_element(search)
+            await device.wait(1)
 
-    # Step 2: open Settings and focus its search field.
-    await device.start_app("com.android.settings")
-    await device.wait(2)
-    await device.state.refresh()
-    search = next(
-        item for item in device.state.current.elements if "search" in str(item).lower()
-    )
-    await device.tap_element(search["index"])
-
-    # Step 3: type directly; the value is never logged or sent to the model.
-    await vault.type_field(None, "password", name="demo_password")
-    await device.press_button("home")
+        # Type directly; the value is never logged or sent to the model.
+        await vault.type_secret("demo_password")
+        await device.key("home")
+    finally:
+        await vault.close()
     print("── credentials demo: done ──")
 
 
@@ -143,13 +164,16 @@ async def vault_demo() -> None:
     vault = CloudCredentials()
     package = "ai.mobilerun.demo"
     name = f"demo-{uuid4().hex}"
-    await vault.save(package, name, {"password": "not-a-real-secret"})
     try:
+        await vault.save(package, name, {"password": "not-a-real-secret"})
         # Step 2: list names without printing values.
         print("vault names:", [item["name"] for item in await vault.list(package)])
     finally:
         # Step 3: delete the throwaway credential even if listing fails.
-        await vault.delete(package, name)
+        try:
+            await vault.delete(package, name)
+        finally:
+            await vault.close()
     print("── vault demo: done ──")
 
 
@@ -158,25 +182,27 @@ async def vault_demo() -> None:
 # ════════════════════════════════════════════════════════════════════════════
 
 
-async def local_app_install_demo(device: Device) -> None:
+async def local_app_install_demo(device: AsyncDevice) -> None:
     print("── local app install demo: start ──")
     # Step 1: keep the local Counter app installed for later use.
     if Path(APK).is_file():
-        await device.install_apk(APK, reinstall=True)
+        await device.install_app(APK, reinstall=True)
     else:
         print("Set MOBILERUN_SMOKE_APK to an existing APK to run the install demo.")
     print("── local app install demo: done ──")
 
 
-async def cloud_app_install_demo(cloud: Device) -> None:
+async def cloud_app_install_demo(cloud: AsyncDevice) -> None:
     print("── cloud app install demo: start ──")
     if Path(APK).is_file():
         # Step 1: upload or reuse the APK in the cloud app library.
-        app = await upload_app(APK, billing=get_settings().MOBILERUN_BILLING)
-        print("app package:", app.package, "version:", app.version)
+        app = await Workspace(billing=get_settings().MOBILERUN_BILLING).upload_app(APK)
+        print(
+            "app package:", app.identity.app_id, "version:", app.identity.version_name
+        )
         # Step 2: install, then remove it from the cloud phone only.
-        await cloud.install_app(app)
-        await cloud.uninstall_app(app.package)
+        await cloud.install_app(app.identity)
+        await cloud.uninstall_app(app.identity.app_id)
     else:
         print("Set MOBILERUN_SMOKE_APK to an existing APK to run the install demo.")
     print("── cloud app install demo: done ──")
@@ -187,13 +213,23 @@ async def cloud_app_install_demo(cloud: Device) -> None:
 # ════════════════════════════════════════════════════════════════════════════
 
 
-async def new_cloud_device_demo() -> None:
+async def new_cloud_device_demo(run: AsyncMobilerun) -> None:
     print("── new cloud device demo: start ──")
     if NEW_CLOUD_DEVICE:
         # Step 1: the phone is automatically terminated when the context ends.
-        async with CloudDevice(billing="paid") as fresh:
+        settings = get_settings()
+        proxy = await CloudRotatingProxy.select(settings.MOBILERUN_CLOUD_PROXY_COUNTRY)
+        async with await run.create_cloud(
+            plan=BillingPolicy.cloud_phone_plan(
+                "minute", billing=settings.MOBILERUN_BILLING
+            ),
+            keep=False,
+            proxy=proxy.as_device_proxy(),
+        ) as fresh:
             print("new cloud device:", fresh.device_id)
-            Path("fresh-cloud-screenshot.png").write_bytes(await fresh.screenshot())
+            Path("fresh-cloud-screenshot.png").write_bytes(
+                await fresh.screenshot_bytes()
+            )
     else:
         print("new cloud device: skip (NEW_CLOUD_DEVICE is False)")
     print("── new cloud device demo: done ──")
@@ -204,56 +240,55 @@ async def new_cloud_device_demo() -> None:
 # ════════════════════════════════════════════════════════════════════════════
 
 
-async def emulator_demo() -> None:
+async def emulator_demo(run: AsyncMobilerun) -> None:
     print("── emulator demo: start ──")
     if ANDROID_AVD:
         # Step 1: a running AVD is reused; otherwise the configured AVD starts.
-        emulator = await AndroidDevice(avd=ANDROID_AVD)
-        try:
-            Path("emulator-screenshot.png").write_bytes(await emulator.screenshot())
-        finally:
-            await emulator.close()
+        async with await run.start_emulator(ANDROID_AVD) as emulator:
+            Path("emulator-screenshot.png").write_bytes(
+                await emulator.screenshot_bytes()
+            )
     else:
         print("emulator: skip (set MOBILERUN_ANDROID_DEVICE_TYPE)")
     print("── emulator demo: done ──")
 
 
-async def agent_demo(cloud: Device) -> None:
+async def agent_demo(cloud: AsyncDevice, operator: "Operator") -> None:
     # Ask the cloud agent to act, check the result, and return typed output.
-    if AGENT:
-        result = await cloud.do("Open the Battery settings")
-        print("do:", result.success)
-        result = await cloud.expect("The Battery settings are open")
-        print("expect:", result.passed)
-        result = await cloud.do("Find the Android version", output=AndroidVersion)
-        if result.success and result.output:
-            print("Android version:", result.output.version)
-        else:
-            print(f"typed output: failed ({result.answer})")
+    opened: ExecutionResult[BaseModel] = await operator.do(
+        cloud, "Open the Battery settings"
+    )
+    print("do:", opened.success)
+    check = await operator.expect(cloud, "The Battery settings are open")
+    print("expect:", check.passed)
+    result = await operator.do(cloud, "Find the Android version", output=AndroidVersion)
+    if result.success and result.output:
+        print("Android version:", result.output.version)
+    else:
+        print(f"typed output: failed ({result.answer})")
 
 
 # ════════════════════════════════════════════════════════════════════════════
-# POOL DEMO: one call runs on both devices at the same time
+# MULTI-DEVICE DEMO: loop explicitly over borrowed devices and their operators
 # ════════════════════════════════════════════════════════════════════════════
 
 
-async def pool_demo(device: Device, cloud: Device) -> None:
-    print("── pool demo: start ──")
-
-    # Step 1: group both devices into a pool.
-    pool = DevicePool([device, cloud])
-
-    # Step 2: every pool call runs on all devices and returns one result each.
-    images = await pool.screenshot()
-    print("pool screenshots:", len(images))
-    await pool.press_button("home")
-
-    # Step 3 (AGENT only): each device uses its own operator.
-    if AGENT:
-        print("pool do:", await pool.do("Open the Settings app"))
-        print("pool expect:", await pool.expect("The Settings app is open"))
-
-    print("── pool demo: done ──")
+async def multiple_devices_demo(
+    devices: tuple[tuple[AsyncDevice, "Operator | None"], ...],
+) -> None:
+    print("── multi-device demo: start ──")
+    images = []
+    for device, operator in devices:
+        images.append(await device.screenshot_bytes())
+        await device.key("home")
+        if operator is not None:
+            result: ExecutionResult[BaseModel] = await operator.do(
+                device, "Open the Settings app"
+            )
+            check = await operator.expect(device, "The Settings app is open")
+            print("device do:", result.success, "expect:", check.passed)
+    print("screenshots:", len(images))
+    print("── multi-device demo: done ──")
 
 
 def sandbox_and_skills() -> None:
@@ -264,44 +299,70 @@ def sandbox_and_skills() -> None:
     print("skills:", [skill.name for skill in list_skills()])
 
 
-async def local_demos(device: Device) -> None:
+async def local_demos(device: AsyncDevice) -> None:
     await local_basics(device)
     await macro_demo(device)
     await credentials_demo(device)
     await local_app_install_demo(device)
 
 
-async def cloud_demos(cloud: Device) -> None:
+async def cloud_demos(cloud: AsyncDevice, operator: "Operator | None") -> None:
     await cloud_basics(cloud)
-    await agent_demo(cloud)
+    if operator is not None:
+        await agent_demo(cloud, operator)
     await vault_demo()
     await cloud_app_install_demo(cloud)
 
 
-async def main() -> None:
-    # Connect to both devices.
-    if AGENT:
-        device = AndroidDevice(LOCAL_SERIAL, operator=AgentOperator())
-    else:
-        device = AndroidDevice(LOCAL_SERIAL)
-    cloud = CloudDevice(CLOUD_DEVICE_ID)
-    await device._ensure_connected()
-    await cloud._ensure_connected()
+async def offline() -> None:
     sandbox_and_skills()
-
-    # Run both devices at once, keeping each device's demos in order.
-    await asyncio.gather(local_demos(device), cloud_demos(cloud))
-
-    # The pool uses both devices, so run it after their individual demos.
-    await pool_demo(device, cloud)
-    await new_cloud_device_demo()
-    await emulator_demo()
+    async with fake_device() as device:
+        await credentials_demo(device)
 
 
-def cli(argv: list[str] | None = None) -> None:
+async def main(*, serial: str | None = None, cloud_device: str | None = None) -> None:
+    async with AsyncExitStack() as stack:
+        run = await stack.enter_async_context(
+            AsyncMobilerun(
+                bearer=LoginStore.from_settings().resolve_api_key(),
+                base_url=get_settings().MOBILERUN_CLOUD_BASE_URL,
+                hitl_gate=cli_hitl_gate(yes=True),  # The demo prompt already approved.
+            )
+        )
+        device = await run.connect(
+            await run.local.select_android(serial), backend="local-android-adb"
+        )
+        cloud = await run.connect(
+            await choose_cloud(run, cloud_device), backend="cloud"
+        )
+        local_operator = cloud_operator = None
+        if AGENT:
+            sdk = await stack.enter_async_context(
+                cloud_client(billing=get_settings().MOBILERUN_BILLING)
+            )
+            local_operator = AgentOperator()
+            cloud_operator = CloudTaskOperator(client=sdk)
+        sandbox_and_skills()
+
+        # Run both devices at once, keeping each device's demos in order.
+        async with asyncio.TaskGroup() as demos:
+            demos.create_task(local_demos(device))
+            demos.create_task(cloud_demos(cloud, cloud_operator))
+
+        await multiple_devices_demo(((device, local_operator), (cloud, cloud_operator)))
+        await new_cloud_device_demo(run)
+        await emulator_demo(run)
+
+
+def cli(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    add_mode(parser)
+    parser.add_argument("--serial", help="Local Android serial")
+    parser.add_argument("--cloud-device", help="Existing cloud device ID")
     parser.add_argument("--yes", action="store_true", help="Approve paid usage")
     args = parser.parse_args(argv)
+    if not args.live:
+        return run_live(offline())
     if not args.yes:
         costs = "Cloud task and LLM use can cost money"
         if NEW_CLOUD_DEVICE:
@@ -312,11 +373,11 @@ def cli(argv: list[str] | None = None) -> None:
             answer = ""
         if answer.strip().lower() not in {"y", "yes"}:
             print("Cancelled.")
-            return
+            return 0
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
     logging.getLogger("mobilerun.actions").setLevel(logging.INFO)
-    asyncio.run(main())
+    return run_live(main(serial=args.serial, cloud_device=args.cloud_device))
 
 
 if __name__ == "__main__":
-    cli()
+    sys.exit(cli())

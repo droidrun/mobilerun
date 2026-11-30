@@ -3,18 +3,17 @@
 import sys
 from collections.abc import Awaitable, Callable
 from contextlib import redirect_stdout
-from typing import Any, TypeVar
+from typing import Any, TypeVar, overload
 
 import click
 
-from mobilerun.clients.cloud.billing import (
-    billing_prompt_is_interactive,
-    with_billing_retry,
-)
+from mobilerun.clients.cloud.billing_policy import BillingPolicy
 from mobilerun.config.settings import get_settings
 from mobilerun.errors.base import MobilerunError
 from mobilerun.errors.cloud import BillingRequired
 from mobilerun.models.billing import Billing
+from mobilerun.utils.billing.retry import with_billing_retry
+from mobilerun.utils.terminal import can_prompt
 
 F = TypeVar("F", bound=Callable[..., Any])
 T = TypeVar("T")
@@ -50,7 +49,7 @@ async def invoke_with_billing(
 
 def require_consent_possible(*, yes: bool) -> None:
     """Refuse early when consent was not given and no terminal can ask for it."""
-    if not yes and not billing_prompt_is_interactive():
+    if not yes and not can_prompt(sys.stderr):
         raise BillingConsentError(
             "Refusing to proceed without confirmation; pass --yes."
         )
@@ -72,17 +71,40 @@ async def _confirm(message: str) -> bool:
     return True
 
 
-def billing_option(function: F) -> F:
-    return click.option(
+@overload
+def billing_option(function: F) -> F: ...
+
+
+@overload
+def billing_option(*, minimum: Billing, operation: str) -> Callable[[F], F]: ...
+
+
+def billing_option(
+    function: F | None = None,
+    *,
+    minimum: Billing | None = None,
+    operation: str = "Cloud request",
+) -> F | Callable[[F], F]:
+    def preflight(ctx: click.Context, param: click.Parameter, value: str) -> Billing:
+        if ctx.resilient_parsing or minimum is None:
+            return Billing(value)
+        try:
+            return BillingPolicy(value).require(minimum, operation)
+        except BillingRequired as exc:
+            raise click.ClickException(str(exc)) from None
+
+    decorate = click.option(
         "--billing",
         type=click.Choice([mode.value for mode in Billing]),
         default=lambda: get_settings().MOBILERUN_BILLING.value,
         show_default="MOBILERUN_BILLING",
+        callback=preflight if minimum is not None else None,
         help=(
             "Billing mode: no_commerce blocks purchases; included allows included resources; "
             "paid allows paid resources. Default: MOBILERUN_BILLING (paid)."
         ),
-    )(function)
+    )
+    return decorate if function is None else decorate(function)
 
 
 def creation_warning(billing: str) -> str:

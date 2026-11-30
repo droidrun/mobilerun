@@ -8,6 +8,8 @@ T = TypeVar("T", bound=BaseModel)
 
 
 class ExecutionResult(BaseModel, Generic[T]):
+    """Result of running a task on a device."""
+
     success: bool
     answer: str | None = None
     output: T | None = None

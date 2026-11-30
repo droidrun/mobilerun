@@ -5,7 +5,11 @@ import click
 from mobilerun.cli.base.menu import MenuGroup
 from mobilerun.utils.paths import local_store_path
 
-from . import commands
+from .activation import disable_command, enable_command
+from .deploy import deploy_command
+from .fire import fire_command
+from .list import list_command
+from .runs import runs_command
 
 
 @click.group(cls=MenuGroup)
@@ -28,11 +32,11 @@ def path(as_json: bool) -> None:
 
 
 for command in (
-    commands.deploy_command,
-    commands.list_command,
-    commands.fire_command,
-    commands.runs_command,
-    commands.enable_command,
-    commands.disable_command,
+    deploy_command,
+    list_command,
+    fire_command,
+    runs_command,
+    enable_command,
+    disable_command,
 ):
     sandbox.add_command(command)

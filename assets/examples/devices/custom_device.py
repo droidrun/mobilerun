@@ -4,8 +4,9 @@ import argparse
 import asyncio
 from pathlib import Path
 
-from mobilerun.config.settings import get_settings
 from mobilerun.core.devices import AndroidDevice
+
+from mobilerun.config.settings import get_settings
 
 
 class MyAndroidDevice(AndroidDevice):

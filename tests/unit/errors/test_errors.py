@@ -3,8 +3,6 @@
 import ast
 import asyncio
 import importlib
-import logging
-import traceback
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -13,15 +11,12 @@ import pytest
 from mobilerun_sdk import APIStatusError
 
 from mobilerun.clients.cloud import mailboxes, numbers
-from mobilerun.clients.portal.state_fetch import fetch_state_with_retry
-from mobilerun.core.extensions import Extension, action
 from mobilerun.errors import (
     BillingError,
     CloudConflict,
     CloudServiceUnavailable,
+    CredentialFieldNotFound,
     ExpectationInconclusive,
-    ExtensionActionError,
-    StateFetchFailed,
 )
 from mobilerun.errors.base import CloudError, DeviceError, MobilerunError, is_value_safe
 from mobilerun.models.billing import Billing
@@ -33,65 +28,34 @@ from tests.support.paths import REPO_ROOT
     [
         ("mobilerun.errors.credentials", "CredentialNotFoundError"),
         ("mobilerun.errors.device", "DeviceAuthError"),
-        ("mobilerun.errors.device", "DeviceNotFound"),
-        (
-            "mobilerun.errors.device",
-            "DeviceOperationNotSupported",
-        ),
         ("mobilerun.errors.operators", "ExpectationFailed"),
         ("mobilerun.errors.cloud", "InvalidAPIKeyError"),
-        (
-            "mobilerun.errors.credentials",
-            "LocalCredentialsNotAllowed",
-        ),
         ("mobilerun.errors.operators", "OperatorNotAvailable"),
         ("mobilerun.errors.operators", "OperatorNotSupported"),
-        ("mobilerun.errors.device", "PortalApkNotFound"),
-        ("mobilerun.errors.device", "PortalInstallFailed"),
-        ("mobilerun.errors.device", "UnsupportedStateCapability"),
-        ("mobilerun.errors.device", "StateFetchFailed"),
         ("mobilerun.macro.errors", "MacroMismatch"),
-        ("mobilerun.config.loader", "OutdatedConfigError"),
+        ("mobilerun.errors.config", "OutdatedConfigError"),
     ],
 )
 def test_errors_share_root(module, name):
     assert issubclass(getattr(importlib.import_module(module), name), MobilerunError)
 
 
-def test_new_error_types_keep_builtin_compatibility():
-    from mobilerun.errors import CredentialFormatError, DeviceNotReady, PlaceholderError
+def test_invalid_values_raise_typed_errors():
+    from mobilerun.errors import CredentialFormatError
+    from mobilerun.models.credentials import Credential
 
     assert issubclass(CredentialFormatError, ValueError)
-    assert issubclass(DeviceNotReady, RuntimeError)
-    assert issubclass(PlaceholderError, ValueError)
-
-
-def test_invalid_values_raise_typed_errors():
-    from mobilerun.core.credentials.base import normalize
-    from mobilerun.core.state.view import UIStateView
-    from mobilerun.errors import CredentialFormatError, DeviceNotReady
-
     with pytest.raises(CredentialFormatError):
-        normalize({"app": 123})
-    with pytest.raises(DeviceNotReady):
-        _ = UIStateView(None).current
+        Credential.from_mapping({"app": 123})
 
 
 def test_error_classes_discovered_by_ast_share_root():
     root = REPO_ROOT / "mobilerun"
     named_errors = {
-        "DeviceNotFound",
-        "DeviceNotReady",
-        "DeviceOperationNotSupported",
         "ExpectationFailed",
         "ExpectationInconclusive",
-        "LocalCredentialsNotAllowed",
         "OperatorNotAvailable",
         "OperatorNotSupported",
-        "PortalApkNotFound",
-        "PortalInstallFailed",
-        "StateFetchFailed",
-        "UnsupportedStateCapability",
         "MacroMismatch",
         "SandboxNotImplemented",
     }
@@ -119,38 +83,16 @@ def test_inconclusive_verdict_keeps_sensitive_details_out_of_message():
     assert isinstance(error, DeviceError)
 
 
-def test_portal_error_does_not_expose_device_state(caplog):
-    async def fetch():
-        return {"error": "secret-error", "phone_state": "secret-state"}
-
-    with pytest.raises(StateFetchFailed) as caught:
-        asyncio.run(fetch_state_with_retry(fetch, max_retries=1, retry_delays=[0]))
-    assert "secret" not in str(caught.value)
-    assert "secret" not in caplog.text
+def test_free_text_cloud_error_is_not_value_safe():
+    assert not is_value_safe(CloudServiceUnavailable("PRIVATE-CANARY"))
 
 
-@pytest.mark.parametrize("level", [logging.INFO, logging.DEBUG])
-def test_sensitive_direct_free_text_cloud_error_is_wrapped(level, caplog):
-    caplog.set_level(level, logger="mobilerun")
-    canary = "PRIVATE-CANARY"
-
-    class Vault(Extension):
-        @action(sensitive_parameters=frozenset({"password"}))
-        async def login(self, password: str) -> None:
-            """Reject unsafe legacy cloud messages."""
-            raise CloudServiceUnavailable(password)
-
-    with pytest.raises(ExtensionActionError) as caught:
-        asyncio.run(Vault().login(canary))
-    assert caught.value.cause_type == "CloudServiceUnavailable"
-    assert caught.value.__cause__ is None
-    assert canary not in "".join(traceback.format_exception(caught.value))
+def test_value_safety_requires_a_framework_error_contract():
+    assert is_value_safe(CredentialFieldNotFound("Credential field not found"))
+    assert not is_value_safe(RuntimeError("PRIVATE-CANARY"))
 
 
-@pytest.mark.parametrize("level", [logging.INFO, logging.DEBUG])
-@pytest.mark.parametrize("sensitive", [False, True])
-def test_real_number_messages_wrapper_drops_unsafe_sdk_chain(level, sensitive, caplog):
-    caplog.set_level(level, logger="mobilerun")
+def test_number_messages_renders_only_safe_sdk_diagnostics():
     canary = "SDK-PRIVATE-CANARY"
     request = httpx.Request("GET", "https://example.invalid/numbers")
     response = httpx.Response(
@@ -163,77 +105,19 @@ def test_real_number_messages_wrapper_drops_unsafe_sdk_chain(level, sensitive, c
         )
     )
 
-    class Inbox(Extension):
-        @action(
-            sensitive_parameters=frozenset({"password"}) if sensitive else frozenset()
-        )
-        async def read(self, password: str) -> None:
-            """Read through the real SDK translation boundary."""
-            await numbers.messages("number-id", billing=Billing.NO_COMMERCE, client=sdk)
-
     with pytest.raises(CloudServiceUnavailable) as caught:
-        asyncio.run(Inbox().read(canary))
+        asyncio.run(
+            numbers.Numbers(billing=Billing.NO_COMMERCE, client=sdk).messages(
+                "number-id"
+            )
+        )
     error = caught.value
-    assert error.value_safe
+    assert is_value_safe(error)
     assert error.status == 503
     assert error.operation == "List SMS messages"
-    assert error.request_id == "support-id"
-    assert error.__cause__ is None
-    assert error.__context__ is None
-    assert canary not in "".join(traceback.format_exception(error))
+    assert error.request_id is None and "support-id" not in str(error)
+    assert canary not in str(error) + repr(error)
     sdk.numbers.messages.list.assert_awaited_once()
-
-
-@pytest.mark.parametrize("explicit", [False, True])
-@pytest.mark.parametrize("level", [logging.INFO, logging.DEBUG])
-def test_safe_chain_preserves_identity_metadata_and_only_safe_causes(
-    explicit, level, caplog
-):
-    caplog.set_level(level, logger="mobilerun")
-    canary = "CHAIN-PRIVATE-CANARY"
-    unsafe = CloudError(canary)
-    safe_cause = CloudError(operation="List SMS messages", status=503)
-    safe_cause.__cause__ = unsafe
-    top = CloudServiceUnavailable(status=503, detail={"raw": canary})
-
-    class Resource(Extension):
-        @action(sensitive_parameters=frozenset({"password"}))
-        async def run(self, password: str) -> None:
-            """Retain the typed error, not backend contexts."""
-            try:
-                raise safe_cause
-            except CloudError:
-                if explicit:
-                    raise top from safe_cause
-                raise top  # noqa: B904 -- exercise implicit SDK-style context.
-
-    with pytest.raises(CloudServiceUnavailable) as caught:
-        asyncio.run(Resource().run(canary))
-    assert caught.value is top
-    assert top.detail == {"raw": canary}
-    assert top.__context__ is None
-    assert top.__cause__ is (safe_cause if explicit else None)
-    if explicit:
-        assert safe_cause.__cause__ is None
-        assert safe_cause.__context__ is None
-    assert canary not in "".join(traceback.format_exception(top))
-
-
-def test_safe_cause_cycles_are_removed():
-    top, cause = CloudError(), CloudError()
-    top.__cause__, cause.__cause__ = cause, top
-
-    class Resource(Extension):
-        @action
-        async def run(self) -> None:
-            """Avoid retaining cyclic safe exception chains."""
-            raise top
-
-    with pytest.raises(CloudError) as caught:
-        asyncio.run(Resource().run())
-    assert caught.value is top
-    assert top.__cause__ is cause
-    assert cause.__cause__ is None
 
 
 def test_typed_cloud_fields_do_not_render_arbitrary_labels_or_status():
@@ -268,35 +152,8 @@ def test_new_cloud_operation_labels_are_retained(operation):
     )
 
 
-@pytest.mark.parametrize("level", [logging.INFO, logging.DEBUG])
-@pytest.mark.parametrize("on_cause", [False, True])
-def test_safe_errors_drop_notes_on_every_retained_exception(level, on_cause, caplog):
-    caplog.set_level(level, logger="mobilerun")
-    canary = "NOTE-PRIVATE-CANARY"
-    top, cause = CloudServiceUnavailable(status=503), CloudError(status=503)
-    top.__cause__ = cause
-
-    class Resource(Extension):
-        @action(sensitive_parameters=frozenset({"password"}))
-        async def run(self, password: str) -> None:
-            """Do not propagate provider notes as safe diagnostics."""
-            (cause if on_cause else top).add_note(password)
-            raise top
-
-    with pytest.raises(CloudServiceUnavailable) as caught:
-        asyncio.run(Resource().run(canary))
-    assert caught.value is top
-    assert top.__cause__ is cause
-    assert not getattr(top, "__notes__", [])
-    assert not getattr(cause, "__notes__", [])
-    assert canary not in "".join(traceback.format_exception(top))
-
-
-@pytest.mark.parametrize("level", [logging.INFO, logging.DEBUG])
-@pytest.mark.parametrize("sensitive", [False, True])
 @pytest.mark.parametrize("bypass", ["str", "repr", "init", "args", "opted_str"])
-def test_cloud_rendering_bypasses_are_wrapped(level, sensitive, bypass, caplog):
-    caplog.set_level(level, logger="mobilerun")
+def test_cloud_rendering_bypasses_are_not_value_safe(bypass):
     canary = "RENDER-PRIVATE-CANARY"
 
     class CustomString(CloudServiceUnavailable):
@@ -326,22 +183,10 @@ def test_cloud_rendering_bypasses_are_wrapped(level, sensitive, bypass, caplog):
     }[bypass]
     original = error_type(status=503, detail=canary)
 
-    class Resource(Extension):
-        @action(
-            sensitive_parameters=frozenset({"password"}) if sensitive else frozenset()
-        )
-        async def run(self, password: str) -> None:
-            """Reject mutable or unaudited error rendering."""
-            if bypass == "args":
-                original.args = (password,)
-            raise original
-
-    with pytest.raises(ExtensionActionError) as caught:
-        asyncio.run(Resource().run(canary))
-    assert caught.value.__cause__ is None
-    assert canary not in "".join(traceback.format_exception(caught.value))
     if bypass == "args":
+        original.args = (canary,)
         assert canary not in str(original)
+    assert not is_value_safe(original)
 
 
 def test_private_cloud_message_is_write_once():
@@ -358,7 +203,7 @@ def test_private_cloud_message_is_write_once():
 @pytest.mark.parametrize(
     "contract", ["stock", "inherited", "explicit", "payment", "purchase"]
 )
-def test_audited_or_explicit_safe_rendering_retains_error_identity(contract):
+def test_audited_or_explicit_safe_rendering_is_value_safe(contract):
     from mobilerun.errors import PaymentRequired, PurchaseInProgress
     from mobilerun.models.checkout import Checkout
 
@@ -386,50 +231,10 @@ def test_audited_or_explicit_safe_rendering_retains_error_identity(contract):
         "purchase": lambda: PurchaseInProgress("id", checkout),
     }[contract]()
 
-    class Resource(Extension):
-        @action
-        async def run(self) -> None:
-            """Keep audited renderers and explicit safe-rendering opt-ins."""
-            raise original
-
-    with pytest.raises(type(original)) as caught:
-        asyncio.run(Resource().run())
-    assert caught.value is original
+    assert is_value_safe(original)
 
 
-@pytest.mark.parametrize("level", [logging.INFO, logging.DEBUG])
-@pytest.mark.parametrize("bypass", ["str", "args"])
-def test_retained_cloud_causes_are_revalidated(level, bypass, caplog):
-    caplog.set_level(level, logger="mobilerun")
-    canary = "CAUSE-RENDER-PRIVATE-CANARY"
-
-    class Custom(CloudServiceUnavailable):
-        def __str__(self):
-            return self.detail
-
-    cause = Custom(status=503, detail=canary) if bypass == "str" else CloudError()
-    if bypass == "args":
-        cause.args = (canary,)
-    top = CloudServiceUnavailable(status=503)
-    top.__cause__ = cause
-
-    class Resource(Extension):
-        @action(sensitive_parameters=frozenset({"password"}))
-        async def run(self, password: str) -> None:
-            """Drop a cause whose rendering contract no longer holds."""
-            raise top
-
-    with pytest.raises(CloudServiceUnavailable) as caught:
-        asyncio.run(Resource().run(canary))
-    assert caught.value is top
-    assert top.__cause__ is None
-    assert canary not in "".join(traceback.format_exception(top))
-
-
-@pytest.mark.parametrize("level", [logging.INFO, logging.DEBUG])
-@pytest.mark.parametrize("as_cause", [False, True])
-def test_computed_hint_is_never_trusted(level, as_cause, caplog):
-    caplog.set_level(level, logger="mobilerun")
+def test_computed_hint_is_never_trusted():
     canary = "HINT-PRIVATE-CANARY"
 
     class ComputedHint(CloudServiceUnavailable):
@@ -437,29 +242,9 @@ def test_computed_hint_is_never_trusted(level, as_cause, caplog):
         def _hint(self):
             return str(self.detail)
 
-    original = ComputedHint(status=503, detail=canary)
-    top = CloudServiceUnavailable(status=503) if as_cause else original
-    if as_cause:
-        top.__cause__ = original
-
-    class Resource(Extension):
-        @action
-        async def run(self) -> None:
-            """Apply the allowlist to top-level errors and retained causes."""
-            raise top
-
-    if as_cause:
-        with pytest.raises(CloudServiceUnavailable) as caught:
-            asyncio.run(Resource().run())
-        assert caught.value is top
-    else:
-        with pytest.raises(ExtensionActionError) as caught:
-            asyncio.run(Resource().run())
-    assert caught.value.__cause__ is None
-    assert canary not in "".join(traceback.format_exception(caught.value))
+    assert not is_value_safe(ComputedHint(status=503, detail=canary))
 
 
-@pytest.mark.parametrize("level", [logging.INFO, logging.DEBUG])
 @pytest.mark.parametrize(
     "addition",
     [
@@ -475,9 +260,7 @@ def test_computed_hint_is_never_trusted(level, as_cause, caplog):
         "nested_behavior",
     ],
 )
-def test_extra_subclass_behavior_is_untrusted(level, addition, caplog):
-    caplog.set_level(level, logger="mobilerun")
-
+def test_extra_subclass_behavior_is_untrusted(addition):
     def extra(self):
         return "not-rendering-related"
 
@@ -500,17 +283,7 @@ def test_extra_subclass_behavior_is_untrusted(level, addition, caplog):
         "args": {"args": property(lambda self: (CloudError.__str__(self),))},
     }[addition]
     custom = type("ExtraBehavior", (CloudServiceUnavailable,), attrs)
-    original = custom(status=503)
-
-    class Resource(Extension):
-        @action
-        async def run(self) -> None:
-            """Unknown subclass behavior is not audited by inheritance."""
-            raise original
-
-    with pytest.raises(ExtensionActionError) as caught:
-        asyncio.run(Resource().run())
-    assert caught.value.__cause__ is None
+    assert not is_value_safe(custom(status=503))
 
 
 @pytest.mark.parametrize(
@@ -523,19 +296,9 @@ def test_extra_subclass_behavior_is_untrusted(level, addition, caplog):
         {"__annotations__": {"retryable": bool}, "retryable": True},
     ],
 )
-def test_plain_constant_subclasses_retain_identity(attrs):
+def test_plain_constant_subclasses_are_value_safe(attrs):
     custom = type("ConstantData", (CloudServiceUnavailable,), attrs)
-    original = custom(status=503)
-
-    class Resource(Extension):
-        @action
-        async def run(self) -> None:
-            """Constant class metadata does not add rendering behavior."""
-            raise original
-
-    with pytest.raises(custom) as caught:
-        asyncio.run(Resource().run())
-    assert caught.value is original
+    assert is_value_safe(custom(status=503))
 
 
 @pytest.mark.parametrize("parent_behavior", [False, True])
@@ -563,15 +326,7 @@ def test_static_classvar_hint_is_allowed_and_not_read_from_instance():
     original = StaticHint(status=503)
     assert "Wait for the service to recover." in str(original)
 
-    class Resource(Extension):
-        @action
-        async def run(self) -> None:
-            """Static allowlisted ClassVar data does not alter behavior."""
-            raise original
-
-    with pytest.raises(StaticHint) as caught:
-        asyncio.run(Resource().run())
-    assert caught.value is original
+    assert is_value_safe(original)
 
 
 def test_mro_does_not_hide_behavior_after_the_cloud_base():
@@ -582,16 +337,7 @@ def test_mro_does_not_hide_behavior_after_the_cloud_base():
     class Mixed(CloudServiceUnavailable, Behavior):
         pass
 
-    original = Mixed(status=503)
-
-    class Resource(Extension):
-        @action
-        async def run(self) -> None:
-            """Inspect every unaudited MRO entry, including late mixins."""
-            raise original
-
-    with pytest.raises(ExtensionActionError):
-        asyncio.run(Resource().run())
+    assert not is_value_safe(Mixed(status=503))
 
 
 @pytest.mark.parametrize(
@@ -609,13 +355,12 @@ def test_create_capacity_conflict(module, resource, plural, code):
     with pytest.raises(
         BillingError if code == "included_capacity_unavailable" else CloudConflict
     ) as caught:
-        asyncio.run(
-            module.create(
-                billing=Billing.PAID,
-                client=sdk,
-                **({"country": "US"} if resource == "numbers" else {}),
+        if module is numbers:
+            asyncio.run(
+                numbers.Numbers(billing=Billing.PAID, client=sdk).create(country="US")
             )
-        )
+        else:
+            asyncio.run(module.Mailboxes(billing=Billing.PAID, client=sdk).create())
     assert is_value_safe(caught.value)
     if code == "included_capacity_unavailable":
         assert f"No included {plural} left" in str(caught.value)
@@ -664,8 +409,8 @@ def test_capacity_country_from_client_never_renders_arbitrary_text():
     sdk = SimpleNamespace(numbers=SimpleNamespace(create=AsyncMock(side_effect=error)))
     with pytest.raises(BillingError) as caught:
         asyncio.run(
-            numbers.create(
-                billing=Billing.INCLUDED, client=sdk, country="PRIVATE-COUNTRY"
+            numbers.Numbers(billing=Billing.INCLUDED, client=sdk).create(
+                country="PRIVATE-COUNTRY"
             )
         )
     assert is_value_safe(caught.value)

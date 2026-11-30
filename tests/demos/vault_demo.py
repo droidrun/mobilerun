@@ -1,131 +1,126 @@
 """Save, use and delete a demo cloud vault credential on a local Android device.
 
 Vault access uses your cloud account; the local device is free. The demo opens
-Settings search and types a non-secret username. Run: python -m tests.demos.vault_demo [--serial emulator-5554].
+Settings search and types a demo username. Use --live to run against a device.
 """
 
 import argparse
-import asyncio
 import sys
+from contextlib import AsyncExitStack
 from pathlib import Path
 from uuid import uuid4
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from mobilerun.core.credentials import CloudCredentials  # noqa: E402
-from mobilerun.core.devices import AndroidDevice  # noqa: E402
+from mobilerun_core import AsyncDevice, AsyncMobilerun, Element  # noqa: E402
+
+from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
+from mobilerun.core.credentials import (
+    CloudCredentials,  # noqa: E402
+    DictCredentials,  # noqa: E402
+)
+from tests.support.demo_cli import add_mode, run_live  # noqa: E402
+from tests.support.devices import FakeDriver, fake_device  # noqa: E402
 
 PACKAGE = "com.example.demo"
 
 
+def search_input(elements: tuple[Element, ...]) -> Element | None:
+    """Find the native Settings search input when it is already open."""
+    return next(
+        (
+            item
+            for item in elements
+            if (item.class_name or "").split(".")[-1] == "EditText"
+        ),
+        None,
+    )
+
+
+async def focus_settings_search(device: AsyncDevice) -> None:
+    """Open Settings search if needed, then clear it and focus its input."""
+    elements = (await device.observe()).elements or ()
+    edit = search_input(elements)
+    if edit is None:
+        search = next(
+            (
+                item
+                for item in elements
+                if any(
+                    "search" in (value or "").lower()
+                    for value in (item.text, item.content_description, item.resource_id)
+                )
+            ),
+            None,
+        )
+        if search is None:
+            raise RuntimeError("Settings search entry not found")
+        await device.tap_element(search)
+        await device.wait(1)
+        elements = (await device.observe()).elements or ()
+        edit = search_input(elements)
+    if edit is None:
+        raise RuntimeError("Settings search input not found")
+    clear = next(
+        (item for item in elements if "clear" in (item.resource_id or "").lower()),
+        None,
+    )
+    if clear is not None:
+        await device.tap_element(clear)
+        edit = search_input((await device.observe()).elements or ())
+    if edit is None:
+        raise RuntimeError("Settings search input not found")
+    await device.tap_element(edit)
+
+
 async def main(serial: str | None = None) -> None:
-    vault = CloudCredentials()
-    device = None
-    bound = False
-    name = f"mobilerun-demo-{uuid4().hex}"
-    attempted_save = False
-    settings_open = False
-    try:
-        device = AndroidDevice(serial)
-        await vault.bind(device)
-        bound = True
+    async with (
+        AsyncMobilerun(hitl_gate=cli_hitl_gate()) as run,
+        AsyncExitStack() as cleanup,
+    ):
+        serial = await run.local.select_android(serial)
+        device = await run.connect(serial, backend="local-android-adb")
+        vault = CloudCredentials(device=device)
+        cleanup.push_async_callback(vault.close)
         for credential in await vault.list(PACKAGE):
             print(
                 f"{credential['package']}: {credential['name']} ({', '.join(credential['fields'])})"
             )
-        # A unique name avoids updating or deleting anyone's existing credential.
-        attempted_save = True
-        await vault.save(
-            PACKAGE, name, {"username": "demo-user", "password": "demo-password"}
-        )
-        # Settings may reopen on its previous search page or its home page.
+        # Clean up even if the save is applied but the response is lost.
+        name = f"mobilerun-demo-{uuid4().hex}"
+        cleanup.push_async_callback(vault.delete, PACKAGE, name)
+        await vault.save(PACKAGE, name, {"username": "demo-user"})
         await device.start_app("com.android.settings")
-        settings_open = True
+        cleanup.push_async_callback(device.key, "home")
         await device.wait(1)
-        state = await device.state.refresh()
-        edit = next(
-            (item for item in state.elements if item.get("className") == "EditText"),
-            None,
-        )
-        if edit is None:
-            search = next(
-                (
-                    item
-                    for item in state.elements
-                    if "search"
-                    in " ".join(
-                        str(item.get(key, ""))
-                        for key in ("text", "contentDescription", "resourceId")
-                    ).lower()
-                    and "index" in item
-                ),
-                None,
-            )
-            if search is None:
-                raise RuntimeError("Settings search entry not found")
-            await device.tap_element(search["index"])
-            await device.wait(1)
-            state = await device.state.refresh()
-            edit = next(
-                (
-                    item
-                    for item in state.elements
-                    if item.get("className") == "EditText"
-                ),
-                None,
-            )
-        if edit is None:
-            raise RuntimeError("Settings search input not found")
-        clear = next(
-            (
-                item
-                for item in state.elements
-                if "clear" in str(item.get("resourceId", "")).lower()
-                and "index" in item
-            ),
-            None,
-        )
-        if clear is not None:
-            await device.tap_element(clear["index"])
-            state = await device.state.refresh()
-            edit = next(
-                (
-                    item
-                    for item in state.elements
-                    if item.get("className") == "EditText"
-                ),
-                None,
-            )
-        if edit is None or "index" not in edit:
-            raise RuntimeError("Settings search input not found")
-        await device.tap_element(edit["index"])
-        await vault.type_field(PACKAGE, "username", name=name)
-        state = await device.state.refresh()
+        await focus_settings_search(device)
+        await vault.type_secret(name, package=PACKAGE, field="username")
+        state = await device.observe()
         if state.focused_text != "demo-user":
             raise RuntimeError("Demo username was not visible in the focused field")
         print(f"Field now contains: {state.focused_text}")
-    finally:
-        try:
-            if settings_open and device is not None:
-                await device.press_button("home")
-        finally:
-            try:
-                if attempted_save:
-                    await vault.delete(PACKAGE, name)
-            finally:
-                try:
-                    if bound:
-                        await vault.unbind()
-                finally:
-                    try:
-                        if device is not None:
-                            await device.close()
-                    finally:
-                        await vault.close()
+
+
+async def offline() -> None:
+    driver = FakeDriver()
+    async with fake_device(driver=driver) as device:
+        vault = DictCredentials(
+            {PACKAGE: {"demo": {"username": "demo-user"}}}, device=device
+        )
+        async with AsyncExitStack() as cleanup:
+            cleanup.push_async_callback(vault.close)
+            await vault.type_secret("demo", package=PACKAGE, field="username")
+        print(f"Offline demo typed username: {driver.calls[-1][1][0]}")
+
+
+def cli(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_mode(parser)
+    parser.add_argument("--serial", default=None, help="Local Android device serial")
+    args = parser.parse_args(argv)
+    return run_live(main(args.serial) if args.live else offline())
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--serial", default=None, help="Local Android device serial")
-    asyncio.run(main(parser.parse_args().serial))
+    sys.exit(cli())

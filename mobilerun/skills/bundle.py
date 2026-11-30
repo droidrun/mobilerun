@@ -49,102 +49,94 @@ def skills_root() -> Path:
     )
 
 
-def skills_roots() -> list[Path]:
-    return [skills_root()]
-
-
 def list_skills() -> list[Skill]:
+    root = skills_root()
     result = []
     seen = {}
-    for root in skills_roots():
-        skill_files = sorted(root.rglob("SKILL.md"))
-        parents = {}
-        guides = sorted(root.rglob("GUIDE.md"))
-        references = sorted(
-            file
-            for file in root.rglob("*.md")
-            if file.parent.name == "references"
-            and file.name not in {"SKILL.md", "GUIDE.md"}
-        )
-        for file in skill_files + guides + references:
-            if not file.is_file():
-                continue
-            text = file.read_text(encoding="utf-8")
-            is_reference = file in references
-            name = file.parent.name if file.name == "SKILL.md" else ""
-            parent = None
-            parent_skill = None
-            if file.name != "SKILL.md":
-                parent_skill = next(
-                    (
-                        parents[p]
-                        for p in (file.parent, *file.parent.parents)
-                        if p in parents
-                    ),
-                    None,
-                )
-                if parent_skill is None:
-                    continue
-                if is_reference and file.parent != parent_skill.path / "references":
-                    continue
-                parent = parent_skill.name
-                if is_reference:
-                    name = f"{parent}-{file.stem}"
-            lines = text.splitlines()
-            if file.name == "GUIDE.md" and (
-                not lines
-                or lines[0].strip() != "---"
-                or not any(line.strip() == "---" for line in lines[1:])
-            ):
-                continue
-            if lines and lines[0].strip() == "---":
-                for line in lines[1:]:
-                    if line.strip() == "---":
-                        break
-                    if line.startswith("name:"):
-                        name = line.partition(":")[2].strip().strip("\"'") or name
-                        break
-            if not name:
-                continue
-            _names([name])
-            if name in {"bundle", "single"}:
-                raise ValueError(f"reserved skill name: {name}")
-            if name in seen:
-                raise ValueError(
-                    f"Duplicate skill name: {name} ({seen[name]}, {file.parent})"
-                )
-            seen[name] = file.parent
-            skill = Skill(
-                name,
+    skill_files = sorted(root.rglob("SKILL.md"))
+    parents = {}
+    guides = sorted(root.rglob("GUIDE.md"))
+    references = sorted(
+        file
+        for file in root.rglob("*.md")
+        if file.parent.name == "references"
+        and file.name not in {"SKILL.md", "GUIDE.md"}
+    )
+    for file in skill_files + guides + references:
+        if not file.is_file():
+            continue
+        text = file.read_text(encoding="utf-8")
+        is_reference = file in references
+        name = file.parent.name if file.name == "SKILL.md" else ""
+        parent = None
+        parent_skill = None
+        if file.name != "SKILL.md":
+            parent_skill = next(
                 (
-                    _reference_description(text, file, parent_skill)
-                    if is_reference and parent_skill
-                    else _description(text)
+                    parents[p]
+                    for p in (file.parent, *file.parent.parents)
+                    if p in parents
                 ),
-                file.parent,
-                root.name,
-                file.parent.relative_to(root),
-                parent,
-                file,
+                None,
             )
-            if file.name == "SKILL.md":
-                parents[file.parent] = skill
-            result.append(skill)
+            if parent_skill is None:
+                continue
+            if is_reference and file.parent != parent_skill.path / "references":
+                continue
+            parent = parent_skill.name
+            if is_reference:
+                name = f"{parent}-{file.stem}"
+        lines = text.splitlines()
+        if file.name == "GUIDE.md" and (
+            not lines
+            or lines[0].strip() != "---"
+            or not any(line.strip() == "---" for line in lines[1:])
+        ):
+            continue
+        if lines and lines[0].strip() == "---":
+            for line in lines[1:]:
+                if line.strip() == "---":
+                    break
+                if line.startswith("name:"):
+                    name = line.partition(":")[2].strip().strip("\"'") or name
+                    break
+        if not name:
+            continue
+        _names([name])
+        if name in {"bundle", "single"}:
+            raise ValueError(f"reserved skill name: {name}")
+        if name in seen:
+            raise ValueError(
+                f"Duplicate skill name: {name} ({seen[name]}, {file.parent})"
+            )
+        seen[name] = file.parent
+        skill = Skill(
+            name,
+            (
+                _reference_description(text, file, parent_skill)
+                if is_reference and parent_skill
+                else _description(text)
+            ),
+            file.parent,
+            root.name,
+            file.parent.relative_to(root),
+            parent,
+            file,
+        )
+        if file.name == "SKILL.md":
+            parents[file.parent] = skill
+        result.append(skill)
     return result
 
 
 def bundle_folders() -> dict[str, Path]:
+    root = skills_root()
     folders = {}
-    for root in skills_roots():
-        for file in sorted(root.rglob("SKILL.md")):
-            relative = file.relative_to(root)
-            if len(relative.parts) < 2:
-                continue
+    for file in sorted(root.rglob("SKILL.md")):
+        relative = file.relative_to(root)
+        if len(relative.parts) >= 2:
             name = relative.parts[0]
-            folder = root / name
-            if name in folders and folders[name] != folder:
-                raise ValueError(f"Duplicate bundle folder: {name}")
-            folders[name] = folder
+            folders[name] = root / name
     return folders
 
 
@@ -196,12 +188,11 @@ def installed(
 
 
 def _protect_bundle(target: Path, names: list[str]) -> None:
-    for root in skills_roots():
-        root = root.resolve()
-        for name in names:
-            dest = (target / name).resolve()
-            if dest == root or dest in root.parents or root in dest.parents:
-                raise ValueError("Target overlaps the bundled skills")
+    root = skills_root().resolve()
+    for name in names:
+        dest = (target / name).resolve()
+        if dest == root or dest in root.parents or root in dest.parents:
+            raise ValueError("Target overlaps the bundled skills")
 
 
 def install(

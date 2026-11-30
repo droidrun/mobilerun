@@ -23,7 +23,8 @@ MAILBOX` waits for a verification code. Create, status and release support `--js
 
 `mailbox messages MAILBOX` lists received emails, and `--json` returns the full
 message summaries. The API reports whether a message contains an OTP, but its
-history response does not include the code itself.
+history response does not include the code itself. Both commands operate on the
+mailbox ID without connecting a phone.
 
 ## Files
 

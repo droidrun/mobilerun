@@ -4,7 +4,6 @@ Cloud tasks and AI can cost money. Run: python -m tests.demos.app_demo [--yes].
 """
 
 import argparse
-import asyncio
 import logging
 import sys
 from pathlib import Path
@@ -12,14 +11,22 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from pydantic import BaseModel
+from mobilerun_core import AsyncDevice, AsyncMobilerun  # noqa: E402
+from pydantic import BaseModel  # noqa: E402
 
-from mobilerun.config.settings import get_settings
-from mobilerun.core.devices import AndroidDevice, CloudDevice, DevicePool
-from mobilerun.core.operator.cloud import CloudTaskOperator
+from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
+from mobilerun.clients.cloud.client import cloud_client  # noqa: E402
+from mobilerun.clients.local.login_store import LoginStore  # noqa: E402
+from mobilerun.config.settings import get_settings  # noqa: E402
+from mobilerun.core.operator.base import Operator  # noqa: E402
+from mobilerun.core.operator.cloud import CloudTaskOperator  # noqa: E402
+from tests.support.demo_cli import (
+    UNREACHABLE,
+    add_mode,
+    choose_cloud,
+    run_live,
+)  # noqa: E402
 
-LOCAL_SERIAL = None
-CLOUD_DEVICE_ID = "86f8d29f-9f59-4e42-ba02-1043c721774e"  # Tester 1
 APK = get_settings().MOBILERUN_SMOKE_APK
 
 
@@ -28,21 +35,27 @@ class CounterValue(BaseModel):
 
 
 # ════════════════════════════════════════════════════════════════════════════
-# COUNTER DEMO: install and count on both devices at the same time
+# COUNTER DEMO: install and count on both devices
 # ════════════════════════════════════════════════════════════════════════════
 
 
-async def install_and_open(pool: DevicePool) -> None:
-    # Step 2: install the local APK on both devices.
-    app = await pool.install_apk(APK)
+def local_operator() -> Operator:
+    """Load the optional agents add-on only when running the demo."""
+    from mobilerun_agents import AgentOperator
 
-    # Step 3: open Counter and let it settle.
-    for device, installed in zip(pool.devices, app, strict=True):
-        await device.start_app(installed.package)
-    await pool.wait(2)
+    return AgentOperator()
 
 
-async def main(yes: bool = False) -> None:
+async def install_and_open(device: AsyncDevice) -> None:
+    # Core uploads the APK before installation when this is the cloud phone.
+    app = await device.install_app(APK)
+    await device.start_app(app.identity.app_id)
+    await device.wait(2)
+
+
+async def main(
+    yes: bool = False, *, serial: str | None = None, cloud_device: str | None = None
+) -> None:
     if not yes:
         try:
             answer = input("This demo uses paid cloud services. Continue? [y/N] ")
@@ -53,41 +66,68 @@ async def main(yes: bool = False) -> None:
             return
     print("── counter demo: start ──")
 
-    # Step 1: connect a local agent and a cloud task device in a pool.
-    device = AndroidDevice(LOCAL_SERIAL)
-    cloud = CloudDevice(CLOUD_DEVICE_ID, operator=CloudTaskOperator())
-    pool = DevicePool([device, cloud])
-    try:
-        await install_and_open(pool)
+    # The demo prompt (or --yes) already approved the operations below.
+    settings = get_settings()
+    async with (
+        AsyncMobilerun(
+            bearer=LoginStore.from_settings().resolve_api_key(),
+            base_url=settings.MOBILERUN_CLOUD_BASE_URL,
+            hitl_gate=cli_hitl_gate(yes=True),
+        ) as run,
+        cloud_client(billing=settings.MOBILERUN_BILLING) as client,
+    ):
+        serial = await run.local.select_android(serial)
+        local = await run.connect(serial, backend="local-android-adb")
+        cloud = await run.connect(
+            await choose_cloud(run, cloud_device), backend="cloud"
+        )
+        devices = (
+            ("local", local, local_operator()),
+            ("cloud", cloud, CloudTaskOperator(client=client)),
+        )
+        for _, device, _ in devices:
+            await install_and_open(device)
 
         # Step 4: count to ten and print each device's typed result.
-        results = await pool.do(
-            "Count to ten: tap the increment button 10 times",
-            output=CounterValue,
-        )
-        for name, result in zip(("local", "cloud"), results, strict=True):
+        for name, device, operator in devices:
+            result = await operator.do(
+                device,
+                "Count to ten: tap the increment button 10 times",
+                output=CounterValue,
+            )
             print(name, "counter:", result.output.value if result.output else None)
 
         # Step 5: check the counter on both devices.
 
-        try:
-            expectations = await pool.expect("The counter shows 10")
-        except Exception as e:
-            print("expect failed:", e)
-        else:
-            for name, result in zip(("local", "cloud"), expectations, strict=True):
-                print(name, "expect:", result.passed)
+        for name, device, operator in devices:
+            try:
+                check = await operator.expect(device, "The counter shows 10")
+            except UNREACHABLE:
+                raise
+            except Exception as e:
+                print("expect failed:", e)
+            else:
+                print(name, "expect:", check.passed)
 
         # Step 6: return both devices to the home screen.
-        await pool.press_button("home")
+        for _, device, _ in devices:
+            await device.key("home")
         print("── counter demo: done ──")
-    finally:
-        await pool.close()
 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
     logging.getLogger("mobilerun.actions").setLevel(logging.INFO)
     parser = argparse.ArgumentParser(description=__doc__)
+    add_mode(parser)
+    parser.add_argument("--serial", help="Local Android serial")
+    parser.add_argument("--cloud-device", help="Existing cloud device ID")
     parser.add_argument("--yes", action="store_true", help="Approve paid cloud usage")
-    asyncio.run(main(yes=parser.parse_args().yes))
+    args = parser.parse_args()
+    if args.live:
+        sys.exit(
+            run_live(
+                main(yes=args.yes, serial=args.serial, cloud_device=args.cloud_device)
+            )
+        )
+    print("Offline counter output:", CounterValue(value=10).model_dump_json())

@@ -94,6 +94,69 @@ _EMPTY = {
 }
 _STRING_HISTORY = {**_POPULATED, "action_history": "a1\na2"}
 
+_UNREPORTED_SCREEN = dict(package=None, activity=None, focus=None, keyboard=None)
+# LastStepBlock reduces the ScreenView to this sanitized template context.
+_MEMORY_CONTEXTS = {
+    "memory/last_step.jinja2": (
+        {
+            "step": 2,
+            "calls": [("tap_element", '{"index": 1}', True, "Opened Settings")],
+            "thought": "Open Settings",
+            "before": _UNREPORTED_SCREEN,
+            "after": dict(
+                package="com.android.settings",
+                activity="Settings",
+                focus='EditText "Search settings"',
+                keyboard=False,
+            ),
+            "screen_changed": True,
+        },
+        {
+            "step": 1,
+            "calls": [],
+            "thought": None,
+            "before": _UNREPORTED_SCREEN,
+            "after": _UNREPORTED_SCREEN,
+            "screen_changed": None,
+        },
+    ),
+    "memory/last_subgoal.jinja2": (
+        {
+            "result": {
+                "subgoal": "Open Settings",
+                "status": {
+                    "message": "Done",
+                    "reason": "complete",
+                    "jev_abstention": None,
+                },
+                "screen_changed": True,
+            },
+            "status": "Succeeded",
+            "before": ("launcher", None),
+            "after": ("com.android.settings", "Settings"),
+            "summary": "",
+            "plan": ["Read battery level"],
+        },
+        {
+            "result": {
+                "subgoal": "Open Settings",
+                "status": {
+                    "message": None,
+                    "reason": "blocked",
+                    "jev_abstention": None,
+                },
+                "screen_changed": None,
+            },
+            "status": "Failed",
+            "before": None,
+            "after": None,
+            "summary": "",
+            "plan": [],
+        },
+    ),
+    "memory/notes.jinja2": ({"notes": ["Battery 100%"]}, {"notes": []}),
+}
+
 TEMPLATES = sorted(PROMPTS_DIR.rglob("*.jinja2")) if PROMPTS_DIR else []
 
 
@@ -118,6 +181,8 @@ def test_bundled_templates_found():
     ids=["populated", "empty", "string-history"],
 )
 def test_bundled_templates_render_identically(path, variables):
+    if contexts := _MEMORY_CONTEXTS.get(path.relative_to(PROMPTS_DIR).as_posix()):
+        variables = variables | contexts[1 if variables is _EMPTY else 0]
     source = path.read_text(encoding="utf-8")
     plain = Environment(
         trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=False

@@ -12,14 +12,57 @@ from unittest.mock import AsyncMock
 import click
 import pytest
 from click.testing import CliRunner
+from mobilerun_core import AsyncMobilerun, DeviceDescriptor, LocalDevices
 
 from mobilerun.cli.app import cli
-from mobilerun.cli.devices.base import discovery, options, selection
-from mobilerun.cli.devices.base.options import device_options
+from mobilerun.cli.devices.base import selection
+from mobilerun.cli.devices.utils import approval
+from mobilerun.cli.devices.utils.connection import discovery
+from mobilerun.config.user_config import MobileConfig
 from mobilerun.macro.cli import macro
 from mobilerun.macro.utils import configure_macro_logging
 from mobilerun.models.results import ExecutionResult
-from tests.support.macro import FakeDevice, write_macro
+from tests.support.devices import FakeDriver, fake_device
+from tests.support.macro import write_macro
+
+replay_module = importlib.import_module("mobilerun.macro.cli.replay")
+
+
+def test_replay_requests_portal_setup_before_connecting(monkeypatch, tmp_path):
+    events = []
+
+    class Core(AsyncMobilerun):
+        def __init__(self, *, hitl_gate, **kwargs):
+            super().__init__(hitl_gate=hitl_gate, **kwargs)
+            self.gate = hitl_gate
+            self._local = SimpleNamespace(ensure_portal_ready=self.setup)
+
+        async def setup(self, serial, *, client_version):
+            await self.gate(
+                "local.ensure_portal_ready",
+                dict(
+                    serial=serial,
+                    client_version=client_version,
+                    package="com.mobilerun.portal",
+                    touches_accessibility=True,
+                ),
+            )
+            events.append(("setup", serial))
+
+        async def connect(self, serial, **kwargs):
+            events.append(("connect", serial))
+            return fake_device()
+
+    monkeypatch.setattr(selection, "AsyncMobilerun", Core)
+    monkeypatch.setattr(approval, "is_interactive", lambda: False)
+    args = ["replay", str(write_macro(tmp_path)), "serial"]
+    result = CliRunner().invoke(macro, args)
+    assert result.exit_code == 1
+    assert "pass --yes" in result.output
+    assert events == []
+    result = CliRunner().invoke(macro, [*args, "--yes"])
+    assert result.exit_code == 0, result.output
+    assert events == [("setup", "serial"), ("connect", "serial")]
 
 
 def test_macro_group_exposes_list_and_replay():
@@ -32,7 +75,8 @@ def test_macro_group_exposes_list_and_replay():
 
 def test_macro_replay_discovery_and_exclusive_flags(tmp_path, monkeypatch):
 
-    monkeypatch.setattr(options, "discover_devices", AsyncMock(return_value=[]))
+    monkeypatch.setattr(AsyncMobilerun, "list_devices", AsyncMock(return_value=[]))
+    monkeypatch.setattr(replay_module, "is_interactive", lambda: True)
     path = write_macro(tmp_path)
     runner = CliRunner()
     missing = runner.invoke(macro, ["replay", str(path)])
@@ -46,20 +90,16 @@ def test_macro_replay_discovery_and_exclusive_flags(tmp_path, monkeypatch):
 
 
 def fake_device_factory(monkeypatch):
-    device = FakeDevice()
+    driver = FakeDriver()
     targets = []
 
-    async def create(target, **kwargs):
+    async def create(run, target, **kwargs):
         targets.append(target)
-        return device
+        return fake_device(driver=driver)
 
-    async def close():
-        pass
-
-    device.close = close
-
-    monkeypatch.setattr(selection, "connect_target", create)
-    return device, targets
+    monkeypatch.setattr(AsyncMobilerun, "connect", create)
+    monkeypatch.setattr(LocalDevices, "ensure_portal_ready", AsyncMock())
+    return driver, targets
 
 
 def test_macro_cli_replays_on_selected_device(monkeypatch, tmp_path):
@@ -69,7 +109,7 @@ def test_macro_cli_replays_on_selected_device(monkeypatch, tmp_path):
         cli, ["macro", "replay", str(write_macro(tmp_path)), "serial", "--delay", "0"]
     )
     assert result.exit_code == 0, result.output
-    assert device.taps == [(10, 20)]
+    assert device.calls == [("tap", (10, 20), {})]
     assert targets == ["serial"]
 
 
@@ -89,7 +129,7 @@ def test_macro_cli_mismatch_exits_nonzero_without_action(monkeypatch, tmp_path):
     )
     assert result.exit_code == 1
     assert "mismatch at step 1 (before)" in result.output
-    assert device.taps == []
+    assert not any(call[0] == "tap" for call in device.calls)
 
 
 def test_dry_run_does_not_connect(monkeypatch, tmp_path):
@@ -101,7 +141,7 @@ def test_dry_run_does_not_connect(monkeypatch, tmp_path):
     assert result.exit_code == 0, result.output
     assert "tap" in result.output
     assert targets == []
-    assert device.taps == []
+    assert device.calls == []
 
 
 def test_versioned_targets_list_and_replay(tmp_path, monkeypatch):
@@ -111,8 +151,8 @@ def test_versioned_targets_list_and_replay(tmp_path, monkeypatch):
     pin = write_macro(folder)
     current = folder / "v10.jsonl"
     current.write_text(
-        '{"i":3,"action":"tap","args":{"x":11,"y":20}}\n'
-        '{"i":8,"action":"wait","args":{"duration":0}}\n'
+        '{"schema_version":2,"i":3,"action":"tap","args":{"x":11,"y":20}}\n'
+        '{"schema_version":2,"i":8,"action":"wait","args":{"seconds":0}}\n'
     )
     (folder / "v2.jsonl").write_text(pin.read_text())
     (tmp_path / "other").mkdir()
@@ -127,7 +167,7 @@ def test_versioned_targets_list_and_replay(tmp_path, monkeypatch):
             macro, ["replay", target, "--dry-run", "--start-from", "2"]
         )
         assert result.exit_code == 0, result.output
-        assert result.output == "8: wait duration=0\n"
+        assert result.output == "8: wait seconds=0\n"
     result = runner.invoke(macro, ["replay", str(pin), "--dry-run"])
     assert result.exit_code == 0, result.output
     assert result.output == "1: tap x=10 y=20\n"
@@ -136,7 +176,7 @@ def test_versioned_targets_list_and_replay(tmp_path, monkeypatch):
 @pytest.mark.parametrize("flags", [[], ["--yes"], ["--on-mismatch", "agent"]])
 def test_invalid_macro_fails_before_device_discovery(tmp_path, monkeypatch, flags):
     discovery = AsyncMock(side_effect=AssertionError("must not discover"))
-    monkeypatch.setattr(options, "discover_devices", discovery)
+    monkeypatch.setattr(AsyncMobilerun, "list_devices", discovery)
     path = tmp_path / "v1.jsonl"
     path.write_text("not a macro\n")
     result = CliRunner().invoke(macro, ["replay", str(path), *flags])
@@ -145,51 +185,36 @@ def test_invalid_macro_fails_before_device_discovery(tmp_path, monkeypatch, flag
     discovery.assert_not_awaited()
 
 
-def test_optional_device_with_no_discovery(monkeypatch):
-    monkeypatch.setattr(
-        "mobilerun.cli.devices.base.options.discover_devices",
-        AsyncMock(return_value=[]),
-    )
-
-    @click.command()
-    @device_options(optional=True)
-    def command(**kwargs):
-        click.echo(str(kwargs["target"]))
-
-    result = CliRunner().invoke(command, [])
-    assert result.exit_code == 0, result.output
-    assert "None" in result.output
-
-
 def test_adb_failure_does_not_hide_cloud_devices(monkeypatch):
-
     monkeypatch.setattr(
-        discovery.adb, "list", AsyncMock(side_effect=RuntimeError("adb unavailable"))
-    )
-    monkeypatch.setattr(discovery, "resolve_cloud_api_key", lambda: "fake")
-    monkeypatch.setattr(
-        discovery,
+        AsyncMobilerun,
         "list_devices",
+        AsyncMock(side_effect=RuntimeError("adb unavailable")),
+    )
+    monkeypatch.setattr(
+        discovery.LoginStore, "resolve_api_key", lambda self: "offline-fixture"
+    )
+    monkeypatch.setattr(
+        AsyncMobilerun,
+        "list_cloud_devices",
         AsyncMock(
             return_value=[
-                SimpleNamespace(
-                    id="cloud-id", name="phone", state="ready", type="android"
+                DeviceDescriptor(
+                    "cloud-id", "cloud", "android", name="phone", state="ready"
                 )
             ]
         ),
     )
     devices = asyncio.run(discovery.discover_devices())
-    assert [d.id for d in devices] == ["cloud-id"]
+    assert [d.device_id for d in devices] == ["cloud-id"]
 
 
 def test_macro_dry_run_never_discovers_device(monkeypatch, tmp_path):
 
     discovery = AsyncMock(side_effect=AssertionError("must not discover"))
-    monkeypatch.setattr(
-        "mobilerun.cli.devices.base.options.discover_devices", discovery
-    )
+    monkeypatch.setattr(AsyncMobilerun, "list_devices", discovery)
     path = write_macro(
-        tmp_path, rows=[{"i": 1, "action": "wait", "args": {"duration": 0}}]
+        tmp_path, rows=[{"i": 1, "action": "wait", "args": {"seconds": 0}}]
     )
     result = CliRunner().invoke(macro, ["replay", str(path), "--dry-run"])
     assert result.exit_code == 0, repr(result.exception)
@@ -232,24 +257,26 @@ def test_macro_module_entrypoint():
 
 def test_replay_config_reaches_device_connection(monkeypatch, tmp_path):
 
-    replay_module = importlib.import_module("mobilerun.macro.cli.replay")
-
-    config = SimpleNamespace(
-        credentials={},
-        device=SimpleNamespace(serial=None, platform="android", use_tcp=False),
-    )
+    config = MobileConfig()
+    config.device.use_tcp = True
+    config.device.auto_setup = False
     monkeypatch.setattr(replay_module.ConfigLoader, "load", lambda *args: config)
-    connect = AsyncMock(return_value=SimpleNamespace(close=AsyncMock()))
-    monkeypatch.setattr(selection, "connect_target", connect)
+    connect = AsyncMock(return_value=fake_device())
+    setup = AsyncMock(side_effect=AssertionError("Portal auto-setup is disabled"))
+    monkeypatch.setattr(AsyncMobilerun, "connect", connect)
+    monkeypatch.setattr(LocalDevices, "ensure_portal_ready", setup)
     monkeypatch.setattr(
         replay_module.MacroOperator,
-        "execute",
+        "do",
         AsyncMock(return_value=ExecutionResult(success=True, device="fake")),
     )
     path = write_macro(tmp_path)
     result = CliRunner().invoke(macro, ["replay", str(path), "-d", "serial"])
     assert result.exit_code == 0, repr(result.exception)
-    assert connect.await_args.kwargs["config"] is config
+    connect.assert_awaited_once_with(
+        "serial", backend="local-android-adb", use_tcp=True, portal_mode="auto"
+    )
+    setup.assert_not_awaited()
 
 
 def test_macro_agent_handoff_accepts_injected_runner(tmp_path):
@@ -273,7 +300,7 @@ def test_macro_agent_handoff_accepts_injected_runner(tmp_path):
         parent=parent,
     )
     assert result.exit_code == 0, result.output
-    assert received[0]["target"].identifier == "serial"
+    assert received[0]["target"] == "serial"
     assert received[0]["path"] == str(path)
 
 
@@ -287,7 +314,7 @@ def test_preview_shows_coordinates_without_snapshot_or_payload(tmp_path):
             "before": {"app": secret, "activity": None, "elements": []},
             "note": secret,
         },
-        {"i": 2, "action": "input_text", "args": {"text": secret}},
+        {"i": 2, "action": "type", "args": {"text": secret}},
         {
             "i": 3,
             "action": "extension_call",
@@ -299,7 +326,7 @@ def test_preview_shows_coordinates_without_snapshot_or_payload(tmp_path):
     assert result.exit_code == 0, result.exception
     assert "PRIVATE-UI-TEXT" not in result.output
     assert "1: tap x=10 y=20" in result.output
-    assert "input_text [redacted]" in result.output
+    assert "type [redacted]" in result.output
     assert "extension_call [redacted]" in result.output
     assert len(result.output) < 200
 

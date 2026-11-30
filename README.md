@@ -51,7 +51,9 @@
 
 ## What is Mobilerun?
 
-Mobilerun controls Android and iOS devices from Python or a CLI. Use direct device actions, record and replay macros, or delegate a task to an AI agent. Devices can be local or hosted in [Mobilerun Cloud](https://cloud.mobilerun.ai).
+Use [mobilerun-core](https://github.com/droidrun/mobilerun-core) to connect to Android and iOS devices and run native actions. This framework adds a CLI, extensions, operators, recording and macro replay. Devices can be local or hosted in [Mobilerun Cloud](https://cloud.mobilerun.ai). See the [changelog](CHANGELOG.md) for migration details.
+
+The core backend split is in progress: cloud, local Android and local iOS use `AsyncCloudDevice`, `AsyncLocalAndroidDevice` and `AsyncLocalIOSDevice`, respectively, all subclasses of `AsyncDevice`; unknown drivers and fakes use plain `AsyncDevice`.
 
 ## Install
 
@@ -82,12 +84,13 @@ Or use Python directly (replace the serial):
 
 ```python
 import asyncio
-from mobilerun.core.devices import AndroidDevice
+from mobilerun_core import AsyncMobilerun
 
 async def main():
-    async with AndroidDevice("emulator-5554") as device:
-        await device.start_app("com.android.settings")
-        await device.press_button("home")
+    async with AsyncMobilerun() as run:
+        phone = await run.connect("emulator-5554", backend="local-android-adb")
+        await phone.start_app("com.android.settings")
+        await phone.key("home")
 
 asyncio.run(main())
 ```
@@ -97,12 +100,11 @@ asyncio.run(main())
 - **CLI and Python:** Inspect devices, run agent tasks, and build automation workflows.
 - **Android and iOS:** Drive Android with Portal, iPhones via mobilerun-ios, and iOS simulators with iOS Portal.
 - **Portal control:** Inspect UI trees and screenshots; launch apps, tap, swipe and type.
-- **Vision:** Use `--vision` to include screenshots or `--vision-only` for screenshot-only control.
-- **Reasoning:** Use `--reasoning` for manager–executor planning.
-- **Tracing:** Inspect runs with Arize Phoenix, Langfuse, logs and saved trajectories.
+- **Screens:** Use `ScreenProvider` for prompt-ready UI and optional screenshots.
+- **Recording:** Capture action timings or add before/after screenshots and UI state.
 - **Structured output:** Return typed results from tasks.
 - **Webhooks:** Send [sandbox function results](mobilerun/sandbox/README.md#send-a-function-result-to-a-webhook) to an HTTPS receiver.
-- **Custom tools:** The `mobilerun-agents` add-on supports custom agent actions.
+- **Custom tools:** Declare extension methods with `@function` and pass the extensions to an operator.
 - **Docker:** The repository's [Dockerfile](Dockerfile) builds a container whose entrypoint is the Mobilerun CLI.
 
 ### Build the Docker image
@@ -117,7 +119,7 @@ This refreshes the list of tracked skills before Docker builds the wheel without
 
 ### LLM providers
 
-The configuration wizard supports OpenAI, Anthropic, Gemini, xAI, Ollama, MiniMax, ZAI and OpenAI-compatible endpoints such as OpenRouter, LM Studio and vLLM. The CLI also lists DeepSeek. Provider credentials and usage charges depend on your selection. Anthropic and DeepSeek support are provided by the required `mobilerun-agents` add-on; no provider extra is needed.
+The `mobilerun-agents` add-on provides local LLM execution. Provider setup and usage charges depend on the add-on configuration.
 
 ## Easy examples
 
@@ -126,48 +128,46 @@ The Python snippets below use an `async def` function. Run it with `asyncio.run(
 ### Local Android and iOS
 
 ```python
-from mobilerun.core.devices import AndroidDevice, IOSDevice
+from mobilerun_core import AsyncMobilerun
 
-async def devices():
-    async with AndroidDevice("emulator-5554") as android:
-        await android.press_button("home")
-    async with IOSDevice("http://localhost:8100") as ios:
-        await ios.press_button("home")
+async def devices(ios_portal_url: str, ios_token: str | None = None):
+    async with AsyncMobilerun() as run:
+        android = await run.connect("emulator-5554", backend="local-android-adb")
+        await android.key("home")
+        ios = await run.connect(
+            backend="local-ios-http", url=ios_portal_url, token=ios_token
+        )
+        await ios.screenshot_bytes()
 ```
 
 Use the actual iOS Portal or mobilerun-ios URL for your setup. See [device setup](https://docs.mobilerun.ai/framework/guides/device-setup).
 
 ### Cloud phone and proxy
 
-**Cost:** creating a cloud phone and using its proxy can incur charges. Authenticate with `mobilerun account login` or `MOBILERUN_API_KEY` first.
+**Cost:** creating a cloud phone and using its proxy can incur charges. Set `MOBILERUN_API_KEY`, pass an existing Connect proxy ID, and supply a [gate](https://github.com/droidrun/mobilerun-core#-hitl-gate) that approves provisioning and cleanup. This example does not buy a proxy.
 
 ```python
-from mobilerun.core.devices import CloudDevice
-from mobilerun.core.proxy import CloudRotatingProxy
+from mobilerun_core import AsyncMobilerun, ConnectProxyRef, HitlGate
 
-async def cloud_phone():
-    async with CloudDevice(name="demo", billing="paid", plan="minute",
-                           proxy=CloudRotatingProxy(country="US")) as phone:
-        await phone.press_button("home")
+from mobilerun.clients.cloud.devices import CloudPhones
+
+async def cloud_phone(proxy_id: str, gate: HitlGate):
+    async with AsyncMobilerun(hitl_gate=gate) as run:
+        phone = await CloudPhones(run, billing="paid").create(
+            name="demo",
+            plan="minute",
+            proxy=ConnectProxyRef(proxy_id),
+        )
+        await phone.key("home")
 ```
 
-The context manager releases resources it creates; existing IDs are not automatically released. `keep=True` retains created resources. `MOBILERUN_BILLING` sets the default billing mode (`no_commerce` blocks purchases, `included` uses enforced included quotas); an explicit `billing=` argument overrides it, so the paid examples here still permit charges.
+Closing a newly created phone terminates it unless `keep=True`. Automatic termination requires the `minute` plan. Phones connected by ID are borrowed; closing them does not terminate them. `MOBILERUN_BILLING` sets the default billing mode; the explicit `billing="paid"` above overrides it.
 
 ### Run an agent task
 
-**Cost:** local agent tasks can consume LLM tokens; cloud tasks consume credits.
+Pass the phone to a concrete operator with `await operator.do(phone, "Open Settings")` or `await operator.expect(phone, "Settings is open")`. Supply extensions when constructing the operator. Use `CloudTaskOperator` for hosted tasks (see [Structured output](#structured-output)) or `AgentOperator` from the separate `mobilerun-agents` add-on for local execution.
 
-```python
-# Requires the unpublished mobilerun-agents add-on.
-from mobilerun_agents import AgentOperator
-from mobilerun.core.devices import AndroidDevice
-
-async def task():
-    async with AndroidDevice("emulator-5554", operator=AgentOperator()) as device:
-        print(await device.do("Open Settings"))
-```
-
-Configure an LLM first with `mobilerun agent llm configure`. `CloudDevice` uses a cloud task operator by default.
+**Cost:** cloud tasks can consume credits; local agent tasks can consume LLM tokens.
 
 ### Record and replay a macro
 
@@ -175,14 +175,17 @@ Record actions on a local emulator, then publish the replayable steps as a versi
 
 ```python
 from pathlib import Path
-from mobilerun.core.devices import AndroidDevice, RecordingDevice
+from mobilerun_core import AsyncMobilerun
+
+from mobilerun.core.runs import ActionRecording
 from mobilerun.macro import build_macro
 
 async def record() -> Path:
-    async with RecordingDevice(AndroidDevice("emulator-5554")) as recorded:
-        await recorded.press_button("home")
-        recorded.finish("succeeded")
-        assert recorded.run_dir is not None
+    async with AsyncMobilerun() as run:
+        phone = await run.connect("emulator-5554", backend="local-android-adb")
+        async with ActionRecording(phone) as recorded:
+            await phone.key("home")
+            recorded.finish("succeeded")
         return build_macro(recorded.run_dir / "steps.jsonl", "go-home")
 ```
 
@@ -190,50 +193,50 @@ Reset the emulator to its initial screen, then replay the path returned by `reco
 
 ```python
 from pathlib import Path
-from mobilerun.core.devices import AndroidDevice
+from mobilerun_core import AsyncMobilerun
+
 from mobilerun.macro import MacroPlayer, load_macro
 
 async def replay(path: Path):
-    async with AndroidDevice("emulator-5554") as device:
-        await MacroPlayer(device).replay_macro(load_macro(path))
+    async with AsyncMobilerun() as run:
+        phone = await run.connect("emulator-5554", backend="local-android-adb")
+        await MacroPlayer(phone).replay_macro(load_macro(path))
 ```
+
+Use `ScreenRecording` if you also need before/after screenshots and UI state. Screenshots are not redacted. Recordings and macros use schema 2; re-record older macros.
 
 ### Credentials and vault
 
-Vault access uses your cloud account. Bind a provider to a device rather than putting secrets in a prompt. Cloud tasks require `CloudCredentials`; local credential providers are not sent to cloud tasks.
+Vault access uses your cloud account. A provider only needs `device=` when it types on a phone. For hosted tasks that need credentials, pass `CloudCredentials` in the operator's `extensions=` list; the task gets vault references, not secret values.
 
 ```python
 from mobilerun.core.credentials import CloudCredentials
-from mobilerun.core.devices import AndroidDevice
 
 async def credentials():
-    async with AndroidDevice("emulator-5554") as device:
-        vault = CloudCredentials()
-        await vault.bind(device)
-        try:
-            print(await vault.list("com.example.demo"))
-        finally:
-            await vault.close()
+    vault = CloudCredentials(billing="no_commerce")
+    try:
+        return await vault.list("com.example.demo")
+    finally:
+        await vault.close()
 ```
 
 See [vault_demo.py](tests/demos/vault_demo.py) for save, use and cleanup.
 
-For a local agent, use a private YAML or JSON file with `FileCredentials` instead. The file must not be readable by other users (`chmod 600 secrets.yaml`). LLM use can incur provider charges.
+For local typing, use a private YAML or JSON file with `FileCredentials`. The file must not be readable by other users (`chmod 600 secrets.yaml`). Supply a credential name from that file and focus an editable field on the unlocked device first. This example uses no LLM tokens.
 
 ```python
-# Requires the unpublished mobilerun-agents add-on.
-from mobilerun_agents import AgentOperator
-from mobilerun.core.credentials import FileCredentials
-from mobilerun.core.devices import AndroidDevice
+from mobilerun_core import AsyncMobilerun
 
-async def local_credentials():
-    async with AndroidDevice("emulator-5554", operator=AgentOperator()) as device:
-        provider = FileCredentials("secrets.yaml")
-        await provider.bind(device)
+from mobilerun.core.credentials import FileCredentials
+
+async def local_credentials(credential_name: str):
+    async with AsyncMobilerun() as run:
+        phone = await run.connect("emulator-5554", backend="local-android-adb")
+        provider = FileCredentials("secrets.yaml", device=phone)
         try:
-            print(await device.do("Open Settings"))
+            await provider.type_secret(credential_name)
         finally:
-            await provider.unbind()
+            await provider.close()
 ```
 
 See [credentials](mobilerun/core/credentials/README.md) for file format and provider details. Keep secrets out of prompts and version control.
@@ -262,26 +265,33 @@ Save the one-time signing secret securely. Registration creates an endpoint but 
 
 ### Structured output
 
-**Cost:** the phone, proxy and cloud task can incur charges.
+**Cost:** a hosted task and use of the cloud phone can incur charges. Set `MOBILERUN_API_KEY` and pass the ID of an existing ready cloud phone.
 
 ```python
 from pydantic import BaseModel
-from mobilerun.core.devices import CloudDevice
+from mobilerun_core import AsyncMobilerun
+
+from mobilerun.clients.cloud.client import cloud_client
+from mobilerun.core.operator.cloud import CloudTaskOperator
 
 class AndroidVersion(BaseModel):
     version: str
 
-async def structured():
-    async with CloudDevice(name="version-demo", billing="paid", plan="minute") as phone:
-        result = await phone.do("Find the Android version", output=AndroidVersion)
-        print(result.output)
+async def structured(device_id: str):
+    async with AsyncMobilerun() as run, cloud_client(billing="paid") as client:
+        phone = await run.connect(device_id, backend="cloud")
+        operator = CloudTaskOperator(client=client, billing="paid")
+        result = await operator.do(phone, "Find the Android version", output=AndroidVersion)
+        return result.output
 ```
 
 From a source checkout, run `python -m tests.demos.task_demo` for the complete cloud lifecycle, task and structured-output example. Demos are excluded from the built wheel; see the [demo table](tests/demos/README.md) for prerequisites and costs.
 
 ## CLI overview
 
-Run `mobilerun --help` or `mobilerun COMMAND --help`. Command groups include `device`, `agent`, `macro`, `account`, `credentials`, `number`, `mailbox`, `proxy`, `webhook`, `workspace`, `skills`, `mcp`, and `doctor`. `mobilerun device connect <id>` saves a default device; `mobilerun device disconnect` clears it. Old command aliases are unavailable; use `mobilerun account login`, `mobilerun device list`, and `mobilerun agent run`. See the [CLI guide](mobilerun/cli/README.md).
+Run `mobilerun --help` or `mobilerun COMMAND --help`. The base CLI includes `device`, `macro`, `account`, `credentials`, `number`, `mailbox`, `proxy`, `task`, `webhook`, `workspace`, `skills`, `mcp`, and `doctor`. `mobilerun device connect <id>` saves a default device; `mobilerun device disconnect` clears it. The `agent` group requires the separate add-on. See the [CLI guide](mobilerun/cli/README.md).
+
+Cloud reboot, termination, metered resume, app uninstall, Android Portal setup or repair, and ADB network connect or disconnect require confirmation or `--yes`. Saving an already connected device as the default does not require confirmation. A first `mobilerun proxy bind` does not prompt for approval; replacing an active proxy requires `--force` or interactive confirmation.
 
 ## Skills for coding agents
 

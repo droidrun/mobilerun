@@ -8,7 +8,6 @@ from mobilerun.core.extensions import Extension
 
 
 class Mailbox(Extension, ABC):
-    role = "mailbox"
     default_name = "email"
 
     @property

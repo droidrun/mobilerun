@@ -1,28 +1,31 @@
-"""Cloud mailbox lifecycle and local-only device attachment."""
+"""Device-free cloud mailbox lifecycle and verification reads."""
 
 from __future__ import annotations
 
 import asyncio
+import builtins
 from collections.abc import Generator
 from datetime import datetime, timezone
 from types import TracebackType
 from typing import Any, Self
 
-from mobilerun.clients.cloud import mailboxes
-from mobilerun.clients.cloud.checkout import CheckoutMode, checkout_callback
-from mobilerun.clients.cloud.payments import (
-    CheckoutCallback,
-    PaymentAdapter,
-    wait_for_payment,
+from mobilerun.clients.cloud.mailboxes import (
+    MailboxCreateParams,
+    MailboxDeleteResponse,
+    Mailboxes,
+    MessageItem,
 )
+from mobilerun.clients.cloud.payments import PaymentFlow
 from mobilerun.config.settings import get_settings
-from mobilerun.core.extensions import action
+from mobilerun.core.extensions import function
 from mobilerun.core.mailbox.base import Mailbox
-from mobilerun.errors import PaymentRequired
+from mobilerun.errors import ExtensionClosed, PaymentRequired
 from mobilerun.models.billing import Billing, ResourcePlan
-from mobilerun.models.checkout import PaymentSnapshot
+from mobilerun.models.checkout import CheckoutCallback, PaymentSnapshot
 from mobilerun.models.context import ContextItem
-from mobilerun.utils.codes import wait_for_code
+from mobilerun.utils.checkout.presentation import CheckoutMode, checkout_callback
+from mobilerun.utils.codes import verification_read_codes, wait_for_code
+from mobilerun.utils.redaction import remember_scoped_secrets
 from mobilerun.utils.timestamps import to_api_timestamp
 
 
@@ -51,20 +54,23 @@ class CloudMailbox(Mailbox):
         if mailbox_id == "":
             raise ValueError("Resource id must not be empty")
         self._id = mailbox_id
-        self._billing = Billing(
-            get_settings().MOBILERUN_BILLING if billing is None else billing
+        self._mailboxes = Mailboxes(
+            billing=Billing(
+                get_settings().MOBILERUN_BILLING if billing is None else billing
+            ),
+            **connection,
         )
         if plan is not None:
             ResourcePlan(plan)
         self._plan = plan
-        self._connection = connection
         self._label = label
         self._keep = keep
         self._on_checkout = checkout_callback(checkout, on_checkout)
         self._payment_timeout = payment_timeout
         self._ready_timeout = ready_timeout
         self._owned = False
-        self._address = None
+        self._resource_closed = False
+        self._address: str | None = None
         self._lock = asyncio.Lock()
 
     @property
@@ -82,52 +88,39 @@ class CloudMailbox(Mailbox):
 
     async def _ready(self) -> Self:
         async with self._lock:
+            self._ensure_open()
             if self._id is None:
-                params: dict[str, Any] = (
-                    {"label": self._label} if self._label is not None else {}
-                )
+                params: MailboxCreateParams = {}
+                if self._label is not None:
+                    params["label"] = self._label
                 try:
-                    response = await mailboxes.create(
-                        billing=self._billing,
-                        **({"plan": self._plan} if self._plan is not None else {}),
-                        **(
-                            {
-                                "on_checkout": self._on_checkout,
-                                "payment_timeout": self._payment_timeout,
-                            }
-                            if self._on_checkout is not None
-                            else {}
-                        ),
-                        **({"keep": True} if self._keep else {}),
-                        **self._connection,
+                    created = await self._mailboxes.create(
+                        plan=self._plan,
+                        on_checkout=self._on_checkout,
+                        payment_timeout=self._payment_timeout,
                         **params,
                     )
                 except PaymentRequired as exc:
                     self._id = exc.checkout.resource_id
                     self._owned = True
                     raise PaymentRequired(exc.checkout, self.wait_until_paid) from exc
-                self._id = response.data.id
+                self._id = created.data.id
                 self._owned = True
-                if self._on_checkout is not None and response.data.status in (
-                    "awaiting_payment",
-                    "pending_payment",
-                ):
-                    response = await mailboxes.retrieve(
-                        self.id, billing=self._billing, **self._connection
-                    )
-            else:
-                response = await mailboxes.retrieve(
-                    self.id, billing=self._billing, **self._connection
+                response = (
+                    await self._mailboxes.retrieve(self.id)
+                    if self._on_checkout is not None
+                    and created.data.status in ("awaiting_payment", "pending_payment")
+                    else created
                 )
+            else:
+                response = await self._mailboxes.retrieve(self.id)
             self._address = response.data.address
         if response.data.status in ("awaiting_payment", "pending_payment"):
-            await wait_for_payment(
-                PaymentAdapter(
-                    "mailbox",
-                    self.id,
-                    self._payment_state,
-                    self.release if self._owned else None,
-                ),
+            await PaymentFlow(
+                "mailbox",
+                self.id,
+                self._payment_state,
+            ).wait_for_payment(
                 PaymentSnapshot(
                     response.data.status,
                     response.data.checkout_url,
@@ -148,12 +141,10 @@ class CloudMailbox(Mailbox):
                 self._ready_timeout if timeout is None else timeout
             ):
                 while True:
-                    data = (
-                        await mailboxes.retrieve(
-                            self.id, billing=self._billing, **self._connection
-                        )
-                    ).data
-                    self._address = data.address
+                    async with self._lock:
+                        self._ensure_open()
+                        data = (await self._mailboxes.retrieve(self.id)).data
+                        self._address = data.address
                     if data.status == "active" and data.address:
                         return
                     if data.status not in (
@@ -172,13 +163,14 @@ class CloudMailbox(Mailbox):
             ) from None
 
     async def _payment_state(self) -> PaymentSnapshot:
-        data = (
-            await mailboxes.retrieve(self.id, billing=self._billing, **self._connection)
-        ).data
-        self._address = data.address
+        async with self._lock:
+            self._ensure_open()
+            data = (await self._mailboxes.retrieve(self.id)).data
+            self._address = data.address
         return PaymentSnapshot(data.status, data.checkout_url, data.checkout_expires_at)
 
     async def wait_until_paid(self, timeout: float = 600) -> Self:
+        self._ensure_open()
         await self._wait_ready(timeout=timeout)
         return self
 
@@ -196,29 +188,40 @@ class CloudMailbox(Mailbox):
     @classmethod
     async def included_available(
         cls, *, billing: Billing | str | None = None, **connection: Any
-    ) -> int:
-        """Return a capacity snapshot, not a reservation."""
+    ) -> int | None:
+        """Return a capacity snapshot (None if unlimited), not a reservation."""
         billing = Billing(
             get_settings().MOBILERUN_BILLING if billing is None else billing
         )
-        data = (await mailboxes.capacity(billing=billing, **connection)).data
+        data = (await Mailboxes(billing=billing, **connection).capacity()).data
         return 0 if data.status == "not_included" else data.remaining
 
     @classmethod
     async def list(
         cls, *, billing: Billing | str | None = None, **connection: Any
-    ) -> list[Self]:
+    ) -> builtins.list[Self]:
         billing = Billing(
             get_settings().MOBILERUN_BILLING if billing is None else billing
         )
         result = []
-        for item in await mailboxes.list_mailboxes(billing=billing, **connection):
+        for item in await Mailboxes(billing=billing, **connection).list():
             mailbox = cls(item.id, billing=billing, **connection)
             mailbox._address = item.address
             result.append(mailbox)
         return result
 
-    @action()
+    @function
+    async def messages(self) -> builtins.list[MessageItem]:
+        """List email message history for this mailbox."""
+        async with self._lock:
+            self._ensure_open()
+            history = await self._mailboxes.messages(self.id)
+            remember_scoped_secrets(
+                *verification_read_codes("mailbox", "messages", history)
+            )
+            return history
+
+    @function
     async def wait_for_code(
         self,
         *,
@@ -227,33 +230,41 @@ class CloudMailbox(Mailbox):
         after: datetime | None = None,
     ) -> str:
         """Wait for a verification code sent to this mailbox."""
-        params = {
-            "after": to_api_timestamp(after or datetime.now(timezone.utc)),
-            "min_length": 4,
-            "max_length": 8,
-        }
+        since = to_api_timestamp(after or datetime.now(timezone.utc))
 
         async def fetch(sender: str | None) -> str | None:
-            query = {**params, **({"sender": sender} if sender is not None else {})}
-            response = await mailboxes.otp(
-                self.id, billing=self._billing, **self._connection, **query
+            response = await self._mailboxes.otp(
+                self.id,
+                after=since,
+                min_length=4,
+                max_length=8,
+                **({"sender": sender} if sender is not None else {}),
             )
             return response.data.code if response and response.data else None
 
-        return await wait_for_code(fetch, timeout=timeout, sender=sender)
+        async with self._lock:
+            self._ensure_open()
+            code = await wait_for_code(fetch, timeout=timeout, sender=sender)
+            remember_scoped_secrets(code)
+            return code
+
+    def _ensure_open(self) -> None:
+        if self._resource_closed:
+            raise ExtensionClosed("Mailbox is closed")
 
     async def context(self) -> tuple[ContextItem, ...]:
         return (ContextItem(self.name, "mailbox", {"address": self.address}),)
 
-    async def release(self) -> Any:
-        await self.unbind()
-        result = await mailboxes.delete(
-            self.id, billing=self._billing, **self._connection
-        )
-        self._owned = False
-        return result
+    async def release(self) -> MailboxDeleteResponse:
+        async with self._lock:
+            self._ensure_open()
+            result = await self._mailboxes.delete(self.id)
+            self._owned = False
+            return result
 
     async def on_close(self) -> None:
-        if self._owned and not self._keep:
-            await mailboxes.delete(self.id, billing=self._billing, **self._connection)
-            self._owned = False
+        async with self._lock:
+            if self._owned and not self._keep:
+                await self._mailboxes.delete(self.id)
+                self._owned = False
+            self._resource_closed = True

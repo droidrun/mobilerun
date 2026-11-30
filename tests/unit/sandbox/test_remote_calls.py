@@ -17,7 +17,6 @@ from pydantic import (
 )
 
 import mobilerun.sandbox as sandbox
-from mobilerun.clients.cloud.billing import with_billing_retry
 from mobilerun.models.billing import Billing
 from mobilerun.sandbox.errors import (
     SandboxDeclarationError,
@@ -25,6 +24,7 @@ from mobilerun.sandbox.errors import (
     SandboxRunError,
     SandboxRunTimeout,
 )
+from mobilerun.utils.billing.retry import with_billing_retry
 from tests.support.sandbox_fixtures import Input, Output
 from tests.support.sandbox_fixtures import backend as backend
 
@@ -54,12 +54,12 @@ def test_lazy_lookup_refreshes_after_redeploy(backend):
 
 @pytest.mark.parametrize("operation", ["fire", "enable", "call"])
 def test_remote_mutations_retry_with_paid(backend, monkeypatch, operation):
-    from mobilerun.sandbox import app
     from mobilerun.sandbox.billing import require_paid
+    from mobilerun.sandbox.handles import remote
 
     prompt = AsyncMock(return_value=True)
     monkeypatch.setattr(
-        app,
+        remote,
         "with_billing_retry",
         partial(with_billing_retry, prompt=prompt, is_interactive=lambda: True),
     )

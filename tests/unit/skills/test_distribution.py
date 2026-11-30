@@ -1,7 +1,6 @@
 """Skill distribution: release archives, catalog discovery and safe installation."""
 
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -86,19 +85,32 @@ def test_skills_wheel_and_sdist_include_full_tree_and_installed_cli(tmp_path):
         capture_output=True,
         text=True,
     )
-    env = os.environ.copy()
-    env["PYTHONPATH"] = sysconfig.get_paths()["purelib"]
-    command = "import sys,sysconfig; sys.path.insert(0,sysconfig.get_paths()['purelib']); from mobilerun.cli.app import cli; cli()"
+    # Reuse the test environment's dependencies, including editable installs,
+    # but load Mobilerun itself from the wheel installed in the child venv.
+    command = """
+import site
+import sys
+import sysconfig
+from pathlib import Path
+
+site.addsitedir(sys.argv.pop(1))
+import mobilerun
+
+assert Path(mobilerun.__file__).parent.parent == Path(sysconfig.get_path("purelib"))
+from mobilerun.cli.app import cli
+
+cli()
+"""
 
     def run(*args):
-        return subprocess.run(
-            [str(python), "-c", command, *args],
+        result = subprocess.run(
+            [str(python), "-I", "-c", command, sysconfig.get_path("purelib"), *args],
             cwd=tmp_path,
-            env=env,
-            check=True,
             capture_output=True,
             text=True,
         )
+        assert result.returncode == 0, result.stderr
+        return result
 
     entries = json.loads(run("skills", "list", "--json").stdout)
     assert {entry["source"] for entry in entries} == {"skills"}

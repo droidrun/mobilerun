@@ -7,6 +7,7 @@ import click
 from mobilerun.addons import plugins as registry
 from mobilerun.addons.settings import CLI_ENTRY_POINT_GROUP, OPERATOR_ENTRY_POINT_GROUP
 from mobilerun.cli.base.menu import MenuGroup
+from mobilerun.core.operator.helpers.plugins import load_operator_entry
 
 
 @click.group(cls=MenuGroup)
@@ -19,11 +20,18 @@ def plugins() -> None:
 @click.option("--json", "as_json", is_flag=True, help="Output machine-readable JSON.")
 def list_plugins(check: bool, as_json: bool) -> None:
     """List installed plugin entry points and their distributions."""
-    from mobilerun.cli.app import reserved_command_names
+    from mobilerun.cli.app import (
+        MACRO_HANDOFF_ENTRY_POINT_GROUP,
+        reserved_command_names,
+    )
 
     reserved = reserved_command_names()
     rows = []
-    for group in (CLI_ENTRY_POINT_GROUP, OPERATOR_ENTRY_POINT_GROUP):
+    for group in (
+        CLI_ENTRY_POINT_GROUP,
+        OPERATOR_ENTRY_POINT_GROUP,
+        MACRO_HANDOFF_ENTRY_POINT_GROUP,
+    ):
         entries = sorted(
             registry.installed_entries(group),
             key=lambda ep: (ep.name, str(ep.value)),
@@ -37,12 +45,13 @@ def list_plugins(check: bool, as_json: bool) -> None:
                 status = "shadowed"
             elif check:
                 try:
-                    value = entry.load()
-                    valid = (
-                        isinstance(value, click.Command)
-                        if group == CLI_ENTRY_POINT_GROUP
-                        else callable(value)
-                    )
+                    if group == OPERATOR_ENTRY_POINT_GROUP:
+                        load_operator_entry(entry)
+                        valid = True
+                    elif group == CLI_ENTRY_POINT_GROUP:
+                        valid = isinstance(entry.load(), click.Command)
+                    else:
+                        valid = callable(entry.load())
                     status = "ok" if valid else "broken"
                 except Exception:
                     status = "broken"
