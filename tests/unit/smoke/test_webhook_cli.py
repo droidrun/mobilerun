@@ -14,7 +14,8 @@ from mobilerun.utils.redaction import secret_scope
 
 
 @pytest.mark.smoke_cloud
-def test_webhook_cli_lifecycle(real_env):
+def test_webhook_cli_lifecycle(real_env, monkeypatch):
+    monkeypatch.setenv("MOBILERUN_BILLING", "no_commerce")
     runner = CliRunner()
     with (
         httpx.Client(base_url="https://webhook.site", timeout=15) as receiver,

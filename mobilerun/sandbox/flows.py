@@ -8,22 +8,21 @@ from mobilerun.errors.cloud import CloudResourceNotFound
 from mobilerun.models.billing import Billing
 
 from . import clients
-from .billing import require_paid
+from .billing import require_paid, resolve_billing
 from .documents import (
     action_type,
     endpoint_schema,
     equivalent_document,
     has_authored_steps,
 )
-from .errors import SandboxDeploymentConflict, SandboxDeploymentError, SandboxRunError
-from .models import (
-    FILE_UPLOAD_USES,
-    JSON,
-    WEBHOOK_REGISTER_HINT,
-    OwnershipReceipt,
-    resolve_billing,
-    webhook_endpoint_id,
+from .errors import (
+    SandboxDeploymentConflict,
+    SandboxDeploymentError,
+    SandboxRunError,
+    WebhookBindingError,
 )
+from .helpers.declaration_values import WEBHOOK_REGISTER_HINT, webhook_endpoint_id
+from .models import FILE_UPLOAD_USES, JSON, OwnershipReceipt
 from .receipts import (
     ReceiptStore,
     checkpoint,
@@ -34,10 +33,6 @@ from .receipts import (
     stage_key,
 )
 from .settings import WEBHOOK_STEP_ID, get_sandbox_settings
-
-
-class WebhookBindingError(SandboxDeploymentError):
-    """Value-safe explanation of why the endpoint cannot be used."""
 
 
 async def check_webhook(

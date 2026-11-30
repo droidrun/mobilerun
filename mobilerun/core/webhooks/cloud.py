@@ -1,74 +1,25 @@
 """Manage organization webhook endpoints using the configured cloud account."""
 
+import asyncio
 from collections.abc import Sequence
 from uuid import UUID
 
-from pydantic import HttpUrl
+from mobilerun_sdk.types.webhook_create_response import Data as Created
+from mobilerun_sdk.types.webhook_list_response import Item
+from mobilerun_sdk.types.webhook_retrieve_response import Data as Retrieved
+from pydantic import SecretStr
 
-from mobilerun.clients.cloud import webhooks
+from mobilerun.clients.cloud.client import cloud_client
 from mobilerun.config.settings import get_settings
-from mobilerun.errors.cloud import CloudValidationError
+from mobilerun.errors.cloud import CloudTimeout, CloudValidationError
 from mobilerun.models.billing import Billing
 from mobilerun.models.webhooks import WebhookEndpoint
+from mobilerun.utils.redaction import secret_scope
+from mobilerun.utils.webhooks.urls import validate_webhook_url
+
+from .helpers.requests import request_webhook
 
 DEFAULT_WEBHOOK_EVENT = "workflow.step.emit"
-_WEBHOOK_URL_MAX_LENGTH = 2048
-
-
-def _validate_webhook_url_length(value: str) -> None:
-    if len(value) > _WEBHOOK_URL_MAX_LENGTH:
-        raise CloudValidationError(
-            f"Webhook URL exceeds {_WEBHOOK_URL_MAX_LENGTH} characters."
-        )
-
-
-def validate_webhook_url(value: str) -> str:
-    """Return the canonical HTTPS registration URL or raise a value-safe error."""
-    if not isinstance(value, str):
-        raise CloudValidationError("Webhook URL must be a string.")
-    _validate_webhook_url_length(value)
-    if any(
-        c.isspace() or ord(c) < 32 or 127 <= ord(c) <= 159 or c == "\\" for c in value
-    ):
-        raise CloudValidationError(
-            "Remove whitespace, control characters and backslashes from the URL."
-        )
-    if not value.lower().startswith("https://"):
-        raise CloudValidationError("Webhook URL must start with https://.")
-    parsed = None
-    if value[8:9] not in ("", "/", "?", "#"):
-        try:
-            parsed = HttpUrl(value)
-        except ValueError:
-            pass  # Do not chain the parser error: it contains the caller's URL.
-    if parsed is None:
-        raise CloudValidationError(
-            "Webhook URL needs a valid hostname and port (if specified)."
-        )
-    if parsed.username is not None or parsed.password is not None:
-        raise CloudValidationError(
-            "Remove the username or password from the webhook URL."
-        )
-    if parsed.fragment is not None:
-        raise CloudValidationError("Remove the fragment (#…) from the webhook URL.")
-    # webhooks-api's normalizeUrl removes trailing slashes only from the path.
-    base, separator, query = str(parsed).partition("?")
-    if parsed.path and parsed.path != "/":
-        base = base.rstrip("/")
-        if not parsed.path.rstrip("/"):
-            base += "/"
-    canonical = base + separator + query
-    _validate_webhook_url_length(canonical)
-    return canonical
-
-
-def _id(value: str) -> str:
-    if isinstance(value, str):
-        try:
-            return str(UUID(value))
-        except ValueError:
-            pass
-    raise CloudValidationError("Expected a webhook endpoint UUID")
 
 
 class CloudWebhooks:
@@ -91,29 +42,62 @@ class CloudWebhooks:
         """Register a new HTTPS destination. An explicit empty filter subscribes to all events."""
         if isinstance(event_types, (str, bytes)):
             raise CloudValidationError("Expected a sequence of webhook event types")
-        return await webhooks.register_webhook(
-            validate_webhook_url(url),
-            event_types,
-            idempotency_key,
-            billing=self._billing,
-        )
+        url = validate_webhook_url(url)
+        with secret_scope(url):
+            async with cloud_client(billing=self._billing) as client:
+                response = await request_webhook(
+                    client.webhooks.create(
+                        url=url,
+                        event_types=list(event_types),
+                        idempotency_key=idempotency_key,
+                    ),
+                    "Register webhook",
+                )
+                return self._endpoint(response.data, response.data.secret)
 
     async def get(self, endpoint_id: str) -> WebhookEndpoint:
         """Get endpoint metadata by UUID."""
-        return await webhooks.get_webhook(_id(endpoint_id), billing=self._billing)
+        endpoint_id = self._endpoint_id(endpoint_id)
+        async with cloud_client(billing=self._billing) as client:
+            response = await request_webhook(
+                client.webhooks.retrieve(endpoint_id), "Get webhook"
+            )
+            return self._endpoint(response.data)
 
     async def list(self) -> list[WebhookEndpoint]:
         """List all endpoint kinds and states visible to the account."""
-        return await webhooks.list_webhooks(
-            get_settings().MOBILERUN_WEBHOOK_PAGE_SIZE, billing=self._billing
-        )
+        page_size = get_settings().MOBILERUN_WEBHOOK_PAGE_SIZE
+        endpoints: list[WebhookEndpoint] = []
+        async with cloud_client(billing=self._billing) as client:
+            page = 1
+            while True:
+                response = await request_webhook(
+                    client.webhooks.list(page=page, page_size=page_size),
+                    "List webhooks",
+                )
+                endpoints.extend(self._endpoint(item) for item in response.items)
+                if not response.pagination.has_next:
+                    return endpoints
+                page += 1
 
     async def ping(self, endpoint_id: str) -> tuple[bool, int | None]:
         """Send one service-signed test. Return success and receiver HTTP status."""
-        return await webhooks.ping_webhook(
-            _id(endpoint_id),
-            get_settings().MOBILERUN_WEBHOOK_PING_TIMEOUT,
-            billing=self._billing,
+        endpoint_id = self._endpoint_id(endpoint_id)
+        timeout = get_settings().MOBILERUN_WEBHOOK_PING_TIMEOUT
+        async with cloud_client(billing=self._billing) as client:
+            try:
+                async with asyncio.timeout(timeout):
+                    response = await request_webhook(
+                        client.with_options(max_retries=0).webhooks.test_delivery(
+                            endpoint_id
+                        ),
+                        "Ping webhook",
+                    )
+            except TimeoutError:
+                raise CloudTimeout(operation="Ping webhook") from None
+        data = response.data
+        return data.success, (
+            int(data.status_code) if data.status_code is not None else None
         )
 
     async def find_by_url(self, url: str) -> WebhookEndpoint | None:
@@ -133,4 +117,29 @@ class CloudWebhooks:
 
     async def delete(self, endpoint_id: str) -> None:
         """Delete by UUID. Callers must decide whether they own or may delete it."""
-        await webhooks.delete_webhook(_id(endpoint_id), billing=self._billing)
+        endpoint_id = self._endpoint_id(endpoint_id)
+        async with cloud_client(billing=self._billing) as client:
+            await request_webhook(client.webhooks.delete(endpoint_id), "Delete webhook")
+
+    @staticmethod
+    def _endpoint(
+        data: Created | Retrieved | Item, secret: str | None = None
+    ) -> WebhookEndpoint:
+        return WebhookEndpoint(
+            data.id,
+            data.kind,
+            SecretStr(data.url) if data.url else None,
+            data.state,
+            data.health,
+            tuple(data.event_types),
+            SecretStr(secret) if secret else None,
+        )
+
+    @staticmethod
+    def _endpoint_id(value: str) -> str:
+        if isinstance(value, str):
+            try:
+                return str(UUID(value))
+            except ValueError:
+                pass
+        raise CloudValidationError("Expected a webhook endpoint UUID")

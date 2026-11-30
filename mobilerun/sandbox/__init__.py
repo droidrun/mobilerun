@@ -40,11 +40,20 @@ __all__ = (
 )
 
 
+_HANDLE_EXPORTS = {
+    "cloud": (".handles.cloud", "cloud"),
+    "deploy": (".app", "deploy"),
+    "Remote": (".handles.remote", "Remote"),
+    "Run": (".handles.run", "Run"),
+    "routine": (".helpers.routine", "routine"),
+}
+
+
 def __getattr__(name: str) -> Any:
-    if name in ("cloud", "deploy", "Remote", "Run"):
-        return getattr(import_module(".app", __name__), name)
+    if name in _HANDLE_EXPORTS:
+        module, attribute = _HANDLE_EXPORTS[name]
+        return getattr(import_module(module, __name__), attribute)
     if name in (
-        "routine",
         "DeploymentReceipt",
         "Endpoint",
         "OwnershipReceipt",

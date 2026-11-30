@@ -76,7 +76,9 @@ def store(tmp_path, s=None, name="../unsafe"):
 
 
 def test_scope_uses_cloud_client_key_resolver_and_no_secret(monkeypatch):
-    monkeypatch.setattr(sandbox_receipts, "resolve_cloud_api_key", lambda: "sensitive")
+    monkeypatch.setattr(
+        sandbox_receipts.LoginStore, "resolve_api_key", lambda self: "sensitive"
+    )
     monkeypatch.setattr(
         sandbox_receipts,
         "get_settings",
@@ -86,7 +88,9 @@ def test_scope_uses_cloud_client_key_resolver_and_no_secret(monkeypatch):
     assert s.origin == "https://a/"
     assert s.account_id == hashlib.sha256(b"sensitive").hexdigest()
     assert "sensitive" not in repr(s)
-    monkeypatch.setattr(sandbox_receipts, "resolve_cloud_api_key", lambda: None)
+    monkeypatch.setattr(
+        sandbox_receipts.LoginStore, "resolve_api_key", lambda self: None
+    )
     with pytest.raises(SandboxDeploymentError, match="credentials"):
         sandbox_receipts.current_scope()
 
@@ -214,9 +218,7 @@ def test_windows_lock_backend_is_selected_and_released(tmp_path, monkeypatch):
         locking=lambda fd, mode, size: calls.append((mode, size)),
     )
     monkeypatch.setitem(sys.modules, "msvcrt", fake)
-    monkeypatch.setattr(
-        sandbox_receipts, "_windows_platform", lambda: True, raising=False
-    )
+    monkeypatch.setattr(sys, "platform", "win32")
     with store(tmp_path).lock():
         assert calls == [(1, 1)]
     assert calls == [(1, 1), (2, 1)]
@@ -936,7 +938,9 @@ async def test_rollback_then_identical_deploy(changed, monkeypatch):
 
 def test_url_aliases_recover_ownership_or_fail_closed(tmp_path, monkeypatch):
     base = "https://example.test/v1"
-    monkeypatch.setattr(sandbox_receipts, "resolve_cloud_api_key", lambda: "key")
+    monkeypatch.setattr(
+        sandbox_receipts.LoginStore, "resolve_api_key", lambda self: "key"
+    )
     monkeypatch.setenv("MOBILERUN_SANDBOX_DIRECTORY", str(tmp_path))
 
     def scoped(url):

@@ -1,18 +1,17 @@
 import click
+from mobilerun_core import AsyncDevice
 
 from mobilerun.cli.base import render
-from mobilerun.cli.base.run import coro
-from mobilerun.cli.devices.base.options import DeviceTarget, device_command
-from mobilerun.cli.devices.base.pickers import choose_app
+from mobilerun.cli.devices.base.device import device_command
+from mobilerun.cli.devices.utils.labels import display_label
+from mobilerun.cli.devices.utils.prompts.pickers import choose_app
 
 
 @click.command()
 @click.argument("package", required=False)
 @device_command
-@coro
-async def stop(package: str | None, target: DeviceTarget) -> None:
+async def stop(package: str | None, device: AsyncDevice) -> None:
     """Stop an installed app."""
-    async with target.open() as device:
-        package = await choose_app(device, package)
-        await device.stop_app(package)
-        render.success(f"Stopped {package} on {target}")
+    package = await choose_app(device, package)
+    await device.stop_app(package)
+    render.success(f"Stopped {package} on {display_label(device.device_id)}")

@@ -17,3 +17,7 @@ files. File download and removal, and app upload and removal, also accept `--jso
 Progress and confirmations are written to stderr.
 
 `workspace files rm ID...` (also `remove`) and `workspace apps remove ID...` accept multiple IDs and return arrays of per-ID results with `--json`.
+
+| File | Purpose |
+| --- | --- |
+| `group.py` | Workspace app and file commands. |

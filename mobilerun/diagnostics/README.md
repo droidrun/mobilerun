@@ -1,35 +1,26 @@
-# diagnostics/
+# Diagnostics
 
-Reusable health checks and typed diagnostic results for the CLI doctor.
-
-**What belongs here / what doesn't:** Put reusable environment and device checks here, not CLI command wiring.
-
-## Contents
-
-| Path | Purpose |
-| --- | --- |
-| `__init__.py` | Package marker |
-| `checks.py` | SDK, config, device, and Portal checks |
-| `results.py` | Check result and status types |
-| `versions.py` | SDK and Portal version helpers |
-
-## Quick example
+Framework SDK and configuration checks, plus rendering of core's Android
+`DiagnosticResult` and `PortalRelease` values. Core owns ADB and Portal probes.
 
 ```sh
-mobilerun doctor
+mobilerun doctor emulator-5554
+mobilerun doctor emulator-5554 --fix --yes
 ```
 
-Use `mobilerun doctor --fix` only when you want it to repair Portal installation
-and accessibility settings. Cloud device use can incur charges.
+The first command does not modify the device. `--fix` can install Portal,
+change accessibility settings, or configure TCP. Interactive use prompts for
+approval. Use `--yes` only if those changes are intended for the selected device.
+Direct Portal HTTP targets get host checks only; use `device ping URL`
+for a read-only HTTP reachability check.
+Doctor shows the ADB executable path in debug output and distinguishes a
+missing executable from an ADB server error. A working TCP forward shows
+`localhost:PORT`; a missing forward warns, while a broken one fails the check.
 
-For a typed result in Python:
+| File | Purpose |
+| --- | --- |
+| `checks.py` | Check framework version/config and format core diagnostic facts. |
+| `results.py` | Status and message used by the CLI renderer. |
+| `versions.py` | Look up the latest framework release and compare SDK versions. |
 
-```python
-from mobilerun.diagnostics.results import CheckResult, Status
-
-result = CheckResult(name="config", status=Status.PASS, message="Ready")
-```
-
-See the [CLI overview](../cli/README.md).
-
-**Depends on / used by:** Uses shared config, clients, and device dependencies; used by the doctor command.
+See [CLI overview](../cli/README.md).

@@ -1,67 +1,63 @@
-"""Conservative cleanup for minute phones created by the smoke suite."""
+"""Manage smoke phones without inferring ownership from inventory names."""
 
 import asyncio
-import sys
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
-from mobilerun.clients.cloud import devices
-from mobilerun.clients.cloud.client import cloud_client
-from mobilerun.models import Billing, Plan
+from mobilerun_core import AsyncDevice, AsyncMobilerun, ConnectProxyRef
+from mobilerun_core.config import DEFAULT_CLOUD_READY_TIMEOUT_S
 
+from mobilerun.clients.cloud.billing_policy import BillingPolicy
+from mobilerun.models import Billing
 
-def _candidate(listed, name):
-    matches = [item for item in listed if item.name == name]
-    if len(matches) > 1:
-        raise AssertionError(
-            f"Ambiguous phone name {name!r}: IDs {[item.id for item in matches]}"
-        )
-    if not matches:
-        return None
-    item = matches[0]
-    if item.billing_strategy != Plan.MINUTE:
-        raise AssertionError(
-            f"Cannot confirm minute billing for {name!r}, ID {item.id}"
-        )
-    return item.id
+_VERIFY_TIMEOUT_S = 30.0
 
 
-async def _recover_phone(name):
-    terminated = None
-    async with cloud_client(billing=Billing.INCLUDED) as client:
-        for _ in range(30):
-            listed = await devices.list_devices(billing=Billing.INCLUDED, client=client)
-            candidate = _candidate(listed, name)
-            if terminated is None and candidate is not None:
-                await devices.terminate(
-                    candidate, billing=Billing.INCLUDED, client=client
-                )
-                terminated = candidate
-            elif terminated is not None:
-                if candidate not in (None, terminated):
-                    raise AssertionError(
-                        f"Phone {name!r} changed IDs: {terminated} to {candidate}"
-                    )
-                if not any(item.id == terminated for item in listed):
-                    return
-            await asyncio.sleep(1)
-    message = f"unresolved: phone named {name!r} may exist"
-    if terminated is not None:
-        message += f"; could not verify removal of ID {terminated}"
-    original = sys.exception()
-    if original is None:
-        raise AssertionError(message)
-    original.add_note(message)
+@asynccontextmanager
+async def open_smoke_phone(
+    run: AsyncMobilerun,
+    *,
+    device_id: str | None = None,
+    name: str | None = None,
+    proxy: ConnectProxyRef | None = None,
+    ready_timeout: float = DEFAULT_CLOUD_READY_TIMEOUT_S,
+) -> AsyncIterator[AsyncDevice]:
+    """Borrow by ID, or create a minute phone and verify its lease cleanup."""
+    if device_id is not None:
+        if name is not None or proxy is not None:
+            raise ValueError("A borrowed smoke phone takes only a device ID")
+        async with await run.connect(device_id, backend="cloud") as borrowed:
+            yield borrowed
+        return
+    if name is None or proxy is None:
+        raise ValueError("A disposable smoke phone requires a name and Connect proxy")
 
-
-async def close_smoke_phone(device, name):
-    """Close first; recover by name only when create never returned a receipt."""
+    # Core rolls back known IDs if create cannot return a lease. An ambiguous
+    # create must never lead to an inventory search or deletion by name.
+    device = await run.create_cloud(
+        name=name,
+        proxy=proxy,
+        plan=BillingPolicy.cloud_phone_plan("minute", billing=Billing.PAID),
+        keep=False,
+        ready_timeout=ready_timeout,
+    )
+    owned_id = device.device_id
     try:
         try:
-            await device.close()
+            yield device
         finally:
-            # name is the cached *server response*, not the constructor argument.
-            # A returned name with a cleared ID means readiness rollback succeeded.
-            if device.cloud_id is None and device.name is None:
-                await _recover_phone(name)
-    except Exception as exc:
-        exc.add_note(f"Smoke phone cleanup failed: name={name!r}, id={device.cloud_id}")
+            await device.aclose()
+            try:
+                async with asyncio.timeout(_VERIFY_TIMEOUT_S):
+                    while any(
+                        item.device_id == owned_id and item.state != "terminated"
+                        for item in await run.list_cloud_devices()
+                    ):
+                        await asyncio.sleep(1)
+            except TimeoutError as exc:
+                raise AssertionError(
+                    f"Could not verify termination of smoke phone {owned_id}"
+                ) from exc
+    except BaseException as exc:
+        exc.add_note(f"Smoke phone ID: {owned_id}")
         raise

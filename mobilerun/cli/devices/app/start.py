@@ -1,21 +1,20 @@
 import click
+from mobilerun_core import AsyncDevice
 
 from mobilerun.cli.base import render
-from mobilerun.cli.base.run import coro
-from mobilerun.cli.devices.base.options import DeviceTarget, device_command
-from mobilerun.cli.devices.base.pickers import choose_app
+from mobilerun.cli.devices.base.device import device_command
+from mobilerun.cli.devices.utils.labels import display_label
+from mobilerun.cli.devices.utils.prompts.pickers import choose_app
 
 
 @click.command()
 @click.argument("package", required=False)
 @device_command
-@coro
 async def start(
     package: str | None,
-    target: DeviceTarget,
+    device: AsyncDevice,
 ) -> None:
     """Launch an app by package name."""
-    async with target.open() as device:
-        package = await choose_app(device, package)
-        await device.start_app(package)
-        render.success(f"{target}: Started {package}")
+    package = await choose_app(device, package)
+    await device.start_app(package)
+    render.success(f"{display_label(device.device_id)}: Started {package}")

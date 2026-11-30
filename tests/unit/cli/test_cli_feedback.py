@@ -7,6 +7,7 @@ from types import SimpleNamespace as NS
 import click
 import pytest
 from click.testing import CliRunner
+from mobilerun_core import ActionHookError, ActionHooksAlreadyInstalledError
 
 from mobilerun.cli.app import LazyGroup
 from mobilerun.cli.base import menu
@@ -58,6 +59,22 @@ def test_expected_error_is_one_line():
     assert len(result.output.splitlines()) == 1
     assert "bad request" in result.output
     assert "\x1b" not in result.output
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (ActionHookError("before"), "the action did not run"),
+        (ActionHookError("after"), "the action already ran"),
+        (ActionHooksAlreadyInstalledError(), "Action hooks are already installed"),
+    ],
+)
+def test_action_hook_errors_show_actionable_feedback(error, message, capsys):
+    render_error(error)
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 1
+    assert lines[0].startswith("Error: ")
+    assert message in lines[0]
 
 
 def test_unexpected_error_hides_details_unless_debug():
@@ -158,24 +175,15 @@ def test_timeout_message():
     assert "Timed out after 30s" in CliRunner().invoke(command).output
 
 
-@pytest.mark.parametrize(
-    ("module_name", "extra"),
-    [
-        ("anthropic", "anthropic"),
-        ("langfuse", "langfuse"),
-        ("openinference", "langfuse"),
-    ],
-)
-def test_known_optional_dependency_message(module_name, extra):
+@pytest.mark.parametrize("module_name", ["anthropic", "langfuse", "openinference"])
+def test_known_optional_dependency_message(module_name):
     @click.command()
     def command():
-        render_error(
-            ModuleNotFoundError(f"No module named '{module_name}'", name=module_name)
-        )
+        render_error(ModuleNotFoundError("private failure detail", name=module_name))
 
-    assert (
-        f"pip install 'mobilerun-agents[{extra}]'" in CliRunner().invoke(command).output
-    )
+    output = CliRunner().invoke(command).output
+    assert "install the mobilerun-agents add-on" in output
+    assert "private failure detail" not in output
 
 
 def test_account_canonical_and_auth_alias():

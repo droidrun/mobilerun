@@ -1,6 +1,6 @@
 # Phone numbers
 
-A cloud number receives SMS and can bind to a compatible cloud phone.
+A cloud number receives SMS and can attach to a compatible cloud phone.
 
 ## Quick example
 
@@ -10,12 +10,11 @@ Creating a number may incur charges. This waits for an SMS sent to the new numbe
 from mobilerun.core.phone_number import CloudPhoneNumber
 
 async with CloudPhoneNumber(country="US", billing="paid") as number:
-    print(number.phone_number)
+    await number.attach(phone)  # phone is a mobilerun_core.AsyncDevice
     code = await number.wait_for_code(timeout=60)
-    print(code)
 ```
 
-See [devices](../devices/README.md) and [mailboxes](../mailbox/README.md).
+See [mailboxes](../mailbox/README.md) and [extensions](../extensions/README.md).
 
 ## Number readiness
 
@@ -51,30 +50,27 @@ SMS are separate operations with different timeouts.
 when awaited, or retrieves an existing number by id. Creation accepts `billing`,
 `country` and `keep`.
 
-Use `await number.bind(phone)` and `await number.unbind()`. These are the only
-binding operations. `phone.number` is read-only. Local devices reject binding
-before making requests. Cloud phones must support telephony.
-Await an existing `CloudDevice(id)` to fetch/cache its
-server-side number binding. Use `wait_for_code()` to retrieve a code explicitly.
+Use `await number.attach(phone)` and `await number.detach()`. Connect never
+adopts a number. `attach` requires a cloud phone with telephony; it uses the
+number's configured cloud account, not private state from the phone handle.
+For control-plane-only operations, `attach_to_cloud_phone(device_id)` uses the
+cloud ID without opening a UI connection. Both reject a different number
+already on the phone with `NumberAttachmentConflict` unless `replace=True`.
+Replacement is not atomic. After an interrupted or ambiguous request, check
+the phone's state before retrying. `detach()` returns whether it removed a link.
 
-Every `Device` declares the read-only `number` property. A local device or a
-cloud phone without a bound number raises `DeviceOperationNotSupported` with
-support/attachment guidance. After binding, use the typed resource directly:
+The caller closes the number. Close detaches a link made by this handle and
+releases a number purchased by this handle (unless `keep=True`). It neither
+detaches a pre-existing link nor releases a number supplied by ID. A closed
+handle cannot be reopened or used for backend operations.
 
-```python
-code = await device.number.wait_for_code(sender="Example", timeout=60)
-messages = await device.number.messages()
-await device.number.send("+15555550123", "Test message")
-```
-
-Sending may incur charges. The typed call uses the number's configured billing
-mode without prompting. The device-action CLI can authorize a retry of the
-preflight-guarded send without changing that configured mode.
-
-Wrappers delegate `number`; `DevicePool.number` returns resources in device order.
-
-Owned numbers bound to an owned phone are unbound and released when the phone
-closes, unless the phone or number has `keep=True`.
+Pass `extensions=[number]` to a local operator to expose `sms.messages` and
+`sms.wait_for_code`. Neither read needs an attached phone. `messages()` and
+`wait_for_code()` register code candidates with recordings active in the current
+task context so later action arguments are masked. Don't print or store
+verification codes. `send(to, text)` is
+a typed Python/CLI operation, not an operator tool; it may incur charges and
+uses the number's billing mode.
 
 ### Included quota and billing plan
 
@@ -86,3 +82,9 @@ rents only with `billing="paid"`; `plan="rent"` always rents and requires paid
 billing. Unlike a cloud phone's explicit `plan="auto"`, resource `auto` also
 works with `billing="included"`. Import `ResourcePlan` from `mobilerun.models`
 to use enum values instead of strings.
+
+| File | Purpose |
+| --- | --- |
+| `base.py` | Shared resource contract |
+| `cloud.py` | Cloud lifecycle, attachment and SMS tools |
+| `__init__.py` | Public exports |

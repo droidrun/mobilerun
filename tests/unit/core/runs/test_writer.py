@@ -6,6 +6,7 @@ from pathlib import Path
 from stat import S_IMODE
 
 import pytest
+from mobilerun_core import Action
 
 
 @pytest.fixture
@@ -13,6 +14,7 @@ def record():
     from mobilerun.models import DeviceInfo, RunRecord
 
     return RunRecord(
+        schema_version=2,
         run_id="run-1",
         kind="recording",
         device=DeviceInfo(platform="android", identifier="fake"),
@@ -24,11 +26,11 @@ def _step(i=1, ok=True):
     from mobilerun.models import RunStep
 
     return RunStep(
+        schema_version=2,
         i=i,
         started_at=datetime.now(timezone.utc),
         finished_at=datetime.now(timezone.utc),
-        action="tap",
-        args={"x": 1, "y": 2},
+        action=Action("tap", {"x": 1, "y": 2}, "device"),
         ok=ok,
         by="script",
     )
@@ -46,7 +48,10 @@ def test_writer_starts_lazily_commits_rows_and_atomically_finishes(record, tmp_p
     manifest = writer.run_dir / "run.json"
     rows = writer.run_dir / "steps.jsonl"
     assert json.loads(manifest.read_text())["status"] == "running"
-    assert json.loads(rows.read_text())["i"] == 1
+    payload = json.loads(rows.read_text())
+    assert payload["i"] == 1
+    assert payload["action"] == "tap"
+    assert payload["args"] == {"x": 1, "y": 2}
     assert writer.step_index == 1
     writer.append(_step(2, ok=False))
     with manifest.open() as original:
@@ -149,6 +154,28 @@ def test_failed_finish_does_not_replace_manifest_or_leave_temp_file(
     assert json.loads((writer.run_dir / "run.json").read_text())["status"] == "running"
     assert {p.name for p in writer.run_dir.iterdir()} == {"run.json", "steps.jsonl"}
     writer.finish("succeeded")
+
+
+def test_short_append_rolls_back_incomplete_jsonl_row(record, tmp_path, monkeypatch):
+    from mobilerun.core.runs import RunWriter
+    from mobilerun.core.runs import writer as writer_module
+
+    writer = RunWriter(record, tmp_path)
+    writer.append(_step())
+    rows = writer.run_dir / "steps.jsonl"
+    original = rows.read_bytes()
+    write = os.write
+
+    def partial_write(fd: int, data: bytes) -> int:
+        return write(fd, data[:8])
+
+    with monkeypatch.context() as patch:
+        patch.setattr(writer_module.os, "write", partial_write)
+        with pytest.raises(OSError):
+            writer.append(_step(2))
+    writer.finish("failed")
+    assert rows.read_bytes() == original
+    assert writer.step_index == 1
 
 
 def test_recording_scope_restores_actor_and_cannot_override_veto():

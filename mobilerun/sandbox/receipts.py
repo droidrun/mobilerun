@@ -5,7 +5,7 @@ import json
 import os
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -14,17 +14,14 @@ from typing import Any
 import httpx
 import yaml
 
-from mobilerun.clients.local.login_store import resolve_cloud_api_key
+from mobilerun.clients.local.login_store import LoginStore
 from mobilerun.config.settings import get_settings
 from mobilerun.utils.paths import local_store_path
 
 from .errors import SandboxDeploymentConflict, SandboxDeploymentError
-from .models import JSON, OwnershipReceipt
+from .helpers.flow_yaml import FlowDumper
+from .models import JSON, CutoverState, OwnershipReceipt
 from .settings import SandboxSettings, get_sandbox_settings
-
-
-def _windows_platform() -> bool:
-    return sys.platform == "win32"
 
 
 @dataclass(frozen=True)
@@ -42,7 +39,7 @@ def sha256_hex(value: str) -> str:
 
 def current_scope() -> Scope:
     """Resolve credentials exactly as the shared cloud client does."""
-    key = resolve_cloud_api_key()
+    key = LoginStore.from_settings().resolve_api_key()
     if not key:
         raise SandboxDeploymentError("Sandbox credentials required")
     base = httpx.URL(str(get_settings().MOBILERUN_CLOUD_BASE_URL))
@@ -60,19 +57,6 @@ def stage_key(scope: Scope, name: str, digest: str, stage: str) -> str:
             separators=(",", ":"),
         )
     )
-
-
-class _FlowDumper(yaml.SafeDumper):
-    pass
-
-
-def _yaml_string(dumper: _FlowDumper, value: str) -> yaml.nodes.ScalarNode:
-    return dumper.represent_scalar(
-        "tag:yaml.org,2002:str", value, style='"' if value == "on" else None
-    )
-
-
-_FlowDumper.add_representer(str, _yaml_string)
 
 
 class ReceiptStore:
@@ -203,7 +187,7 @@ class ReceiptStore:
         except OSError:
             raise SandboxDeploymentError("Cannot open sandbox lock") from None
         try:
-            if _windows_platform():
+            if sys.platform == "win32":
                 import msvcrt
 
                 handle.seek(0)
@@ -268,9 +252,7 @@ class ReceiptStore:
         """Export the authored flow document, quoting YAML's ambiguous on key."""
         self._write_atomic(
             self.yaml_path,
-            yaml.dump(
-                document, Dumper=_FlowDumper, sort_keys=False, allow_unicode=True
-            ),
+            yaml.dump(document, Dumper=FlowDumper, sort_keys=False, allow_unicode=True),
         )
 
     def remove_yaml(self, *, cleanup_confirmed: bool) -> None:
@@ -294,7 +276,7 @@ def pending_initial(receipt: OwnershipReceipt) -> JSON | None:
     return None
 
 
-def pending_cutover(receipt: OwnershipReceipt) -> JSON | None:
+def pending_cutover(receipt: OwnershipReceipt) -> CutoverState | None:
     """Return the unfinished redeploy cutover stage recorded in a receipt, if any."""
     for entry in reversed(receipt.stages):
         value = json.loads(entry)
@@ -304,7 +286,7 @@ def pending_cutover(receipt: OwnershipReceipt) -> JSON | None:
 
 
 def require_current_cutover_receipt(
-    state: JSON | None, receipt: OwnershipReceipt
+    state: CutoverState | None, receipt: OwnershipReceipt
 ) -> None:
     """Reject a cutover stage journaled without action payloads by an older version."""
     if state is not None and "action_payloads" not in state:
@@ -316,7 +298,7 @@ def require_current_cutover_receipt(
 
 
 def checkpoint(
-    store: ReceiptStore, receipt: OwnershipReceipt, state: JSON
+    store: ReceiptStore, receipt: OwnershipReceipt, state: Mapping[str, object]
 ) -> OwnershipReceipt:
     """Append a stage to the receipt journal and write it to the store."""
     result = replace(

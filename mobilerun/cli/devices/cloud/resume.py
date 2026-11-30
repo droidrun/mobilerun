@@ -1,35 +1,23 @@
-from typing import cast
-
 import click
+from mobilerun_core import CloudDeviceHandle
 
 from mobilerun.cli.base import render
-from mobilerun.cli.base.billing import billing_option, invoke_with_billing
-from mobilerun.cli.base.run import coro
-from mobilerun.cli.devices.base.options import DeviceTarget, device_command
-from mobilerun.clients.cloud import devices
-from mobilerun.clients.cloud.client import cloud_client
+from mobilerun.cli.base.billing import billing_option
+from mobilerun.cli.devices.base.device import cloud_command
+from mobilerun.cli.devices.utils.labels import display_label
+from mobilerun.clients.cloud.billing_policy import BillingPolicy
 from mobilerun.models.billing import Billing
 
 
 @click.command()
-@click.option(
-    "--yes", "-y", is_flag=True, help="Confirm metered resume without prompting."
-)
-@billing_option
-@device_command(cloud_only=True)
-@coro
-async def resume(target: DeviceTarget, yes: bool, billing: str) -> None:
+@billing_option(minimum=Billing.INCLUDED, operation="Resume cloud phone")
+@cloud_command
+async def resume(device: CloudDeviceHandle, billing: Billing) -> None:
     """Resume a stopped cloud phone."""
-    device_id = cast(str, target.identifier)  # @device_command requires a cloud ID.
-    mode = Billing(billing)
-    async with cloud_client(base_url=target.base_url, billing=mode) as client:
-        operation, needs_paid = await devices._prepare_resume(
-            device_id, billing=mode, client=client
-        )
-        await invoke_with_billing(
-            operation,
-            mode,
-            yes=yes,
-            confirm_paid="Resume cloud phone" if needs_paid else None,
-        )
-    render.success(f"Resumed {target}")
+    record = await device.refresh()
+    minimum = (
+        Billing.INCLUDED if record.billing_strategy == "subscription" else Billing.PAID
+    )
+    BillingPolicy(billing).require(minimum, "Resume cloud phone")
+    await device.resume()
+    render.success(f"Resumed {display_label(device.device_id)}")

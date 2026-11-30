@@ -12,6 +12,8 @@ from pydantic import BaseModel, Field
 from mobilerun.errors.cloud import BillingError, CloudAPIError
 from mobilerun.models.billing import Billing
 from mobilerun.sandbox import clients
+from mobilerun.sandbox.clients.helpers import transport as sdk_transport
+from mobilerun.sandbox.errors import FlowCapabilityError, FlowStagingError
 
 DOCUMENT = {
     "version": 1,
@@ -52,8 +54,63 @@ def flow_sdk():
 @pytest.mark.anyio
 async def test_catalog_uses_stable_step_name_and_all_pages():
     client = flow_sdk()
-    assert await clients._catalog_entry_id(client, "functions.run") == "catalog"
+    assert await clients.prepare_action_payloads(
+        DOCUMENT, billing=Billing.NO_COMMERCE, client=client
+    ) == [
+        {
+            "catalog_entry_id": "catalog",
+            "name": "action",
+            "params": {"functionId": "fn"},
+        }
+    ]
     assert client.workflows.action_catalog.list.await_count == 2
+
+
+@pytest.mark.anyio
+async def test_catalog_resolves_sdk_models_without_serializing_the_page(monkeypatch):
+    from mobilerun_sdk.types.workflows.action_catalog_list_response import (
+        ActionCatalogListResponse,
+    )
+
+    response = ActionCatalogListResponse.model_validate(
+        {
+            "items": [
+                {
+                    "id": "catalog",
+                    "deviceFree": True,
+                    "method": "legacy-name",
+                    "name": "Run a function",
+                    "provider": "mobilerun",
+                    "service": "sandbox_api",
+                    "stepName": "functions.run",
+                }
+            ],
+            "pagination": {
+                "hasNext": False,
+                "hasPrev": False,
+                "page": 1,
+                "pageSize": 100,
+                "pages": 1,
+                "total": 1,
+            },
+        }
+    )
+    client = flow_sdk()
+    client.workflows.action_catalog.list = AsyncMock(return_value=response)
+
+    def no_dump(*args, **kwargs):
+        pytest.fail("Catalog lookup should read the typed page and items directly")
+
+    monkeypatch.setattr(ActionCatalogListResponse, "model_dump", no_dump)
+    assert await clients.prepare_action_payloads(
+        DOCUMENT, billing=Billing.NO_COMMERCE, client=client
+    ) == [
+        {
+            "catalog_entry_id": "catalog",
+            "name": "action",
+            "params": {"functionId": "fn"},
+        }
+    ]
 
 
 @pytest.mark.anyio
@@ -71,8 +128,12 @@ async def test_catalog_entry_errors_are_specific_and_value_safe(step, count, rea
             "pagination": {"hasNext": False},
         }
     )
-    with pytest.raises(clients.FlowCapabilityError) as caught:
-        await clients._catalog_entry_id(client, step)
+    with pytest.raises(FlowCapabilityError) as caught:
+        await clients.prepare_action_payloads(
+            {**DOCUMENT, "steps": [{**DOCUMENT["steps"][0], "uses": step}]},
+            billing=Billing.NO_COMMERCE,
+            client=client,
+        )
     assert str(caught.value) == f"Workflow action catalog: found {reason} for {step}"
     assert caught.value.code == "request_failed" and is_value_safe(caught.value)
 
@@ -88,7 +149,7 @@ async def test_disable_is_free_and_uses_update():
 
 def test_enable_rejects_before_factory(monkeypatch):
     factory = AsyncMock()
-    monkeypatch.setattr(clients, "cloud_client", factory)
+    monkeypatch.setattr(sdk_transport, "cloud_client", factory)
     with pytest.raises(BillingError):
         clients.enable_flow("flow", billing=Billing.NO_COMMERCE)
     factory.assert_not_called()
@@ -109,6 +170,32 @@ async def test_create_document_stages_and_verifies_disabled():
     assert result == {"flowId": "f", "triggerId": "t", "actionIds": ["a"]}
     assert w.flows.create.await_args.kwargs["enabled"] is False
     w.flows.retrieve.assert_awaited_once_with("f")
+
+
+@pytest.mark.anyio
+async def test_create_document_stages_schedule_and_explicit_devices():
+    client = flow_sdk()
+    w = client.workflows
+    w.triggers = SimpleNamespace(create=AsyncMock(return_value={"data": {"id": "t"}}))
+    w.actions = SimpleNamespace(create=AsyncMock(return_value={"data": {"id": "a"}}))
+    w.flows.create = AsyncMock(return_value={"data": {"id": "f"}})
+    w.flows.retrieve = AsyncMock(return_value={"data": {"id": "f", "enabled": False}})
+    doc = {
+        **DOCUMENT,
+        "on": {"schedule": {"cron": "0 9 * * *", "timezone": "Europe/Berlin"}},
+        "devices": [],
+    }
+
+    await clients.create_document(doc, "key", billing=Billing.PAID, client=client)
+
+    w.triggers.create.assert_awaited_once_with(
+        activation="schedule",
+        name=DOCUMENT["name"],
+        schedule_rule={"type": "cron", "expression": "0 9 * * *"},
+        timezone="Europe/Berlin",
+        idempotency_key="key:trigger",
+    )
+    assert w.flows.create.await_args.kwargs["device_ids"] == []
 
 
 @pytest.mark.anyio
@@ -187,8 +274,8 @@ async def test_update_flow_delivery_forwards_value_and_key(delivery):
 @pytest.mark.anyio
 async def test_unsupported_document_fails_before_client_creation(monkeypatch):
     factory = AsyncMock()
-    monkeypatch.setattr(clients, "cloud_client", factory)
-    with pytest.raises(clients.FlowCapabilityError):
+    monkeypatch.setattr(sdk_transport, "cloud_client", factory)
+    with pytest.raises(FlowCapabilityError):
         await clients.create_document({"unknown": True}, "key", billing=Billing.PAID)
     factory.assert_not_called()
 
@@ -204,7 +291,7 @@ async def test_action_failure_preserves_trigger_for_recovery(failure):
     if failure == "transport":
         action.side_effect = httpx.ConnectError("secret")
     client.workflows.actions = SimpleNamespace(create=action)
-    with pytest.raises(clients.FlowStagingError) as error:
+    with pytest.raises(FlowStagingError) as error:
         await clients.create_document(
             DOCUMENT, "key", billing=Billing.PAID, client=client
         )
@@ -267,16 +354,13 @@ async def test_paginated_reads_and_execution_order():
 
 
 @pytest.mark.anyio
-async def test_mutations_forward_typed_parameters_and_verify_replacement():
+async def test_workflow_adapters_forward_typed_parameters():
     w = SimpleNamespace(
         flows=SimpleNamespace(
             validate_document=AsyncMock(return_value={"data": {"valid": True}}),
-            retrieve=AsyncMock(return_value={"data": {"enabled": False}}),
-            replace_document=AsyncMock(return_value={"data": {"id": "f"}}),
             actions=SimpleNamespace(replace=AsyncMock(return_value={"data": []})),
         ),
         triggers=SimpleNamespace(
-            create=AsyncMock(return_value={"data": {"id": "t"}}),
             update=AsyncMock(return_value={"data": {"id": "t"}}),
             fire=AsyncMock(return_value={"data": {"id": "i"}}),
         ),
@@ -285,11 +369,6 @@ async def test_mutations_forward_typed_parameters_and_verify_replacement():
     c = SimpleNamespace(workflows=w)
     kw = {"billing": Billing.PAID, "client": c}
     assert await clients.validate_document({"name": "x"}, **kw) == {"valid": True}
-    assert await clients.replace_document("f", {"name": "x"}, "k", **kw) == {"id": "f"}
-    assert w.flows.retrieve.await_count == 2
-    assert await clients.create_trigger(
-        {"activation": "custom", "name": "t"}, "k", **kw
-    ) == {"id": "t"}
     assert await clients.update_trigger("t", {"name": "updated"}, "k", **kw) == {
         "id": "t"
     }
@@ -304,21 +383,6 @@ async def test_mutations_forward_typed_parameters_and_verify_replacement():
     )
     assert await clients.fire_trigger("t", {"n": 1}, "k", **kw) == {"id": "i"}
     w.triggers.fire.assert_awaited_once_with("t", payload={"n": 1}, idempotency_key="k")
-
-
-@pytest.mark.anyio
-async def test_replace_rejects_enabled_flow():
-    w = SimpleNamespace(
-        flows=SimpleNamespace(
-            retrieve=AsyncMock(return_value={"data": {"enabled": True}}),
-            replace_document=AsyncMock(),
-        )
-    )
-    with pytest.raises(clients.FlowCapabilityError):
-        await clients.replace_document(
-            "f", {}, "k", billing=Billing.PAID, client=SimpleNamespace(workflows=w)
-        )
-    w.flows.replace_document.assert_not_awaited()
 
 
 @pytest.mark.anyio
@@ -346,9 +410,7 @@ FLOW_OPERATIONS = [
     ("delete_trigger", ("t",), False),
     ("validate_document", ({},), False),
     ("create_document", (DOCUMENT, "k"), True),
-    ("replace_document", ("f", {}, "k"), True),
     ("enable_flow", ("f",), True),
-    ("create_trigger", ({"activation": "custom", "name": "t"}, "k"), True),
     ("update_trigger", ("t", {"name": "t"}, "k"), True),
     ("create_action", ({"catalog_entry_id": "c", "name": "a"}, "k"), True),
     ("replace_flow_actions", ("f", [], "k"), True),
@@ -388,7 +450,6 @@ def managed_flow_sdk():
             retrieve=method(),
             retrieve_document=method(),
             validate_document=method(),
-            replace_document=method(),
             create=method(),
             update=method(),
             delete=method(),
@@ -418,7 +479,7 @@ async def test_billing_matrix(name, args, paid, monkeypatch):
     c = managed_flow_sdk()
 
     factory = Mock(return_value=c.manager)
-    monkeypatch.setattr(clients, "cloud_client", factory)
+    monkeypatch.setattr(sdk_transport, "cloud_client", factory)
     fn = getattr(clients, name)
     with pytest.raises(TypeError):
         fn(*args)
@@ -441,7 +502,7 @@ async def test_client_ownership(name, args, paid, monkeypatch):
     await getattr(clients, name)(*args, billing=Billing.PAID, client=injected)
     assert not injected.closed
     owned = managed_flow_sdk()
-    monkeypatch.setattr(clients, "cloud_client", lambda **kwargs: owned.manager)
+    monkeypatch.setattr(sdk_transport, "cloud_client", lambda **kwargs: owned.manager)
     await getattr(clients, name)(*args, billing=Billing.PAID)
     assert owned.closed
 
@@ -452,7 +513,7 @@ async def test_cloud_error_is_sanitized_and_owned_client_closed(monkeypatch):
 
     c = managed_flow_sdk()
     c.workflows.flows.list.side_effect = httpx.ConnectError("secret-url")
-    monkeypatch.setattr(clients, "cloud_client", lambda **kwargs: c.manager)
+    monkeypatch.setattr(sdk_transport, "cloud_client", lambda **kwargs: c.manager)
     with pytest.raises(CloudConnectionError) as error:
         await clients.list_flows(billing=Billing.NO_COMMERCE)
     assert "secret-url" not in str(error.value)
@@ -490,9 +551,7 @@ FAILURE_PATHS = {
     "delete_trigger": "triggers.delete",
     "validate_document": "flows.validate_document",
     "create_document": "action_catalog.list",
-    "replace_document": "flows.retrieve",
     "enable_flow": "flows.update",
-    "create_trigger": "triggers.create",
     "update_trigger": "triggers.update",
     "create_action": "actions.create",
     "replace_flow_actions": "flows.actions.replace",
@@ -510,7 +569,7 @@ async def test_client_ownership_on_transport_failure(name, args, paid, monkeypat
             method = getattr(method, part)
         method.side_effect = httpx.ConnectError("secret-url")
 
-        monkeypatch.setattr(clients, "cloud_client", Mock(return_value=c.manager))
+        monkeypatch.setattr(sdk_transport, "cloud_client", Mock(return_value=c.manager))
         with pytest.raises(CloudAPIError) as error:
             await getattr(clients, name)(
                 *args, billing=Billing.PAID, client=c if injected else None
@@ -524,7 +583,7 @@ async def test_client_ownership_on_transport_failure(name, args, paid, monkeypat
 async def test_malformed_verification_preserves_all_created_ids(bad):
     c = managed_flow_sdk()
     c.workflows.flows.retrieve.return_value = {"data": bad}
-    with pytest.raises(clients.FlowStagingError) as error:
+    with pytest.raises(FlowStagingError) as error:
         await clients.create_document(DOCUMENT, "key", billing=Billing.PAID, client=c)
     assert error.value.trigger_id == "id"
     assert error.value.action_ids == ("id",)
@@ -549,7 +608,7 @@ async def test_staging_failure_preserves_each_created_id(failure_stage):
         c.workflows.flows.retrieve.side_effect = httpx.ConnectError("private")
     c.workflows.actions.create.side_effect = action_results
     doc = {**DOCUMENT, "steps": DOCUMENT["steps"] * 2}
-    with pytest.raises(clients.FlowStagingError) as error:
+    with pytest.raises(FlowStagingError) as error:
         await clients.create_document(doc, "key", billing=Billing.PAID, client=c)
     assert error.value.trigger_id == "t"
     assert error.value.action_ids == tuple(["a0", "a1"][:failure_stage])
@@ -558,7 +617,6 @@ async def test_staging_failure_preserves_each_created_id(failure_stage):
 
 def test_flow_errors_are_safe_rendering():
     from mobilerun.errors.base import is_value_safe
-    from mobilerun.sandbox.errors import FlowCapabilityError, FlowStagingError
 
     assert is_value_safe(
         FlowCapabilityError(operation="Stage flow", code="request_failed")
@@ -713,7 +771,7 @@ def test_get_source():
 @pytest.mark.parametrize("billing", [None, "invalid"])
 def test_invalid_billing_rejected_before_factory(monkeypatch, name, args, billing):
     factory = Mock()
-    monkeypatch.setattr(clients, "cloud_client", factory)
+    monkeypatch.setattr(sdk_transport, "cloud_client", factory)
     with pytest.raises(BillingError):
         asyncio.run(getattr(clients, name)(*args, billing=billing))
     factory.assert_not_called()
@@ -728,7 +786,7 @@ def test_paid_creations_reject_lower_modes_before_factory(
     monkeypatch, name, args, billing
 ):
     factory = Mock()
-    monkeypatch.setattr(clients, "cloud_client", factory)
+    monkeypatch.setattr(sdk_transport, "cloud_client", factory)
     with pytest.raises(BillingError):
         asyncio.run(getattr(clients, name)(*args, billing=billing))
     factory.assert_not_called()
@@ -743,7 +801,7 @@ def test_owned_client_closed_and_transport_errors_sanitized(monkeypatch, fails):
             "secret-url", request=httpx.Request("GET", "https://secret.test/token")
         )
     owned = Owned(sdk)
-    monkeypatch.setattr(clients, "cloud_client", Mock(return_value=owned))
+    monkeypatch.setattr(sdk_transport, "cloud_client", Mock(return_value=owned))
     if fails:
         with pytest.raises(Exception) as caught:
             asyncio.run(clients.delete_function("f", billing=Billing.NO_COMMERCE))
@@ -772,7 +830,7 @@ def test_run_logs_uses_separate_unauthenticated_client(monkeypatch):
     )
     real = httpx.AsyncClient
     monkeypatch.setattr(
-        clients.httpx,
+        httpx,
         "AsyncClient",
         lambda **kwargs: real(transport=transport, **kwargs),
     )
@@ -793,7 +851,7 @@ def test_run_logs_http_error_does_not_expose_signed_url(monkeypatch):
     )
     real = httpx.AsyncClient
     monkeypatch.setattr(
-        clients.httpx,
+        httpx,
         "AsyncClient",
         lambda **kwargs: real(transport=transport, **kwargs),
     )
@@ -831,7 +889,7 @@ def test_run_logs_other_httpx_errors_are_sanitized(monkeypatch, error_type):
     )
     real = httpx.AsyncClient
     monkeypatch.setattr(
-        clients.httpx,
+        httpx,
         "AsyncClient",
         lambda **kwargs: real(transport=transport, **kwargs),
     )
@@ -865,7 +923,7 @@ def sdk_method(sdk, path):
 @pytest.mark.parametrize("name,args,path", ALL_OPERATIONS)
 def test_billing_required_before_factory(monkeypatch, name, args, path):
     factory = Mock()
-    monkeypatch.setattr(clients, "cloud_client", factory)
+    monkeypatch.setattr(sdk_transport, "cloud_client", factory)
     with pytest.raises(TypeError):
         getattr(clients, name)(*args)
     factory.assert_not_called()
@@ -965,7 +1023,7 @@ def test_logs_owns_both_clients_and_accepts_all_billing(
         "data": {"url": "https://signed.example/log?token=secret"}
     }
     owned = Owned(sdk)
-    monkeypatch.setattr(clients, "cloud_client", Mock(return_value=owned))
+    monkeypatch.setattr(sdk_transport, "cloud_client", Mock(return_value=owned))
     seen = []
 
     def respond(request):
@@ -981,7 +1039,7 @@ def test_logs_owns_both_clients_and_accepts_all_billing(
         http_clients.append(downloader)
         return downloader
 
-    monkeypatch.setattr(clients.httpx, "AsyncClient", make_client)
+    monkeypatch.setattr(httpx, "AsyncClient", make_client)
     if fail_download:
 
         with pytest.raises(Exception) as caught:
@@ -1010,7 +1068,7 @@ def test_logs_follow_redirect_without_credentials(monkeypatch):
     transport = httpx.MockTransport(respond)
     actual = httpx.AsyncClient
     monkeypatch.setattr(
-        clients.httpx,
+        httpx,
         "AsyncClient",
         lambda **kwargs: actual(transport=transport, **kwargs),
     )

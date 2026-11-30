@@ -9,10 +9,11 @@ from unittest.mock import ANY, AsyncMock, call
 import click
 import pytest
 from click.testing import CliRunner
+from mobilerun_core import DeviceDescriptor
 
 from mobilerun.cli.app import cli
 from mobilerun.cli.base import menu, safety
-from mobilerun.cli.devices.base import discovery
+from mobilerun.cli.devices.utils.connection import discovery
 from mobilerun.models.billing import Billing
 from mobilerun.sandbox import packaging
 from mobilerun.sandbox.models import Artifact, DeploymentReceipt, Endpoint
@@ -478,7 +479,7 @@ def test_endpoint_text_uses_required_schema_fields_and_never_prints_api_key(
 def test_paid_picker_prompts_stay_off_json_stdout(
     pick_phone, selected, script, receipt, monkeypatch
 ):
-    from mobilerun.sandbox.cli import commands
+    from mobilerun.sandbox.cli import deploy as deploy_cli
 
     path = script("schedule='0 12 * * *'")
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
@@ -491,8 +492,8 @@ def test_paid_picker_prompts_stay_off_json_stdout(
     monkeypatch.setattr(menu, "text_prompt", prompt_file)
     discovery.discover_devices.side_effect = None
     discovery.discover_devices.return_value = [
-        discovery.DiscoveredDevice("cloud-id", "cloud", "Cloud Phone", "ready", None),
-        discovery.DiscoveredDevice("local-id", "local", "Local Phone", None, None),
+        DeviceDescriptor("cloud-id", "cloud", "android", "Cloud Phone", "ready"),
+        DeviceDescriptor("local-id", "local-android-adb", "android", "Local Phone"),
     ]
 
     async def pick(message, choices):
@@ -501,7 +502,7 @@ def test_paid_picker_prompts_stay_off_json_stdout(
         return choices[0 if pick_phone else 1].value if selected else None
 
     picker = AsyncMock(side_effect=pick)
-    monkeypatch.setattr(commands, "select_prompt_async", picker)
+    monkeypatch.setattr(deploy_cli, "select_prompt_async", picker)
 
     async def confirm(message, *, default):
         click.echo(message)
@@ -581,7 +582,7 @@ def stub_flow_previews():
 def test_deploy_uses_same_artifact_after_file_changes(
     script, receipt, monkeypatch, device
 ):
-    from mobilerun.sandbox.cli import commands
+    from mobilerun.sandbox.cli import deploy as deploy_cli
 
     path = script("schedule='0 12 * * *'")
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
@@ -604,7 +605,7 @@ def test_deploy_uses_same_artifact_after_file_changes(
         path.write_text(path.read_text().replace("'demo'", "'changed'"))
         return device, device is None
 
-    monkeypatch.setattr(commands, "_pick_device", pick_device)
+    monkeypatch.setattr(deploy_cli, "_pick_device", pick_device)
     monkeypatch.setattr(safety, "confirm_prompt_async", prompt)
     monkeypatch.setattr(packaging, "package", inspect)
     result = BillingRunner().invoke(

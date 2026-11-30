@@ -3,8 +3,9 @@
 import argparse
 import asyncio
 
-from mobilerun.config.settings import get_settings
 from mobilerun.core.devices import AndroidDevice, RecordingDevice, StealthDevice
+
+from mobilerun.config.settings import get_settings
 
 
 async def run(serial: str | None = None, device: AndroidDevice | None = None) -> None:

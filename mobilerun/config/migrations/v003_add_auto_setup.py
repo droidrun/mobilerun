@@ -7,6 +7,8 @@ VERSION = 3
 
 def migrate(config: Dict[str, Any]) -> Dict[str, Any]:
     """Add auto_setup to device config (defaults to True)."""
-    device = config.setdefault("device", {})
+    # Do not mutate aliases to the original device mapping elsewhere in the file.
+    device = config.get("device", {}).copy()
     device.setdefault("auto_setup", True)
+    config["device"] = device
     return config

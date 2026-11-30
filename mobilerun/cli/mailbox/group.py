@@ -14,10 +14,9 @@ from mobilerun.cli.base.choices import mailboxes
 from mobilerun.cli.base.cleanup import cleanup
 from mobilerun.cli.base.menu import MenuGroup, PromptingArgument
 from mobilerun.cli.base.run import coro
-from mobilerun.clients.cloud import mailboxes as cloud_mailboxes
-from mobilerun.clients.cloud.mailboxes import list_mailboxes
+from mobilerun.clients.cloud.mailboxes import Mailboxes
+from mobilerun.core.extensions import ToolInvocationError
 from mobilerun.core.mailbox import CloudMailbox as Mailbox
-from mobilerun.errors import ExtensionActionError
 from mobilerun.errors.base import MobilerunError
 from mobilerun.models.billing import Billing
 
@@ -35,7 +34,7 @@ def mailbox() -> None:
 @billing_option
 @coro
 async def mailbox_messages(mailbox_id: str, as_json: bool, billing: str) -> None:
-    items = await cloud_mailboxes.messages(mailbox_id, billing=Billing(billing))
+    items = await Mailbox(mailbox_id, billing=Billing(billing)).messages()
     entries = [item.model_dump(mode="json") for item in items]
     if as_json:
         click.echo(json.dumps(entries, ensure_ascii=False))
@@ -65,7 +64,7 @@ async def mailbox_messages(mailbox_id: str, as_json: bool, billing: str) -> None
 @billing_option
 @coro
 async def mailbox_status(mailbox_id: str, as_json: bool, billing: str) -> None:
-    data = (await cloud_mailboxes.retrieve(mailbox_id, billing=Billing(billing))).data
+    data = (await Mailboxes(billing=Billing(billing)).retrieve(mailbox_id)).data
     entry = {"id": data.id, "status": data.status, "address": data.address}
     if as_json:
         click.echo(json.dumps(entry))
@@ -86,7 +85,7 @@ async def mailbox_status(mailbox_id: str, as_json: bool, billing: str) -> None:
 @billing_option
 @coro
 async def mailbox_list(billing: str, as_json: bool) -> None:
-    items = await list_mailboxes(billing=Billing(billing))
+    items = await Mailboxes(billing=Billing(billing)).list()
     entries = [
         {"id": item.id, "address": item.address, "status": item.status}
         for item in items
@@ -145,7 +144,7 @@ async def mailbox_create(
         confirm_paid=None if plan == "included" else "Create mailbox",
     )
     try:
-        data = (await cloud_mailboxes.retrieve(item.id, billing=mode)).data
+        data = (await Mailboxes(billing=mode).retrieve(item.id)).data
     except Exception as exc:
         reason = str(exc) if isinstance(exc, MobilerunError) else type(exc).__name__
         click.echo(f"{item.id} created; details unavailable ({reason})", err=True)
@@ -229,17 +228,8 @@ async def mailbox_code(
         code = await Mailbox(mailbox_id, billing=Billing(billing)).wait_for_code(
             sender=sender, timeout=timeout
         )
-    except (TimeoutError, ExtensionActionError) as exc:
-        if isinstance(exc, ExtensionActionError) and exc.cause_type != "TimeoutError":
-            raise
-        try:
-            data = (
-                await cloud_mailboxes.retrieve(mailbox_id, billing=Billing(billing))
-            ).data
-            address = data.address or mailbox_id
-        except Exception:
-            address = mailbox_id
+    except (TimeoutError, ToolInvocationError):
         raise click.ClickException(
-            f"Timed out waiting for email on {address} after {timeout:g}s (sender: {sender or 'any'}). Retry with a longer --timeout."
-        ) from exc
+            "Could not read an email verification code. Check the mailbox and sender, or use a longer --timeout."
+        ) from None
     click.echo(code)

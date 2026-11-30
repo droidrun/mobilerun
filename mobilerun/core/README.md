@@ -1,53 +1,44 @@
-# core/
+# Framework core
 
-**Could someone delete this folder and still use the rest of Mobilerun?**
-If yes, it belongs in an optional feature (`sandbox/`,
-`mcp/`, `macro/`, `skills/`); if not, put it in `core/` or a shared package.
-For example, `sandbox/` is removable; `core/webhooks/` is not, because the
-webhook CLI and sandbox both use it. In `mobilerun/`, `core/` holds domain
-objects: devices, operators, state, credentials, proxies, numbers, mailboxes,
-webhooks, workspace, and extensions. `models/`, `clients/`, `errors/`, `utils/`,
-`config/`, and `logs/` supply shared building blocks. Phone behavior lives in
-`core/devices/` and its components; account-wide resources live in their own
-core folders or on `Workspace`.
+This package holds interfaces that use devices, not device implementations. Native actions, observation, lifecycle and capability errors belong to [mobilerun-core](https://github.com/droidrun/mobilerun-core). Framework code receives a `mobilerun_core.AsyncDevice` when it needs a phone.
 
 ## Topic map
 
-Apps and files each have two entry points: `Workspace` manages the account
-library, while `Device` methods act on one phone. For example,
-`Workspace.delete_app()` removes a library entry; `device.uninstall_app()` does not.
-`—` means there is no dedicated shared model or cloud adapter for that topic.
+| Topic | Public API | Framework code |
+| --- | --- | --- |
+| Operators | `operator.do(device, instruction)`, `operator.expect(device, condition)` | [operator/](operator/) |
+| Extensions | `Extension`, `@function(name=…, description=…, to_atomic=…)` | [extensions/](extensions/) |
+| Credentials | `CloudCredentials`, `EnvCredentials`, `FileCredentials`, `DictCredentials`; pass `device=` to the provider, then `await credentials.type_secret(name, field="password")` | [credentials/](credentials/) |
+| Mailboxes | `CloudMailbox`; no device required | [mailbox/](mailbox/) |
+| Phone numbers | `CloudPhoneNumber`; explicit `await number.attach(device)` and `await number.detach()` | [phone_number/](phone_number/) |
+| Proxy products | `CloudRotatingProxy`, `CloudFixedProxy`, `CloudSocks5Proxy`; pass core `ConnectProxyRef` or `HttpProxy` directly to `device.set_proxy(...)` for borrowed proxies | [proxy/](proxy/) |
+| Prompt screens | `ScreenProvider(device).observe()`; formats native UI and maps model coordinates | [screen/](screen/) |
+| Recording | `ActionRecording(device)`, `ScreenRecording(device)` | [runs/](runs/) |
+| Workspace | `Workspace` manages the account app and file libraries and transfers artifacts to or from a device | [workspace.py](workspace.py), [Workspace guide](WORKSPACE.md) |
+| Webhooks | `CloudWebhooks`; organization-scoped | [webhooks/](webhooks/) |
 
-| Topic | User-facing API | Domain code | Model | Cloud API |
-| --- | --- | --- | --- | --- |
-| Devices | `Device`, `CloudDevice`, `AndroidDevice`, `IOSDevice`, `RemoteDevice`, `DevicePool` | [devices/](devices/) | [Plan](../models/billing.py) | [devices.py](../clients/cloud/devices.py) |
-| Apps | `Workspace.upload_app()`, `Workspace.list_apps()`, `device.install_app()`, `device.uninstall_app()` | [workspace.py](workspace.py), [cloud_apps.py](devices/components/cloud_apps.py), [base.py](devices/base.py) | [App](../models/apps.py) | [apps.py](../clients/cloud/apps.py) |
-| Files | `Workspace.upload_file()`, `Workspace.list_files()`, `device.push_file()`, `device.pull_file()` | [workspace.py](workspace.py), [device files](devices/components/files.py) | [WorkspaceFile, DeviceFile](../models/files.py) | [files.py](../clients/cloud/files.py) |
-| Settings/environment | `device.get_location()`, `device.set_location()`, language and timezone methods | [environment.py](devices/components/environment.py) | [Location](../models/location.py) | [devices.py](../clients/cloud/devices.py) |
-| Proxies | `CloudRotatingProxy`, `CloudFixedProxy`, `CloudSocks5Proxy`, `LocalProxy`; `proxy.bind(device)` | [proxy/](proxy/) | [ProxyStatus](../models/proxy.py) | [proxies.py](../clients/cloud/proxies.py) |
-| Numbers | `CloudPhoneNumber`, `device.number` | [phone_number/](phone_number/) | — | [numbers.py](../clients/cloud/numbers.py) |
-| Mailboxes | `CloudMailbox`, `device.mailbox` | [mailbox/](mailbox/) | — | [mailboxes.py](../clients/cloud/mailboxes.py) |
-| Credentials | `CloudCredentials`, `EnvCredentials`, `FileCredentials`, `DictCredentials` | [credentials/](credentials/) | [Credential](../models/credentials.py) | [secrets.py](../clients/cloud/secrets.py) |
-| Webhooks | `CloudWebhooks` | [webhooks/](webhooks/) | [WebhookEndpoint](../models/webhooks.py) | [webhooks.py](../clients/cloud/webhooks.py) |
-| Operators/tasks | `device.do()`, `device.expect()`, `Operator` | [operator/](operator/) | [ExecutionResult, ExpectationResult](../models/results.py), [CloudTaskInputs](../models/cloud_task.py) | [tasks.py](../clients/cloud/tasks.py) |
-| State | `device.state`, `StateProvider`, `UIState` | [state/](state/) | [UIElement](../models/ui.py) | — |
-| Runs and recording | `RecordingDevice`, `RunWriter`, `recording_scope()` | [devices/recording.py](devices/recording.py), [runs/](runs/README.md) | [RunRecord, RunStep, Fingerprint](../models/recording.py) | — |
-| Extensions | `Extension.bind()`, `device.extensions`, `device.actions` | [extensions/](extensions/) | [ContextItem](../models/context.py) | — |
+Use `Workspace.delete_app()` to delete a library entry and `device.uninstall_app()` to remove the app from one phone. Give `Workspace.push_file(file, device, device_path)` a full destination filename, not just a directory.
 
-`RecordingDevice` writes each run under `runs/<id>/`: `run.json` contains the
-`RunRecord` metadata and terminal status, while `steps.jsonl` contains one
-`RunStep` per dispatched action, including outcomes and optional `Fingerprint`
-screen evidence. `core/runs/RunWriter` creates and appends these artifacts.
+`Operator.do(device, instruction, ...)` runs a task. `CredentialProvider.type_secret(name, *, package=None, field=None)` uses the device already bound to the provider. `mobilerun.models.CredentialMetadata` includes optional provider provenance (`source`).
 
-**Examples:**
+## Operators and tools
 
-Use an existing `device`.
+Choose a concrete operator and give it its extensions explicitly. The operator borrows them; the caller owns their cleanup. Only methods declared with `@function` become tools. Optional `to_atomic` receives the bound method and replaces it with named, zero-argument async tools.
 
 ```python
-state = await device.state.refresh()
-print(state.formatted_text)
+from mobilerun.core.extensions import Extension, function
+from mobilerun.core.operator import Operator
+
+class Fixture(Extension):
+    @function(name="label", description="Return the QA fixture label.")
+    async def label(self) -> str:
+        return "signup"
+
+tools = Operator(extensions=[Fixture(name="fixture")]).tools()
 ```
 
-**Depends on / used by:** Uses clients and other shared packages; used by devices and features.
+The base `Operator` can compile tools but does not execute tasks. Use `CloudTaskOperator` for hosted tasks, `MacroOperator` for deterministic replay, or the separate `mobilerun-agents` add-on for local LLM execution. Hosted tasks can cost credits; local LLM calls can cost tokens.
 
-See [devices](devices/README.md), [state](state/README.md), [webhooks](webhooks/README.md), and [Workspace](WORKSPACE.md).
+## Recording
+
+Recorders install scoped core action hooks without replacing or closing the device. `ActionRecording` writes actions, timestamps and outcomes. `ScreenRecording` also captures before/after screenshots and UI state. Screenshots are stored as taken. Run metadata goes to `run.json`; action rows go to `steps.jsonl`. Use `rec.extension_call(name, arguments)` around an extension tool dispatch if you want a single extension row instead of its nested device actions.

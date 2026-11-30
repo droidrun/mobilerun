@@ -54,8 +54,8 @@ def main(input: Input, ctx: Context) -> Output:
 
     t = time.monotonic()
     ctx.log.info("Reading UI tree")
-    nodes = device.ui().nodes
-    texts = [node["text"] for node in nodes if node.get("text")]
+    nodes = device.ui().elements or ()
+    texts = [node.text for node in nodes if node.text]
     ctx.log.info(
         f"UI tree read in {time.monotonic() - t:.2f}s: {len(nodes)} nodes, {len(texts)} with text"
     )

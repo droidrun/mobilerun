@@ -330,16 +330,16 @@ to identify resources and verify ownership before changing or deleting them.
 | File | Responsibility |
 | --- | --- |
 | [`__init__.py`](__init__.py), [`_runtime.py`](_runtime.py) | Public API and lazy worker-runtime exports |
-| [`app.py`](app.py) | Cloud decorator and synchronous `deploy`, `Remote`, and `Run` APIs |
-| [`packaging.py`](packaging.py) | Static declaration parsing, extraction, and local inspection |
-| [`deployment.py`](deployment.py) | Async first deploy, redeploy, and workflow cutover |
+| [`app.py`](app.py), [`handles/`](handles/) | Synchronous deploy entry point, cloud decorator, and remote/run handles |
+| [`packaging.py`](packaging.py), [`helpers/`](helpers/) | Packaging, source extraction, and local contract inspection |
+| [`deployment.py`](deployment.py), [`deployments/`](deployments/) | Async deploy entry point; initial staging, cutover planning, execution, and recovery |
 | [`receipts.py`](receipts.py) | Account scope, the local receipt store, and deploy checkpoints |
 | [`documents.py`](documents.py) | Workflow document building and comparison |
 | [`flows.py`](flows.py) | Remote function and flow lookup, ownership checks, webhook checks, and enable/disable |
 | [`execution.py`](execution.py) | Endpoint runs, run polling, results, and logs |
 | [`cleanup.py`](cleanup.py) | Removal of resources recorded in a receipt |
 | [`billing.py`](billing.py) | Paid-mode check shared by deploy, run, and activation |
-| [`clients.py`](clients.py) | Sandbox's async SDK adapter; uses shared [cloud client and billing helpers](../clients/cloud/README.md), closes clients it creates, and leaves injected clients caller-owned |
+| [`clients/`](clients/) | Resource-scoped async SDK transport; owns only the clients it creates |
 | [`models.py`](models.py), [`errors.py`](errors.py), [`settings.py`](settings.py) | Declarations, receipts, errors, and defaults |
 | [`cli/`](cli/) | Removable `mobilerun sandbox` command group |
 

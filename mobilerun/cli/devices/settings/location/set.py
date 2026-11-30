@@ -1,18 +1,27 @@
 import click
+from mobilerun_core import AsyncDevice
 
 from mobilerun.cli.base import render
-from mobilerun.cli.base.menu import PromptingArgument
-from mobilerun.cli.base.run import coro
-from mobilerun.cli.devices.base.options import DeviceTarget, device_command
+from mobilerun.cli.devices.base.device import device_command
+from mobilerun.cli.devices.utils.labels import display_label
+from mobilerun.cli.devices.utils.prompts.pickers import require_text
 
 
 @click.command("set")
-@click.argument("latitude", type=float, cls=PromptingArgument)
-@click.argument("longitude", type=float, cls=PromptingArgument)
+@click.argument("latitude", type=float, required=False)
+@click.argument("longitude", type=float, required=False)
 @device_command
-@coro
-async def location_set(latitude: float, longitude: float, target: DeviceTarget) -> None:
+async def location_set(
+    latitude: float | None, longitude: float | None, device: AsyncDevice
+) -> None:
     """Set latitude and longitude."""
-    async with target.open() as device:
-        await device.set_location(latitude, longitude)
-        render.success(f"Location set to {latitude}, {longitude} on {target}")
+    if latitude is None:
+        latitude = click.FLOAT.convert(await require_text(None, "Latitude"), None, None)
+    if longitude is None:
+        longitude = click.FLOAT.convert(
+            await require_text(None, "Longitude"), None, None
+        )
+    await device.set_location(latitude, longitude)
+    render.success(
+        f"Location set to {latitude}, {longitude} on {display_label(device.device_id)}"
+    )

@@ -1,0 +1,86 @@
+"""Discover existing local and cloud devices without creating resources."""
+
+import logging
+from contextlib import nullcontext
+
+import click
+from mobilerun_core import AsyncMobilerun, CloudLifecycleError, DeviceDescriptor
+
+from mobilerun.cli.base.errors import safe_error_message
+from mobilerun.cli.devices.base.selection import open_client
+from mobilerun.clients.local.login_store import LoginStore
+from mobilerun.errors.base import CredentialError
+
+logger = logging.getLogger(__name__)
+
+
+async def discover_devices(
+    *,
+    local: bool = True,
+    cloud: bool = True,
+    include_portal: bool = False,
+    base_url: str | None = None,
+    strict: bool = False,
+    run: AsyncMobilerun | None = None,
+) -> list[DeviceDescriptor]:
+    """Fetch descriptors without dialing devices; strict mode raises cloud errors."""
+    devices: list[DeviceDescriptor] = []
+    async with (
+        nullcontext(run) if run is not None else open_client(base_url=base_url)
+    ) as owner:
+        if local:
+            try:
+                if include_portal:
+                    # Core exposes configured Portal routes alongside ready ADB
+                    # devices; raw ADB inventory includes offline transports.
+                    handles = await owner.list_devices(scope="local")
+                    inventory = [handle.info() for handle in handles]
+                else:
+                    inventory = await owner.local.list_android_devices()
+            except Exception:
+                logger.warning("Local inventory unavailable.")
+            else:
+                devices.extend(
+                    item
+                    for item in inventory
+                    if item.backend != "local-android-adb"
+                    or (
+                        "://" not in item.device_id
+                        and not item.device_id.startswith("//")
+                    )
+                )
+        if not cloud:
+            return devices
+        try:
+            api_key = LoginStore.from_settings().resolve_api_key()
+        except CredentialError as exc:
+            if strict:
+                raise click.ClickException(str(exc)) from exc
+            click.echo(f"Warning: {exc}", err=True)
+            return devices
+        if not api_key and strict:
+            raise click.ClickException(
+                "No cloud API key found. Set MOBILERUN_API_KEY or run `mobilerun account login`."
+            )
+        if api_key:
+            try:
+                items = await owner.list_cloud_devices()
+            except Exception as exc:
+                if strict:
+                    if not isinstance(exc, CloudLifecycleError):
+                        raise click.ClickException(
+                            "Error listing cloud devices: offline or unavailable (use --debug for details)."
+                        ) from exc
+                    raise click.ClickException(
+                        f"Error listing cloud devices: {safe_error_message(exc)}"
+                    ) from exc
+                reason = (
+                    safe_error_message(exc)
+                    if isinstance(exc, CloudLifecycleError)
+                    else "use --debug for details"
+                )
+                click.echo(f"Warning: Error listing cloud devices: {reason}", err=True)
+                logger.debug("Cloud discovery failure", exc_info=True)
+            else:
+                devices.extend(items)
+    return devices

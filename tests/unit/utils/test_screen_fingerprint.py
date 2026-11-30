@@ -2,7 +2,7 @@ import pytest
 
 
 def test_fingerprint_normalizes_camelcase_and_legacy_snapshots():
-    from mobilerun.utils.screen_fingerprint import screen_fingerprint
+    from mobilerun.utils.screen.fingerprint import screen_fingerprint
 
     raw = {
         "phone_state": {"packageName": "example", "activityName": "main"},
@@ -41,7 +41,7 @@ def test_fingerprint_normalizes_camelcase_and_legacy_snapshots():
 
 def test_fingerprint_ignores_text_only_nodes_and_keeps_app_with_empty_tree():
     from mobilerun.models import Fingerprint
-    from mobilerun.utils.screen_fingerprint import screen_fingerprint
+    from mobilerun.utils.screen.fingerprint import screen_fingerprint
 
     assert screen_fingerprint({}) == Fingerprint(app=None, activity=None, elements=())
     assert screen_fingerprint(
@@ -66,7 +66,7 @@ def test_fingerprint_match_requires_same_app_and_activity(
     app, activity, elements, threshold, matched
 ):
     from mobilerun.models import Fingerprint
-    from mobilerun.utils.screen_fingerprint import fingerprint_matches
+    from mobilerun.utils.screen.fingerprint import fingerprint_matches
 
     expected = Fingerprint(app="app", activity="main", elements=("a", "b"))
     observed = Fingerprint(app=app, activity=activity, elements=elements)
@@ -75,7 +75,7 @@ def test_fingerprint_match_requires_same_app_and_activity(
 
 def test_fingerprint_match_rejects_missing_observation_and_matches_app_only():
     from mobilerun.models import Fingerprint
-    from mobilerun.utils.screen_fingerprint import fingerprint_matches
+    from mobilerun.utils.screen.fingerprint import fingerprint_matches
 
     empty = Fingerprint(app=None, activity=None, elements=())
     app_only = Fingerprint(app="example", activity=None, elements=())

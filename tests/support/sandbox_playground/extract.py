@@ -41,17 +41,17 @@ def main(input: Input, ctx: Context) -> Output:
 
     def visible():
         return [
-            n for n in device.ui().nodes if not (n.get("hidden") or n.get("offscreen"))
+            n for n in (device.ui().elements or ()) if not (n.hidden or n.offscreen)
         ]
 
     def feed_rows():
         nodes = visible()
-        if not any(n.get("resource_id") == "feed" for n in nodes):
+        if not any(n.resource_id == "feed" for n in nodes):
             raise RuntimeError("headlines screen unavailable")
         return {
-            n["resource_id"]: n
+            n.resource_id: n
             for n in nodes
-            if (n.get("resource_id") or "").startswith("story:")
+            if (n.resource_id or "").startswith("story:")
         }
 
     def capture():
@@ -74,14 +74,18 @@ def main(input: Input, ctx: Context) -> Output:
             return None
 
         try:
-            fields = {n.get("resource_id"): n for n in visible()}
-            if fields.get("title", {}).get("text") != row["text"]:
+            fields = {n.resource_id: n for n in visible()}
+            if (
+                (title := fields.get("title")) is None
+                or not title.text
+                or title.text != row.text
+            ):
                 issues.append("detail did not match the selected headline")
                 return None
             story = Story(
-                title=fields["title"]["text"],
-                source=fields["source"]["text"],
-                published_at=datetime.fromisoformat(fields["published"]["text"]),
+                title=title.text,
+                source=fields["source"].text,
+                published_at=datetime.fromisoformat(fields["published"].text),
             )
             try:
                 story.image = capture()
@@ -96,10 +100,10 @@ def main(input: Input, ctx: Context) -> Output:
                     device.tap_node(transcript_button, humanize=False)
                     try:
                         nodes = visible()
-                        if not any(n.get("resource_id") == "transcript" for n in nodes):
+                        if not any(n.resource_id == "transcript" for n in nodes):
                             raise RuntimeError("incorrect transcript screen")
                         story.transcript = "\n".join(
-                            n["text"] for n in nodes if n.get("resource_id") == "line"
+                            n.text for n in nodes if n.resource_id == "line" and n.text
                         )
                     finally:
                         device.key("back")

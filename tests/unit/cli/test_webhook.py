@@ -9,8 +9,8 @@ from mobilerun_sdk import BadRequestError
 from pydantic import SecretStr
 
 from mobilerun.cli.app import cli
-from mobilerun.core.webhooks import WebhookEndpoint
 from mobilerun.errors.cloud import CloudConflict
+from mobilerun.models import WebhookEndpoint
 
 URL = (
     "https://example.invalid:8443/path?token=private-token&opaque-sentinel&other=value"
@@ -275,7 +275,7 @@ def test_flow_only_endpoint_cannot_be_reused_for_sms(hooks, flags, also_request_
     ],
 )
 def test_400_redacts_untrusted_detail(hooks, message, expected):
-    from mobilerun.clients.cloud.webhooks import _request
+    from mobilerun.core.webhooks.helpers.requests import request_webhook
 
     async def rejected():
         raise BadRequestError(
@@ -285,7 +285,7 @@ def test_400_redacts_untrusted_detail(hooks, message, expected):
         )
 
     async def register(*a, **kw):
-        return await _request(rejected(), "Register webhook")
+        return await request_webhook(rejected(), "Register webhook")
 
     hooks.register.side_effect = register
     result = invoke("register", URL, "--event-type", "test")
@@ -362,7 +362,7 @@ def test_smoke_cleans_up_before_failing_on_missing_secret(hooks, monkeypatch, ca
     monkeypatch.setattr(httpx.Client, "request", receiver)
     hooks.register.return_value = replace(hooks.get.return_value, secret=None)
     with pytest.raises(pytest.fail.Exception, match="signing secret"):
-        test_webhook_cli_lifecycle(None)
+        test_webhook_cli_lifecycle(real_env=None, monkeypatch=monkeypatch)
     hooks.delete.assert_awaited_once_with(ID)
     assert calls == [("POST", "/token"), ("DELETE", f"/token/{token}")]
     output = capsys.readouterr()

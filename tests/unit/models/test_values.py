@@ -2,16 +2,13 @@ import asyncio
 import importlib
 from dataclasses import FrozenInstanceError
 from datetime import datetime, timedelta, timezone
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from pydantic import ValidationError
 
-from mobilerun.clients.cloud import devices
 from mobilerun.config.settings import Settings
-from mobilerun.errors import BillingError
-from mobilerun.models import Billing, Plan
+from mobilerun.models import Billing
 from mobilerun.utils.timestamps import to_api_timestamp
 
 
@@ -44,7 +41,7 @@ def test_mailbox_wait_for_code_passes_api_timestamp_string():
 
     with (
         patch(
-            "mobilerun.core.mailbox.cloud.mailboxes.otp", new_callable=AsyncMock
+            "mobilerun.clients.cloud.mailboxes.Mailboxes.otp", new_callable=AsyncMock
         ) as otp,
         patch("mobilerun.core.mailbox.cloud.wait_for_code", side_effect=poll),
     ):
@@ -58,35 +55,20 @@ def test_mailbox_wait_for_code_passes_api_timestamp_string():
         assert after.endswith("Z")
 
 
-def test_file_models_are_immutable_value_objects() -> None:
-    from mobilerun.models.files import DeviceFile, WorkspaceFile
+def test_workspace_file_is_an_immutable_value_object() -> None:
+    from mobilerun.models import WorkspaceFile
 
     now = datetime.now(timezone.utc)
     workspace = WorkspaceFile("id", "photo.jpg", "image/jpeg", 12, now)
-    device = DeviceFile("/sdcard/photo.jpg", "photo.jpg", 12, now)
-    assert workspace.name == device.name
-    assert workspace.size_bytes == device.size_bytes
+    assert workspace.name == "photo.jpg"
+    assert workspace.size_bytes == 12
     with pytest.raises(FrozenInstanceError):
         workspace.name = "changed"  # type: ignore[misc]
-    with pytest.raises(FrozenInstanceError):
-        device.path = "changed"  # type: ignore[misc]
-
-
-def test_location_is_a_shared_value_model() -> None:
-    from mobilerun.models import Location
-    from mobilerun.models.location import Location as LocationModel
-
-    assert Location is LocationModel
-    assert Location(latitude=52.52, longitude=13.405).model_dump() == {
-        "latitude": 52.52,
-        "longitude": 13.405,
-    }
 
 
 @pytest.mark.parametrize(
     ("name", "module"),
     [
-        ("ProxyStatus", "proxy"),
         ("RunRecord", "recording"),
         ("RunStep", "recording"),
         ("Fingerprint", "recording"),
@@ -95,7 +77,8 @@ def test_location_is_a_shared_value_model() -> None:
         ("RunStatus", "recording"),
         ("Actor", "recording"),
         ("CredentialMetadata", "credentials"),
-        ("UIElement", "ui"),
+        ("ExecutionResult", "results"),
+        ("WebhookEndpoint", "webhooks"),
         ("PaymentSnapshot", "checkout"),
     ],
 )
@@ -105,27 +88,19 @@ def test_public_value_model_identity(name: str, module: str) -> None:
     assert getattr(models, name) is getattr(home, name)
 
 
-def test_existing_core_exports_keep_model_identity() -> None:
-    from mobilerun.core.proxy import ProxyStatus
-    from mobilerun.core.state import UIElement
-    from mobilerun.models import ProxyStatus as ModelProxyStatus
-    from mobilerun.models import UIElement as ModelUIElement
-
-    assert ProxyStatus is ModelProxyStatus
-    assert UIElement is ModelUIElement
-
-
 def test_run_schema_serializes_utc_and_round_trips_json_values() -> None:
     from mobilerun.models import DeviceInfo, Fingerprint, RunRecord, RunStep
 
     t = datetime(2026, 1, 1, 2, tzinfo=timezone(timedelta(hours=2)))
     record = RunRecord(
+        schema_version=2,
         run_id="a1",
         kind="recording",
         device=DeviceInfo(platform="android", identifier="local"),
         started_at=t,
     )
     step = RunStep(
+        schema_version=2,
         i=1,
         started_at=t,
         finished_at=t + timedelta(seconds=1),
@@ -140,6 +115,8 @@ def test_run_schema_serializes_utc_and_round_trips_json_values() -> None:
     assert step.model_dump(mode="json")["started_at"] == "2026-01-01T00:00:00Z"
     assert step.model_dump(mode="json")["finished_at"] == "2026-01-01T00:00:01Z"
     assert RunStep.model_validate_json(step.model_dump_json()) == step
+    assert step.action.started_at == step.started_at
+    assert step.model_dump_json().count("started_at") == 1
 
 
 @pytest.mark.parametrize(
@@ -150,6 +127,7 @@ def test_run_step_rejects_invalid_input(override) -> None:
 
     now = datetime.now(timezone.utc)
     values = dict(
+        schema_version=2,
         i=1,
         started_at=now,
         finished_at=now,
@@ -160,31 +138,6 @@ def test_run_step_rejects_invalid_input(override) -> None:
     )
     with pytest.raises(ValidationError):
         RunStep.model_validate(values | override)
-
-
-@pytest.mark.parametrize("plan", [Plan.MINUTE, "minute"])
-@pytest.mark.parametrize("billing", [Billing.PAID, "paid"])
-def test_public_enums_and_strings(billing, plan):
-    create = AsyncMock(return_value="created")
-    asyncio.run(
-        devices.create(
-            billing=billing,
-            plan=plan,
-            proxy={"connect": {"id": "existing"}},
-            client=SimpleNamespace(devices=SimpleNamespace(create=create)),
-        )
-    )
-    assert create.call_args.kwargs["billing"] == "minute"
-
-
-@pytest.mark.parametrize("billing,plan", [("wrong", "auto"), ("paid", "wrong")])
-def test_invalid_policy_values(billing, plan):
-    with pytest.raises(BillingError, match="create.*given.*requires"):
-        asyncio.run(
-            devices.create(
-                billing=billing, plan=plan, proxy={"connect": {"id": "existing"}}
-            )
-        )
 
 
 def test_billing_setting_is_enum(monkeypatch):

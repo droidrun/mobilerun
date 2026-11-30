@@ -1,23 +1,23 @@
 # models/
 
-Core's models. Feature packages keep their own models inside their folder.
-
-Defines transport-independent values for apps, billing, credentials and task results.
-
-Keep shared value types here; device lifecycle and API calls belong in `core/` and `clients/`.
+Shared framework values for account resources, billing, credentials, tasks and recordings.
+Feature packages keep their own models. Get phone values such as `Element`,
+`Observation`, `InstalledApp`, `FileEntry`, `Location` and `ProxyStatus` from
+`mobilerun_core`, not from framework models.
 
 ## Files
 
-- `__init__.py` — Exports shared value types, including `Location`, `App`, `Billing`, `Credential`, and task results.
-- `apps.py` — `App` — application value type shared by devices and clients.
-- `billing.py` — `Billing`, `Plan` — billing modes shared by configuration and core resources.
-- `credentials.py` — `Credential`, `CredentialMetadata` — value-safe credential data and metadata.
-- `checkout.py` — `Checkout` and `PaymentSnapshot` — checkout and payment values.
-- `location.py` — `Location` — latitude and longitude reported by a device.
-- `proxy.py` — `ProxyStatus` — proxy connection status.
-- `recording.py` — `RunRecord`, `RunStep`, and `Fingerprint` — validated run metadata, action outcomes, and screen evidence. `RecordingDevice` writes `runs/<id>/run.json` and append-only `runs/<id>/steps.jsonl` through [`RunWriter`](../core/runs/README.md).
-- `ui.py` — `UIElement` — UI snapshot element data.
-- `results.py` — `ExecutionResult`, `ExpectationVerdict`, `ExpectationResult` — typed task results, independent of execution and transport.
+| File | Purpose |
+| --- | --- |
+| `apps.py`, `files.py` | Account library apps and files, not phone-side values. |
+| `billing.py`, `checkout.py` | Account billing, allocation plans and payment state. For cloud phone plans use `mobilerun_core.CloudPlan`. |
+| `cloud_task.py`, `context.py`, `results.py` | Cloud task inputs and references, extension context and typed results. |
+| `credentials.py` | Credential records, public metadata and host masking/approval rules. |
+| `proxy.py` | Account proxy product metadata. |
+| `recording.py` | [Run metadata, actions and evidence](../core/runs/README.md) using schema 2. |
+| `screen/` | [Model-facing screen values](screen/README.md); core owns native observations. |
+| `tool_call.py` | Extension call metadata. |
+| `webhooks.py` | Endpoint metadata with masked URLs and signing secrets. |
 
 ```python
 from mobilerun.models import Billing
@@ -27,4 +27,4 @@ billing = Billing.INCLUDED
 
 See [configuration](../config/README.md).
 
-**Depends on / used by:** Python dataclasses, enums and Pydantic; used by device, cloud-client and agent code.
+**Depends on / used by:** Python dataclasses, enums and Pydantic; used by cloud clients, recording and agent code.

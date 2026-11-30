@@ -1,17 +1,17 @@
 import click
+from mobilerun_core import AsyncDevice
 
 from mobilerun.cli.base import render
-from mobilerun.cli.base.menu import PromptingArgument
-from mobilerun.cli.base.run import coro
-from mobilerun.cli.devices.base.options import DeviceTarget, device_command
+from mobilerun.cli.devices.base.device import device_command
+from mobilerun.cli.devices.utils.labels import display_label
+from mobilerun.cli.devices.utils.prompts.pickers import require_text
 
 
 @click.command("open")
-@click.argument("url", cls=PromptingArgument)
+@click.argument("url", required=False)
 @device_command
-@coro
-async def open_url(url: str, target: DeviceTarget) -> None:
+async def open_url(url: str | None, device: AsyncDevice) -> None:
     """Open a URL or deep link."""
-    async with target.open() as device:
-        await device.open_url(url)
-        render.success(f"Opened {url} on {target}")
+    url = await require_text(url, "URL")
+    await device.open_deep_link(url)
+    render.success(f"Opened {url} on {display_label(device.device_id)}")

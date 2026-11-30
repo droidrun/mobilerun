@@ -44,3 +44,5 @@ for a verification code. Create, status, release, messages and countries support
 See the [CLI overview](../README.md).
 
 `number release ID...` and `number unbind ID...` accept multiple IDs, confirm once, and return arrays of per-ID results with `--json`. Use `--yes` in automation.
+`number bind` and `number unbind` change the server attachment without opening a
+phone UI connection. `number bind` won't displace a different number.

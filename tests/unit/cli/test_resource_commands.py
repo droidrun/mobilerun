@@ -2,7 +2,7 @@
 
 import json
 from types import SimpleNamespace as NS
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import click
 import pytest
@@ -10,7 +10,6 @@ from click.testing import CliRunner
 
 import mobilerun.cli.mailbox.group as mailbox_commands
 import mobilerun.cli.phone_number.group as number_commands
-import mobilerun.cli.proxy.group as proxy_commands
 from mobilerun.cli.app import cli
 from mobilerun.cli.mailbox.group import Mailbox
 from mobilerun.cli.phone_number.group import PhoneNumber
@@ -27,10 +26,10 @@ def fake_resource_retrieval(monkeypatch):
         status="active",
     )
     monkeypatch.setattr(
-        number_commands.cloud_numbers, "retrieve", AsyncMock(return_value=NS(data=data))
+        number_commands.Numbers, "retrieve", AsyncMock(return_value=NS(data=data))
     )
     monkeypatch.setattr(
-        mailbox_commands.cloud_mailboxes,
+        mailbox_commands.Mailboxes,
         "retrieve",
         AsyncMock(return_value=NS(data=data)),
     )
@@ -66,8 +65,9 @@ def test_cli_create_billing(
     "group,resource", [("number", PhoneNumber), ("mailbox", Mailbox)]
 )
 def test_cli_list_and_release(monkeypatch, group, resource):
-    module = number_commands if group == "number" else mailbox_commands
-    name = "list_numbers" if group == "number" else "list_mailboxes"
+    module = (
+        number_commands.Numbers if group == "number" else mailbox_commands.Mailboxes
+    )
     item = NS(
         id="resource-id",
         address=None,
@@ -76,7 +76,7 @@ def test_cli_list_and_release(monkeypatch, group, resource):
         country_code=None,
         state="active",
     )
-    monkeypatch.setattr(module, name, AsyncMock(return_value=[item]))
+    monkeypatch.setattr(module, "list", AsyncMock(return_value=[item]))
     release = AsyncMock(
         return_value=NS(data=NS(state="cancel_scheduled", status="cancel_scheduled"))
     )
@@ -139,39 +139,33 @@ def test_included_creation_does_not_prompt(
 
 @pytest.fixture
 def cloud(monkeypatch):
-    from mobilerun.core.devices.cloud import CloudDevice
+    from mobilerun_core import AsyncMobilerun
 
     def no_device(*args, **kwargs):
-        pytest.fail("binding commands must not construct or close a CloudDevice")
+        pytest.fail("binding commands must not open or manage a phone")
 
-    monkeypatch.setattr(CloudDevice, "__init__", no_device)
+    monkeypatch.setattr(AsyncMobilerun, "connect", no_device)
+    monkeypatch.setattr(AsyncMobilerun, "cloud_device", no_device)
     client = AsyncMock()
     client.__aenter__.return_value = client
-    monkeypatch.setattr(
-        number_commands, "cloud_client", lambda **kwargs: client, raising=False
-    )
-    from mobilerun.clients.cloud import devices, numbers
-
+    owner = Mock(return_value=client)
+    monkeypatch.setattr(number_commands, "cloud_client", owner)
     capabilities = AsyncMock(return_value=NS(capabilities=NS(telephony=True)))
-    bind = AsyncMock()
+    bind = AsyncMock(return_value=NS(binding=None))
     current = AsyncMock(return_value=NS(binding=None))
     unbind = AsyncMock()
-    terminate = AsyncMock()
     retrieve = AsyncMock(return_value=NS(data=NS(device_binding=NS(device_id="dev-1"))))
-    monkeypatch.setattr(devices, "capabilities", capabilities)
-    monkeypatch.setattr(devices, "bind_number", bind)
-    monkeypatch.setattr(devices, "number", current)
-    monkeypatch.setattr(devices, "unbind_number", unbind)
-    monkeypatch.setattr(devices, "terminate", terminate)
-    monkeypatch.setattr(numbers, "retrieve", retrieve)
+    client.devices.retrieve_capabilities = capabilities
+    client.devices.number = NS(bind=bind, retrieve=current, unbind=unbind)
+    client.numbers = NS(retrieve=retrieve)
     return NS(
         client=client,
+        owner=owner,
         capabilities=capabilities,
         bind=bind,
         current=current,
         unbind=unbind,
         retrieve=retrieve,
-        terminate=terminate,
     )
 
 
@@ -186,14 +180,10 @@ def test_bind_passes_ids_billing_and_outputs_json(cloud):
         "number_id": "num-1",
         "device_id": "dev-1",
     }
-    cloud.capabilities.assert_awaited_once_with(
-        "dev-1", billing=Billing.INCLUDED, client=cloud.client
-    )
-    cloud.bind.assert_awaited_once_with(
-        "dev-1", "num-1", billing=Billing.INCLUDED, client=cloud.client
-    )
+    cloud.owner.assert_called_once_with(billing=Billing.INCLUDED)
+    cloud.capabilities.assert_awaited_once_with("dev-1")
+    cloud.bind.assert_awaited_once_with("dev-1", number_id="num-1")
     cloud.unbind.assert_not_awaited()
-    cloud.terminate.assert_not_awaited()
 
 
 def test_unsupported_device_fails_cleanly(cloud):
@@ -214,19 +204,17 @@ def test_bind_rejects_existing_device_binding(cloud):
 
 
 def test_unbind_resolves_number_and_outputs_json(cloud):
+    cloud.current.return_value.binding = NS(number_id="num-1")
     result = CliRunner().invoke(
         cli,
         ["number", "unbind", "num-1", "--billing", "no_commerce", "--json", "--yes"],
     )
     assert result.exit_code == 0, result.output
     assert json.loads(result.output) == [{"id": "num-1", "status": "unbound"}]
-    cloud.retrieve.assert_awaited_once_with(
-        "num-1", billing=Billing.NO_COMMERCE, client=cloud.client
-    )
-    cloud.unbind.assert_awaited_once_with(
-        "dev-1", billing=Billing.NO_COMMERCE, client=cloud.client
-    )
-    cloud.terminate.assert_not_awaited()
+    cloud.retrieve.assert_awaited_once_with("num-1")
+    cloud.owner.assert_called_once_with(billing=Billing.NO_COMMERCE)
+    cloud.unbind.assert_awaited_once_with("dev-1")
+    cloud.current.assert_awaited_once_with("dev-1")
 
 
 def test_unbind_unbound_number_reports_error(cloud):
@@ -237,35 +225,29 @@ def test_unbind_unbound_number_reports_error(cloud):
     cloud.unbind.assert_not_awaited()
 
 
+def test_unbind_does_not_remove_another_numbers_link(cloud):
+    cloud.current.return_value.binding = NS(number_id="other")
+    result = CliRunner().invoke(cli, ["number", "unbind", "num-1", "--yes"])
+    assert result.exit_code == 1
+    cloud.unbind.assert_not_awaited()
+
+
 def test_commands_are_in_number_menu():
     with click.Context(number_commands.number) as ctx:
         names = {choice.value for choice in number_commands.number.menu_choices(ctx)}
     assert {"bind", "unbind"} <= names
 
 
-def test_bind_existing_proxy_passes_force_and_closes(monkeypatch):
-    phone = NS(close=AsyncMock())
-    extension = NS(
-        bind=AsyncMock(),
-        status=AsyncMock(return_value=NS(connected=True)),
-    )
-    monkeypatch.setattr(proxy_commands, "CloudDevice", lambda **kwargs: phone)
-    monkeypatch.setattr(proxy_commands, "CloudFixedProxy", lambda id: extension)
-    result = CliRunner().invoke(
-        proxy_commands.proxy, ["bind", "proxy-id", "phone-id", "--force"]
-    )
-    assert result.exit_code == 0, result.output
-    extension.bind.assert_awaited_once_with(phone, force=True)
-    phone.close.assert_awaited_once()
-
-
 def test_proxy_list_paginates_and_status_is_value_safe(monkeypatch):
+    from mobilerun.clients.cloud import proxies
+
     listing = AsyncMock(
         side_effect=[
             NS(
                 items=[
                     NS(
                         id="one",
+                        name="One",
                         country=None,
                         status=None,
                         type=None,
@@ -278,6 +260,7 @@ def test_proxy_list_paginates_and_status_is_value_safe(monkeypatch):
                 items=[
                     NS(
                         id="two",
+                        name="Two",
                         country=None,
                         status=None,
                         type=None,
@@ -288,12 +271,20 @@ def test_proxy_list_paginates_and_status_is_value_safe(monkeypatch):
             ),
         ]
     )
-    monkeypatch.setattr(proxy_commands, "list_proxies", listing)
+    monkeypatch.setattr(proxies.Proxies, "list", listing)
     monkeypatch.setattr(
-        proxy_commands,
-        "get_proxy",
+        proxies.Proxies,
+        "retrieve",
         AsyncMock(
-            return_value=NS(status="active", country=None, password="never-print")
+            return_value=NS(
+                id="one",
+                name="One",
+                status="active",
+                country=None,
+                type=None,
+                billing_mode=None,
+                password="never-print",
+            )
         ),
     )
     result = CliRunner().invoke(cli, ["proxy", "list"])
@@ -304,9 +295,7 @@ def test_proxy_list_paginates_and_status_is_value_safe(monkeypatch):
         "one        ○ unknown",
         "two        ○ unknown",
     ]
-    listing.assert_awaited_with(
-        page=2, page_size=100, billing="paid", included_only=False
-    )
+    listing.assert_awaited_with(page=2, page_size=100, included_only=False)
     result = CliRunner().invoke(cli, ["proxy", "status", "one"])
     assert result.exit_code == 0
     assert "one" in result.output and "● active" in result.output
@@ -314,8 +303,20 @@ def test_proxy_list_paginates_and_status_is_value_safe(monkeypatch):
 
 
 def test_proxy_buy_passes_explicit_billing_and_redacts_credentials(monkeypatch):
-    buy = AsyncMock(return_value=NS(id="new", password="never-print"))
-    monkeypatch.setattr(proxy_commands, "buy_proxy", buy)
+    from mobilerun.clients.cloud import proxies
+
+    buy = AsyncMock(
+        return_value=NS(
+            id="new",
+            name="New",
+            country="DE",
+            status="active",
+            type="residential",
+            billing_mode="paid",
+            password="never-print",
+        )
+    )
+    monkeypatch.setattr(proxies.Proxies, "buy", buy)
     result = CliRunner().invoke(
         cli, ["proxy", "buy", "--country", "DE", "--billing", "paid", "--yes"]
     )
@@ -324,7 +325,7 @@ def test_proxy_buy_passes_explicit_billing_and_redacts_credentials(monkeypatch):
     buy.assert_awaited_once_with(
         "DE",
         type="residential",
-        billing="paid",
         checkout="browser",
         payment_timeout=600,
+        on_checkout=None,
     )

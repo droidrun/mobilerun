@@ -51,9 +51,16 @@ Thank you for your interest in contributing to Mobilerun! This document provides
 
 5. Open a Pull Request
 
+## Device boundary
+
+- Implement native actions, observation and lifecycle in [mobilerun-core](https://github.com/droidrun/mobilerun-core). Use its public async API from this repository; do not import driver packages or `adbutils` directly.
+- Keep operators, extensions, prompt screens, recording, macro replay and CLI wiring here. See the [package map](mobilerun/README.md) and [agent guide](AGENTS.md).
+- Use `AsyncDevice.from_driver()` with a fake driver for framework unit tests. Test native behavior in the core repository. The [architecture tests](tests/unit/architecture/test_layers.py) enforce the public core import boundary in both framework code and tests.
+
 ## Documentation
 
 - Update the README.md if you change functionality
+- Update [CHANGELOG.md](CHANGELOG.md) with user-visible changes and migration steps
 - Add docstrings to new functions and classes
 - Update the documentation in [droidrun/mobilerun-docs](https://github.com/droidrun/mobilerun-docs)
 

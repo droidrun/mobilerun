@@ -5,12 +5,6 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from mobilerun.core import (
-        AndroidDevice as AndroidDevice,
-    )
-    from mobilerun.core import (
-        CloudDevice as CloudDevice,
-    )
-    from mobilerun.core import (
         CloudFixedProxy as CloudFixedProxy,
     )
     from mobilerun.core import (
@@ -18,27 +12,6 @@ if TYPE_CHECKING:
     )
     from mobilerun.core import (
         CloudSocks5Proxy as CloudSocks5Proxy,
-    )
-    from mobilerun.core import (
-        Device as Device,
-    )
-    from mobilerun.core import (
-        DevicePool as DevicePool,
-    )
-    from mobilerun.core import (
-        IOSDevice as IOSDevice,
-    )
-    from mobilerun.core import (
-        LocalProxy as LocalProxy,
-    )
-    from mobilerun.core import (
-        RecordingDevice as RecordingDevice,
-    )
-    from mobilerun.core import (
-        RemoteDevice as RemoteDevice,
-    )
-    from mobilerun.core import (
-        StealthDevice as StealthDevice,
     )
     from mobilerun.core import (
         Workspace as Workspace,
@@ -53,12 +26,7 @@ from mobilerun.config.user_config import (
 from mobilerun.config.user_config import (
     MobileConfig as MobileConfig,
 )
-from mobilerun.config.user_config import (
-    TelemetryConfig as TelemetryConfig,
-)
-from mobilerun.config.user_config import (
-    TracingConfig as TracingConfig,
-)
+from mobilerun.version import PLUGIN_API_VERSION as PLUGIN_API_VERSION
 from mobilerun.version import __version__ as __version__
 
 _EAGER_EXPORTS = (
@@ -66,24 +34,14 @@ _EAGER_EXPORTS = (
     "DeviceConfig",
     "LoggingConfig",
     "MobileConfig",
-    "TelemetryConfig",
-    "TracingConfig",
+    "PLUGIN_API_VERSION",
 )
 
 _CORE_EXPORTS = (
-    "Device",
-    "AndroidDevice",
-    "CloudDevice",
-    "IOSDevice",
-    "RemoteDevice",
-    "DevicePool",
-    "RecordingDevice",
-    "StealthDevice",
     "Workspace",
     "CloudFixedProxy",
     "CloudRotatingProxy",
     "CloudSocks5Proxy",
-    "LocalProxy",
 )
 
 __all__ = [*_EAGER_EXPORTS, *_CORE_EXPORTS]

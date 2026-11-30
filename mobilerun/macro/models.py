@@ -1,19 +1,33 @@
 """Persisted replay steps derived from run evidence."""
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from typing import Literal
 
-from mobilerun.models import Fingerprint
+from mobilerun_core import Action
+from pydantic import Field
+
+from mobilerun.models.recording import Fingerprint, RecordedAction, RunStep
 
 
-class MacroStep(BaseModel):
+class MacroStep(RecordedAction):
     """One deterministic action with its original index and optional guards."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
-
+    schema_version: Literal[2]
     i: int = Field(ge=1, strict=True)
-    action: str = Field(min_length=1)
-    args: dict[str, JsonValue] = Field(repr=False)
+    action: Action = Field(repr=False)
     before: Fingerprint | None = None
     after: Fingerprint | None = None
     note: str | None = Field(default=None, repr=False)
     target: str | None = Field(default=None, repr=False)
+
+    @classmethod
+    def from_run_step(cls, row: RunStep) -> "MacroStep":
+        """Carry replay inputs and guards forward, without run-only evidence."""
+        return cls(
+            schema_version=row.schema_version,
+            i=row.i,
+            action=row.action,
+            before=row.before,
+            after=row.after,
+            note=row.note,
+            target=row.target,
+        )

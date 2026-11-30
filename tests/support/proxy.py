@@ -1,54 +1,24 @@
-"""In-memory device for local and cloud proxy extension tests."""
+"""Fake ADB shell for framework proxy tests (no device or sockets)."""
 
-from unittest.mock import AsyncMock
-
-from mobilerun.core.proxy.target import ProxyTarget
-from mobilerun.models.proxy import ProxyStatus
-from tests.support.devices import MemoryDevice
-
-__all__ = ["ProxyMemory"]
+import shlex
 
 
-class FakeTarget(ProxyTarget):
-    def __init__(self):
-        self.current = ProxyStatus(False)
-        self.connect = AsyncMock(side_effect=self._connect)
-        self.disconnect_calls = 0
+class FakeProxyShell:
+    serial = "fake-adb"
 
-    async def _connect(self, name):
-        self.current = ProxyStatus(True, name, "socks5")
-        return self.current
+    def __init__(self) -> None:
+        self.setting = ":0"
+        self.writes: list[str] = []
 
-    async def connect_fixed(self, *, id):
-        return await self.connect(id)
+    async def get_state(self) -> str:
+        return "device"
 
-    async def connect_rotating(self, *, country, smart_ip):
-        return await self.connect(country)
-
-    async def connect_socks5(self, host, port, user, password):
-        return await self.connect(host)
-
-    async def set_http_proxy(self, host, port):
-        return await self.connect(f"{host}:{port}")
-
-    async def status(self):
-        return self.current
-
-    async def disconnect(self):
-        self.disconnect_calls += 1
-        self.current = ProxyStatus(False)
-
-
-class ProxyMemory(MemoryDevice):
-    def __init__(self, cloud=False):
-        super().__init__(
-            cloud_id="cloud" if cloud else None,
-            supported_operations=frozenset(
-                {"proxy_switch"} if cloud else {"http_proxy"}
-            ),
-        )
-        self.target = FakeTarget()
-
-    @property
-    def _proxy_target(self):
-        return self.target
+    async def shell(self, command: str) -> str:
+        args = shlex.split(command)
+        if args == ["settings", "get", "global", "http_proxy"]:
+            return self.setting
+        if args[:4] == ["settings", "put", "global", "http_proxy"] and len(args) == 5:
+            self.setting = args[4]
+            self.writes.append(self.setting)
+            return ""
+        raise AssertionError("Unexpected ADB command")

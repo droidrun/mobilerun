@@ -13,7 +13,7 @@ from mobilerun_functions.cli import main
 
 def test_billing_precedence(monkeypatch):
     from mobilerun.models.billing import Billing
-    from mobilerun.sandbox.models import resolve_billing
+    from mobilerun.sandbox.billing import resolve_billing
 
     monkeypatch.delenv("MOBILERUN_BILLING", raising=False)
     assert resolve_billing(None) == Billing.PAID

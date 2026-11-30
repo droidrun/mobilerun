@@ -12,11 +12,11 @@ from mobilerun.cli.auth.status import mask_key
 from mobilerun.cli.base import render
 from mobilerun.cli.base.billing import billing_option
 from mobilerun.cli.base.run import coro
-from mobilerun.clients.cloud import api_keys as cloud
-from mobilerun.clients.cloud import device_flow as deviceauth
-from mobilerun.clients.local import login_store as credentials
+from mobilerun.clients.cloud.api_keys import ApiKeys
+from mobilerun.clients.cloud.device_flow import DeviceAuthorization
+from mobilerun.clients.local.login_store import LoginStore
 from mobilerun.config.settings import get_settings
-from mobilerun.errors import CloudAPIError, InvalidAPIKeyError
+from mobilerun.errors import CloudAPIError, DeviceAuthError, InvalidAPIKeyError
 from mobilerun.errors.base import MobilerunError
 from mobilerun.models.billing import Billing
 
@@ -59,10 +59,10 @@ async def login(
                 "--api-key cannot be combined with --client-id or --auth-url"
             )
         try:
-            await cloud.validate_api_key(api_key, billing=Billing(billing))
+            await ApiKeys(api_key=api_key, billing=Billing(billing)).validate()
         except (CloudAPIError, InvalidAPIKeyError) as exc:
             raise click.ClickException(str(exc)) from exc
-        path = credentials.save_credentials(
+        path = LoginStore.from_settings().save(
             {
                 "api_key": api_key,
                 "auth_type": "api_key",
@@ -74,11 +74,10 @@ async def login(
         return
 
     auth_url = auth_url or get_settings().MOBILERUN_AUTH_URL
+    auth = DeviceAuthorization(auth_url, billing=Billing(billing))
 
     try:
-        code = await deviceauth.request_code(
-            auth_url, client_id, billing=Billing(billing)
-        )
+        code = await auth.request_code(client_id)
     except MobilerunError as e:
         raise click.ClickException(f"request device code: {e}") from e
 
@@ -97,21 +96,21 @@ async def login(
     )
 
     try:
-        token = await deviceauth.poll_token(
-            auth_url, client_id, code, billing=Billing(billing)
-        )
-    except (deviceauth.DeviceAuthError, CloudAPIError) as e:
+        token = await auth.poll_token(client_id, code)
+    except (DeviceAuthError, CloudAPIError) as e:
         raise click.ClickException(f"authorization failed: {e}") from e
     except KeyboardInterrupt:
         raise click.ClickException("login cancelled") from None
 
-    path = credentials.save_token(token, auth_url)
+    path = LoginStore.from_settings().save(
+        {"access_token": token, "auth_url": auth_url}
+    )
     email = None
     try:
-        info = await deviceauth.fetch_session(auth_url, token, billing=Billing(billing))
+        info = await auth.fetch_session(token)
         if info:
             email = info.get("user", {}).get("email")
-    except (deviceauth.DeviceAuthError, CloudAPIError, ValueError):
+    except (DeviceAuthError, CloudAPIError, ValueError):
         logger.warning("Could not retrieve the account name for this session.")
     who = f" as {email}" if email else ""
     render.success(f"Logged in{who}.")

@@ -1,109 +1,71 @@
-# Device credentials
+# Credential extensions
 
-`base.py` defines `CredentialProvider`; `dict.py`, `env.py`, `file.py` and
-`cloud.py` implement it. The shared `Credential` value type lives in
-`mobilerun/models/credentials.py` and is exported by this package.
-
-Credential vaults are extensions. Bind each vault with `await vault.bind(device)`
-and detach it with `await vault.unbind()`. Give multiple vaults distinct `name=`
-values. Metadata contains package names, credential names and field names, never
-values. `type_field` types the value through the device's secret-safe path and
-returns `None`.
-
-Before replay, a host can set `vault.policies` to a tuple of `CredentialPolicy`
-objects. For example, `CredentialPolicy("card", field="number", package="app",
-requires_approval=True, mask_from_start=True)` prevents unattended typing and
-masks the field in macro state guards from the first observation. A recorded
-`protected` marker also prevents replay even if the bound vault has no policy.
-Base replay never asks for or infers approval. `mask_card_numbers=True` masks
-Luhn-valid card numbers in normalized macro snapshots without resolving any
-vault fields. Ordinary fields are resolved only when typed. Masking does not
-change the raw device, screenshots or a caller's own state provider.
-
-Credential input relies on `mobilerun.utils.redaction.secret_scope` to redact
-exact values and their escaped forms in logs. For values made only of digits and
-supported separators, with at least four digits (such as PINs and expiries), it
-also masks the same digits separated by spaces, hyphens, periods, or slashes.
-Alphanumeric secrets are literal-only.
-It does not mask a numeric substring inside a longer date or joined ID: `12/27`
-matches `expires 12 / 27.` but not `2026/12/27`. Other reformattings are not covered.
-
-Before typing, the device refreshes its state and checks for a focused editable
-field. If Android's focus summary does not show one, typing is allowed only when
-the keyboard is visible and a fresh app tree reports exactly one enabled, focused
-node in the foreground app's primary window. The node must report editability or,
-if that flag is absent, have an editable widget class. When a compact snapshot
-omits window IDs, the fallback requires an unambiguous foreground app tree.
-Degraded snapshots and the separate keyboard tree cannot authorize the fallback.
-Providers that cannot report focus and editability, including
-screenshot-only providers, reject secret input with `DeviceOperationNotSupported`.
-
-The focus check and secret typing share a task-reentrant input-operation lock on
-the root device. Taps, swipes, keys, app changes, ordinary typing and other
-focus-changing operations through that root, its wrappers, pools or action catalog
-wait until secret input finishes. Wrapper delegation takes the same lock reentrantly.
-
-**Residual risk:** the app or OS can still change focus on its own between the
-check and typing. The backend has no atomic "type into this expected field" API.
-This lock prevents competing Mobilerun operations, not autonomous app/OS changes
-or input from another client/process.
+List credential metadata, type a stored value into a focused field, or pass
+vault references to a cloud task. Providers borrow an optional core
+`AsyncDevice`; they never connect to or close it.
 
 ## Quick example
 
-Run inside an async function after focusing an editable field.
-
 ```python
-from mobilerun.core.credentials import DictCredentials
-from mobilerun.core.devices import AndroidDevice
+from mobilerun.core.credentials import FileCredentials
+from mobilerun.core.extensions import compile_tools
 
-async with AndroidDevice("emulator-5554") as device:
-    vault = DictCredentials({"com.example.app": {"work": {"password": "example-only"}}})
-    await vault.bind(device)
-    await vault.type_field("com.example.app", "password", name="work")
-```
-
-Flat mappings and YAML/JSON files automatically become unbound credentials with
-one `password` field. `MOBILERUN_SECRET_GMAIL_PASSWORD` becomes name
-`GMAIL_PASSWORD` with a password field. A custom prefix is supported.
-
-The full YAML/JSON format is package → credential name → fields:
-
-```yaml
-com.google.android.gm:
-  work:
-    email: example@example.com
-    password: example-only
-```
-
-Fields match the Cloud vault: `email`, `username`, `password`, `api_token`,
-`phone_number`, `two_factor_secret`, `backup_codes`. Package `None` means a
-credential is not app-bound. `list(package=None)` lists metadata for all credentials.
-
-Cloud credentials use the same API-key resolution as CloudDevice, including
-`mobilerun account login`, unless `api_key=` is explicit. They paginate the vault,
-include Mobilerun and 1Password entries, and cache per instance. Call
-`await provider.close()` when done. No service authentication storage is changed.
-
-Replace `{{secret:…}}` input with `await vault.type_field(package, field, name)`.
-
-Cloud tasks send only vault references, never secret values. Create credentials in the cloud vault before running a cloud task. Local credentials can be used by a local operator, including on a cloud phone.
-Use the vault to manage fields directly (values are never shown in credential
-representations):
-
-```python
-from mobilerun.core.credentials import CloudCredentials
-
-vault = CloudCredentials()
+# `phone` is a connected core AsyncDevice with a focused editable field.
+vault = FileCredentials("credentials.yaml", device=phone)
 try:
-    await vault.save("com.example.app", "work", {"username": "example", "password": "example-only"})
-    await vault.update("com.example.app", "work", "password", "new-example")
-    await vault.delete("com.example.app", "work", "username")  # one field
-    await vault.delete("com.example.app", "work")  # entire credential
+    await vault.type_secret("github")
+    tools = compile_tools([vault])  # e.g. vault.type_secret_github()
 finally:
     await vault.close()
 ```
 
-`save` creates missing packages and credentials and updates or adds supplied
-fields on existing credentials. Writes invalidate the instance cache.
+Pass the same vault in `Operator(extensions=[vault])`. Tools expose metadata and
+zero-argument secret-typing aliases, not values or account write operations.
+Unique names keep their existing alias, such as `vault.type_secret_login`.
+If the same name appears in multiple packages, each entry gets an alias:
+`vault.type_secret__encoded_p<package-hex>_n<name-hex>`, or
+`vault.type_secret__encoded_u_n<name-hex>` for an entry without a package.
+Each hex component encodes the public name as UTF-8 bytes. The description
+shows the original package and name. Record a packaged alias as the canonical
+`vault.type_secret` call with the `name` and `package` arguments for replay.
 
-See [devices](../devices/README.md) and [extensions](../extensions/README.md).
+Tool compilation is synchronous: for a cloud vault, `await vault.list()` first
+to populate the cached inventory, then compile. Re-list and recompile after
+mutating the vault. A cloud task needs neither local tools nor a device on the
+vault: `cloud_task_inputs()` returns package/name references only.
+`CloudCredentials` owns its SDK client; the bound `Vault` adapter borrows it
+for requests. Close the provider when finished.
+
+Local files must be private (`chmod 600 credentials.yaml` on POSIX). Flat
+YAML/JSON dictionaries map a name to a password. Nested dictionaries map app
+package → credential name → fields. `Credential.from_mapping()` converts both
+forms to credential records. `EnvCredentials` uses a flat mapping from variables
+with the `MOBILERUN_SECRET_` prefix by default.
+
+`type_secret(name, *, package=None, field=None)` selects the password or sole
+field by default. Specify `package` for duplicate names and `field` for another
+field. `vault.device` exposes the bound handle read-only, or `None` if unbound.
+Missing `device=` raises `CredentialDeviceRequired`; listing still works.
+Core checks fresh editable focus and types once without humanization. Direct
+Python calls preserve `NoFocusedInput`, `FocusUnknown`, and
+`SecretInputRejected`; no retry is attempted. An app or OS can still change
+focus between the check and the write.
+
+`CredentialPolicy` preserves host approval and pre-mask rules. The typing scope
+masks logging during the operation. Direct typing registers the value in all
+active recordings in the current task context so later action arguments are
+masked. Use `CredentialMasks.scope(redactor=recorder.redactor)` from
+`mobilerun.utils.credentials.masking` when you also need normalized snapshot
+masks for replay. This does not redact screenshot pixels.
+
+## Files
+
+| File | Purpose |
+| --- | --- |
+| `base.py` | Metadata, atomic tool expansion and protected input |
+| `dict.py`, `env.py`, `file.py` | Local stores; files use atomic private writes |
+| `cloud.py` | Cached Cloud and 1Password vault entries and cloud-task references |
+
+See [credential models](../../models/credentials.py),
+[credential utilities](../../utils/credentials/README.md),
+[extensions](../extensions/README.md) and [credential CLI](../../cli/credentials/README.md).

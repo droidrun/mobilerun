@@ -1,14 +1,20 @@
-"""Application value type shared by devices and clients."""
+"""Application metadata in the framework's workspace library."""
+
+from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from mobilerun_core import AppIdentity
 
 
 @dataclass(frozen=True)
 class App:
-    package: str
-    version: str
+    """Workspace library entry with a resource ID distinct from the platform ID."""
+
+    identity: AppIdentity
     name: str
-    id: str | None = None
-    version_code: int | None = None
+    resource_id: str
     path: Path | None = None

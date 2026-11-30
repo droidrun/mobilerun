@@ -17,11 +17,18 @@ cloud devices are discovered without creating a device. A single match is used
 automatically; multiple matches prompt on a terminal and require an explicit ID
 in non-interactive use. Cloud devices that are not ready are marked in the picker.
 
+`mobilerun device list` (including `--json`) shows ADB states such as `offline`
+and `unauthorized`. Listing does not require approval. These devices are marked
+as not ready in the `connect` picker and are excluded from automatic command
+target selection.
+
 Run `mobilerun device connect` to choose a default from a picker, pass a
 known device ID, or provide a network address such as `host:5555`. The picker
 also offers an address-entry option for devices not yet discovered. Run
 `mobilerun device disconnect` to clear the default; network defaults are also
 disconnected from ADB. Pass a network address to disconnect that device alone.
+Changing an ADB network connection requires confirmation or `--yes`.
+Choosing an existing ID or clearing a non-network default doesn't need approval.
 
 ## Environment controls
 
@@ -41,22 +48,23 @@ mobilerun device app open https://example.com
 
 All commands use the normal device selection and accept `[DEVICE]` or `--device`.
 Clipboard get and set are cloud-only.
-Support varies by backend; see [environment, credentials and proxies](../../core/devices/README.md#environment-credentials-and-proxies).
+Support varies by backend; devices are provided by `AsyncDevice` / `AsyncMobilerun` from `mobilerun_core`.
 Emulators retain their last fixed location; reset is unsupported, so set a new one instead.
 Reading location is supported on cloud devices; local Android, iOS and remote devices report it as unsupported. The cloud API returns coordinates without a mocked-status flag.
 
 ## Command tree
 
 Top-level commands: `list`, `connect`, `disconnect`, `ping`, `setup`.
-Subgroups: `app`, `file`, `input`, `screen`, `settings`, `action`, `cloud`.
+Subgroups: `app`, `file`, `input`, `screen`, `settings`, `cloud`.
 Package directories mirror these groups, with the group entry in `__init__.py`.
 Each selected command accepts `[DEVICE]` or `--device/-d`; conflicting values fail.
 
 | Path | Purpose |
 | --- | --- |
 | `group.py`, `list.py`, `connect.py`, `disconnect.py`, `ping.py`, `setup.py` | Root device commands |
-| [base/](base/README.md) | Shared selection and device options |
-| [action/](action/README.md), [app/](app/README.md), [cloud/](cloud/README.md) | Actions, apps and cloud lifecycle |
+| [base/](base/README.md) | Shared Click plumbing and core client ownership |
+| [utils/](utils/README.md) | Target routing, safe labels, approval, and prompts |
+| [app/](app/README.md), [cloud/](cloud/README.md) | Apps and cloud lifecycle |
 | [file/](file/README.md), [input/](input/README.md), [screen/](screen/README.md), [settings/](settings/README.md) | File transfer, input, screen and environment controls |
 
 See the [CLI overview](../README.md).
@@ -75,6 +83,8 @@ The old flat commands are no longer registered. Use their grouped replacements:
 | `device apps` | `device app list` |
 | `device start` | `device app start` |
 
-`mobilerun doctor` diagnoses without installing/updating Portal or enabling
-accessibility. Use `mobilerun doctor --fix` to permit repairs. Failed checks exit 1;
-warnings alone do not fail.
+`mobilerun doctor [SERIAL]` diagnoses without installing/updating Portal or enabling
+accessibility. A missing TCP forward is a warning; an existing forward that
+cannot reach Portal is a failure. Failed checks exit 1; warnings alone do not
+fail. Use `mobilerun doctor SERIAL --fix` to request repairs. Like
+`mobilerun device setup SERIAL`, repairs require confirmation or `--yes`.

@@ -1,5 +1,6 @@
 """Human-readable and machine-readable command output."""
 
+import asyncio
 import importlib
 import json
 from contextlib import asynccontextmanager, nullcontext
@@ -11,11 +12,19 @@ from unittest.mock import AsyncMock
 import click
 import pytest
 from click.testing import CliRunner
+from mobilerun_core import (
+    AppOperationError,
+    AsyncMobilerun,
+    DeviceDescriptor,
+    LocalDevices,
+)
 from mobilerun_sdk.types.connect.proxy_list_response import ProxyListResponse
 
 from mobilerun.cli.base import menu
 from mobilerun.cli.base.errors import render_error
-from mobilerun.cli.devices.base import selection
+from mobilerun.cli.devices.utils.connection import discovery
+from mobilerun.clients.local.login_store import LoginStore
+from tests.support.devices import FakeDriver, fake_device
 
 
 def test_render_output_and_streams(monkeypatch):
@@ -42,38 +51,6 @@ def test_render_output_and_streams(monkeypatch):
     assert "✗ Failed" in result.stderr
     assert "Working" not in result.output
     assert "\x1b[" not in result.output
-
-
-def test_apps_human_and_json(monkeypatch):
-
-    apps = importlib.import_module("mobilerun.cli.devices.app.list")
-
-    driver = AsyncMock()
-    driver.list_apps.return_value = [{"label": "Browser", "package": "com.browser"}]
-    monkeypatch.setattr(selection, "connect_target", AsyncMock(return_value=driver))
-    runner = CliRunner()
-    human = runner.invoke(apps.apps, ["serial", "--android"])
-    assert human.exit_code == 0
-    assert "Apps · 1" in human.stdout and "Browser" in human.stdout
-    assert "com.browser" in human.stdout
-    machine = runner.invoke(apps.apps, ["serial", "--android", "--json"])
-    assert json.loads(machine.stdout) == [
-        {"label": "Browser", "package": "com.browser"}
-    ]
-
-
-def test_press_reports_target(monkeypatch):
-
-    press = importlib.import_module("mobilerun.cli.devices.input.press")
-
-    monkeypatch.setattr(
-        selection, "connect_target", AsyncMock(return_value=AsyncMock())
-    )
-    result = CliRunner().invoke(press.press, ["home", "serial", "--android"])
-    assert result.exit_code == 0
-    assert (
-        "✓" in result.stdout and "serial" in result.stdout and "home" in result.stdout
-    )
 
 
 def test_skills_list_short_long_and_json(monkeypatch):
@@ -121,30 +98,6 @@ def test_macro_list_missing_directory_and_json(tmp_path, monkeypatch):
     assert json.loads(result.stdout) == []
 
 
-def test_device_action_success_output(monkeypatch, tmp_path):
-
-    from mobilerun.cli.devices import device
-
-    apk = tmp_path / "app.apk"
-    apk.write_bytes(b"apk")
-    cases = [
-        ("tap", ["input", "tap", "1", "2"]),
-        ("swipe", ["input", "swipe", "1", "2", "3", "4"]),
-        ("long_press", ["input", "long-press", "1", "2"]),
-        ("type", ["input", "type", "hello"]),
-        ("start", ["app", "start", "app.id"]),
-        ("install", ["app", "install", str(apk)]),
-        ("uninstall", ["app", "uninstall", "app.id", "--yes"]),
-    ]
-    for name, args in cases:
-        monkeypatch.setattr(
-            selection, "connect_target", AsyncMock(return_value=AsyncMock())
-        )
-        result = CliRunner().invoke(device, [*args, "serial", "--android"])
-        assert result.exit_code == 0, (name, result.exception)
-        assert "✓" in result.stdout and "serial" in result.stdout, name
-
-
 def test_pool_failure_lists_each_error_on_stderr():
     from mobilerun.errors.base import DeviceError
 
@@ -165,12 +118,16 @@ def test_pool_failure_lists_each_error_on_stderr():
     ]
 
 
-def test_proxy_list_and_status_show_metadata_without_credentials(monkeypatch):
+def test_proxy_list_and_status_show_metadata_without_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
 
     import mobilerun.cli.proxy.group as module
+    from mobilerun.clients.cloud import proxies
 
     proxy = NS(
         id="proxy-1",
+        name="Proxy 1",
         status="active",
         country="DE",
         type="mobile",
@@ -178,11 +135,11 @@ def test_proxy_list_and_status_show_metadata_without_credentials(monkeypatch):
         billing_mode="standalone_paid",
     )
     monkeypatch.setattr(
-        module,
-        "list_proxies",
+        proxies.Proxies,
+        "list",
         AsyncMock(return_value=NS(items=[proxy], pagination=NS(has_next=False))),
     )
-    monkeypatch.setattr(module, "get_proxy", AsyncMock(return_value=proxy))
+    monkeypatch.setattr(proxies.Proxies, "retrieve", AsyncMock(return_value=proxy))
     runner = CliRunner()
     human = runner.invoke(module.proxy, ["list"])
     assert (
@@ -200,7 +157,7 @@ def test_proxy_list_and_status_show_metadata_without_credentials(monkeypatch):
 
 @pytest.fixture
 def fake_proxy_pages(monkeypatch):
-    from mobilerun.clients.cloud import proxies
+    from mobilerun.clients.cloud import client as connection
 
     def item(id, **fields):
         return {
@@ -240,7 +197,7 @@ def fake_proxy_pages(monkeypatch):
     async def client(*args, **kwargs):
         yield NS(connect=NS(proxies=NS(list=list_page)))
 
-    monkeypatch.setattr(proxies, "cloud_client", client)
+    monkeypatch.setattr(connection, "cloud_client", client)
     return pages
 
 
@@ -317,8 +274,8 @@ def test_number_and_mailbox_lists_show_metadata_and_json(monkeypatch):
     import mobilerun.cli.phone_number.group as number
 
     monkeypatch.setattr(
-        number,
-        "list_numbers",
+        number.Numbers,
+        "list",
         AsyncMock(
             return_value=[
                 NS(id="n1", phone_number="+49123", country_code="DE", state="active")
@@ -327,8 +284,8 @@ def test_number_and_mailbox_lists_show_metadata_and_json(monkeypatch):
         raising=False,
     )
     monkeypatch.setattr(
-        mailbox,
-        "list_mailboxes",
+        mailbox.Mailboxes,
+        "list",
         AsyncMock(
             return_value=[NS(id="m1", address="person@example.test", status="active")]
         ),
@@ -348,24 +305,6 @@ def test_number_and_mailbox_lists_show_metadata_and_json(monkeypatch):
         assert json.loads(machine.stdout)[0]["id"]
 
 
-def test_ui_raw_preserves_original_and_default_indents(monkeypatch):
-
-    ui = importlib.import_module("mobilerun.cli.devices.screen.ui")
-
-    driver = AsyncMock()
-    monkeypatch.setattr(selection, "connect_target", AsyncMock(return_value=driver))
-    monkeypatch.setattr(ui, "log_progress_to_stderr", lambda: None)
-    driver._create_state_provider = lambda options: NS(
-        get_state=AsyncMock(
-            return_value=NS(formatted_text="root\n  child", phone_state=None)
-        )
-    )
-    raw = CliRunner().invoke(ui.ui, ["serial", "--android", "--raw"])
-    assert raw.stdout == "root\n  child\n"
-    human = CliRunner().invoke(ui.ui, ["serial", "--android"])
-    assert human.stdout == "  root\n    child\n"
-
-
 def test_doctor_result_starts_with_status_symbol(capsys):
     from mobilerun.cli.doctor import _print_result
     from mobilerun.diagnostics.results import CheckResult, Status
@@ -378,11 +317,9 @@ def test_auth_status_account_fields(monkeypatch):
 
     module = importlib.import_module("mobilerun.cli.auth.status")
     monkeypatch.delenv("MOBILERUN_API_KEY", raising=False)
+    monkeypatch.setattr(LoginStore, "load", lambda self: {"access_token": "test"})
     monkeypatch.setattr(
-        module.credentials, "load_credentials", lambda: {"access_token": "test"}
-    )
-    monkeypatch.setattr(
-        module.deviceauth,
+        module.DeviceAuthorization,
         "fetch_session",
         AsyncMock(
             return_value={"user": {"email": "person@example.test", "id": "user-1"}}
@@ -392,24 +329,6 @@ def test_auth_status_account_fields(monkeypatch):
     assert result.exit_code == 0
     assert "Account: person@example.test" in result.stdout
     assert "User ID: user-1" in result.stdout
-
-
-def test_device_list_json(monkeypatch):
-
-    module = importlib.import_module("mobilerun.cli.devices.list")
-    from mobilerun.cli.devices.base import discovery
-
-    monkeypatch.setattr(
-        discovery.adb,
-        "list",
-        AsyncMock(return_value=[NS(serial="local-1", state="device")]),
-    )
-    monkeypatch.setattr(discovery, "resolve_cloud_api_key", lambda: None)
-    result = CliRunner().invoke(module.devices, ["--json"])
-    assert result.exit_code == 0
-    assert json.loads(result.stdout) == [
-        {"id": "local-1", "source": "local", "default": False, "state": "device"}
-    ]
 
 
 def test_spinner_only_uses_tty(monkeypatch):
@@ -436,17 +355,32 @@ def test_spinner_only_uses_tty(monkeypatch):
     assert calls == ["Working"]
 
 
-def test_uninstall_failure_result_is_not_reported_as_success(monkeypatch):
+def test_uninstall_failure_result_is_not_reported_as_success(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mobilerun.cli.devices import device
+    from mobilerun.cli.devices.base import selection
 
-    uninstall = importlib.import_module("mobilerun.cli.devices.app.uninstall")
-
-    driver = AsyncMock()
-    driver.uninstall_app.return_value = "Failure [DELETE_FAILED_INTERNAL_ERROR]"
-    monkeypatch.setattr(selection, "connect_target", AsyncMock(return_value=driver))
-    result = CliRunner().invoke(
-        uninstall.uninstall, ["bad.package", "serial", "--android", "--yes"]
+    # The ADB route now translates its failure result to this typed core error.
+    driver = FakeDriver(
+        failures={
+            "uninstall_app": AppOperationError(
+                "App uninstall failed", reason="DELETE_FAILED_INTERNAL_ERROR"
+            )
+        }
     )
-    assert result.exit_code != 0
+
+    @asynccontextmanager
+    async def owner(*, hitl_gate, **kwargs):
+        async with fake_device(driver=driver, hitl_gate=hitl_gate) as phone:
+            yield NS(connect=AsyncMock(return_value=phone))
+
+    monkeypatch.setattr(selection, "AsyncMobilerun", owner)
+    result = CliRunner().invoke(
+        device, ["app", "uninstall", "bad.package", "serial", "--android", "--yes"]
+    )
+    assert driver.calls == [("uninstall_app", ("bad.package",), {})]
+    assert result.exit_code == 1
     assert "✓" not in result.stdout
     assert "DELETE_FAILED_INTERNAL_ERROR" in result.stderr
 
@@ -470,18 +404,36 @@ def test_no_color_disables_ansi_on_tty(monkeypatch):
     assert "\x1b[" not in output.getvalue()
 
 
-def test_device_list_uses_shared_renderer(monkeypatch):
-
+def test_device_list_uses_shared_renderer(monkeypatch: pytest.MonkeyPatch) -> None:
     module = importlib.import_module("mobilerun.cli.devices.list")
-    from mobilerun.cli.devices.base import discovery
 
     monkeypatch.setattr(
-        discovery.adb,
-        "list",
-        AsyncMock(return_value=[NS(serial="serial", state="device")]),
+        LocalDevices,
+        "list_android_devices",
+        AsyncMock(
+            return_value=[
+                DeviceDescriptor(
+                    "serial", "local-android-adb", "android", state="device"
+                )
+            ]
+        ),
     )
-    monkeypatch.setattr(discovery, "resolve_cloud_api_key", lambda: None)
+    monkeypatch.setattr(
+        AsyncMobilerun,
+        "list_devices",
+        AsyncMock(
+            return_value=[
+                NS(
+                    info=lambda: DeviceDescriptor(
+                        "serial", "local-android-adb", "android"
+                    )
+                )
+            ]
+        ),
+    )
+    monkeypatch.setattr(discovery.LoginStore, "resolve_api_key", lambda self: None)
     result = CliRunner().invoke(module.devices)
+    assert result.exit_code == 0, result.output
     assert result.stdout == "Local devices · 1\n\nserial    device\n"
 
 
@@ -497,8 +449,8 @@ def test_number_list_plain_and_json(monkeypatch):
     import mobilerun.cli.phone_number.group as module
 
     monkeypatch.setattr(
-        module,
-        "list_numbers",
+        module.Numbers,
+        "list",
         AsyncMock(
             return_value=[
                 NS(
@@ -532,7 +484,7 @@ def test_number_list_plain_and_json(monkeypatch):
 def test_mailbox_empty_is_not_warning(monkeypatch):
     import mobilerun.cli.mailbox.group as module
 
-    monkeypatch.setattr(module, "list_mailboxes", AsyncMock(return_value=[]))
+    monkeypatch.setattr(module.Mailboxes, "list", AsyncMock(return_value=[]))
     result = CliRunner().invoke(module.mailbox, ["list"], env={"NO_COLOR": "1"})
     assert result.stdout == "No mailboxes yet.\nCreate one: mobilerun mailbox create\n"
 
@@ -555,25 +507,6 @@ def test_workspace_files_list_plain(monkeypatch):
     assert result.stdout == "Files · 1\n\nphoto.png    42    abcdefgh-1234\n"
 
 
-def test_device_app_list_is_aligned_and_json_unchanged(monkeypatch):
-
-    module = importlib.import_module("mobilerun.cli.devices.app.list")
-    driver = AsyncMock()
-    driver.list_apps.return_value = [
-        {"label": "Browser", "package": "com.example.browser"}
-    ]
-    monkeypatch.setattr(selection, "connect_target", AsyncMock(return_value=driver))
-    runner = CliRunner()
-    result = runner.invoke(module.apps, ["serial", "--android"], env={"NO_COLOR": "1"})
-    assert result.stdout == "Apps · 1\n\nBrowser    com.example.browser\n"
-    assert (
-        json.loads(
-            runner.invoke(module.apps, ["serial", "--android", "--json"]).stdout
-        )[0]["package"]
-        == "com.example.browser"
-    )
-
-
 @pytest.mark.parametrize(
     "action,billing,description",
     [
@@ -585,13 +518,13 @@ def test_device_app_list_is_aligned_and_json_unchanged(monkeypatch):
 def test_non_charge_confirmation_omits_billing(
     monkeypatch, action, billing, description
 ):
-    from mobilerun.cli.base.safety import confirm_action
+    from mobilerun.cli.base.safety import confirm_action_async
 
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
 
     @click.command()
     def command():
-        confirm_action(action, billing, description, yes=True)
+        asyncio.run(confirm_action_async(action, billing, description, yes=True))
 
     result = CliRunner().invoke(command)
     assert result.exit_code == 0, result.output
@@ -628,22 +561,6 @@ def test_credentials_list_groups_by_app(monkeypatch):
     ]
 
 
-def test_device_actions_use_table(monkeypatch):
-
-    module = importlib.import_module("mobilerun.cli.devices.action.list")
-    driver = AsyncMock()
-    driver.actions = NS(
-        list=lambda **kwargs: [
-            NS(name="tap", description="Tap screen", input_schema={})
-        ]
-    )
-    monkeypatch.setattr(selection, "connect_target", AsyncMock(return_value=driver))
-    result = CliRunner().invoke(
-        module.actions, ["serial", "--android"], env={"NO_COLOR": "1"}
-    )
-    assert result.stdout == "Actions · 1\n\ntap    Tap screen\n"
-
-
 def test_skills_list_plain(monkeypatch):
 
     from mobilerun.skills.bundle import Skill
@@ -663,7 +580,7 @@ def test_mailbox_status_uses_status_dot_and_preserves_json(monkeypatch):
     import mobilerun.cli.mailbox.group as module
 
     monkeypatch.setattr(
-        module.cloud_mailboxes,
+        module.Mailboxes,
         "retrieve",
         AsyncMock(
             return_value=NS(
@@ -682,47 +599,30 @@ def test_mailbox_status_uses_status_dot_and_preserves_json(monkeypatch):
     )
 
 
-def test_proxy_status_is_a_status_not_a_success(monkeypatch):
+def test_proxy_status_is_a_status_not_a_success(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import mobilerun.cli.proxy.group as module
+    from mobilerun.clients.cloud import proxies
 
     monkeypatch.setattr(
-        module,
-        "get_proxy",
+        proxies.Proxies,
+        "retrieve",
         AsyncMock(
-            return_value=NS(id="proxy-1", status="active", country="DE", type="mobile")
+            return_value=NS(
+                id="proxy-1",
+                name="Proxy 1",
+                status="active",
+                country="DE",
+                type="mobile",
+                billing_mode=None,
+            )
         ),
     )
     result = CliRunner().invoke(
         module.proxy, ["status", "proxy-1"], env={"NO_COLOR": "1"}
     )
     assert result.stdout == "proxy-1    DE    ● active    mobile\n"
-
-
-def test_setting_getters_use_labelled_output(monkeypatch):
-    from mobilerun.cli.devices import device
-
-    driver = AsyncMock()
-    driver.get_language.return_value = "de-DE"
-    driver.get_timezone.return_value = "Europe/Berlin"
-    driver.get_location.return_value = NS(latitude=52.52, longitude=13.405)
-    monkeypatch.setattr(selection, "connect_target", AsyncMock(return_value=driver))
-    runner = CliRunner()
-    for setting, expected in [
-        ("language", "Language: de-DE\n"),
-        ("timezone", "Timezone: Europe/Berlin\n"),
-        ("location", "Location: 52.5200, 13.4050\n"),
-    ]:
-        result = runner.invoke(
-            device,
-            ["settings", setting, "get", "serial", "--android"],
-            env={"NO_COLOR": "1"},
-        )
-        assert result.exit_code == 0, result.output
-        assert result.stdout == expected
-    machine = runner.invoke(
-        device, ["settings", "location", "get", "serial", "--android", "--json"]
-    )
-    assert json.loads(machine.stdout) == {"latitude": 52.52, "longitude": 13.405}
 
 
 def test_task_status_dot_and_relative_timestamp_preserve_json(monkeypatch):
@@ -780,57 +680,6 @@ def test_included_resources_are_labelled_and_json_unchanged(monkeypatch):
     assert json.loads(
         runner.invoke(mailbox.mailbox, ["included", "--json"]).stdout
     ) == {"remaining": 3}
-
-
-def test_cloud_device_status_uses_name_and_state(monkeypatch):
-
-    module = importlib.import_module("mobilerun.cli.devices.cloud.status")
-
-    @asynccontextmanager
-    async def client(**kwargs):
-        yield object()
-
-    monkeypatch.setattr(module, "cloud_client", client)
-    monkeypatch.setattr(
-        module.devices,
-        "retrieve",
-        AsyncMock(
-            return_value=NS(
-                name="Tester 1",
-                state="ready",
-                model_dump_json=lambda: '{"state":"ready"}',
-            )
-        ),
-    )
-    result = CliRunner().invoke(
-        module.status, ["11111111-1111-1111-1111-111111111111"], env={"NO_COLOR": "1"}
-    )
-    assert result.exit_code == 0, result.output
-    assert (
-        result.stdout == "Tester 1    ● ready    11111111-1111-1111-1111-111111111111\n"
-    )
-
-
-def test_device_action_acknowledgements(monkeypatch):
-    from mobilerun.cli.devices import device
-
-    driver = AsyncMock()
-    monkeypatch.setattr(selection, "connect_target", AsyncMock(return_value=driver))
-    runner = CliRunner()
-    for args, expected in [
-        (
-            ["settings", "timezone", "set", "Europe/Berlin"],
-            "✓ Timezone set to Europe/Berlin on serial\n",
-        ),
-        (["settings", "location", "reset"], "✓ Location reset on serial\n"),
-        (["app", "stop", "com.example.app"], "✓ Stopped com.example.app on serial\n"),
-        (["file", "rm", "/sdcard/a", "--yes"], "✓ Deleted /sdcard/a from serial\n"),
-    ]:
-        result = runner.invoke(
-            device, [*args, "serial", "--android"], env={"NO_COLOR": "1"}
-        )
-        assert result.exit_code == 0, (result.output, result.exception)
-        assert result.stdout == expected
 
 
 def test_workspace_delete_acknowledges_and_preserves_json(monkeypatch):

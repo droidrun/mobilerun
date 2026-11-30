@@ -1,5 +1,6 @@
 """Public checkout details for a pending cloud resource."""
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -10,6 +11,9 @@ class Checkout:
     expires_at: datetime | None
     resource: str
     resource_id: str
+
+
+CheckoutCallback = Callable[[Checkout], Awaitable[None] | None]
 
 
 @dataclass(frozen=True)

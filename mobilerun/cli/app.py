@@ -11,14 +11,12 @@ from click.shell_completion import CompletionItem
 
 from mobilerun import __version__
 from mobilerun.addons import plugins
-from mobilerun.addons.settings import (
-    CLI_ENTRY_POINT_GROUP,
-    CLI_PLUGIN_HELP,
-    OPERATOR_ENTRY_POINT_GROUP,
-)
-from mobilerun.cli.base.logging import cli_handler
+from mobilerun.addons.settings import CLI_ENTRY_POINT_GROUP, CLI_PLUGIN_HELP
 from mobilerun.cli.base.menu import MenuGroup
 from mobilerun.cli.base.prompts import SelectChoice
+from mobilerun.logs.handlers import CLILogHandler, configure_logging
+
+_log_handler: CLILogHandler | None = None
 
 _COMMANDS = {
     "credentials": (
@@ -38,6 +36,7 @@ _COMMANDS = {
     ),
     "proxy": ("mobilerun.cli.proxy.group", "proxy", "Manage Connect proxies."),
     "webhook": ("mobilerun.cli.webhook.group", "webhook", "Manage webhook endpoints."),
+    "task": ("mobilerun.cli.task.group", "task", "Check or stop cloud tasks."),
     "number": (
         "mobilerun.cli.phone_number.group",
         "number",
@@ -63,8 +62,31 @@ _HIDDEN_COMMANDS: frozenset[str] = frozenset()
 _REMOVABLE_FEATURES = frozenset({"sandbox", "mcp", "macro", "skills"})
 
 
+# Approved compatibility exception: diagnose the old command without forwarding it.
+@click.command(
+    "run",
+    hidden=True,
+    add_help_option=False,
+    context_settings={"ignore_unknown_options": True, "allow_extra_args": True},
+)
+def _retired_run() -> None:
+    raise click.UsageError(
+        "`mobilerun run` moved to `mobilerun agent run`. "
+        "Install the mobilerun-agents add-on (see README: Agent add-on)."
+    )
+
+
+MACRO_HANDOFF_ENTRY_POINT_GROUP = "mobilerun.macro_handoff"
+
+
 def _run_agent_macro(provider: str | None, model: str | None, **options: Any) -> None:
-    handoff = plugins.load(OPERATOR_ENTRY_POINT_GROUP, "agent_macro")
+    try:
+        handoff = plugins.load(MACRO_HANDOFF_ENTRY_POINT_GROUP, "agent_macro")
+    except plugins.MissingPlugin as error:
+        raise plugins.MissingPlugin(
+            f"{error.format_message()} "
+            "Install the mobilerun-agents add-on (see README: Agent add-on)."
+        ) from None
     if not callable(handoff):
         raise click.ClickException(
             "Invalid agent macro plugin; reinstall the mobilerun-agents add-on."
@@ -191,6 +213,8 @@ class LazyGroup(MenuGroup):
         target = _COMMANDS.get(cmd_name)
         if target is None:
             if cmd_name not in self._plugin_commands(ctx):
+                if cmd_name == "run":
+                    return _retired_run
                 if cmd_name == "agent":
                     return cast(
                         click.Command, plugins.load(CLI_ENTRY_POINT_GROUP, cmd_name)
@@ -236,10 +260,10 @@ def _print_version(ctx: click.Context, param: click.Parameter, value: bool) -> N
 )
 def cli(debug: bool) -> None:
     """Mobilerun - Control your mobile devices through LLM agents."""
+    global _log_handler
+    if _log_handler is None:
+        _log_handler = CLILogHandler()
     logger = logging.getLogger("mobilerun")
-    handler = cli_handler()
-    from mobilerun.logs.handlers import configure_logging
-
-    configure_logging(debug, handler)
+    configure_logging(debug, _log_handler)
     logger.setLevel(logging.DEBUG if debug else logging.INFO)
     logger.propagate = False

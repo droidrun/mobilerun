@@ -3,14 +3,14 @@
 import click
 
 from mobilerun.cli.base import render
-from mobilerun.clients.local import login_store as credentials
+from mobilerun.clients.local.login_store import LoginStore
 from mobilerun.config.env import get_secrets, secret_value
 
 
 @click.command()
 def logout() -> None:
     """Remove the saved Mobilerun cloud login."""
-    if credentials.clear_credentials():
+    if LoginStore.from_settings().clear():
         render.success("Logged out.")
     else:
         render.warn("Not logged in.")

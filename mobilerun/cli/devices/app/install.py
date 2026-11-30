@@ -1,9 +1,14 @@
 import click
+from mobilerun_core import AppIdentity, AsyncDevice
 
 from mobilerun.cli.base import render
-from mobilerun.cli.base.run import coro
-from mobilerun.cli.devices.base.options import DeviceTarget, device_command
-from mobilerun.cli.devices.base.source import SourceCommand, source_option
+from mobilerun.cli.devices.base.commands.source import SourceCommand
+from mobilerun.cli.devices.base.device import device_command
+from mobilerun.cli.devices.utils.labels import display_label
+from mobilerun.cli.devices.utils.prompts.source import (
+    select_source_async,
+    source_arguments,
+)
 from mobilerun.core.workspace import Workspace
 
 
@@ -12,33 +17,35 @@ from mobilerun.core.workspace import Workspace
 @click.option("--app-id", help="Install a workspace app by ID.")
 @click.option("--reinstall", is_flag=True, help="Replace an existing installation")
 @click.option("--grant/--no-grant", default=True, help="Grant runtime permissions")
-@source_option("apk", "app_id", apps=True)
+@source_arguments("apk", "app_id")
 @device_command
-@coro
 async def install(
     apk: str | None,
     app_id: str | None,
     reinstall: bool,
     grant: bool,
-    target: DeviceTarget,
+    device: AsyncDevice,
 ) -> None:
     """Install an app on a device."""
-    if app_id and target.kind == "android":
+    apk, app_id = await select_source_async(apk, app_id, apps=True)
+    if app_id and device.info().backend != "cloud":
         raise click.UsageError(
-            "Workspace app IDs cannot be installed on local Android devices. "
+            "Workspace app IDs require a cloud device. "
             "Pass a local APK path instead of --app-id."
         )
-    click.echo(f"Installing on {target}…", err=True)
-    async with target.open() as device:
-        if app_id:
-            app = await Workspace.get_app(app_id)
-            result = await device.install_app(
-                app, reinstall=reinstall, grant_permissions=grant
-            )
-        else:
-            assert apk is not None
-            result = await device.install_apk(
-                apk, reinstall=reinstall, grant_permissions=grant
-            )
-        detail = f"{result.package} {result.version}" if result is not None else apk
-        render.success(f"{target}: Installed {detail}")
+    label = display_label(device.device_id)
+    source: str | AppIdentity
+    if app_id:
+        app = await Workspace().get_app(app_id)
+        source = app.identity
+    elif apk is not None:
+        source = apk
+    else:
+        raise click.UsageError("Provide a local APK path or --app-id.")
+    click.echo(f"Installing on {label}…", err=True)
+    result = await device.install_app(
+        source, reinstall=reinstall, grant_permissions=grant
+    )
+    identity = result.identity
+    version = f" {identity.version_name}" if identity.version_name else ""
+    render.success(f"{label}: Installed {identity.app_id}{version}")

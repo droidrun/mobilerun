@@ -1,70 +1,96 @@
 # cloud/
 
-**Purpose:** The only SDK boundary for cloud services, including billing policy.
+**Purpose:** Cloud adapters for framework-owned account resources, authentication and signed transfers. `mobilerun-core` owns native phone operations and lifecycle.
 
 **What belongs here / what doesn't:** Put cloud account access and OAuth flows here, not CLI presentation.
 
 **Contents:**
 
 - `__init__.py` — Package marker.
-- `api_keys.py` — API key validation.
-- `device_flow.py` — OAuth device authorization flow.
-- `client.py` — Shared AsyncMobilerun factory.
-- `billing.py` — Shared fail-closed commerce guard.
-- `checkout.py`, `payments.py` — Checkout presentation and payment polling.
-- `errors.py` — Sanitized cloud API errors.
-- `devices.py`, `numbers.py`, `mailboxes.py`, `proxies.py` — Resource operations.
-- `secrets.py` — Credential-vault SDK operations; core owns caching and package policy.
-- `webhooks.py` — Endpoint registration, lookup, listing, deletion, and signed test delivery for [CloudWebhooks](../../core/webhooks/README.md).
-- `tasks.py` — Task calls, streaming, status and artifact SDK access.
-- `apps.py` — APK upload, reuse and retrieval.
+- `api_keys.py` — `ApiKeys` validates account API keys.
+- `billing_policy.py` — `BillingPolicy` authorizes operations and translates SDK billing options.
+- `client.py` — Shared factory for a caller-owned account SDK client.
+- `device_flow.py` — `DeviceAuthorization` requests codes, polls for tokens and reads sessions outside the account SDK.
+- `errors.py` — `CloudErrorMapper` translates core error facts into framework errors.
+- `mailboxes.py` — `Mailboxes` manages account mailboxes and messages.
+- `numbers.py` — `Numbers` manages phone numbers and SMS.
+- `payments.py` — `PaymentFlow` polls checkout and activation without presentation or automatic deletion.
+- `proxies.py` — `Proxies` manages account Connect proxies.
+- `resource.py` — `CloudResource` binds billing and connection settings and owns the SDK error boundary.
+- `secrets.py` — `Vault` manages credentials; core owns caching and package policy.
+- `signed_http.py` — `SignedHTTP` owns raw transfer clients and suppresses sensitive diagnostics.
+- `tasks.py` — `Tasks` submits jobs and retrieves progress, status and artifacts.
 
 **Examples:**
 
 ```python
+from mobilerun.clients.cloud.numbers import Numbers
 from mobilerun.models import Billing
 
-billing = Billing.NO_COMMERCE
+numbers = Numbers(billing=Billing.NO_COMMERCE)
+countries = await numbers.countries()
+owned_numbers = await numbers.list()
 ```
 
-**Depends on / used by:** Uses shared configuration and HTTP dependencies; used by cloud devices and authentication commands.
+**Depends on / used by:** Uses shared configuration, the core async factory and the account SDK; used by framework extensions and CLI commands.
+
+## Cloud phones
+
+Pass a caller-owned `mobilerun_core.AsyncMobilerun` with an approval gate and a
+preselected `ConnectProxyRef`. The adapter never buys a proxy, changes `keep`,
+substitutes a minute plan, or bypasses core approval.
+
+```python
+from mobilerun.clients.cloud.billing_policy import BillingPolicy
+from mobilerun_core import ConnectProxyRef
+
+# Can incur per-minute charges. The factory's HITL gate must approve creation.
+plan = BillingPolicy.cloud_phone_plan("minute")
+phone = await run.create_cloud(proxy=ConnectProxyRef(id=proxy_id), plan=plan)
+async with phone:
+    await phone.observe()
+```
+
+Core terminates the phone on close unless you pass `keep=True`. Only
+`plan="minute"` supports `keep=False`. To use the included `subscription` default
+or the paid `auto` default, pass `keep=True`. Connecting to an existing ID never
+transfers phone ownership. Use `run.list_cloud_devices()` for discovery and
+`run.cloud_device(id)` for status (`refresh()`), readiness, stop, resume, reboot,
+reset, rename and termination without a UI connection.
+
+Use the core `AsyncDevice` for phone app installation, device file transfers,
+and device proxy settings. Use [Workspace](../../core/WORKSPACE.md) for account
+apps and files, and [CloudWebhooks](../../core/webhooks/README.md) for endpoints.
 
 ## App library
 
-`upload_app(path, billing=Billing.NO_COMMERCE)` inspects an APK with Android build-tools `aapt`, hashes it,
-reuses an available matching package and version, or uploads it to the cloud
-library. Install Android SDK build-tools and set `ANDROID_HOME`/`ANDROID_SDK_ROOT`
-or put `aapt` on `PATH`. The helper accepts optional `api_key` and `base_url`;
-otherwise it uses the usual cloud credential resolution. Existing matching
-versions are reused without creating app storage.
+`Workspace().upload_app(path)` uses core to inspect an APK with Android build-tools `aapt`,
+hashes it, and uploads it to the cloud library. Install Android SDK build-tools
+and set `ANDROID_HOME`/`ANDROID_SDK_ROOT` or put `aapt` on `PATH`.
 
 ```python
-from mobilerun.clients.cloud.apps import upload_app
-from mobilerun.models import Billing
+from mobilerun import Workspace
 
-app = await upload_app("counter.apk", billing=Billing.NO_COMMERCE)
+app = await Workspace().upload_app("counter.apk")
 ```
 
 ## Billing
 
-Every public client function requires keyword-only `billing: Billing`, without a
-default. Enum values and their strings work; `None` does not. Each boundary declares
-its minimum with `@requires(Billing.X)`. A call that can cost more declares it on
-the same line with `paid_if=`, a function of the bound arguments (a metered phone
-plan, a rented number or mailbox, a new Connect proxy by country); the guard never
-infers a rule from a module or function name. Missing billing raises `TypeError`, an
-invalid mode raises `BillingError`, and a lower mode raises `BillingRequired`
+Account SDK calls require explicit billing. Pass it when constructing the adapter
+or using the standalone SDK factory. Enum values and their strings work; `None`
+does not. Each operation declares its minimum explicitly, and renting a number
+or mailbox requires `PAID`. Missing billing raises `TypeError`, an invalid mode
+raises `BillingError`, and a lower mode raises `BillingRequired`
 with `needed`, `given`, and `operation`, all before transport. The order is
-`NO_COMMERCE < INCLUDED < PAID`. Import enums from `mobilerun.models` (clients)
-or `mobilerun.core.devices` (application code).
+`NO_COMMERCE < INCLUDED < PAID`. Import billing enums from `mobilerun.models`.
 
-Core resources snapshot `MOBILERUN_BILLING` (default `paid`) at construction unless
-`billing=` is explicit, and pass that mode on every client call. Cloud CLI commands accept
-`--billing no_commerce|included|paid`, defaulting to that setting.
+`BillingPolicy.cloud_phone_plan()` resolves `MOBILERUN_BILLING` (default `paid`)
+unless given explicit `billing`. Call it before core phone creation to block
+`no_commerce` and select a permitted plan.
 
 For a single operation whose guard runs before side effects, call
 `await with_billing_retry(operation, billing, yes=False)` from
-`mobilerun.clients.cloud.billing`. The callback receives the mode for each attempt;
+`mobilerun.utils.billing.retry`. The callback receives the mode for each attempt;
 the helper returns `(result, effective_billing)`. It prompts on a terminal only if
 the guard rejects the requested mode. `yes=True` authorizes one retry with the
 mode required by the guard without a prompt. Only a retry with `PAID` can charge.
@@ -74,25 +100,19 @@ before hitting a billing guard.
 
 | Function | Minimum mode |
 | --- | --- |
-| `client._cloud_client` | `NO_COMMERCE` |
-| `api_keys.validate_api_key` | `NO_COMMERCE` |
-| `device_flow.request_code`, `poll_token`, `fetch_session` | `NO_COMMERCE` |
-| `devices.create` | `INCLUDED`; `PAID` for `AUTO`/`MINUTE` or a country Connect proxy |
-| `devices.resume` | `NO_COMMERCE` for subscription-billed phones; `PAID` otherwise |
-| `devices.list_devices`, `retrieve`, `wait_ready`, `terminate`, `stop`, `reboot`, `reset`, `number`, `bind_number`, `unbind_number` | `NO_COMMERCE` |
-| `numbers.create`, `mailboxes.create` | `INCLUDED` |
-| `numbers.list_numbers`, `retrieve`, `delete`, `countries`, `capacity`, `messages` | `NO_COMMERCE` |
-| `numbers.send` | `PAID` |
-| `mailboxes.list_mailboxes`, `retrieve`, `delete`, `capacity`, `messages`, `otp` | `NO_COMMERCE` |
-| `proxies.connect_device` | `NO_COMMERCE` for an existing Connect ID or SOCKS5; `PAID` for country Connect |
-| `proxies.buy_proxy` | `PAID` |
-| `proxies.disconnect_device`, `device_status`, `list_proxies`, `get_proxy` | `NO_COMMERCE` |
-| `secrets.list_secrets`, `list_package`, `create_package`, `save`, `create_field`, `update`, `delete` | `NO_COMMERCE` |
-| `webhooks.register_webhook`, `list_webhooks`, `get_webhook`, `ping_webhook`, `delete_webhook` | `NO_COMMERCE` |
-| `apps.get_app`, `upload_app`, `list_installs`, `install`, `uninstall` | `NO_COMMERCE` |
-| `files.upload_file`, `list_files`, `download_file`, `delete_file`, `push_device_file`, `list_device_files`, `download_device_file`, `delete_device_file` | `NO_COMMERCE` |
-| `tasks.run` | `INCLUDED` (consumes task credits) |
-| `tasks.progress`, `status`, `stop`, `trajectory`, `screenshots` | `NO_COMMERCE` |
+| `client.cloud_client` | `NO_COMMERCE` |
+| `ApiKeys.validate` | `NO_COMMERCE` |
+| `DeviceAuthorization.request_code`, `poll_token`, `fetch_session` | `NO_COMMERCE` |
+| `BillingPolicy.cloud_phone_plan` | `INCLUDED`; `PAID` for explicit `auto` or `minute` |
+| `Numbers.create`, `Mailboxes.create` | `INCLUDED`; `PAID` for `plan="rent"` |
+| `Numbers.list`, `retrieve`, `delete`, `countries`, `capacity`, `messages` | `NO_COMMERCE` |
+| `Numbers.send` | `PAID` |
+| `Mailboxes.list`, `retrieve`, `delete`, `capacity`, `messages`, `otp` | `NO_COMMERCE` |
+| `Proxies.buy` | `PAID` |
+| `Proxies.list`, `retrieve`, `cancel` | `NO_COMMERCE` |
+| `Vault.list`, `list_package`, `create_package`, `save`, `create_field`, `update`, `delete`, `delete_field` | `NO_COMMERCE` |
+| `Tasks.run` | `INCLUDED` (consumes task credits) |
+| `Tasks.progress`, `status`, `stop`, `trajectory`, `screenshots` | `NO_COMMERCE` |
 
 | Mode | Phones | Numbers / mailboxes | Connect proxy |
 | --- | --- | --- | --- |
@@ -100,19 +120,12 @@ before hitting a billing guard.
 | `included` | `subscription`, no fallback | `included_only` | Blocked: no SDK-enforced included-only mode |
 | `paid` (default) | Any plan; default `auto` | `included` (paid fallback) | Allowed |
 
-Existing IDs never trigger a purchase. A Connect proxy ID can be attached without
-buying a proxy; selecting a Connect country may purchase one and is guarded.
-`proxies.list_proxies(included_only=True, billing=Billing.NO_COMMERCE)` filters
-each page to proxies billed as included. Pagination still describes the unfiltered
+An existing Connect proxy ID can be attached through core without buying a proxy.
+`Mailboxes` and `Proxies` take billing and optional connection settings at
+construction. They never close an SDK client supplied by the caller.
+`await Proxies(billing=Billing.NO_COMMERCE).list(included_only=True)` filters
+one page to proxies billed as included. Pagination still describes the unfiltered
 inventory, so a filtered page can be empty even when more pages are available.
-The old allow-paid setting and resource create classmethods are removed.
+Checkout presentation lives in [utils/checkout](../../utils/checkout/README.md).
 
-App uploads and installs require the explicit mode, but permit `NO_COMMERCE`.
-
-```python
-app = await device.install_apk("counter.apk")
-await device.start_app(app.package)
-await device.uninstall_app(app.package)
-```
-
-See [clients](../README.md) and [cloud devices](../../core/devices/README.md).
+See [clients](../README.md).

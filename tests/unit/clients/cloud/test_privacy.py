@@ -5,28 +5,31 @@ import logging
 import re
 import time
 import traceback
-from contextlib import asynccontextmanager, nullcontext
+from contextlib import nullcontext
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
+from mobilerun_core import AsyncDevice, Socks5Proxy
 from mobilerun_sdk import APIStatusError, AsyncMobilerun, BadRequestError, NotFoundError
 
-from mobilerun.clients.cloud import apps, devices, files, proxies, secrets
-from mobilerun.clients.cloud.errors import cloud_error
+from mobilerun.clients.cloud import client as cloud_connection
+from mobilerun.clients.cloud.errors import CloudErrorMapper
+from mobilerun.clients.cloud.numbers import Numbers
+from mobilerun.clients.cloud.secrets import Vault
 from mobilerun.core.credentials.cloud import CloudCredentials
+from mobilerun.core.extensions import compile_tools
+from mobilerun.core.proxy import CloudSocks5Proxy
+from mobilerun.core.workspace import Workspace
 from mobilerun.errors import CloudAPIError, CloudPermissionDenied, CloudValidationError
 from mobilerun.models.billing import Billing
 from mobilerun.sandbox.clients import run_logs
-from mobilerun.utils.redaction import _redact_secrets, secret_scope
-from tests.support.devices import MemoryDevice
+from mobilerun.utils.redaction import redact, secret_scope
 
 
-@pytest.mark.parametrize(
-    "operation", ["device", "proxy", "save", "create_field", "update"]
-)
-def test_sdk_request_options_never_log_secrets(monkeypatch, caplog, operation):
+@pytest.mark.parametrize("operation", ["save", "create_field", "update"])
+def test_sdk_request_options_never_log_secrets(caplog, operation):
     secret = "sdk-sentinel-password-987654"
     caplog.set_level(logging.DEBUG, logger="mobilerun_sdk._base_client")
     sdk = AsyncMobilerun(
@@ -40,64 +43,29 @@ def test_sdk_request_options_never_log_secrets(monkeypatch, caplog, operation):
         ),
     )
 
-    @asynccontextmanager
-    async def client(*args, **kwargs):
-        yield sdk
-
-    monkeypatch.setattr(proxies, "cloud_client", client)
-
     async def run():
+        vault = Vault(client=sdk, billing=Billing.NO_COMMERCE)
         try:
             with pytest.raises(CloudValidationError):
-                if operation == "device":
-                    await devices.create(
-                        client=sdk,
-                        billing=Billing.PAID,
-                        proxy={
-                            "socks5": {
-                                "host": "example.test",
-                                "port": 1080,
-                                "password": secret,
-                            }
-                        },
-                    )
-                elif operation == "proxy":
-                    await proxies.connect_device(
-                        "device",
-                        {
-                            "socks5": {
-                                "host": "example.test",
-                                "port": 1080,
-                                "password": secret,
-                            }
-                        },
-                        billing=Billing.NO_COMMERCE,
-                    )
-                elif operation == "save":
-                    await secrets.save(
-                        sdk,
+                if operation == "save":
+                    await vault.save(
                         "pkg",
                         "name",
                         {"password": secret},
-                        billing=Billing.NO_COMMERCE,
                     )
                 elif operation == "create_field":
-                    await secrets.create_field(
-                        sdk,
+                    await vault.create_field(
                         "pkg",
                         "name",
                         "password",
                         secret,
-                        billing=Billing.NO_COMMERCE,
                     )
                 else:
-                    await secrets.update(
-                        sdk,
+                    await vault.update(
                         "pkg",
                         "name",
                         "password",
                         secret,
-                        billing=Billing.NO_COMMERCE,
                     )
         finally:
             await sdk.close()
@@ -107,7 +75,34 @@ def test_sdk_request_options_never_log_secrets(monkeypatch, caplog, operation):
     assert all(secret not in repr(r.__dict__) for r in caplog.records)
 
 
-@pytest.mark.parametrize("kind", ["logs", "file", "app"])
+def test_socks5_tool_masks_credentials_in_debug_log_records(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    username, password = "proxy-user-canary", "proxy-password-canary"
+    phone = AsyncMock(spec=AsyncDevice)
+    proxy = CloudSocks5Proxy.from_url(
+        f"socks5://{username}:{password}@example.test:1080", device=phone
+    )
+    logger = logging.getLogger("proxy-test.transport")
+
+    async def set_proxy(value: Socks5Proxy, *, replace: bool) -> None:
+        assert value.user is not None and value.password is not None
+        logger.debug("Proxy request %s", (value.user.reveal(), value.password.reveal()))
+
+    phone.set_proxy.side_effect = set_proxy
+    apply = next(tool for tool in compile_tools([proxy]) if tool.name == "proxy.apply")
+    with caplog.at_level(logging.DEBUG, logger=logger.name):
+        asyncio.run(apply.invoke({}))
+
+    assert "Proxy request" in caplog.text
+    assert all(
+        secret not in repr(record.__dict__)
+        for secret in (username, password)
+        for record in caplog.records
+    )
+
+
+@pytest.mark.parametrize("kind", ["logs", "file"])
 @pytest.mark.parametrize("status", [200, 403])
 def test_signed_transfers_hide_queries(kind, status, monkeypatch, caplog, tmp_path):
     url = "https://storage.invalid/blob?sig=first-canary"
@@ -135,25 +130,18 @@ def test_signed_transfers_hide_queries(kind, status, monkeypatch, caplog, tmp_pa
     else:
         path = tmp_path / "file.apk"
         path.write_bytes(b"data")
-        if kind == "app":
-            monkeypatch.setattr(apps, "inspect_apk", lambda _: ("pkg", 1, "1", "name"))
-            monkeypatch.setattr(apps, "cloud_client", lambda *a, **kw: nullcontext(sdk))
-            sdk.apps.create_signed_upload_url.return_value = NS(
-                version_id="v",
-                app_id="a",
-                r2_upload_urls=[NS(file_name=path.name, r2_upload_url=url)],
-            )
-            call = apps.upload_app(path, **kw)
-        else:
-            sdk.files.upload_url.return_value = NS(put_url=url, file_id="file")
-            sdk.files.confirm.return_value = NS(
-                file_id="file",
-                filename=path.name,
-                mime_type="application/octet-stream",
-                size_bytes=4,
-                created_at=None,
-            )
-            call = files.upload_file(sdk, path, **kw)
+        monkeypatch.setattr(
+            cloud_connection, "cloud_client", lambda *a, **kw: nullcontext(sdk)
+        )
+        sdk.files.upload_url.return_value = NS(put_url=url, file_id="file")
+        sdk.files.confirm.return_value = NS(
+            file_id="file",
+            filename=path.name,
+            mime_type="application/octet-stream",
+            size_bytes=4,
+            created_at=None,
+        )
+        call = Workspace(**kw).upload_file(path)
 
     text = ""
     if status == 403:
@@ -190,9 +178,22 @@ def test_vault_sdk_echo_not_in_traceback(action):
     method.side_effect = rejection(403, {"echo": password})
     with pytest.raises(CloudPermissionDenied) as err:
         asyncio.run(
-            getattr(secrets, action)(sdk, "pkg", "name", *args, billing="no_commerce")
+            getattr(Vault(client=sdk, billing="no_commerce"), action)(
+                "pkg", "name", *args
+            )
         )
     assert password not in "".join(traceback.format_exception(err.value))
+
+
+def test_resource_error_traceback_cannot_print_sdk_secret():
+    canary = "account-server-trace-canary"
+    sdk = NS(
+        numbers=NS(retrieve=AsyncMock(side_effect=rejection(403, {"echo": canary})))
+    )
+    with pytest.raises(CloudPermissionDenied) as err:
+        asyncio.run(Numbers(client=sdk, billing="included").retrieve("id"))
+    assert canary not in "".join(traceback.format_exception(err.value))
+    assert err.value.__context__ is None and err.value.__cause__ is None
 
 
 def test_credentials_update_preserves_safe_diagnostics(monkeypatch):
@@ -208,7 +209,7 @@ def test_credentials_update_preserves_safe_diagnostics(monkeypatch):
         asyncio.run(vault.update("pkg", "name", "password", "vault-canary"))
     assert (err.value.status, err.value.request_id, err.value.value_safe) == (
         403,
-        "vault-req",
+        None,
         True,
     )
     assert err.value.__context__ is None and err.value.__cause__ is None
@@ -216,7 +217,10 @@ def test_credentials_update_preserves_safe_diagnostics(monkeypatch):
 
 def test_validation_with_null_location_is_still_a_cloud_error():
     exc = rejection(422, {"detail": [{"loc": None}]})
-    assert type(cloud_error(exc, "Cloud request")) is CloudValidationError
+    assert (
+        type(CloudErrorMapper.from_exception(exc, "Cloud request"))
+        is CloudValidationError
+    )
 
 
 def test_credentials_update_drops_unsafe_notes_and_causes(monkeypatch):
@@ -224,7 +228,7 @@ def test_credentials_update_drops_unsafe_notes_and_causes(monkeypatch):
     password = "secret-note-canary"
     error.add_note(password)
     error.__cause__ = RuntimeError(password)
-    monkeypatch.setattr(secrets, "update", AsyncMock(side_effect=error))
+    monkeypatch.setattr(Vault, "update", AsyncMock(side_effect=error))
     monkeypatch.setattr(
         "mobilerun.core.credentials.cloud.cloud_client", lambda *a, **kw: AsyncMock()
     )
@@ -239,13 +243,13 @@ def test_vault_write_debug_logs_do_not_disclose_values(caplog):
     log = logging.getLogger("mobilerun_sdk._base_client")
     caplog.set_level(logging.DEBUG, logger=log.name)
 
-    async def update(client, package, name, field, value, **kwargs):
+    async def update(package, name, field, value):
         log.debug("request %s", {"value": value})
 
     async def run():
         vault = CloudCredentials(api_key="dummy")
         with patch(
-            "mobilerun.core.credentials.cloud.secrets.update",
+            "mobilerun.core.credentials.cloud.Vault.update",
             AsyncMock(side_effect=update),
         ):
             await vault.update("app", "work", "password", secret)
@@ -261,7 +265,7 @@ def test_vault_write_failure_redacts_secret():
     async def run():
         vault = CloudCredentials(api_key="dummy")
         with patch(
-            "mobilerun.core.credentials.cloud.secrets.update",
+            "mobilerun.core.credentials.cloud.Vault.update",
             AsyncMock(side_effect=RuntimeError(secret)),
         ):
             with pytest.raises(RuntimeError) as error:
@@ -359,12 +363,14 @@ class Fields:
         del self.vault.data[package_name][credential_name][field_type]
 
 
-def test_writes_create_update_delete_and_invalidate_cache(caplog):
+def test_writes_create_update_delete_and_invalidate_cache(caplog, monkeypatch):
     async def run():
-        vault = CloudCredentials(api_key="dummy", base_url="https://example.invalid")
         fake = FakeVault()
-        vault._client = NS(credentials=fake)
-        await vault.bind(MemoryDevice())
+        monkeypatch.setattr(
+            "mobilerun.core.credentials.cloud.cloud_client",
+            lambda *a, **kw: NS(credentials=fake),
+        )
+        vault = CloudCredentials(api_key="dummy", base_url="https://example.invalid")
         assert await vault.list() == []
         await vault.save("app.test", "work", {"password": "hidden-value"})
         assert (await vault.list())[0] == {
@@ -392,13 +398,15 @@ def test_writes_create_update_delete_and_invalidate_cache(caplog):
     asyncio.run(run())
 
 
-def test_save_reuses_initialized_empty_package():
+def test_save_reuses_initialized_empty_package(monkeypatch):
     async def run():
-        vault = CloudCredentials(api_key="dummy", base_url="https://example.invalid")
         fake = FakeVault()
         fake.data["ai-mobilerun-smoke-test"] = {}
-        vault._client = NS(credentials=fake)
-        await vault.bind(MemoryDevice())
+        monkeypatch.setattr(
+            "mobilerun.core.credentials.cloud.cloud_client",
+            lambda *a, **kw: NS(credentials=fake),
+        )
+        vault = CloudCredentials(api_key="dummy", base_url="https://example.invalid")
         await vault.save("ai.mobilerun.smoke.test", "work", {"password": "dummy-value"})
         assert [
             item["name"] for item in await vault.list("ai.mobilerun.smoke.test")
@@ -409,11 +417,14 @@ def test_save_reuses_initialized_empty_package():
     asyncio.run(run())
 
 
-def test_invalid_field_rejected_before_any_write():
+def test_invalid_field_rejected_before_any_write(monkeypatch):
     async def run():
-        vault = CloudCredentials(api_key="dummy", base_url="https://example.invalid")
         fake = FakeVault()
-        vault._client = NS(credentials=fake)
+        monkeypatch.setattr(
+            "mobilerun.core.credentials.cloud.cloud_client",
+            lambda *a, **kw: NS(credentials=fake),
+        )
+        vault = CloudCredentials(api_key="dummy", base_url="https://example.invalid")
         with pytest.raises(ValueError, match="field type"):
             await vault.save("app.test", "work", {"invalid": "secret"})
         with pytest.raises(ValueError, match="field type"):
@@ -425,12 +436,14 @@ def test_invalid_field_rejected_before_any_write():
     asyncio.run(run())
 
 
-def test_package_read_uses_package_endpoint_after_save():
+def test_package_read_uses_package_endpoint_after_save(monkeypatch):
     async def run():
-        vault = CloudCredentials(api_key="dummy", base_url="https://example.invalid")
         fake = FakeVault()
-        vault._client = NS(credentials=fake)
-        await vault.bind(MemoryDevice())
+        monkeypatch.setattr(
+            "mobilerun.core.credentials.cloud.cloud_client",
+            lambda *a, **kw: NS(credentials=fake),
+        )
+        vault = CloudCredentials(api_key="dummy", base_url="https://example.invalid")
         await vault.list()
         await vault.save("app.test", "work", {"password": "dummy-value"})
         original_list = fake.list
@@ -471,32 +484,32 @@ def test_formatted_digits_redacted_in_log(caplog, value, display):
 @pytest.mark.parametrize("value", ["id:234567", "api234567"])
 def test_alphanumeric_secrets_are_literal_only(value):
     with secret_scope(value):
-        assert _redact_secrets(f"{value}; order 234-567") == "***; order 234-567"
+        assert redact(f"{value}; order 234-567") == "***; order 234-567"
 
 
 @pytest.mark.parametrize("reverse", [False, True])
 def test_overlapping_secret_variants_leave_no_suffix(reverse):
     values = ("4111", "4111111111111111", "label", "label-private")
     with secret_scope(*(values[::-1] if reverse else values)):
-        assert _redact_secrets("4111 1111 1111 1111 label-private") == "*** ***"
+        assert redact("4111 1111 1111 1111 label-private") == "*** ***"
 
 
 def test_short_numbers_and_longer_unrelated_digit_runs():
     with secret_scope("1/2", "4826"):
         message = "Order 12; transaction 948267; other 94-8267"
-        assert _redact_secrets(message) == message
-        assert _redact_secrets("literal 1/2") == "literal ***"
+        assert redact(message) == message
+        assert redact("literal 1/2") == "literal ***"
 
 
 def test_lone_surrogate_retains_literal_and_escaped_protection():
     value = "test\ud800"
     with secret_scope(value):
-        assert _redact_secrets(value + " " + repr(value)[1:-1]) == "*** ***"
+        assert redact(value + " " + repr(value)[1:-1]) == "*** ***"
 
 
 def test_no_active_scope_returns_message_unchanged():
     message = "Order 12; 4111 1111 1111 1111"
-    assert _redact_secrets(message) is message
+    assert redact(message) is message
 
 
 @pytest.mark.parametrize(
@@ -527,13 +540,13 @@ def test_no_active_scope_returns_message_unchanged():
 )
 def test_numeric_candidate_boundaries(value, message, expected):
     with secret_scope(value):
-        assert _redact_secrets(message) == expected
+        assert redact(message) == expected
 
 
 def test_secret_patterns_do_not_enter_process_regex_cache():
     marker = "regexcachecanary723819"
     with secret_scope(marker):
-        assert _redact_secrets(marker) == "***"
+        assert redact(marker) == "***"
     assert not any(marker in str(key) for key in re._cache)
 
 
@@ -544,5 +557,21 @@ def test_large_active_scope_scan_budget():
     ):
         start = time.process_time()
         for _ in range(4):
-            assert _redact_secrets(text) is text
+            assert redact(text) is text
         assert time.process_time() - start < 0.5
+
+
+def test_account_error_uses_detached_core_facts_without_original_sdk_response():
+    from mobilerun_core import cloud_error_facts
+    from mobilerun_core.errors import CloudRequestError
+
+    facts = cloud_error_facts(
+        rejection(422, {"code": "unsupported_country", "message": "account-canary"})
+    )
+    error = CloudErrorMapper.from_exception(CloudRequestError(facts), "Create number")
+    assert (error.status, error.request_id, error.code) == (
+        422,
+        None,
+        "unsupported_number_country",
+    )
+    assert "account-canary" not in str(error)

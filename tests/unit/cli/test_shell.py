@@ -5,11 +5,14 @@ import json
 import logging
 import subprocess
 import sys
+from contextlib import contextmanager
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import click
 import pytest
 from click.testing import CliRunner
+from mobilerun_core import LocalDevices, PortalStatus, PortalUnavailable
 
 from mobilerun.cli.app import cli
 from mobilerun.cli.base import menu
@@ -17,14 +20,25 @@ from mobilerun.cli.base import menu
 completion = importlib.import_module("mobilerun.cli.base.completion")
 
 
+class CompletionRunner(CliRunner):
+    def __init__(self, tty=True):
+        super().__init__()
+        self.tty = tty
+
+    @contextmanager
+    def isolation(self, *args, **kwargs):
+        with super().isolation(*args, **kwargs) as streams:
+            sys.stdout.isatty = lambda: self.tty
+            yield streams
+
+
 def test_detected_zsh_installs_once_and_does_not_dump(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("SHELL", "/bin/zsh")
-    monkeypatch.setattr(completion, "_stdout_is_tty", lambda: True, raising=False)
     for _ in range(2):
-        result = CliRunner().invoke(completion.completion, ["--yes"])
+        result = CompletionRunner().invoke(completion.completion, ["--yes"])
         assert result.exit_code == 0, result.output
         assert "Installed zsh completion" in result.output
         assert "_MOBILERUN_COMPLETE" not in result.output
@@ -38,10 +52,9 @@ def test_decline_leaves_rc_unchanged(
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("SHELL", "/bin/zsh")
-    monkeypatch.setattr(completion, "_stdout_is_tty", lambda: True, raising=False)
     rc = tmp_path / ".zshrc"
     rc.write_text("# existing\n")
-    result = CliRunner().invoke(completion.completion, [], input="n\n")
+    result = CompletionRunner().invoke(completion.completion, [], input="n\n")
     assert result.exit_code == 0, result.output
     assert rc.read_text() == "# existing\n"
     assert (tmp_path / ".mobilerun/completion.zsh").exists()
@@ -55,8 +68,7 @@ def test_completion_prints_script_without_installing(
 ):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("SHELL", "/bin/zsh")
-    monkeypatch.setattr(completion, "_stdout_is_tty", lambda: tty)
-    result = CliRunner().invoke(completion.completion, ["zsh", *options])
+    result = CompletionRunner(tty).invoke(completion.completion, ["zsh", *options])
     assert result.exit_code == 0, result.output
     assert "_MOBILERUN_COMPLETE" in result.output
     assert not (tmp_path / ".mobilerun").exists()
@@ -78,8 +90,7 @@ def test_fish_installs_to_autoload_directory(
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("SHELL", "/opt/homebrew/bin/fish")
-    monkeypatch.setattr(completion, "_stdout_is_tty", lambda: True, raising=False)
-    result = CliRunner().invoke(completion.completion, [])
+    result = CompletionRunner().invoke(completion.completion, [])
     assert result.exit_code == 0, result.output
     assert (
         "_MOBILERUN_COMPLETE"
@@ -93,11 +104,10 @@ def test_unknown_shell_interactively_asks(
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("SHELL", "/bin/unknown")
-    monkeypatch.setattr(completion, "_stdout_is_tty", lambda: True, raising=False)
     monkeypatch.setattr(
         completion, "select_prompt", lambda message, choices: "zsh", raising=False
     )
-    result = CliRunner().invoke(completion.completion, ["--yes"])
+    result = CompletionRunner().invoke(completion.completion, ["--yes"])
     assert result.exit_code == 0, result.output
     assert (tmp_path / ".mobilerun/completion.zsh").exists()
 
@@ -108,11 +118,10 @@ def test_root_menu_completion_installs_instead_of_printing(
 
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("SHELL", "/bin/zsh")
-    monkeypatch.setattr(completion, "_stdout_is_tty", lambda: True)
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
     monkeypatch.setattr(menu, "select_prompt", lambda message, choices: "completion")
     monkeypatch.setattr(completion, "confirm_prompt", lambda message, **kwargs: True)
-    result = CliRunner().invoke(cli, [])
+    result = CompletionRunner().invoke(cli, [])
     assert result.exit_code == 0, result.output
     assert "Installed zsh completion" in result.output
     assert "_MOBILERUN_COMPLETE" not in result.output
@@ -136,7 +145,6 @@ def test_bash_version_uses_selected_bash(monkeypatch: pytest.MonkeyPatch) -> Non
 
 def test_non_tty_unknown_shell_never_prompts(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SHELL", "/bin/unknown")
-    monkeypatch.setattr(completion, "_stdout_is_tty", lambda: False)
     monkeypatch.setattr(
         completion,
         "select_prompt",
@@ -151,7 +159,6 @@ def test_non_tty_unknown_shell_never_prompts(monkeypatch: pytest.MonkeyPatch) ->
 def test_interactive_completion_decline_uses_default_no(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("SHELL", "/bin/zsh")
-    monkeypatch.setattr(completion, "_stdout_is_tty", lambda: True)
     monkeypatch.setattr(completion.menu, "is_interactive", lambda: True)
     observed = []
     monkeypatch.setattr(
@@ -159,7 +166,7 @@ def test_interactive_completion_decline_uses_default_no(tmp_path, monkeypatch):
         "confirm_prompt",
         lambda message, **kw: observed.append((message, kw)) or False,
     )
-    result = CliRunner().invoke(completion.completion, [])
+    result = CompletionRunner().invoke(completion.completion, [])
     assert result.exit_code == 0
     assert observed == [("Add completion to ~/.zshrc?", {"default": False})]
     assert not (tmp_path / ".zshrc").exists()
@@ -272,31 +279,36 @@ def test_cli_log_handler_writes_to_stderr():
 
 def test_ping_missing_device_fails_on_stderr(monkeypatch):
     module = importlib.import_module("mobilerun.cli.devices.ping")
-
-    async def missing(target):
-        return None
-
-    monkeypatch.setattr(module.adb, "device", missing)
+    ping = AsyncMock(side_effect=PortalUnavailable("sensitive transport payload"))
+    monkeypatch.setattr(LocalDevices, "ping_portal", ping)
     result = CliRunner().invoke(module.ping, ["missing-device"])
+    ping.assert_awaited_once_with("missing-device", tcp=False)
     assert result.exit_code == 1
     assert result.stdout == ""
-    assert "missing-device" in result.stderr
+    assert result.stderr == "Error: missing-device: device not found\n"
+
+
+def test_ping_http_failure_uses_only_safe_target_label(monkeypatch):
+    module = importlib.import_module("mobilerun.cli.devices.ping")
+    monkeypatch.setenv("MOBILERUN_DEVICE_TOKEN", "token-canary")
+    ping = AsyncMock(side_effect=PortalUnavailable("transport-canary"))
+    monkeypatch.setattr(LocalDevices, "ping_portal", ping)
+    url = "https://user:password@example.test/path?query=canary"
+    result = CliRunner().invoke(module.ping, [url, "--debug"])
+    ping.assert_awaited_once_with(url=url, token="token-canary")
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert (
+        result.stderr == "Error: https://example.test: Portal HTTP is not reachable.\n"
+    )
 
 
 def test_ping_success_names_device(monkeypatch):
     module = importlib.import_module("mobilerun.cli.devices.ping")
-
-    async def device(target):
-        return object()
-
-    async def ping(*args):
-        pass
-
-    monkeypatch.setattr(module.adb, "device", device)
-    monkeypatch.setattr(module, "ping_portal", ping)
-    monkeypatch.setattr(module, "ping_portal_content", ping)
-    monkeypatch.setattr(module, "ping_portal_tcp", ping)
+    ping = AsyncMock(return_value=PortalStatus("content", True))
+    monkeypatch.setattr(LocalDevices, "ping_portal", ping)
     result = CliRunner().invoke(module.ping, ["test-device"])
+    ping.assert_awaited_once_with("test-device", tcp=False)
     assert result.exit_code == 0
     assert "✓" in result.stdout
     assert "test-device" in result.stdout

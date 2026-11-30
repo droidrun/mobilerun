@@ -11,7 +11,8 @@ from mobilerun_functions.entry import take
 
 import mobilerun.sandbox as sandbox
 from mobilerun.sandbox.errors import SandboxDeclarationError, SandboxPackagingError
-from mobilerun.sandbox.packaging import package, read_declaration, transform
+from mobilerun.sandbox.helpers.source import transform
+from mobilerun.sandbox.packaging import package, read_declaration
 from tests.support.sandbox_fixtures import patch_sandbox
 
 
@@ -562,8 +563,8 @@ def test_nonliteral_declaration_rejected(tmp_path: Path, decorator: str):
 
 
 def test_inspection_failure_stops_package(tmp_path, monkeypatch):
-    from mobilerun.sandbox import clients as functions
     from mobilerun.sandbox import packaging
+    from mobilerun.sandbox.clients.helpers import transport
     from mobilerun.sandbox.errors import SandboxPackagingError
 
     source = tmp_path / "main.py"
@@ -576,7 +577,7 @@ def test_inspection_failure_stops_package(tmp_path, monkeypatch):
         calls.append("cloud")
         raise AssertionError("cloud boundary called")
 
-    monkeypatch.setattr(functions, "cloud_client", boundary)
+    monkeypatch.setattr(transport, "cloud_client", boundary)
 
     def fail(_source, *, scheduled):
         calls.append("inspect")
@@ -604,7 +605,7 @@ def test_inspection_uses_runtime_timeout_and_cleans_up(monkeypatch):
     import sys
     from types import SimpleNamespace
 
-    from mobilerun.sandbox import packaging
+    from mobilerun.sandbox.helpers import inspection
     from mobilerun.sandbox.settings import RUNTIME_MODULE
 
     seen = []
@@ -621,12 +622,12 @@ def test_inspection_uses_runtime_timeout_and_cleans_up(monkeypatch):
         )
 
     monkeypatch.setattr(
-        packaging,
+        inspection,
         "get_sandbox_settings",
         lambda: SimpleNamespace(MOBILERUN_SANDBOX_INSPECTION_TIMEOUT=3),
     )
-    monkeypatch.setattr(packaging.subprocess, "run", run)
-    assert packaging.inspect_source("trusted source")["ok"] is True
+    monkeypatch.setattr(inspection.subprocess, "run", run)
+    assert inspection.inspect_source("trusted source")["ok"] is True
     assert not seen[0].exists()
 
 
@@ -644,16 +645,16 @@ def test_inspection_failures_are_sanitized(monkeypatch, stdout, returncode):
     import traceback
     from types import SimpleNamespace
 
-    from mobilerun.sandbox import packaging
     from mobilerun.sandbox.errors import SandboxPackagingError
+    from mobilerun.sandbox.helpers import inspection
 
     monkeypatch.setattr(
-        packaging.subprocess,
+        inspection.subprocess,
         "run",
         lambda *a, **kw: SimpleNamespace(stdout=stdout, returncode=returncode),
     )
     with pytest.raises(SandboxPackagingError) as error:
-        packaging.inspect_source("trusted source")
+        inspection.inspect_source("trusted source")
     assert "secret" not in str(error.value)
     assert "secret" not in "".join(traceback.format_exception(error.value))
 
@@ -680,8 +681,8 @@ def test_digest_includes_runtime_and_exact_generated_bytes(tmp_path):
 def test_timeout_error_and_cleanup_are_sanitized(monkeypatch):
     import subprocess
 
-    from mobilerun.sandbox import packaging
     from mobilerun.sandbox.errors import SandboxPackagingError
+    from mobilerun.sandbox.helpers import inspection
 
     paths = []
 
@@ -689,9 +690,9 @@ def test_timeout_error_and_cleanup_are_sanitized(monkeypatch):
         paths.append(Path(command[-1]))
         raise subprocess.TimeoutExpired(command, 1, output="secret")
 
-    monkeypatch.setattr(packaging.subprocess, "run", run)
+    monkeypatch.setattr(inspection.subprocess, "run", run)
     with pytest.raises(SandboxPackagingError) as error:
-        packaging.inspect_source("trusted source")
+        inspection.inspect_source("trusted source")
     assert "secret" not in str(error.value)
     assert not paths[0].exists()
 

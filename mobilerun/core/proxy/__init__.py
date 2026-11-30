@@ -1,20 +1,23 @@
-from mobilerun.models.proxy import ProxyStatus
+"""Select, buy, and use proxy products with core phones."""
 
-from .base import CloudProxy, Proxy, UnmanagedProxyConflict
+from .account import (
+    get_connect_proxy,
+    list_connect_proxies,
+    purchase_connect_proxy,
+    release_connect_proxy,
+)
+from .base import Proxy
 from .cloud_fixed import CloudFixedProxy
 from .cloud_rotating import CloudRotatingProxy
 from .cloud_socks5 import CloudSocks5Proxy
-from .existing import ExistingCloudProxy
-from .local import LocalProxy
 
 __all__ = [
     "Proxy",
-    "CloudProxy",
-    "ExistingCloudProxy",
-    "LocalProxy",
     "CloudRotatingProxy",
     "CloudFixedProxy",
     "CloudSocks5Proxy",
-    "ProxyStatus",
-    "UnmanagedProxyConflict",
+    "get_connect_proxy",
+    "list_connect_proxies",
+    "purchase_connect_proxy",
+    "release_connect_proxy",
 ]

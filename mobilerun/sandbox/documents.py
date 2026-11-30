@@ -7,14 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from .errors import SandboxDeclarationError
-from .models import (
-    FILE_MIME_TYPES,
-    FILE_UPLOAD_USES,
-    JSON,
-    Artifact,
-    is_result_path_part,
-    webhook_endpoint_id,
-)
+from .helpers.declaration_values import is_result_path_part, webhook_endpoint_id
+from .models import FILE_MIME_TYPES, FILE_UPLOAD_USES, JSON, Artifact
 from .settings import WEBHOOK_STEP_ID, get_sandbox_settings
 
 

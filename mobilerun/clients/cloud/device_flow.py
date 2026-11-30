@@ -1,163 +1,152 @@
-"""OAuth 2.0 Device Authorization Grant (RFC 8628) client for Mobilerun.
-
-Python port of the mobilerun-ios ``pkg/deviceauth`` flow: request a device
-code, poll the better-auth token endpoint until the user approves, and return
-the session access token. Transport + storage only — callers handle UI.
-"""
+"""OAuth device authorization and session lookup, without the account SDK."""
 
 from __future__ import annotations
 
 import asyncio
 import time
-from dataclasses import dataclass
-from typing import Optional, TypedDict, Unpack
+from dataclasses import dataclass, field
+from typing import Any
 
 import httpx
 
-from mobilerun.clients.cloud.billing import requires
-from mobilerun.clients.cloud.errors import cloud_error
+from mobilerun.clients.cloud.billing_policy import BillingPolicy
+from mobilerun.clients.cloud.errors import CloudErrorMapper
 from mobilerun.config.settings import get_settings
 from mobilerun.errors import CloudAPIError, DeviceAuthError
 from mobilerun.models.billing import Billing
+from mobilerun.utils.network.quiet import quiet_transport_logs
 
 
 @dataclass
 class CodeResponse:
     """Values returned by the OAuth device authorization flow."""
 
-    device_code: str
-    user_code: str
+    device_code: str = field(repr=False)
+    user_code: str = field(repr=False)
     verification_uri: str
-    verification_uri_complete: str
+    verification_uri_complete: str = field(repr=False)
     expires_in: int
     interval: int
 
 
-_RequestOptions = TypedDict(
-    "_RequestOptions",
-    {"json": dict[str, str], "headers": dict[str, str], "timeout": float},
-    total=False,
-)
+class DeviceAuthorization:
+    """Bind an auth server and use a short-lived, unaffiliated HTTP client."""
 
+    def __init__(self, auth_url: str, *, billing: Billing | str) -> None:
+        self._url = auth_url.rstrip("/")
+        self._billing = BillingPolicy(billing)
 
-_GRANT_TYPE_DEVICE_CODE = "urn:ietf:params:oauth:grant-type:device_code"
-
-
-async def _request(
-    method: str, url: str, **kwargs: Unpack[_RequestOptions]
-) -> httpx.Response:
-    """Make an authentication request without exposing its URL."""
-    try:
-        async with httpx.AsyncClient() as client:
-            return await client.request(method, url, **kwargs)
-    except httpx.HTTPError as exc:
-        raise cloud_error(exc, "Contact authentication service") from exc
-
-
-@requires(Billing.NO_COMMERCE)
-async def request_code(
-    auth_url: str, client_id: str, *, billing: Billing
-) -> CodeResponse:
-    """Request OAuth device and user codes."""
-    resp = await _request(
-        "POST",
-        auth_url.rstrip("/") + "/device/code",
-        json={"client_id": client_id, "scope": "openid profile email"},
-        headers={"Accept": "application/json"},
-        timeout=get_settings().MOBILERUN_DEVICE_AUTH_REQUEST_TIMEOUT,
-    )
-    if not (200 <= resp.status_code < 300):
+    async def _request(
+        self,
+        method: str,
+        endpoint: str,
+        operation: str,
+        *,
+        body: dict[str, str] | None = None,
+        token: str | None = None,
+        polling: bool = False,
+    ) -> dict[str, Any] | None:
+        headers = {"Accept": "application/json"}
+        if token is not None:
+            headers["Authorization"] = f"Bearer {token}"
+        failure: CloudAPIError
         try:
-            resp.raise_for_status()
-        except httpx.HTTPStatusError as exc:
-            raise cloud_error(exc, "Request device code") from exc
-    d = resp.json()
-    return CodeResponse(
-        device_code=d["device_code"],
-        user_code=d["user_code"],
-        verification_uri=d.get("verification_uri", ""),
-        verification_uri_complete=d.get("verification_uri_complete", ""),
-        expires_in=int(d.get("expires_in", 0)),
-        interval=int(d.get("interval", 5)),
-    )
+            with quiet_transport_logs():
+                async with httpx.AsyncClient() as client:
+                    response = await client.request(
+                        method,
+                        self._url + endpoint,
+                        json=body,
+                        headers=headers,
+                        timeout=get_settings().MOBILERUN_DEVICE_AUTH_REQUEST_TIMEOUT,
+                    )
+            if polling and response.status_code == 400:
+                try:
+                    payload = response.json()
+                except ValueError:
+                    payload = None
+                code = payload.get("error") if isinstance(payload, dict) else None
+                if isinstance(code, str) and code in {
+                    "authorization_pending",
+                    "slow_down",
+                    "access_denied",
+                    "expired_token",
+                }:
+                    raise DeviceAuthError(code)
+            response.raise_for_status()
+            payload = response.json()
+            if payload is None or isinstance(payload, dict):
+                return payload
+            failure = CloudAPIError(operation=operation, code="auth_failed")
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
+            failure = CloudErrorMapper.from_exception(exc, operation)
+        except ValueError:
+            failure = CloudAPIError(operation=operation, code="auth_failed")
+        # Do not attach the URL, response body, or authorization headers.
+        raise failure from None
 
-
-async def _exchange(auth_url: str, client_id: str, device_code: str) -> str:
-    """Exchange an approved device code for a token."""
-    resp = await _request(
-        "POST",
-        auth_url.rstrip("/") + "/device/token",
-        json={
-            "grant_type": _GRANT_TYPE_DEVICE_CODE,
-            "device_code": device_code,
-            "client_id": client_id,
-        },
-        headers={"Accept": "application/json"},
-        timeout=get_settings().MOBILERUN_DEVICE_AUTH_REQUEST_TIMEOUT,
-    )
-    if 200 <= resp.status_code < 300:
-        token = resp.json().get("access_token")
-        if not token:
-            raise CloudAPIError(operation="Exchange device code", code="missing_token")
-        return token
-    try:
-        err = resp.json()
-        code = err.get("error")
-    except Exception:
-        code = None
-    allowed = {"authorization_pending", "slow_down", "access_denied", "expired_token"}
-    if code in allowed and resp.status_code == 400:
-        raise DeviceAuthError(code)
-    try:
-        resp.raise_for_status()
-    except httpx.HTTPStatusError as exc:
-        raise cloud_error(exc, "Exchange device code") from exc
-    raise CloudAPIError(operation="Exchange device code", code="auth_failed")
-
-
-@requires(Billing.NO_COMMERCE)
-async def poll_token(
-    auth_url: str, client_id: str, code: CodeResponse, *, billing: Billing
-) -> str:
-    """Poll for approval and return the access token.
-
-    Handles ``authorization_pending`` and ``slow_down`` internally. Raises
-    ``DeviceAuthError`` on terminal errors (access_denied, expired_token, ...).
-    """
-    interval = max(
-        float(code.interval), get_settings().MOBILERUN_DEVICE_AUTH_MIN_POLL_INTERVAL
-    )
-    deadline = time.monotonic() + code.expires_in
-
-    while True:
-        await asyncio.sleep(interval)
+    async def request_code(self, client_id: str) -> CodeResponse:
+        """Request OAuth device and user codes."""
+        operation = "Request device code"
+        self._billing.require(Billing.NO_COMMERCE, operation)
+        data = await self._request(
+            "POST",
+            "/device/code",
+            operation,
+            body={"client_id": client_id, "scope": "openid profile email"},
+        )
         try:
-            return await _exchange(auth_url, client_id, code.device_code)
-        except DeviceAuthError as e:
-            if e.code == "authorization_pending":
-                pass
-            elif e.code == "slow_down":
-                interval += get_settings().MOBILERUN_DEVICE_AUTH_SLOW_DOWN_BUMP
+            if data is not None:
+                return CodeResponse(
+                    device_code=data["device_code"],
+                    user_code=data["user_code"],
+                    verification_uri=data.get("verification_uri", ""),
+                    verification_uri_complete=data.get("verification_uri_complete", ""),
+                    expires_in=int(data.get("expires_in", 0)),
+                    interval=int(data.get("interval", 5)),
+                )
+        except (KeyError, TypeError, ValueError, OverflowError):
+            pass
+        raise CloudAPIError(operation=operation, code="auth_failed")
+
+    async def poll_token(self, client_id: str, code: CodeResponse) -> str:
+        """Poll for approval; raise on denial or expiration."""
+        operation = "Exchange device code"
+        self._billing.require(Billing.NO_COMMERCE, operation)
+        settings = get_settings()
+        interval = max(
+            float(code.interval), settings.MOBILERUN_DEVICE_AUTH_MIN_POLL_INTERVAL
+        )
+        deadline = time.monotonic() + code.expires_in
+        while True:
+            await asyncio.sleep(interval)
+            try:
+                data = await self._request(
+                    "POST",
+                    "/device/token",
+                    operation,
+                    polling=True,
+                    body={
+                        "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+                        "device_code": code.device_code,
+                        "client_id": client_id,
+                    },
+                )
+            except DeviceAuthError as exc:
+                if exc.code == "slow_down":
+                    interval += settings.MOBILERUN_DEVICE_AUTH_SLOW_DOWN_BUMP
+                elif exc.code != "authorization_pending":
+                    raise
             else:
-                raise
-        if time.monotonic() > deadline:
-            raise DeviceAuthError("expired_token", "device code expired")
+                token = data.get("access_token") if data is not None else None
+                if not isinstance(token, str) or not token:
+                    raise CloudAPIError(operation=operation, code="missing_token")
+                return token
+            if time.monotonic() > deadline:
+                raise DeviceAuthError("expired_token", "device code expired")
 
-
-@requires(Billing.NO_COMMERCE)
-async def fetch_session(
-    auth_url: str, token: str, *, billing: Billing
-) -> Optional[dict]:
-    """Retrieve the session; None means no active session."""
-    resp = await _request(
-        "GET",
-        auth_url.rstrip("/") + "/get-session",
-        headers={"Accept": "application/json", "Authorization": f"Bearer {token}"},
-        timeout=get_settings().MOBILERUN_DEVICE_AUTH_REQUEST_TIMEOUT,
-    )
-    if not (200 <= resp.status_code < 300):
-        try:
-            resp.raise_for_status()
-        except httpx.HTTPStatusError as exc:
-            raise cloud_error(exc, "Retrieve authentication session") from exc
-    return resp.json()  # better-auth returns null when there's no session
+    async def fetch_session(self, token: str) -> dict[str, Any] | None:
+        """Retrieve the session; None means no active session."""
+        operation = "Retrieve authentication session"
+        self._billing.require(Billing.NO_COMMERCE, operation)
+        return await self._request("GET", "/get-session", operation, token=token)

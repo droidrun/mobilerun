@@ -11,7 +11,7 @@ from .terminate import terminate
 
 
 @click.group(cls=MenuGroup)
-def cloud():
+def cloud() -> None:
     """Manage cloud phone lifecycle without connecting to the phone."""
 
 

@@ -3,7 +3,6 @@
 import click
 
 from mobilerun.cli.base.menu import MenuGroup
-from mobilerun.cli.devices.action import action
 from mobilerun.cli.devices.app import app
 from mobilerun.cli.devices.cloud import cloud
 from mobilerun.cli.devices.connect import connect
@@ -33,7 +32,6 @@ for command in (
     input,
     screen,
     settings,
-    action,
     cloud,
 ):
     device.add_command(command)

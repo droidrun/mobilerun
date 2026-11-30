@@ -12,14 +12,6 @@ from mobilerun.models.billing import Billing
 _APP_NAME = "droidrun"  # Preserve the existing user configuration directory.
 
 
-def _user_config_dir() -> Path:
-    return Path(platformdirs.user_config_dir(_APP_NAME))
-
-
-def _smoke_apk() -> str:
-    return str(Path(platformdirs.user_cache_dir(_APP_NAME)) / "smoke" / "counter.apk")
-
-
 class AgentPaths(BaseModel):
     """User and project paths for each agent integration."""
 
@@ -29,29 +21,39 @@ class AgentPaths(BaseModel):
     mcp_format: dict[str, object] | None = None
 
 
-def _agents() -> dict[str, AgentPaths]:
-    return {
-        "claude-code": AgentPaths(
-            skills=(".claude/skills", ".claude/skills"),
-            mcp=(".claude.json", ".mcp.json"),
-        ),
-        "codex": AgentPaths(
-            skills=(".agents/skills", ".agents/skills"),
-            mcp=(".codex/config.toml", ".codex/config.toml"),
-        ),
-        "opencode": AgentPaths(
-            skills=(".config/opencode/skills", ".opencode/skills"),
-            mcp=(".config/opencode/opencode.json", "opencode.json"),
-        ),
-        "cursor": AgentPaths(
-            skills=(".cursor/skills", ".cursor/skills"),
-            mcp=(".cursor/mcp.json", ".cursor/mcp.json"),
-        ),
-    }
-
-
 class Settings(BaseSettings):
     """Shared runtime settings, read from the environment on every get_settings() call."""
+
+    @staticmethod
+    def _default_config_dir() -> Path:
+        return Path(platformdirs.user_config_dir(_APP_NAME))
+
+    @staticmethod
+    def _default_smoke_apk() -> str:
+        return str(
+            Path(platformdirs.user_cache_dir(_APP_NAME)) / "smoke" / "counter.apk"
+        )
+
+    @staticmethod
+    def _default_agents() -> dict[str, AgentPaths]:
+        return {
+            "claude-code": AgentPaths(
+                skills=(".claude/skills", ".claude/skills"),
+                mcp=(".claude.json", ".mcp.json"),
+            ),
+            "codex": AgentPaths(
+                skills=(".agents/skills", ".agents/skills"),
+                mcp=(".codex/config.toml", ".codex/config.toml"),
+            ),
+            "opencode": AgentPaths(
+                skills=(".config/opencode/skills", ".opencode/skills"),
+                mcp=(".config/opencode/opencode.json", "opencode.json"),
+            ),
+            "cursor": AgentPaths(
+                skills=(".cursor/skills", ".cursor/skills"),
+                mcp=(".cursor/mcp.json", ".cursor/mcp.json"),
+            ),
+        }
 
     model_config = SettingsConfigDict(
         case_sensitive=True,
@@ -63,7 +65,7 @@ class Settings(BaseSettings):
 
     # ── Paths / user config
 
-    MOBILERUN_USER_CONFIG_DIR: Path = Field(default_factory=_user_config_dir)
+    MOBILERUN_USER_CONFIG_DIR: Path = Field(default_factory=_default_config_dir)
     """User configuration directory."""
 
     MOBILERUN_CONFIG: str | None = None
@@ -75,25 +77,20 @@ class Settings(BaseSettings):
     MOBILERUN_LOG_LEVEL: Literal["quiet", "normal", "verbose", "debug"] | None = None
     """Log level."""
 
-    MOBILERUN_PORTAL_REMOTE_PORT: int = Field(8080, ge=1, le=65535)
-    """Portal remote port."""
-    MOBILERUN_AGENTS: dict[str, AgentPaths] = Field(default_factory=_agents)
+    MOBILERUN_AGENTS: dict[str, AgentPaths] = Field(default_factory=_default_agents)
     """Skill and MCP configuration paths by agent."""
 
     ANDROID_HOME: str | None = None
     """Android SDK location."""
     ANDROID_SDK_ROOT: str | None = None
     """Android SDK root directory."""
-    MOBILERUN_SMOKE_APK: str = Field(default_factory=_smoke_apk)
+    MOBILERUN_SMOKE_APK: str = Field(default_factory=_default_smoke_apk)
     """Demo APK to install. Defaults to smoke/counter.apk in the user cache."""
 
     # ── Devices
 
     MOBILERUN_ANDROID_DEVICE_TYPE: str | None = None
     """Android device type."""
-
-    MOBILERUN_CLOUD_DEVICE_TYPE: str = "android_cloud_phone"
-    """Cloud device type."""
 
     # ── Run recording
 
@@ -125,9 +122,6 @@ class Settings(BaseSettings):
     MOBILERUN_CLOUD_NUMBER_READY_TIMEOUT_SECONDS: float = Field(600.0, gt=0)
     """Max seconds to wait for a new cloud number to become active."""
 
-    MOBILERUN_CLOUD_APP_INSTALL_TIMEOUT_SECONDS: float = Field(180.0, gt=0)
-    """Cloud app install timeout seconds."""
-
     MOBILERUN_CLOUD_TASK_TIMEOUT_SECONDS: float = 1800.0
     """Cloud task timeout seconds."""
 
@@ -157,27 +151,16 @@ class Settings(BaseSettings):
     MOBILERUN_DEVICE_AUTH_SLOW_DOWN_BUMP: float = 5.0
     """Device auth slow down bump."""
 
-    # ── UI state and retries
-
-    MOBILERUN_STATE_RETRY_DELAYS: list[float] = [1.0, 2.0, 3.0, 5.0, 8.0, 10.0]
-    """State retry delays."""
-
-    MOBILERUN_STATE_MAX_RETRIES: int = 7
-    """State max retries."""
-
-    MOBILERUN_STATE_RECOVERY_AFTER_ATTEMPT: int = 5
-    """State recovery after attempt."""
-
-    MOBILERUN_STATE_MAX_TIMEOUT_ATTEMPTS: int = 2
-    """State max timeout attempts."""
-
-    MOBILERUN_STATE_SLOW_FETCH_NOTICE_S: float = 3.0
-    """State slow fetch notice s."""
-
     # ── Model screenshots
 
     MOBILERUN_MODEL_SCREENSHOT_MAX_SIDE: int = 2048
     """Model screenshot max side."""
+
+    MOBILERUN_SCREEN_CONCISE_MIN_ELEMENT_SIZE: int = 5
+    """Minimum width and height for elements included in concise screen output."""
+
+    MOBILERUN_SCREEN_DETAILED_MIN_VISIBILITY: float = 0.1
+    """Minimum visible fraction for elements included in detailed screen output."""
 
     @field_validator("MOBILERUN_AUTH_URL", "MOBILERUN_CLOUD_BASE_URL", mode="before")
     @classmethod

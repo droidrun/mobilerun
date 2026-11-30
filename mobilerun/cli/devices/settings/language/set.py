@@ -1,17 +1,17 @@
 import click
+from mobilerun_core import AsyncDevice
 
 from mobilerun.cli.base import render
-from mobilerun.cli.base.menu import PromptingArgument
-from mobilerun.cli.base.run import coro
-from mobilerun.cli.devices.base.options import DeviceTarget, device_command
+from mobilerun.cli.devices.base.device import device_command
+from mobilerun.cli.devices.utils.labels import display_label
+from mobilerun.cli.devices.utils.prompts.pickers import require_text
 
 
 @click.command("set")
-@click.argument("locale", cls=PromptingArgument)
+@click.argument("locale", required=False)
 @device_command
-@coro
-async def language_set(locale: str, target: DeviceTarget) -> None:
+async def language_set(locale: str | None, device: AsyncDevice) -> None:
     """Set a locale such as de-DE."""
-    async with target.open() as device:
-        await device.set_language(locale)
-        render.success(f"Language set to {locale} on {target}")
+    locale = await require_text(locale, "Locale")
+    await device.set_locale(locale)
+    render.success(f"Language set to {locale} on {display_label(device.device_id)}")

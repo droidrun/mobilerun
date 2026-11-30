@@ -47,6 +47,14 @@ class NumberNotCancellable(CloudConflict):
     )
 
 
+class NumberAttachmentConflict(CloudConflict):
+    """The target cloud phone already has a different number."""
+
+    _hint: ClassVar[str] = (
+        "This cloud phone already has a number; detach it or pass replace=True."
+    )
+
+
 class CloudValidationError(CloudAPIError):
     """The cloud rejected invalid parameters."""
 
@@ -62,7 +70,7 @@ class CloudRateLimited(CloudAPIError):
 class CloudServiceUnavailable(CloudAPIError):
     """The cloud service is temporarily unavailable."""
 
-    _hint: ClassVar[str] = "Retry later or contact support with the request id."
+    _hint: ClassVar[str] = "Retry later or contact support."
 
 
 class CloudConnectionError(CloudAPIError):
@@ -187,7 +195,3 @@ class PurchaseInProgress(CloudConflict):
             code="purchase_in_progress",
             resource_id=resource_id,
         )
-
-
-class ProxyNotActive(CloudError):
-    """The cloud phone has no active proxy after a switch."""

@@ -12,10 +12,11 @@ from types import SimpleNamespace
 import pytest
 from prompt_toolkit import PromptSession
 
-from mobilerun.clients.cloud import billing as policy
+from mobilerun.clients.cloud.billing_policy import BillingPolicy
 from mobilerun.errors import BillingError, BillingRequired
 from mobilerun.errors.base import is_value_safe
 from mobilerun.models.billing import Billing
+from mobilerun.utils.billing.retry import with_billing_retry
 
 
 @pytest.mark.parametrize(
@@ -35,7 +36,7 @@ def test_retry_only_runs_after_consent(
     effects = []
     replies = []
 
-    @policy.requires(Billing.PAID, operation="Buy Connect proxy")
+    @BillingPolicy.guard(Billing.PAID, operation="Buy Connect proxy")
     async def purchase(*, billing):
         effects.append(billing)
         return "proxy-id"
@@ -54,14 +55,14 @@ def test_retry_only_runs_after_consent(
     monkeypatch.setattr(sys.stderr, "isatty", lambda: tty)
     monkeypatch.setattr(PromptSession, "prompt_async", respond)
     if expected[-1] is Billing.PAID:
-        assert asyncio.run(policy.with_billing_retry(operation, mode, yes=yes)) == (
+        assert asyncio.run(with_billing_retry(operation, mode, yes=yes)) == (
             "proxy-id",
             Billing.PAID,
         )
         assert effects == [Billing.PAID]
     else:
         with pytest.raises(BillingRequired) as caught:
-            asyncio.run(policy.with_billing_retry(operation, mode, yes=yes))
+            asyncio.run(with_billing_retry(operation, mode, yes=yes))
         error = caught.value
         assert (error.needed, error.given, error.operation) == (
             Billing.PAID,
@@ -95,7 +96,7 @@ def test_retry_never_catches_second_failure(second_failure):
         raise failure
 
     with pytest.raises(second_failure) as caught:
-        asyncio.run(policy.with_billing_retry(operation, Billing.INCLUDED, yes=True))
+        asyncio.run(with_billing_retry(operation, Billing.INCLUDED, yes=True))
     assert caught.value is failure
     assert attempts == (
         [Billing.INCLUDED, Billing.PAID]
@@ -117,11 +118,11 @@ def test_nested_guard_rejects_second_attempt_with_explicit_billing_hint():
     attempts = []
     mutations = []
 
-    @policy.requires(Billing.PAID, operation="Send SMS")
+    @BillingPolicy.guard(Billing.PAID, operation="Send SMS")
     async def send(*, billing):
         mutations.append(billing)
 
-    @policy.requires(Billing.INCLUDED, operation="Run cloud task")
+    @BillingPolicy.guard(Billing.INCLUDED, operation="Run cloud task")
     async def prepare(*, billing):
         await send(billing=billing)
 
@@ -130,7 +131,7 @@ def test_nested_guard_rejects_second_attempt_with_explicit_billing_hint():
         return prepare(billing=mode)
 
     with pytest.raises(BillingRequired) as caught:
-        asyncio.run(policy.with_billing_retry(operation, Billing.NO_COMMERCE, yes=True))
+        asyncio.run(with_billing_retry(operation, Billing.NO_COMMERCE, yes=True))
     error = caught.value
     assert (error.given, error.needed, error.operation) == (
         Billing.INCLUDED,
@@ -148,10 +149,11 @@ def test_sdk_prompt_sigint_exits_without_enter():
     master, slave = pty.openpty()
     script = """
 import asyncio
-from mobilerun.clients.cloud.billing import requires, with_billing_retry
+from mobilerun.clients.cloud.billing_policy import BillingPolicy
+from mobilerun.utils.billing.retry import with_billing_retry
 from mobilerun.models.billing import Billing
 
-@requires(Billing.PAID)
+@BillingPolicy.guard(Billing.PAID)
 async def purchase(*, billing):
     raise AssertionError('purchase must not run')
 
@@ -197,13 +199,13 @@ except KeyboardInterrupt:
 def test_retry_uses_exact_guard_minimum(monkeypatch, capsys, given, needed):
     attempts = []
 
-    @policy.requires(needed, operation="Create cloud phone")
-    async def create(*, billing):
+    @BillingPolicy.guard(needed, operation="Buy Connect proxy")
+    async def purchase(*, billing):
         return billing
 
     def operation(billing):
         attempts.append(billing)
-        return create(billing=billing)
+        return purchase(billing=billing)
 
     async def respond(self, message):
         sys.stderr.write(message)
@@ -212,7 +214,7 @@ def test_retry_uses_exact_guard_minimum(monkeypatch, capsys, given, needed):
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
     monkeypatch.setattr(PromptSession, "prompt_async", respond)
-    assert asyncio.run(policy.with_billing_retry(operation, given)) == (needed, needed)
+    assert asyncio.run(with_billing_retry(operation, given)) == (needed, needed)
     assert attempts[0] is Billing(given) and attempts[1] is needed
     prompt = capsys.readouterr().err
     assert f"{needed.value} billing" in prompt
@@ -222,7 +224,7 @@ def test_retry_uses_exact_guard_minimum(monkeypatch, capsys, given, needed):
 def test_truthy_yes_does_not_authorize_noninteractive_retry():
     attempts = []
 
-    @policy.requires(Billing.PAID, operation="Send SMS")
+    @BillingPolicy.guard(Billing.PAID, operation="Send SMS")
     async def send(*, billing):
         pytest.fail("unapproved charge")
 
@@ -232,7 +234,7 @@ def test_truthy_yes_does_not_authorize_noninteractive_retry():
 
     with pytest.raises(BillingRequired):
         asyncio.run(
-            policy.with_billing_retry(
+            with_billing_retry(
                 operation, Billing.INCLUDED, yes="false", is_interactive=lambda: False
             )
         )
@@ -245,7 +247,7 @@ def test_truthy_yes_does_not_authorize_noninteractive_retry():
 def test_sdk_does_not_prompt_without_visible_terminal(
     monkeypatch, stdin_tty, stderr_tty
 ):
-    @policy.requires(Billing.PAID, operation="Send SMS")
+    @BillingPolicy.guard(Billing.PAID, operation="Send SMS")
     async def send(*, billing):
         pytest.fail("unapproved charge")
 
@@ -262,67 +264,33 @@ def test_sdk_does_not_prompt_without_visible_terminal(
             )
         with pytest.raises(BillingRequired, match="--billing paid"):
             asyncio.run(
-                policy.with_billing_retry(
-                    lambda mode: send(billing=mode), Billing.INCLUDED
-                )
+                with_billing_retry(lambda mode: send(billing=mode), Billing.INCLUDED)
             )
 
 
-def test_guard_rule_is_declared_not_inferred_from_names():
-    def create(*, billing, plan=None, proxy=None):
-        return billing
-
-    # Names that used to trigger built-in rules must not change the minimum.
-    create.__module__ = "mobilerun.clients.cloud.devices"
-    undeclared = policy.requires(Billing.INCLUDED)(create)
-    declared = policy.requires(
-        Billing.INCLUDED, paid_if=lambda arguments: arguments["plan"] == "minute"
-    )(create)
-    connect = {"connect": {"country": "US"}}
-
-    assert undeclared(billing="included", plan="minute", proxy=connect) is (
-        Billing.INCLUDED
+@pytest.mark.parametrize("plan", ["auto", "included", None])
+def test_included_policy_allows_non_rental_plans(plan):
+    assert (
+        BillingPolicy(Billing.INCLUDED).require(
+            Billing.INCLUDED, "Create number", plan=plan
+        )
+        is Billing.INCLUDED
     )
-    assert declared(billing="included", plan="subscription") is Billing.INCLUDED
-    assert declared(billing="paid", plan="minute") is Billing.PAID
+
+
+def test_included_policy_rejects_rental():
     with pytest.raises(BillingRequired) as raised:
-        declared(billing="included", plan="minute")
+        BillingPolicy(Billing.INCLUDED).require(
+            Billing.INCLUDED, "Create number", plan="rent"
+        )
     assert raised.value.needed is Billing.PAID
     assert raised.value.given is Billing.INCLUDED
 
 
-def test_guard_rule_rejects_invalid_input_before_the_call():
-    def unusable(arguments):
-        raise ValueError("not a plan")
-
-    @policy.requires(Billing.INCLUDED, paid_if=unusable)
-    def create(*, billing, plan=None):
-        pytest.fail("guard must refuse first")
-
+def test_invalid_plan_is_a_billing_error():
     with pytest.raises(BillingError) as raised:
-        create(billing="paid", plan="weekly")
+        BillingPolicy(Billing.PAID).require(
+            Billing.INCLUDED, "Create number", plan="weekly"
+        )
     assert raised.value.code == "invalid_billing"
     assert not isinstance(raised.value, BillingRequired)
-
-
-@pytest.mark.parametrize(
-    "proxy,expected",
-    [
-        ({"connect": {"country": "US"}}, True),
-        ({"connect": {"id": "proxy-1"}}, False),
-        ({"connect": {"country": ""}}, False),
-        ({"socks5": {"host": "127.0.0.1", "port": 1080}}, False),
-        ({"connect": "US"}, False),
-        (None, False),
-    ],
-)
-def test_only_a_new_connect_proxy_by_country_is_a_purchase(proxy, expected):
-    assert policy.buys_connect_proxy(proxy) is expected
-
-
-@pytest.mark.parametrize(
-    "plan,expected",
-    [("rent", True), ("auto", False), ("included", False), (None, False)],
-)
-def test_only_the_rent_plan_is_a_rental(plan, expected):
-    assert policy.rents_resource({"plan": plan}) is expected

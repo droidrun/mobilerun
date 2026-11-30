@@ -4,11 +4,20 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 
-def test_installed_cli_bash_completion(monkeypatch):
+
+@pytest.mark.parametrize(
+    ("words", "index", "expected"),
+    [
+        ("mobilerun ", "1", {"plain,account", "plain,device", "plain,macro"}),
+        ("mobilerun device ", "2", {"plain,app", "plain,input", "plain,screen"}),
+    ],
+)
+def test_installed_cli_bash_completion(monkeypatch, words, index, expected):
     monkeypatch.setenv("_MOBILERUN_COMPLETE", "bash_complete")
-    monkeypatch.setenv("COMP_WORDS", "mobilerun ")
-    monkeypatch.setenv("COMP_CWORD", "1")
+    monkeypatch.setenv("COMP_WORDS", words)
+    monkeypatch.setenv("COMP_CWORD", index)
     result = subprocess.run(
         [str(Path(sys.executable).with_name("mobilerun"))],
         capture_output=True,
@@ -16,9 +25,9 @@ def test_installed_cli_bash_completion(monkeypatch):
         timeout=15,
     )
     assert result.returncode == 0, result.stderr
-    assert {"plain,account", "plain,device", "plain,macro"} <= set(
-        result.stdout.splitlines()
-    )
+    completions = set(result.stdout.splitlines())
+    assert expected <= completions
+    assert "plain,action" not in completions
 
 
 def test_offline_cli_protects_local_skill_notes(tmp_path):

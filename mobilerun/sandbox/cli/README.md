@@ -28,4 +28,7 @@ See the [sandbox guide](../README.md) for setup, billing, and examples.
 | --- | --- |
 | `__init__.py` | Sandbox CLI package marker. |
 | `group.py` | Click command group and local `path` command. |
-| `commands.py` | Cloud command options, prompts, and output. |
+| `deploy.py`, `fire.py` | Deploy scripts and invoke an endpoint. |
+| `list.py`, `runs.py` | List functions and executions. |
+| `activation.py` | Confirm and batch enable or disable owned flows. |
+| `helpers/` | Shared options, prompts, and billing messages. |

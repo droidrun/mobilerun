@@ -4,73 +4,44 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal, ParamSpec, TypeVar
-from uuid import UUID
-
-from mobilerun.config.settings import get_settings
-from mobilerun.models.billing import Billing
+from typing import Any, Literal, NotRequired, TypedDict
 
 from .errors import SandboxDeclarationError
-
-P = ParamSpec("P")
-R = TypeVar("R")
-
-
-def routine(func: Callable[P, R]) -> Callable[P, R]:
-    """Register a synchronous or asynchronous routine with upstream's runner.
-
-    Use ``ctx.device()`` for the upstream synchronous device when needed.
-    """
-    from ._runtime import script
-
-    return script(func)
-
+from .helpers.declaration_values import (
+    is_result_path_part,
+    validate_device,
+    webhook_endpoint_id,
+)
 
 JSON = dict[str, Any]
-WEBHOOK_REGISTER_HINT = "mobilerun webhook register <url>"
 FILES_RETURN_ERROR = "files require a non-optional Pydantic BaseModel return annotation"
 FILE_UPLOAD_USES = "files.upload"
 FILE_MIME_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
 _FILE_FIELD_PART = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|0|[1-9][0-9]*")
-_UNSAFE_FIELD_PARTS = {"__proto__", "prototype", "constructor"}
 
 
-def is_result_path_part(part: str) -> bool:
-    """Check a literal key in the worker's dot-separated template syntax."""
-    return (
-        bool(part)
-        and part == part.strip().strip("\ufeff").strip()
-        and not any(char in part for char in ".{}")
-        and part.lower() not in _UNSAFE_FIELD_PARTS
-    )
+class CutoverState(TypedDict):
+    """Persisted cutover checkpoint shared by planning, execution and recovery."""
 
-
-def webhook_endpoint_id(value: str) -> str:
-    """Return a canonical endpoint ID without exposing invalid input."""
-    if isinstance(value, str):
-        try:
-            return str(UUID(value))
-        except ValueError:
-            pass
-    raise SandboxDeclarationError(
-        f"webhook= takes a webhook endpoint ID. Register one first: {WEBHOOK_REGISTER_HINT}"
-    )
-
-
-def validate_device(device: str | None) -> None:
-    if device is not None and (not isinstance(device, str) or not device.strip()):
-        raise SandboxDeclarationError("Device must be a nonempty string")
-
-
-def _utf16_length(value: str) -> int:
-    return len(value.encode("utf-16-le", errors="surrogatepass")) // 2
-
-
-def _has_control_chars(value: str) -> bool:
-    return any(unicodedata.category(char) == "Cc" for char in value)
+    stage: Literal["cutover"]
+    digest: str
+    device: str | None
+    version: int
+    before: JSON
+    desired: JSON
+    action_payloads: NotRequired[list[JSON]]
+    old_ids: list[str]
+    new_ids: list[str]
+    enabled: bool
+    done: list[str]
+    pending: str | None
+    complete: bool
+    retire_ids: NotRequired[list[str]]
+    webhook_unusable: NotRequired[bool]
+    retarget_generation: NotRequired[int]
+    warning: NotRequired[str]
 
 
 @dataclass(frozen=True)
@@ -121,10 +92,10 @@ class CloudDeclaration:
             not isinstance(folder, str)
             or not folder.removeprefix("/").strip()
             or ".." in folder
-            or _has_control_chars(folder)
+            or self._has_control_chars(folder)
             or any(part in {"", "."} for part in folder.removeprefix("/").split("/"))
             # JavaScript's schema counts the leading slash and UTF-16 code units.
-            or _utf16_length("/" + folder.removeprefix("/")) > 1024
+            or self._utf16_length("/" + folder.removeprefix("/")) > 1024
         ):
             raise SandboxDeclarationError(
                 "files_folder must be a safe folder path of at most 1024 characters including the leading slash"
@@ -133,11 +104,11 @@ class CloudDeclaration:
         for filename, path in self.files.items():
             if (
                 not isinstance(filename, str)
-                or not 1 <= _utf16_length(filename) <= 255
+                or not 1 <= self._utf16_length(filename) <= 255
                 or filename != filename.strip().strip("\ufeff")
                 or "/" in filename
                 or "\\" in filename
-                or _has_control_chars(filename)
+                or self._has_control_chars(filename)
             ):
                 raise SandboxDeclarationError(
                     "file filename must be a safe single path segment"
@@ -157,6 +128,14 @@ class CloudDeclaration:
                 for part in path.split(".")
             ):
                 raise SandboxDeclarationError("invalid output field in files")
+
+    @staticmethod
+    def _utf16_length(value: str) -> int:
+        return len(value.encode("utf-16-le", errors="surrogatepass")) // 2
+
+    @staticmethod
+    def _has_control_chars(value: str) -> bool:
+        return any(unicodedata.category(char) == "Cc" for char in value)
 
 
 @dataclass(frozen=True)
@@ -232,8 +211,3 @@ class OwnershipReceipt:
             "digest": self.digest,
             "stages": list(self.stages),
         }
-
-
-def resolve_billing(billing: Billing | str | None) -> Billing:
-    """Resolve explicit billing before the shared environment default."""
-    return Billing(billing) if billing is not None else get_settings().MOBILERUN_BILLING

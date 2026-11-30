@@ -29,6 +29,9 @@ mapping supported field names to string values. Prompts hide input. Save confirm
 before modifying an existing credential; deletion also requires confirmation
 unless `--yes` is supplied. Interactive update and delete can select missing
 identifiers. Protect any secret input files and remove them when no longer needed.
+Listing and editing do not require a phone. Interactive save can suggest apps
+from the configured local Android phone through a borrowed core connection;
+otherwise choose a package manually.
 
 `credentials path` shows the resolved local file and whether it exists. Its JSON
 output also reports whether the path source is `env` or `default`. Relative

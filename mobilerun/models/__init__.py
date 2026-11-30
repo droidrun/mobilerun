@@ -1,38 +1,54 @@
 """Shared value types. No clients, SDK access, or resource lifecycle."""
 
+from typing import TYPE_CHECKING
+
 from .apps import App
-from .billing import Billing, Plan, ResourcePlan
+from .billing import Billing, ResourcePlan
 from .checkout import Checkout, PaymentSnapshot
 from .cloud_task import CloudCredentialReference, CloudTaskInputs
 from .credentials import Credential, CredentialMetadata
-from .files import DeviceFile, WorkspaceFile
-from .location import Location
-from .proxy import ProxyStatus
-from .recording import (
-    Actor,
-    DeviceInfo,
-    Fingerprint,
-    RunKind,
-    RunRecord,
-    RunStatus,
-    RunStep,
-)
+from .files import WorkspaceFile
 from .results import ExecutionResult, ExpectationResult, ExpectationVerdict
-from .ui import UIElement
+from .webhooks import WebhookEndpoint
+
+if TYPE_CHECKING:
+    from .recording import (
+        Actor,
+        DeviceInfo,
+        Fingerprint,
+        RunKind,
+        RunRecord,
+        RunStatus,
+        RunStep,
+    )
+
+
+def __getattr__(name: str) -> object:
+    # Recording models depend on core; other value types do not.
+    if name in {
+        "Actor",
+        "DeviceInfo",
+        "Fingerprint",
+        "RunKind",
+        "RunRecord",
+        "RunStatus",
+        "RunStep",
+    }:
+        from . import recording
+
+        return getattr(recording, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 __all__ = [
     "App",
     "Billing",
-    "Plan",
     "ResourcePlan",
     "Credential",
     "Checkout",
     "CloudCredentialReference",
     "CloudTaskInputs",
-    "DeviceFile",
     "WorkspaceFile",
-    "Location",
-    "ProxyStatus",
     "Actor",
     "DeviceInfo",
     "Fingerprint",
@@ -41,9 +57,9 @@ __all__ = [
     "RunStatus",
     "RunStep",
     "CredentialMetadata",
-    "UIElement",
     "PaymentSnapshot",
     "ExecutionResult",
     "ExpectationResult",
     "ExpectationVerdict",
+    "WebhookEndpoint",
 ]

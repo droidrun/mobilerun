@@ -16,10 +16,6 @@ from mobilerun.cli.base.prompts import SelectChoice, confirm_prompt, select_prom
 _SHELLS = ("zsh", "bash", "fish")
 
 
-def _stdout_is_tty() -> bool:
-    return sys.stdout.isatty()
-
-
 def _bash_version() -> tuple[int, int]:
     configured = os.environ.get("SHELL", "")
     bash = configured if Path(configured).name == "bash" else shutil.which("bash")
@@ -77,7 +73,7 @@ def _completion_script(shell: str) -> str:
 )
 def completion(shell: str | None, print_script: bool, yes: bool) -> None:
     """Install completion for SHELL, or print it when output is redirected."""
-    tty = _stdout_is_tty()
+    tty = sys.stdout.isatty()
     if shell is None:
         detected = Path(os.environ.get("SHELL", "")).name
         if detected in _SHELLS:

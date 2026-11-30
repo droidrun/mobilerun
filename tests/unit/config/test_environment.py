@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from mobilerun.config import env, settings
+from mobilerun.config.user_config import MobileConfig
 
 
 @pytest.mark.parametrize(
@@ -111,17 +112,14 @@ def test_sdk_paths_read_at_call_time(monkeypatch):
 
 def test_configurable_defaults_are_typed_fields_and_read_fresh(monkeypatch):
     defaults = settings.get_settings()
-    assert defaults.MOBILERUN_PORTAL_REMOTE_PORT == 8080
     assert defaults.MOBILERUN_AUTH_URL == "https://cloud.mobilerun.ai/api/auth"
     assert defaults.MOBILERUN_CLOUD_BASE_URL == "https://api.mobilerun.ai/v1"
-    monkeypatch.setenv("MOBILERUN_PORTAL_REMOTE_PORT", "9090")
     monkeypatch.setenv("MOBILERUN_AUTH_URL", "https://auth.example")
     monkeypatch.setenv("MOBILERUN_CLOUD_BASE_URL", "https://cloud.example")
     monkeypatch.setenv(
         "MOBILERUN_AGENTS", '{"custom":{"skills":["global","project"],"mcp":null}}'
     )
     current = settings.get_settings()
-    assert current.MOBILERUN_PORTAL_REMOTE_PORT == 9090
     assert current.MOBILERUN_AUTH_URL == "https://auth.example"
     assert current.MOBILERUN_CLOUD_BASE_URL == "https://cloud.example"
     assert current.MOBILERUN_AGENTS["custom"].skills == ("global", "project")
@@ -140,6 +138,20 @@ def test_base_secrets_cover_cloud_environment(monkeypatch):
         env.get_secrets().MOBILERUN_API_KEY.get_secret_value()
         == "secret-placeholder-changed"
     )
+
+
+def test_saved_portal_token_is_platform_scoped_until_environment_override(monkeypatch):
+    device = MobileConfig.from_dict(
+        {"device": {"platform": "ios", "auth_token": "saved-placeholder"}}
+    ).device
+
+    monkeypatch.delenv("MOBILERUN_DEVICE_TOKEN", raising=False)
+    assert device.resolve_auth_token("android") is None
+    assert device.resolve_auth_token("ios") == "saved-placeholder"
+
+    monkeypatch.setenv("MOBILERUN_DEVICE_TOKEN", "override-placeholder")
+    assert device.resolve_auth_token("android") == "override-placeholder"
+    assert device.resolve_auth_token("ios") == "override-placeholder"
 
 
 @pytest.mark.parametrize("name", env.Secrets.model_fields)

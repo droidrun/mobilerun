@@ -24,20 +24,20 @@ from mobilerun.cli.base.prompts import (
     select_prompt_async as select_prompt,
 )
 from mobilerun.cli.base.run import coro
-from mobilerun.clients.cloud import devices
-from mobilerun.clients.cloud import numbers as cloud_numbers
-from mobilerun.clients.cloud.billing import billing_prompt_is_interactive
 from mobilerun.clients.cloud.client import cloud_client
-from mobilerun.clients.cloud.numbers import list_numbers
+from mobilerun.clients.cloud.numbers import Numbers
 from mobilerun.config.settings import get_settings
+from mobilerun.core.extensions import ToolInvocationError
 from mobilerun.core.phone_number import CloudPhoneNumber as PhoneNumber
 from mobilerun.errors import (
     CloudAuthenticationError,
     CloudPermissionDenied,
-    ExtensionActionError,
+    ExtensionNotSupported,
 )
 from mobilerun.errors.base import MobilerunError
+from mobilerun.errors.cloud import NumberAttachmentConflict
 from mobilerun.models.billing import Billing
+from mobilerun.utils.terminal import can_prompt
 
 
 @click.group(cls=MenuGroup)
@@ -85,7 +85,7 @@ async def _included_counts(countries: list[str], billing: str) -> list[int | Non
 @billing_option
 @coro
 async def number_messages(number_id: str, as_json: bool, billing: str) -> None:
-    items = await cloud_numbers.messages(number_id, billing=Billing(billing))
+    items = await Numbers(billing=billing).messages(number_id)
     entries = [item.model_dump(mode="json") for item in items]
     if as_json:
         click.echo(json.dumps(entries, ensure_ascii=False))
@@ -114,7 +114,7 @@ async def number_messages(number_id: str, as_json: bool, billing: str) -> None:
 @billing_option
 @coro
 async def number_countries(as_json: bool, billing: str) -> None:
-    result = await cloud_numbers.countries(billing=Billing(billing))
+    result = await Numbers(billing=billing).countries()
     entries = [item.model_dump(mode="json") for item in result.data.items]
     if as_json:
         click.echo(json.dumps(entries, ensure_ascii=False))
@@ -147,12 +147,12 @@ async def number_send(
     number_id: str, to: str, text: str, yes: bool, billing: str
 ) -> None:
     await invoke_with_billing(
-        lambda mode: cloud_numbers.send(number_id, to, text, billing=mode),
+        lambda mode: PhoneNumber(number_id, billing=mode).send(to, text),
         Billing(billing),
         yes=yes,
         confirm_paid="Send SMS",
     )
-    render.success(f"Sent SMS from {number_id} to {to}")
+    render.success(f"Sent SMS from {number_id}")
 
 
 @number.command("status", help="Show a number's lifecycle state and binding.")
@@ -161,7 +161,7 @@ async def number_send(
 @billing_option
 @coro
 async def number_status(number_id: str, as_json: bool, billing: str) -> None:
-    data = (await cloud_numbers.retrieve(number_id, billing=Billing(billing))).data
+    data = (await Numbers(billing=billing).retrieve(number_id)).data
     entry = {
         "id": data.id,
         "status": data.state,
@@ -188,7 +188,7 @@ async def number_status(number_id: str, as_json: bool, billing: str) -> None:
 @billing_option
 @coro
 async def number_list(billing: str, as_json: bool) -> None:
-    items = await list_numbers(billing=Billing(billing))
+    items = await Numbers(billing=billing).list()
     entries = [
         {
             "id": item.id,
@@ -245,10 +245,9 @@ async def number_create(
     as_json: bool,
 ) -> None:
     # With --json the picker draws on stderr, so stdout carries only the result.
-    picker_is_interactive = billing_prompt_is_interactive if as_json else is_interactive
-    if not country and picker_is_interactive():
+    if not country and (can_prompt(sys.stderr) if as_json else is_interactive()):
         # Show countries and included quota first: they decide whether this costs.
-        available = await cloud_numbers.countries(billing=Billing(billing))
+        available = await Numbers(billing=billing).countries()
         in_stock = [item for item in available.data.items if item.in_stock]
         remaining = await _included_counts([item.country for item in in_stock], billing)
         choices = [
@@ -287,7 +286,7 @@ async def number_create(
         confirm_paid=None if plan == "included" else "Create number",
     )
     try:
-        data = (await cloud_numbers.retrieve(item.id, billing=mode)).data
+        data = (await Numbers(billing=mode).retrieve(item.id)).data
     except Exception as exc:
         reason = str(exc) if isinstance(exc, MobilerunError) else type(exc).__name__
         click.echo(f"{item.id} created; details unavailable ({reason})", err=True)
@@ -312,7 +311,7 @@ async def number_create(
 @coro
 async def number_included(country: str | None, as_json: bool, billing: str) -> None:
     if country is None:
-        countries = (await cloud_numbers.countries(billing=Billing(billing))).data.items
+        countries = (await Numbers(billing=billing).countries()).data.items
         counts = await _included_counts([item.country for item in countries], billing)
         entries = [
             {"country": item.country, "remaining": count}
@@ -386,15 +385,12 @@ async def number_bind(
 ) -> None:
     mode = Billing(billing)
     async with cloud_client(billing=mode) as client:
-        info = await devices.capabilities(device_id, billing=mode, client=client)
-        if not info.capabilities.telephony:
-            raise click.ClickException("This device does not support cloud telephony")
-        current = await devices.number(device_id, billing=mode, client=client)
-        if current.binding is not None:
-            raise click.ClickException(
-                f"Device {device_id} already has a phone number; unbind it first."
-            )
-        await devices.bind_number(device_id, number_id, billing=mode, client=client)
+        try:
+            await PhoneNumber(
+                number_id, billing=mode, client=client
+            ).attach_to_cloud_phone(device_id)
+        except (ExtensionNotSupported, NumberAttachmentConflict) as exc:
+            raise click.ClickException(str(exc)) from None
     if as_json:
         click.echo(
             json.dumps(
@@ -426,16 +422,13 @@ async def number_bind(
 async def number_unbind(
     number_id: tuple[str, ...], as_json: bool, billing: str, yes: bool
 ) -> None:
-    async def unbind(item_id: str) -> str:
+    async def detach(item_id: str) -> str:
         mode = Billing(billing)
         async with cloud_client(billing=mode) as client:
-            result = await cloud_numbers.retrieve(item_id, billing=mode, client=client)
-            binding = result.data.device_binding
-            if binding is None:
+            if not await PhoneNumber(item_id, billing=mode, client=client).detach():
                 raise click.ClickException(
                     f"Number {item_id} is not bound to a device."
                 )
-            await devices.unbind_number(binding.device_id, billing=mode, client=client)
         return "unbound"
 
     await cleanup(
@@ -445,7 +438,7 @@ async def number_unbind(
         billing=billing,
         yes=yes,
         as_json=as_json,
-        operation=unbind,
+        operation=detach,
     )
 
 
@@ -468,17 +461,8 @@ async def number_sms(
         code = await PhoneNumber(number_id, billing=Billing(billing)).wait_for_code(
             sender=sender, timeout=timeout
         )
-    except (TimeoutError, ExtensionActionError) as exc:
-        if isinstance(exc, ExtensionActionError) and exc.cause_type != "TimeoutError":
-            raise
-        try:
-            data = (
-                await cloud_numbers.retrieve(number_id, billing=Billing(billing))
-            ).data
-            address = data.phone_number or number_id
-        except Exception:
-            address = number_id
+    except (TimeoutError, ToolInvocationError):
         raise click.ClickException(
-            f"Timed out waiting for SMS on {address} after {timeout:g}s (sender: {sender or 'any'}). Retry with a longer --timeout."
-        ) from exc
+            "Could not read an SMS verification code. Check the number and sender, or use a longer --timeout."
+        ) from None
     click.echo(code)

@@ -1,41 +1,28 @@
-import asyncio
+"""CLI rendering and repair policy for core Android diagnostics."""
+
+from collections.abc import Sequence
 
 import click
-from async_adbutils import AdbDevice
-from mobilerun_core_local.driver.android.portal import (
-    PORTAL_PACKAGE_NAME,
-    check_portal_accessibility,
-    enable_portal_accessibility,
-)
+from mobilerun_core import AsyncMobilerun, DiagnosticResult, HitlDenied, LocalDevices
 
 from mobilerun.cli.base import render
 from mobilerun.cli.base.errors import render_error
 from mobilerun.cli.base.menu import is_interactive
 from mobilerun.cli.base.prompts import SelectChoice, select_prompt
-from mobilerun.cli.base.run import coro
-from mobilerun.cli.devices.base.options import DeviceTarget, device_command
-from mobilerun.clients.portal.http import is_portal_http_url
-from mobilerun.clients.portal.install import install_portal
+from mobilerun.cli.devices.base.device import run_command
+from mobilerun.cli.devices.utils.targets import classify_target
 from mobilerun.diagnostics.checks import (
-    ReadyTcp,
-    check_accessibility,
-    check_adb,
     check_config,
-    check_content_provider,
-    check_device,
-    check_keyboard,
-    check_portal_installed,
-    check_portal_state,
-    check_portal_version,
-    check_screenshot,
     check_sdk_version,
-    check_tcp,
+    device_result,
+    portal_version_result,
 )
 from mobilerun.diagnostics.results import CheckResult, Status
+from mobilerun.version import __version__
 
 
 class DoctorCommand(click.Command):
-    def parse_args(self, ctx, args):
+    def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
         if not args and not ctx.resilient_parsing and is_interactive():
             selected = select_prompt(
                 "Doctor",
@@ -52,33 +39,42 @@ class DoctorCommand(click.Command):
 
 
 @click.command(cls=DoctorCommand)
+@click.argument("serial", metavar="[DEVICE]", required=False)
 @click.option("--debug/--no-debug", default=None, help="Enable verbose debug output")
 @click.option(
     "--fix", is_flag=True, help="Repair Portal installation and accessibility."
 )
-@device_command(optional=True)
-@coro
+@run_command
 async def doctor(
-    target: DeviceTarget,
+    run: AsyncMobilerun,
+    serial: str | None,
     debug: bool | None,
     fix: bool,
 ) -> None:
     """Check system health and diagnose issues."""
-    serial = target.identifier
     if serial is None:
         render.warn(
-            "No device given: skipping device checks (use --android SERIAL ...)"
+            "No device given: skipping device checks (use `mobilerun doctor SERIAL`)."
         )
     else:
-        if target.kind == "android" and is_portal_http_url(serial):
+        kind = classify_target(serial)
+        if kind == "http":
             render.warn(
                 "doctor: device checks for Portal HTTP targets aren't supported yet; ran local checks"
             )
             serial = None
-        elif target.kind != "android":
+        elif kind == "cloud":
             render.warn("doctor: device checks support Android only; ran local checks")
             serial = None
-    await run_doctor(serial, debug if debug is not None else False, fix=fix)
+    try:
+        await run_doctor(run.local, serial, bool(debug), fix=fix)
+    except HitlDenied as exc:
+        raise click.ClickException(exc.reason or "Portal repair denied.") from exc
+    except click.exceptions.Exit:
+        raise
+    except Exception as exc:
+        render_error(exc, debug=bool(debug))
+        raise click.exceptions.Exit(1) from exc
 
 
 def _print_result(result: CheckResult, debug: bool = False) -> None:
@@ -92,175 +88,141 @@ def _print_result(result: CheckResult, debug: bool = False) -> None:
         render.kv([("  Detail", result.detail)])
 
 
-# ── Auto-fix Functions ───────────────────────────────────────────
-
-
-async def fix_enable_accessibility(device: AdbDevice, debug: bool) -> bool:
-    """Enable accessibility service. Returns True on success."""
-    render.kv([("Action", "Enabling accessibility service")])
-    try:
-        await enable_portal_accessibility(device)
-        # Verify
-        enabled = await check_portal_accessibility(device, debug=debug)
-        if enabled:
-            render.success("Accessibility enabled")
-            return True
-        else:
-            render.warn("Auto-enable may have failed; opening settings")
-            await device.shell("am start -a android.settings.ACCESSIBILITY_SETTINGS")
-            render.warn(f"Please enable {PORTAL_PACKAGE_NAME} manually")
-            return False
-    except Exception as e:
-        render_error(e, debug=debug)
-        try:
-            await device.shell("am start -a android.settings.ACCESSIBILITY_SETTINGS")
-            render.warn(f"Please enable {PORTAL_PACKAGE_NAME} manually")
-        except Exception:
-            pass
-        return False
-
-
-# ── Orchestrator ─────────────────────────────────────────────────
-
-
 async def run_doctor(
+    local: LocalDevices,
     device_serial: str | None = None,
     debug: bool = False,
     *,
     fix: bool = False,
 ) -> None:
-    """Run all doctor checks and auto-fix where possible."""
-    debug = debug or False
-
+    """Report core diagnostics and request repairs only when explicitly asked."""
     render.kv([("Mobilerun Doctor", "system health")])
-
     results: list[CheckResult] = []
 
-    # 1. SDK Version
-    r = await check_sdk_version(debug)
-    _print_result(r, debug)
-    results.append(r)
+    def record(result: CheckResult) -> None:
+        _print_result(result, debug)
+        results.append(result)
 
-    # 2. Config
-    r_config, config = await check_config(debug)
-    _print_result(r_config, debug)
-    results.append(r_config)
+    async def diagnose(
+        *names: str, allow_changes: bool = False
+    ) -> dict[str, DiagnosticResult]:
+        checks = await local.diagnose_android(
+            device_serial,
+            client_version=__version__,
+            checks=names,
+            allow_changes=allow_changes,
+        )
+        if "ADB" not in names:
+            failure = next(
+                (
+                    check
+                    for check in checks
+                    if check.check == "ADB" and check.status == "fail"
+                ),
+                None,
+            )
+            if failure is not None:
+                record(device_result(failure, device_serial))
+                _print_summary(results)
+        return {check.check: check for check in checks}
 
-    # 3. ADB
-    r = await check_adb(debug)
-    _print_result(r, debug)
-    results.append(r)
-    if r.status == Status.FAIL:
+    def record_probes(
+        names: Sequence[str], diagnostics: dict[str, DiagnosticResult]
+    ) -> None:
+        tcp_check = diagnostics.get("TCP Mode")
+        for name in names:
+            check = diagnostics.get(name)
+            if check is None:
+                continue
+            if name in ("State (tcp)", "Screenshot (tcp)") and (
+                tcp_check is None or tcp_check.status != "pass"
+            ):
+                continue
+            if name.startswith("Screenshot"):
+                state = diagnostics.get(name.replace("Screenshot", "State", 1))
+                if state is None or state.status != "pass":
+                    continue
+            record(device_result(check, device_serial))
+
+    record(await check_sdk_version())
+    record(await check_config())
+    preflight = (
+        await diagnose("ADB", "Device", "Portal Installed")
+        if device_serial
+        else await diagnose("ADB")
+    )
+    adb = device_result(preflight["ADB"], device_serial)
+    record(adb)
+    if adb.status is Status.FAIL or device_serial is None:
         _print_summary(results)
         return
 
-    if device_serial is None:
-        _print_summary(results)
-        return
-
-    # 5. Device
-    r_device, device = await check_device(device_serial, debug)
-    _print_result(r_device, debug)
-    results.append(r_device)
-    if device is None:
+    device = device_result(preflight["Device"], device_serial)
+    record(device)
+    if device.status is Status.FAIL:
         render.warn("Skipping device-dependent checks (no device)")
         _print_summary(results)
         return
 
-    # 6. Portal Installed
-    r_portal, is_installed = await check_portal_installed(device, debug)
-    _print_result(r_portal, debug)
-    if not is_installed and fix:
-        # Auto-fix: run setup
-        await install_portal(device, debug=debug)
-        render.success(
-            "Setup complete! The Mobilerun Portal is now installed and ready to use."
+    installed = preflight["Portal Installed"]
+    if installed.facts.get("installed") is False and fix:
+        _print_result(device_result(installed, device_serial), debug)
+        setup = await local.setup_portal(device_serial, client_version=__version__)
+        if setup.success:
+            render.success(
+                "Setup complete! The Mobilerun Portal is now installed and ready to use."
+            )
+        installed = (await diagnose("Portal Installed")).get(
+            "Portal Installed", installed
         )
-        # Re-check
-        r_portal, is_installed = await check_portal_installed(device, debug)
-        if not is_installed:
-            results.append(r_portal)
-            _print_summary(results)
-            return
-    results.append(r_portal)
-    if not is_installed:
+    record(device_result(installed, device_serial))
+    if installed.status != "pass":
         _print_summary(results)
         return
 
-    # 7. Portal Version
-    r_version, installed_ver, _, _ = await check_portal_version(device, debug)
-    _print_result(r_version, debug)
-    if fix and r_version.status == Status.WARN and installed_ver:
-        # Auto-fix: run setup to install compatible version
-        render.kv([("Action", "Updating portal")])
-        await install_portal(device, debug=debug, in_place=True)
-        render.success(
-            "Setup complete! The Mobilerun Portal is now installed and ready to use."
-        )
-        # Wait for portal service to initialize after install
-        render.kv([("Action", "Waiting for portal to start")])
-        await asyncio.sleep(3)
-        # Re-check
-        r_version, _, _, _ = await check_portal_version(device, debug)
-        if r_version.status == Status.PASS:
-            render.success("Portal updated")
-        else:
-            render.warn("Update may not have resolved the version mismatch")
-    results.append(r_version)
+    maintenance = await diagnose("Portal Version", "Accessibility")
+    if version_check := maintenance.get("Portal Version"):
+        version, older = await portal_version_result(local, version_check)
+        if fix and older:
+            _print_result(version, debug)
+            render.kv([("Action", "Updating portal")])
+            setup = await local.setup_portal(
+                device_serial, client_version=__version__, uninstall=False
+            )
+            refreshed = await diagnose("Portal Version", "Accessibility")
+            if new_version := refreshed.get("Portal Version"):
+                version, _ = await portal_version_result(local, new_version)
+            maintenance.update(refreshed)
+            if setup.success and version.status is Status.PASS:
+                render.success("Portal updated")
+            else:
+                render.warn("Update may not have resolved the version mismatch")
+        record(version)
+    if accessibility_check := maintenance.get("Accessibility"):
+        accessibility = device_result(accessibility_check, device_serial)
+        if fix and accessibility.status is Status.FAIL:
+            _print_result(accessibility, debug)
+            render.kv([("Action", "Enabling accessibility service")])
+            enabled = await local.enable_portal_accessibility(device_serial)
+            if enabled:
+                accessibility = CheckResult(
+                    "Accessibility", Status.PASS, "enabled (auto-fixed)"
+                )
+            else:
+                render.warn(
+                    "Please enable Mobilerun Portal manually in Android accessibility settings"
+                )
+        record(accessibility)
 
-    # 8. Accessibility
-    r_a11y, a11y_enabled = await check_accessibility(device, debug)
-    if not a11y_enabled:
-        _print_result(r_a11y, debug)
-        # Auto-fix: enable accessibility
-        success = await fix_enable_accessibility(device, debug) if fix else False
-        if success:
-            r_a11y = CheckResult("Accessibility", Status.PASS, "enabled (auto-fixed)")
-            _print_result(r_a11y, debug)
+    content = ("Content Provider", "State (content)", "Screenshot (content)")
+    tcp = ("TCP Mode", "State (tcp)", "Screenshot (tcp)")
+    if fix:
+        record_probes(content, await diagnose(*content))
+        record_probes(tcp, await diagnose(*tcp, allow_changes=True))
+        record_probes(("Keyboard",), await diagnose("Keyboard"))
     else:
-        _print_result(r_a11y, debug)
-    results.append(r_a11y)
-
-    # 9. Content Provider — connectivity, state, screenshot
-    r = await check_content_provider(device, debug)
-    _print_result(r, debug)
-    results.append(r)
-
-    r_cp_state, cp_portal = await check_portal_state(device, debug)
-    r_cp_state.name = "State (content)"
-    _print_result(r_cp_state, debug)
-    results.append(r_cp_state)
-
-    if cp_portal and r_cp_state.status == Status.PASS:
-        r = await check_screenshot(cp_portal, debug)
-        r.name = "Screenshot (content)"
-        _print_result(r, debug)
-        results.append(r)
-
-    # 10. TCP — connectivity, state, screenshot
-    r = await check_tcp(device, debug, fix=fix)
-    _print_result(r, debug)
-    results.append(r)
-
-    if isinstance(r, ReadyTcp):
-        r_tcp_state, tcp_portal = await check_portal_state(
-            device, debug, tcp_portal=r.portal
-        )
-        r_tcp_state.name = "State (tcp)"
-        _print_result(r_tcp_state, debug)
-        results.append(r_tcp_state)
-
-        if tcp_portal and r_tcp_state.status == Status.PASS:
-            r = await check_screenshot(tcp_portal, debug)
-            r.name = "Screenshot (tcp)"
-            _print_result(r, debug)
-            results.append(r)
-
-    # 12. Keyboard
-    r = await check_keyboard(device, debug)
-    _print_result(r, debug)
-    results.append(r)
-
+        names = (*content, *tcp, "Keyboard")
+        record_probes(names, await diagnose(*names))
     _print_summary(results)
 
 

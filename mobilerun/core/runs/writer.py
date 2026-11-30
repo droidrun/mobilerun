@@ -12,29 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from mobilerun.models import Actor, RunRecord, RunStatus, RunStep
-
-_policy: ContextVar[tuple[bool, Actor | None]] = ContextVar(
-    "run_recording_policy", default=(True, None)
-)
-
-
-def recording_policy() -> tuple[bool, Actor | None]:
-    """Read (enabled, actor override) for the current task."""
-    return _policy.get()
-
-
-@contextmanager
-def recording_scope(*, enabled: bool = True, by: Actor | None = None) -> Iterator[None]:
-    """Override the actor or suppress recording without lifting a parent veto."""
-    parent_enabled, parent_actor = recording_policy()
-    token = _policy.set(
-        (parent_enabled and enabled, by if by is not None else parent_actor)
-    )
-    try:
-        yield
-    finally:
-        _policy.reset(token)
+from mobilerun.models import RunRecord, RunStatus, RunStep
 
 
 @dataclass
@@ -127,12 +105,22 @@ class RunWriter:
         step = RunStep.model_validate(step)
         if step.i != self.step_index + 1:
             raise ValueError("Run steps must be appended in consecutive 1-based order")
-        row = json.dumps(step.model_dump(mode="json"), allow_nan=False) + "\n"
+        row = (json.dumps(step.model_dump(mode="json"), allow_nan=False) + "\n").encode(
+            "utf-8"
+        )
         path = self.start() / "steps.jsonl"
         try:
-            with os.fdopen(os.open(path, os.O_APPEND | os.O_WRONLY), "ab") as file:
-                file.write(row.encode("utf-8"))
-                file.flush()
+            fd = os.open(path, os.O_APPEND | os.O_WRONLY)
+            try:
+                checkpoint = os.fstat(fd).st_size
+                try:
+                    if os.write(fd, row) != len(row):
+                        raise OSError("Incomplete recording row")
+                except OSError:
+                    os.ftruncate(fd, checkpoint)
+                    raise
+            finally:
+                os.close(fd)
         except OSError:
             self._write_failed = True
             raise

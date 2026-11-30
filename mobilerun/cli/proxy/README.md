@@ -1,24 +1,31 @@
 # proxy/
 
-CLI proxy commands and helpers.
-
-`proxy release ID` requires confirmation and releases provisioning; phones
-using the proxy lose it. Pass `--yes` for automation and `--json` for JSON output.
-`proxy buy` and `proxy bind` also support `--json`. Checkout and binding
-progress are written to stderr.
-
-Proxy purchases can incur charges. `proxy buy` asks for confirmation before
-purchasing in `paid` mode or retrying once with `paid` from a restricted mode.
-Pass `--yes` to confirm without prompting; non-interactive purchases require it.
+Manage account-level Connect products and bind a selected Connect ID to a cloud
+phone. `proxy status ID` describes an account product, not a phone's binding.
 
 ```sh
-mobilerun proxy list --json
-mobilerun proxy list --included
 mobilerun proxy list --included --json
+mobilerun proxy status PROXY_ID
+mobilerun proxy bind PROXY_ID DEVICE_ID --yes
+mobilerun proxy bind PROXY_ID DEVICE_ID --force --yes
 ```
 
-Choose `included` in the interactive `mobilerun proxy` menu, or run `mobilerun
-proxy list --included`. Both show only existing proxies billed as included, not
-remaining plan quota. The table displays billing mode when known.
+`bind` selects the cloud phone first, then asks for a proxy if you left out its
+ID. Core asks for approval even for the first bind (`--yes` in automation).
+If the phone already has an active proxy, also confirm replacement
+interactively or pass `--force`.
+`--yes` alone never authorizes replacement. Closing the CLI's borrowed connection
+leaves the phone and its proxy configured.
 
-`proxy release ID...` accepts multiple IDs; `--json` returns an array of per-ID results, including failures.
+`proxy buy --country de` **can incur charges** and requires consent. If
+`--billing no_commerce` blocks a purchase, confirming the upgrade or passing
+`--yes` authorizes one retry with paid billing.
+`proxy release ID...` requires consent and can disconnect phones using those
+proxies. Buy, bind, list, status and release support `--json`; progress goes to
+stderr. `proxy included` is the menu shortcut for `proxy list --included`.
+
+| File | Purpose |
+| --- | --- |
+| `group.py` | Connect account commands and explicit device binding |
+
+See the [proxy extension](../../core/proxy/README.md).
