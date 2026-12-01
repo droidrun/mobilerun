@@ -1536,7 +1536,7 @@ requires-dist = [
     { name = "llama-index-workflows", specifier = ">=2.16.0,<3.0.0" },
     { name = "mcp", specifier = ">=1.28.1,<2.0.0" },
     { name = "mobilerun", extras = ["langfuse"], marker = "extra == 'dev'" },
-    { name = "mobilerun-core", extras = ["local"], specifier = ">=1.12.0" },
+    { name = "mobilerun-core", extras = ["local"], specifier = ">=1.12.0,<2" },
     { name = "mobilerun-core-local", extras = ["cloud"], specifier = ">=0.7.2" },
     { name = "mobilerun-sdk", specifier = ">=6.1.1" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.0.0" },
