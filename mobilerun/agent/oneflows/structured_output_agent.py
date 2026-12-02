@@ -2,7 +2,11 @@
 StructuredOutputAgent - Extract structured data from final answers.
 
 Validates the whole answer as JSON against a Pydantic model first.
-Falls back to LLM extraction if validation fails or the result has non-finite floats.
+Falls back to LLM extraction if validation or serialization fails or the result
+has non-finite floats. For a nonempty object with a non-root schema, the fast
+path requires at least one original top-level key that the schema accepts by
+field name or validation alias, or keeps as an extra. A custom before-validator
+that only renames otherwise unrecognized keys falls back to extraction.
 """
 
 import logging
@@ -12,7 +16,8 @@ from typing import Type
 from llama_index.core.llms.llm import LLM
 from llama_index.core.prompts import PromptTemplate
 from llama_index.core.workflow import Context, StartEvent, StopEvent, Workflow, step
-from pydantic import BaseModel, ValidationError
+from pydantic import AliasChoices, AliasPath, BaseModel, RootModel, ValidationError
+from pydantic_core import PydanticUndefined, from_json
 
 from mobilerun.agent.utils.errors import describe_error
 from mobilerun.agent.utils.inference import astructured_predict_with_retries
@@ -34,7 +39,7 @@ class StructuredOutputAgent(Workflow):
     """
     Agent that extracts structured output from text answers.
 
-    Parses schema-valid JSON directly when its serialized floats are finite.
+    Tries direct JSON parsing before asking the LLM to extract the output.
     """
 
     def __init__(
@@ -48,6 +53,27 @@ class StructuredOutputAgent(Workflow):
         self.llm = llm
         self.pydantic_model = pydantic_model
         self.answer_text = answer_text
+
+    def _has_recognized_input_field(self, answer: dict[str, object]) -> bool:
+        # Inspect the original input: validators can add to model_fields_set.
+        config = self.pydantic_model.model_config
+        for name, field in self.pydantic_model.model_fields.items():
+            alias = field.validation_alias
+            if (
+                alias is None or config.get("validate_by_name", False)
+            ) and name in answer:
+                return True
+            if alias is None or not config.get("validate_by_alias", True):
+                continue
+            for choice in (
+                alias.choices if isinstance(alias, AliasChoices) else (alias,)
+            ):
+                if isinstance(choice, AliasPath):
+                    if choice.search_dict_for_path(answer) is not PydanticUndefined:
+                        return True
+                elif choice in answer:
+                    return True
+        return False
 
     @step
     async def extract_structured_output(
@@ -63,14 +89,35 @@ class StructuredOutputAgent(Workflow):
                 structured_output = self.pydantic_model.model_validate_json(
                     self.answer_text
                 )
+                # Validation succeeded; the first JSON token identifies objects.
+                if not isinstance(
+                    structured_output, RootModel
+                ) and self.answer_text.lstrip(" \t\r\n").startswith("{"):
+                    answer = from_json(self.answer_text)
+                    if (
+                        answer  # Empty objects can use schema defaults.
+                        and not (
+                            answer.keys() & (structured_output.model_extra or {}).keys()
+                        )
+                        and not self._has_recognized_input_field(answer)
+                    ):
+                        structured_output = None
+
+                # Only numbers in the alias-aware JSON-mode payload must be finite.
+                if structured_output is not None and _has_non_finite_float(
+                    structured_output.model_dump(mode="json", by_alias=True)
+                ):
+                    structured_output = None
             except ValidationError:
                 structured_output = None
+            except Exception as exc:
+                logger.debug("Direct JSON parsing failed: %s", type(exc).__name__)
+                structured_output = None
 
-            # Pydantic must accept the whole message in JSON mode, not strict RFC 8259.
-            # Only numbers in the alias-aware JSON-mode payload must be finite.
-            if structured_output is None or _has_non_finite_float(
-                structured_output.model_dump(mode="json", by_alias=True)
-            ):
+            if structured_output is None:
+                logger.debug(
+                    "Direct JSON parsing did not produce usable structured output"
+                )
                 # Create prompt for extraction
                 prompt = PromptTemplate(
                     "Extract structured information from the following text:\n\n{text}"
