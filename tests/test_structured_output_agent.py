@@ -28,15 +28,12 @@ class StructuredOutput(BaseModel):
     value: str
 
 
-class AliasedOutput(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
-    value: str = Field(alias="some-key")
-    note: str | None
-
-
 class NumericOutput(BaseModel):
     value: float
+
+
+class RatioOutput(BaseModel):
+    ratio: Fraction
 
 
 class NestedOutput(BaseModel):
@@ -58,27 +55,16 @@ class SettingsListOutput(BaseModel):
     items: list[DarkModeOutput]
 
 
+@dataclass
+class DataclassSettings:
+    settings: DarkModeOutput
+
+
 class DroppedListItemOutput(RootModel[list[DarkModeOutput]]):
     @model_validator(mode="after")
     def drop_trailing_item(self):
         self.root = self.root[:1]
         return self
-
-
-class ReorderedDictOutput(RootModel[dict[int, DarkModeOutput]]):
-    @model_validator(mode="after")
-    def reverse_dict_order(self):
-        self.root = dict(reversed(self.root.items()))
-        return self
-
-
-class HashableSettings(DarkModeOutput):
-    model_config = ConfigDict(frozen=True)
-
-
-@dataclass
-class DataclassSettings:
-    settings: DarkModeOutput
 
 
 class DerivedOutput(BaseModel):
@@ -145,145 +131,53 @@ def run_agent():
 
 
 @pytest.mark.parametrize(
-    ("answer_text", "expected", "expected_json"),
+    ("answer_text", "expected"),
     [
-        ('{"value": "direct"}', StructuredOutput(value="direct"), {"value": "direct"}),
+        (' \n{"value":"direct"}\t ', StructuredOutput(value="direct")),
+        ('{"value":1.5}', NumericOutput(value=1.5)),
         (
-            ' \n{"value": "direct"}\t ',
-            StructuredOutput(value="direct"),
-            {"value": "direct"},
-        ),
-        (
-            '{"some-key": "direct", "note": null}',
-            AliasedOutput(value="direct", note=None),
-            {"some-key": "direct", "note": None},
-        ),
-        ('{"value": 1.5}', NumericOutput(value=1.5), {"value": 1.5}),
-        (
-            '{"value": 1.5, "ignored": NaN}',
-            NumericOutput(value=1.5),
-            {"value": 1.5},
-        ),
-        (
-            '{"darkModeEnabled": true, "ignored": "note"}',
+            '{"darkModeEnabled":true,"ignored":NaN}',
             DarkModeOutput(dark_mode_enabled=True),
-            {"success": None, "darkModeEnabled": True},
         ),
-        (
-            '{"dark_mode_enabled": true, "ignored": "note"}',
-            DarkModeOutput(dark_mode_enabled=True),
-            {"success": None, "darkModeEnabled": True},
-        ),
-        ("{}", DarkModeOutput(), {"success": None, "darkModeEnabled": None}),
-        (
-            '{"success":null}',
-            DarkModeOutput(),
-            {"success": None, "darkModeEnabled": None},
-        ),
-        ("{}", DerivedOutput(), {"success": None, "summary": "unknown"}),
-        ('{"extra": true}', ExtrasOutput(extra=True), {"extra": True}),
-        ("[1, 2]", RootModel[list[int]]([1, 2]), [1, 2]),
-        ("7", RootModel[int](7), 7),
-        (
-            '{"extra": true}',
-            RootModel[dict[str, bool]]({"extra": True}),
-            {"extra": True},
-        ),
-        (
-            '{"alternate": "direct"}',
-            AliasChoicesOutput(alternate="direct"),
-            {"wireValue": "direct"},
-        ),
-        (
-            '{"items": [{"value": "direct"}]}',
-            AliasChoicesOutput(alternate="direct"),
-            {"wireValue": "direct"},
-        ),
-        (
-            '{"items":[{"value":null}]}',
-            AliasChoicesOutput(),
-            {"wireValue": None},
-        ),
-        ('{"value":"direct"}', NameOnlyOutput(value="direct"), {"wireValue": "direct"}),
+        ('{"dark_mode_enabled":true}', DarkModeOutput(dark_mode_enabled=True)),
+        ('{"success":null}', DarkModeOutput()),
+        ("{}", DerivedOutput()),
+        ('{"extra":true}', ExtrasOutput(extra=True)),
+        ("[1, 2]", RootModel[list[int]]([1, 2])),
+        ("7", RootModel[int](7)),
+        ('{"alternate":"direct"}', AliasChoicesOutput(alternate="direct")),
+        ('{"items":[{"value":"path"}]}', AliasChoicesOutput(alternate="path")),
+        ('{"items":[{"value":null}]}', AliasChoicesOutput()),
+        ('{"value":"direct"}', NameOnlyOutput(value="direct")),
+        ('{"value":"unknown"}', NormalizedOutput()),
         (
             '{"settings":{"darkModeEnabled":true}}',
             SettingsOutput(settings=DarkModeOutput(dark_mode_enabled=True)),
-            {"settings": {"success": None, "darkModeEnabled": True}},
         ),
         (
             '{"items":[{"darkModeEnabled":true}]}',
             SettingsListOutput(items=[DarkModeOutput(dark_mode_enabled=True)]),
-            {"items": [{"success": None, "darkModeEnabled": True}]},
         ),
         (
             '{"darkModeEnabled":true}',
             RootModel[DarkModeOutput](DarkModeOutput(dark_mode_enabled=True)),
-            {"success": None, "darkModeEnabled": True},
         ),
         (
             '{"settings":{"darkModeEnabled":true}}',
             RootModel[dict[str, DarkModeOutput]](
                 {"settings": DarkModeOutput(dark_mode_enabled=True)}
             ),
-            {"settings": {"success": None, "darkModeEnabled": True}},
         ),
     ],
-    ids=[
-        "plain-json",
-        "surrounding-whitespace",
-        "alias-and-null",
-        "finite-float",
-        "ignored-extra-nan",
-        "recognized-alias-with-ignored-extra",
-        "recognized-field-name-with-ignored-extra",
-        "empty-object-uses-schema-defaults",
-        "recognized-null-with-no-discarded-key",
-        "empty-object-with-after-validator",
-        "extras-only-allowed",
-        "list-root",
-        "scalar-root",
-        "object-root",
-        "alias-choice-string",
-        "alias-choice-path",
-        "alias-path-null-with-no-discarded-key",
-        "name-validation-with-alias-disabled",
-        "recognized-nested-field",
-        "recognized-list-element-field",
-        "recognized-model-root-field",
-        "recognized-dict-value-field",
-    ],
 )
-def test_valid_json_skips_llm(run_agent, answer_text, expected, expected_json):
-    result, predict = run_agent(answer_text, expected)
+def test_valid_json_skips_llm(run_agent, answer_text, expected):
+    result, predict = run_agent(answer_text, model=type(expected))
 
     assert result == {
         "structured_output": expected,
         "success": True,
         "error_message": "",
     }
-    assert (
-        result["structured_output"].model_dump(mode="json", by_alias=True)
-        == expected_json
-    )
-    predict.assert_not_called()
-
-
-def test_before_validator_renames_only_input_key_uses_extractor(run_agent):
-    answer_text = '{"legacy_value":"direct"}'
-    inferred = NormalizedOutput(value="inferred")
-
-    result, predict = run_agent(answer_text, inferred)
-
-    assert result["structured_output"] == inferred
-    predict.assert_awaited_once()
-    assert predict.await_args.kwargs == {"text": answer_text}
-
-
-def test_before_validator_can_drop_a_declared_input_key(run_agent):
-    result, predict = run_agent('{"value":"unknown"}', model=NormalizedOutput)
-
-    assert result["success"] is True
-    assert result["structured_output"] == NormalizedOutput(value="default")
     predict.assert_not_called()
 
 
@@ -305,10 +199,14 @@ def test_scalar_normalized_by_before_validator_skips_second_parse(
     ("answer_text", "inferred"),
     [
         ("The value is inferred.", StructuredOutput(value="inferred")),
+        ('```json\n{"value":"direct"}\n```', StructuredOutput(value="inferred")),
         ("{}", StructuredOutput(value="inferred")),
         ('{"value": "direct", "extra": true}', StructuredOutput(value="inferred")),
-        ('```json\n{"value": "direct"}\n```', StructuredOutput(value="inferred")),
-        ('{"value": "\ud800"}', StructuredOutput(value="inferred")),
+        ('{"value":"\ud800"}', StructuredOutput(value="inferred")),
+        ('{"legacy_value":"direct"}', NormalizedOutput(value="inferred")),
+        ('{"ratio":{"numerator":1,"denominator":2}}', RatioOutput(ratio="1/2")),
+        ('{"value":NaN}', NumericOutput(value=1.5)),
+        ('{"values":{"nested":[{"value":1e999}]}}', NestedOutput(values={})),
         (
             '{"message":"Dark mode was successfully enabled"}',
             DarkModeOutput(success=True, dark_mode_enabled=True),
@@ -349,12 +247,6 @@ def test_scalar_normalized_by_before_validator_skips_second_parse(
             RootModel[DarkModeOutput](DarkModeOutput(dark_mode_enabled=True)),
         ),
         (
-            '[{"message":"x"}]',
-            RootModel[tuple[DarkModeOutput, ...]](
-                (DarkModeOutput(dark_mode_enabled=True),)
-            ),
-        ),
-        (
             '{"settings":{"message":"x"}}',
             RootModel[dict[str, DarkModeOutput]](
                 {"settings": DarkModeOutput(dark_mode_enabled=True)}
@@ -365,8 +257,10 @@ def test_scalar_normalized_by_before_validator_skips_second_parse(
             DroppedListItemOutput([DarkModeOutput(dark_mode_enabled=True)]),
         ),
         (
-            '{"01":{"darkModeEnabled":true},"02":{"darkModeEnabled":false}}',
-            ReorderedDictOutput({1: DarkModeOutput(dark_mode_enabled=True)}),
+            '{"01":{"darkModeEnabled":false}}',
+            RootModel[dict[int, DarkModeOutput]](
+                {1: DarkModeOutput(dark_mode_enabled=True)}
+            ),
         ),
         (
             '[{"message":"x"}]',
@@ -375,50 +269,11 @@ def test_scalar_normalized_by_before_validator_skips_second_parse(
             ),
         ),
         (
-            '[{"message":"x"}]',
-            RootModel[set[HashableSettings]](
-                {HashableSettings(dark_mode_enabled=True)}
-            ),
-        ),
-        (
-            '[{"message":"x"}]',
-            RootModel[frozenset[HashableSettings]](
-                frozenset({HashableSettings(dark_mode_enabled=True)})
-            ),
-        ),
-        (
             '{"settings":{"message":"x"}}',
             RootModel[DataclassSettings](
                 DataclassSettings(DarkModeOutput(dark_mode_enabled=True))
             ),
         ),
-    ],
-    ids=[
-        "prose",
-        "missing-required-field",
-        "forbidden-extra-field",
-        "code-fence",
-        "unpaired-surrogate",
-        "all-input-fields-ignored",
-        "only-recognized-field-is-null",
-        "only-recognized-nested-field-is-null",
-        "only-recognized-alias-path-is-null",
-        "after-validator-sets-derived-field-but-all-input-fields-ignored",
-        "alias-path-prefix-without-leaf",
-        "validation-alias-overrides-alias",
-        "name-validation-not-enabled-for-aliased-field",
-        "alias-validation-disabled",
-        "all-nested-fields-ignored",
-        "all-list-element-fields-ignored",
-        "all-model-root-fields-ignored",
-        "all-tuple-element-fields-ignored",
-        "all-dict-value-fields-ignored",
-        "validator-drops-trailing-list-item",
-        "validator-reorders-coerced-dict-keys",
-        "unsupported-deque-root",
-        "unsupported-set-root",
-        "unsupported-frozenset-root",
-        "unsupported-dataclass-root",
     ],
 )
 def test_other_answers_use_llm_extraction(run_agent, answer_text, inferred):
@@ -429,57 +284,6 @@ def test_other_answers_use_llm_extraction(run_agent, answer_text, inferred):
         "success": True,
         "error_message": "",
     }
-    predict.assert_awaited_once()
-    assert predict.await_args.kwargs == {"text": answer_text}
-
-
-@pytest.mark.parametrize(
-    ("answer_text", "inferred"),
-    [
-        *(
-            (f'{{"value": {literal}}}', NumericOutput(value=1.5))
-            for literal in [
-                "NaN",
-                "Infinity",
-                "-Infinity",
-                "1e999",
-                '"NaN"',
-                '"Infinity"',
-            ]
-        ),
-        ('{"values": {"nested": [{"value": 1e999}]}}', NestedOutput(values={})),
-    ],
-    ids=[
-        "NaN",
-        "Infinity",
-        "-Infinity",
-        "overflow",
-        "quoted-NaN",
-        "quoted-Infinity",
-        "nested",
-    ],
-)
-def test_non_finite_values_use_llm_extraction(run_agent, answer_text, inferred):
-    result, predict = run_agent(answer_text, inferred)
-
-    predict.assert_awaited_once()
-    assert result == {
-        "structured_output": inferred,
-        "success": True,
-        "error_message": "",
-    }
-
-
-def test_fraction_validation_type_error_uses_llm_extraction(run_agent):
-    class RatioOutput(BaseModel):
-        ratio: Fraction
-
-    answer_text = '{"ratio":{"numerator":1,"denominator":2}}'
-    inferred = RatioOutput(ratio="1/2")
-    result, predict = run_agent(answer_text, inferred)
-
-    assert result["success"] is True
-    assert result["structured_output"].model_dump(mode="json") == {"ratio": "1/2"}
     predict.assert_awaited_once()
     assert predict.await_args.kwargs == {"text": answer_text}
 

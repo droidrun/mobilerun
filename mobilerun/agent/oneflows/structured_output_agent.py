@@ -1,14 +1,7 @@
-"""
-StructuredOutputAgent - Extract structured data from final answers.
-
-Validates the whole answer as JSON against a Pydantic model first.
-Falls back to LLM extraction if validation or serialization fails, the result
-has non-finite floats, or input containers can't be matched to validated values.
-Every nonempty object matched to a model, including nested and root values,
-must contain a recognized field name, validation alias, or retained extra key.
-If any keys are discarded, a recognized input value must be non-null.
-Lists are matched by position, so custom validators that reorder items are not
-detected.
+"""Validate whole-answer JSON before asking the LLM to extract it.
+Fall back on errors, non-finite output, or unmatched containers (lists match by position).
+Nonempty model objects need a recognized field, validation alias, or retained extra;
+if any keys are discarded, at least one recognized input value must be non-null.
 """
 
 import logging
@@ -38,11 +31,7 @@ def _has_non_finite_float(value: object) -> bool:
 
 
 class StructuredOutputAgent(Workflow):
-    """
-    Agent that extracts structured output from text answers.
-
-    Tries direct JSON parsing before asking the LLM to extract the output.
-    """
+    """Extract structured output from a final answer."""
 
     def __init__(
         self,
@@ -81,38 +70,30 @@ class StructuredOutputAgent(Workflow):
 
         # Inspect the original input: validators can add to model_fields_set.
         model = type(validated)
-        config = model.model_config
+        by_alias = model.model_config.get("validate_by_alias", True)
+        by_name = model.model_config.get("validate_by_name", False)
         extras = validated.model_extra or {}
         extra_keys = answer.keys() & extras.keys()
         recognized_keys = extra_keys.copy()
         recognized_non_null = any(answer[key] is not None for key in extra_keys)
         for name, field in model.model_fields.items():
             alias = field.validation_alias
-            item = PydanticUndefined
-            key = name
-            if alias is not None and config.get("validate_by_alias", True):
-                for choice in (
-                    alias.choices if isinstance(alias, AliasChoices) else (alias,)
-                ):
-                    item = (
-                        choice.search_dict_for_path(answer)
-                        if isinstance(choice, AliasPath)
-                        else answer.get(choice, PydanticUndefined)
-                    )
-                    if item is not PydanticUndefined:
-                        key = (
-                            choice.path[0] if isinstance(choice, AliasPath) else choice
-                        )
-                        break
-            if item is PydanticUndefined and (
-                alias is None or config.get("validate_by_name", False)
-            ):
-                item = answer.get(name, PydanticUndefined)
-            if item is not PydanticUndefined:
+            aliases = alias.choices if isinstance(alias, AliasChoices) else (alias,)
+            choices = tuple(aliases) if by_alias and alias is not None else ()
+            if by_name or alias is None:
+                choices += (name,)
+            for choice in choices:
+                if isinstance(choice, AliasPath):
+                    key, item = choice.path[0], choice.search_dict_for_path(answer)
+                else:
+                    key, item = choice, answer.get(choice, PydanticUndefined)
+                if item is PydanticUndefined:
+                    continue
                 recognized_keys.add(key)
                 recognized_non_null |= item is not None
                 if not cls._recognizes_input_objects(item, getattr(validated, name)):
                     return False
+                break
         return (recognized_non_null or recognized_keys == answer.keys()) and all(
             cls._recognizes_input_objects(answer[key], extras[key])
             for key in extra_keys
@@ -122,9 +103,6 @@ class StructuredOutputAgent(Workflow):
     async def extract_structured_output(
         self, ctx: Context, ev: StartEvent
     ) -> StopEvent:
-        """
-        Validate the answer as JSON or fall back to structured prediction.
-        """
         logger.debug("🔍 Extracting structured output from final answer...")
 
         try:
@@ -132,7 +110,6 @@ class StructuredOutputAgent(Workflow):
                 structured_output = self.pydantic_model.model_validate_json(
                     self.answer_text
                 )
-                # Only JSON objects and arrays can contain discarded fields.
                 if self.answer_text.lstrip(" \t\r\n").startswith(
                     ("{", "[")
                 ) and not self._recognizes_input_objects(
@@ -140,7 +117,6 @@ class StructuredOutputAgent(Workflow):
                 ):
                     structured_output = None
 
-                # Only numbers in the alias-aware JSON-mode payload must be finite.
                 if structured_output is not None and _has_non_finite_float(
                     structured_output.model_dump(mode="json", by_alias=True)
                 ):
@@ -155,12 +131,10 @@ class StructuredOutputAgent(Workflow):
                 logger.debug(
                     "Direct JSON parsing did not produce usable structured output"
                 )
-                # Create prompt for extraction
                 prompt = PromptTemplate(
                     "Extract structured information from the following text:\n\n{text}"
                 )
 
-                # Use structured_predict to extract data
                 logger.info("🔍 StructuredOutput response:", extra={"color": "magenta"})
                 structured_output = await astructured_predict_with_retries(
                     self.llm, self.pydantic_model, prompt, text=self.answer_text
