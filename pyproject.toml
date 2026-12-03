@@ -1,6 +1,6 @@
 [project]
 name = "mobilerun"
-version = "0.7.4"
+version = "0.7.5"
 description = "A framework for controlling mobile devices through LLM agents"
 authors = [{ name = "Niels Schmidt", email = "niels@droidrun.ai" }]
 dependencies = [
