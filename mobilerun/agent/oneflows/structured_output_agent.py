@@ -6,6 +6,7 @@ Falls back to LLM extraction if validation or serialization fails, the result
 has non-finite floats, or input containers can't be matched to validated values.
 Every nonempty object matched to a model, including nested and root values,
 must contain a recognized field name, validation alias, or retained extra key.
+If any keys are discarded, a recognized input value must be non-null.
 Lists are matched by position, so custom validators that reorder items are not
 detected.
 """
@@ -83,10 +84,12 @@ class StructuredOutputAgent(Workflow):
         config = model.model_config
         extras = validated.model_extra or {}
         extra_keys = answer.keys() & extras.keys()
-        recognized = bool(extra_keys)
+        recognized_keys = extra_keys.copy()
+        recognized_non_null = any(answer[key] is not None for key in extra_keys)
         for name, field in model.model_fields.items():
             alias = field.validation_alias
             item = PydanticUndefined
+            key = name
             if alias is not None and config.get("validate_by_alias", True):
                 for choice in (
                     alias.choices if isinstance(alias, AliasChoices) else (alias,)
@@ -97,16 +100,20 @@ class StructuredOutputAgent(Workflow):
                         else answer.get(choice, PydanticUndefined)
                     )
                     if item is not PydanticUndefined:
+                        key = (
+                            choice.path[0] if isinstance(choice, AliasPath) else choice
+                        )
                         break
             if item is PydanticUndefined and (
                 alias is None or config.get("validate_by_name", False)
             ):
                 item = answer.get(name, PydanticUndefined)
             if item is not PydanticUndefined:
-                recognized = True
+                recognized_keys.add(key)
+                recognized_non_null |= item is not None
                 if not cls._recognizes_input_objects(item, getattr(validated, name)):
                     return False
-        return recognized and all(
+        return (recognized_non_null or recognized_keys == answer.keys()) and all(
             cls._recognizes_input_objects(answer[key], extras[key])
             for key in extra_keys
         )

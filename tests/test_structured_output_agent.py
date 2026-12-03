@@ -175,6 +175,11 @@ def run_agent():
             {"success": None, "darkModeEnabled": True},
         ),
         ("{}", DarkModeOutput(), {"success": None, "darkModeEnabled": None}),
+        (
+            '{"success":null}',
+            DarkModeOutput(),
+            {"success": None, "darkModeEnabled": None},
+        ),
         ("{}", DerivedOutput(), {"success": None, "summary": "unknown"}),
         ('{"extra": true}', ExtrasOutput(extra=True), {"extra": True}),
         ("[1, 2]", RootModel[list[int]]([1, 2]), [1, 2]),
@@ -193,6 +198,11 @@ def run_agent():
             '{"items": [{"value": "direct"}]}',
             AliasChoicesOutput(alternate="direct"),
             {"wireValue": "direct"},
+        ),
+        (
+            '{"items":[{"value":null}]}',
+            AliasChoicesOutput(),
+            {"wireValue": None},
         ),
         ('{"value":"direct"}', NameOnlyOutput(value="direct"), {"wireValue": "direct"}),
         (
@@ -227,6 +237,7 @@ def run_agent():
         "recognized-alias-with-ignored-extra",
         "recognized-field-name-with-ignored-extra",
         "empty-object-uses-schema-defaults",
+        "recognized-null-with-no-discarded-key",
         "empty-object-with-after-validator",
         "extras-only-allowed",
         "list-root",
@@ -234,6 +245,7 @@ def run_agent():
         "object-root",
         "alias-choice-string",
         "alias-choice-path",
+        "alias-path-null-with-no-discarded-key",
         "name-validation-with-alias-disabled",
         "recognized-nested-field",
         "recognized-list-element-field",
@@ -300,6 +312,18 @@ def test_scalar_normalized_by_before_validator_skips_second_parse(
         (
             '{"message":"Dark mode was successfully enabled"}',
             DarkModeOutput(success=True, dark_mode_enabled=True),
+        ),
+        (
+            '{"success":null,"message":"Dark mode enabled"}',
+            DarkModeOutput(dark_mode_enabled=True),
+        ),
+        (
+            '{"settings":{"darkModeEnabled":null,"message":"x"}}',
+            SettingsOutput(settings=DarkModeOutput(dark_mode_enabled=True)),
+        ),
+        (
+            '{"items":[{"value":null}],"message":"x"}',
+            AliasChoicesOutput(alternate="inferred"),
         ),
         (
             '{"message":"Dark mode was successfully enabled"}',
@@ -376,6 +400,9 @@ def test_scalar_normalized_by_before_validator_skips_second_parse(
         "code-fence",
         "unpaired-surrogate",
         "all-input-fields-ignored",
+        "only-recognized-field-is-null",
+        "only-recognized-nested-field-is-null",
+        "only-recognized-alias-path-is-null",
         "after-validator-sets-derived-field-but-all-input-fields-ignored",
         "alias-path-prefix-without-leaf",
         "validation-alias-overrides-alias",
