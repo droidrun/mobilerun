@@ -42,19 +42,22 @@ substitutes a minute plan, or bypasses core approval.
 
 ```python
 from mobilerun.clients.cloud.billing_policy import BillingPolicy
+from mobilerun.config.settings import get_settings
+from mobilerun.models import Billing
 from mobilerun_core import ConnectProxyRef
 
 # Can incur per-minute charges. The factory's HITL gate must approve creation.
-plan = BillingPolicy.cloud_phone_plan("minute")
-phone = await run.create_cloud(proxy=ConnectProxyRef(id=proxy_id), plan=plan)
+BillingPolicy(get_settings().MOBILERUN_BILLING).require(Billing.PAID, "Create cloud phone")
+phone = await run.create_cloud(proxy=ConnectProxyRef(id=proxy_id), plan="minute")
 async with phone:
     await phone.observe()
 ```
 
 Core terminates the phone on close unless you pass `keep=True`. Only
-`plan="minute"` supports `keep=False`. To use the included `subscription` default
-or the paid `auto` default, pass `keep=True`. Connecting to an existing ID never
-transfers phone ownership. Use `run.list_cloud_devices()` for discovery and
+`plan="minute"` supports `keep=False`. For `plan="subscription"` or `plan="auto"`,
+pass both the explicit plan and `keep=True`. See [Billing](#billing) for the
+required billing check. Connecting to an existing ID never transfers phone
+ownership. Use `run.list_cloud_devices()` for discovery and
 `run.cloud_device(id)` for status (`refresh()`), readiness, stop, resume, reboot,
 reset, rename and termination without a UI connection.
 
@@ -84,9 +87,10 @@ raises `BillingError`, and a lower mode raises `BillingRequired`
 with `needed`, `given`, and `operation`, all before transport. The order is
 `NO_COMMERCE < INCLUDED < PAID`. Import billing enums from `mobilerun.models`.
 
-`BillingPolicy.cloud_phone_plan()` resolves `MOBILERUN_BILLING` (default `paid`)
-unless given explicit `billing`. Call it before core phone creation to block
-`no_commerce` and select a permitted plan.
+Before core phone creation, pass your explicit billing mode or the configured
+`MOBILERUN_BILLING` (default `paid`) to `BillingPolicy` and call `require`.
+Require `INCLUDED` for `plan="subscription"` or `PAID` for `plan="auto"` or
+`plan="minute"`. Pass the chosen plan explicitly to `run.create_cloud`.
 
 For a single operation whose guard runs before side effects, call
 `await with_billing_retry(operation, billing, yes=False)` from
@@ -103,7 +107,6 @@ before hitting a billing guard.
 | `client.cloud_client` | `NO_COMMERCE` |
 | `ApiKeys.validate` | `NO_COMMERCE` |
 | `DeviceAuthorization.request_code`, `poll_token`, `fetch_session` | `NO_COMMERCE` |
-| `BillingPolicy.cloud_phone_plan` | `INCLUDED`; `PAID` for explicit `auto` or `minute` |
 | `Numbers.create`, `Mailboxes.create` | `INCLUDED`; `PAID` for `plan="rent"` |
 | `Numbers.list`, `retrieve`, `delete`, `countries`, `capacity`, `messages` | `NO_COMMERCE` |
 | `Numbers.send` | `PAID` |

@@ -118,7 +118,7 @@ module = [
     "mobilerun.cli.base.menu",
     "mobilerun.cli.base.prompts",
     "mobilerun.cli.base.render",
-    "mobilerun.cli.credentials.group",
+    "mobilerun.cli.credentials",
     "mobilerun.cli.devices.app",
     "mobilerun.cli.devices.file",
     "mobilerun.cli.devices.input",

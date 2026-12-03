@@ -5,7 +5,6 @@ import asyncio
 from mobilerun_core import ActionCall, ActionEvent, AsyncDevice
 
 from mobilerun.config.settings import get_settings
-from mobilerun.models import Fingerprint
 
 from .evidence import ScreenSample
 from .recording import ActionRecording
@@ -15,11 +14,6 @@ class ScreenRecording(ActionRecording):
     """Add fresh UI and original PNG evidence before and after each action."""
 
     _before: ScreenSample | None = None
-
-    async def checkpoint(self) -> Fingerprint | None:
-        """Read a structural guard without creating a row or writing files."""
-        sample = await self._sample() if self._allowed() else None
-        return sample.fingerprint(self.redactor) if sample is not None else None
 
     async def before_action(self, device: AsyncDevice, call: ActionCall) -> None:
         """Read pre-action evidence from the same device outside its transport lock."""

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import inspect
 import re
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import wraps
 from typing import Any, ParamSpec, TypeAlias, TypeVar, overload
@@ -68,7 +68,9 @@ def bind_atomic(
 
 
 @overload
-def function(fn: Callable[P, Awaitable[R]], /) -> Callable[P, Awaitable[R]]: ...
+def function(
+    fn: Callable[P, Awaitable[R]], /
+) -> Callable[P, Coroutine[Any, Any, R]]: ...
 
 
 @overload
@@ -78,7 +80,7 @@ def function(
     description: str | None = None,
     to_atomic: AtomicFactory | None = None,
     sensitive_parameters: Sequence[str] = (),
-) -> Callable[[Callable[P, Awaitable[R]]], Callable[P, Awaitable[R]]]: ...
+) -> Callable[[Callable[P, Awaitable[R]]], Callable[P, Coroutine[Any, Any, R]]]: ...
 
 
 def function(
@@ -90,12 +92,14 @@ def function(
     to_atomic: AtomicFactory | None = None,
     sensitive_parameters: Sequence[str] = (),
 ) -> (
-    Callable[P, Awaitable[R]]
-    | Callable[[Callable[P, Awaitable[R]]], Callable[P, Awaitable[R]]]
+    Callable[P, Coroutine[Any, Any, R]]
+    | Callable[[Callable[P, Awaitable[R]]], Callable[P, Coroutine[Any, Any, R]]]
 ):
     """Expose an async method, optionally replacing its tool with atomic aliases."""
 
-    def decorate(method: Callable[P, Awaitable[R]]) -> Callable[P, Awaitable[R]]:
+    def decorate(
+        method: Callable[P, Awaitable[R]],
+    ) -> Callable[P, Coroutine[Any, Any, R]]:
         if not inspect.iscoroutinefunction(method):
             raise TypeError("Tool functions must be async")
         signature = inspect.signature(method)

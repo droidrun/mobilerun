@@ -62,6 +62,7 @@ async def main(
         if answer.strip().lower() not in {"y", "yes"}:
             print("Cancelled.")
             return
+    BillingPolicy(billing).require(Billing.PAID, "Create cloud phone")
     print("── cloud phone demo: start ──")
 
     # Step 1: Reuse or buy a US proxy, then create a temporary cloud phone.
@@ -79,7 +80,7 @@ async def main(
             cloud_client(billing=billing) as client,
             await run.create_cloud(
                 name="cloud-phone-demo",
-                plan=BillingPolicy.cloud_phone_plan("minute", billing=billing),
+                plan="minute",
                 keep=False,
                 proxy=proxy.as_device_proxy(),
             ) as phone,

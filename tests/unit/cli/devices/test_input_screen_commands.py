@@ -123,9 +123,17 @@ def test_tap_prompts_after_connecting_and_hides_url_secrets(factory, monkeypatch
     assert factory.driver.calls == [("tap", (0, 12), {})]
 
 
+def test_clipboard_group_help_does_not_limit_clipboard_to_cloud() -> None:
+    result = CliRunner().invoke(device, ["input", "clipboard", "--help"])
+    assert result.exit_code == 0
+    assert "clipboard text" in result.stdout
+    assert "cloud device" not in result.stdout
+
+
 @pytest.mark.parametrize("verb", ["get", "set"])
+@pytest.mark.parametrize("target", ["cloud", "portal"])
 def test_clipboard_trace_and_output(
-    factory: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, verb: str
+    factory: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, verb: str, target: str
 ) -> None:
     monkeypatch.setattr(
         selection.LoginStore, "resolve_api_key", lambda self: "test-key"
@@ -133,14 +141,25 @@ def test_clipboard_trace_and_output(
     factory.driver.supported.update({"get_clipboard", "set_clipboard"})
     factory.driver.clipboard = "clipboard content"
     args = ["clipboard", verb, *(["private text"] if verb == "set" else [])]
-    result = CliRunner().invoke(device, ["input", *args, CLOUD_ID])
+    device_args = [CLOUD_ID] if target == "cloud" else ["http://portal", "--android"]
+    result = CliRunner().invoke(device, ["input", *args, *device_args])
     assert result.exit_code == 0, (result.output, result.exception)
     if verb == "get":
         assert factory.driver.calls == [("get_clipboard", (), {})]
         assert result.stdout == "clipboard content\n"
     else:
         assert factory.driver.calls == [("set_clipboard", ("private text",), {})]
-        assert result.stdout == f"✓ Clipboard set on {CLOUD_ID}\n"
+        assert result.stdout == f"✓ Clipboard set on {device_args[0]}\n"
+
+
+@pytest.mark.parametrize("verb", ["get", "set"])
+def test_unsupported_portal_clipboard_is_a_clean_error(factory, verb) -> None:
+    args = ["clipboard", verb, *(["private text"] if verb == "set" else [])]
+    result = CliRunner().invoke(device, ["input", *args, "http://portal", "--android"])
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert result.stderr.startswith(f"Error: '{verb}_clipboard' is not supported")
+    assert factory.driver.calls == []
 
 
 def test_screenshot_saves_bytes_and_prints_path(

@@ -16,7 +16,6 @@ from mobilerun_core import ConnectProxyRef  # noqa: E402
 
 from mobilerun.cli.devices.base.selection import open_client  # noqa: E402
 from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
-from mobilerun.clients.cloud.billing_policy import BillingPolicy  # noqa: E402
 from mobilerun.config.settings import get_settings  # noqa: E402
 from mobilerun.core.phone_number import CloudPhoneNumber  # noqa: E402
 from mobilerun.core.proxy import CloudRotatingProxy  # noqa: E402
@@ -90,7 +89,7 @@ async def main(args: argparse.Namespace) -> None:
                 hitl_gate=cli_hitl_gate(yes=True), cloud=True
             ) as run:
                 phone = await run.create_cloud(
-                    plan=BillingPolicy.cloud_phone_plan(phone_plan, billing=billing),
+                    plan=phone_plan,
                     proxy=proxy,
                 )
                 await number.attach(phone)

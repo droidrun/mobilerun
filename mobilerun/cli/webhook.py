@@ -17,7 +17,7 @@ from mobilerun.core.webhooks import (
     CloudWebhooks,
     validate_webhook_url,
 )
-from mobilerun.errors.cloud import CloudConflict, CloudValidationError
+from mobilerun.errors.cloud import CloudAPIError, CloudConflict, CloudValidationError
 from mobilerun.models import WebhookEndpoint
 from mobilerun.utils.redaction import mask_url
 
@@ -110,9 +110,12 @@ def register(url: str | None, event_types: tuple[str, ...], as_json: bool) -> No
         try:
             endpoint = asyncio.run(hooks.register(destination, event_types=event_types))
         except CloudConflict as exc:
-            if exc.code != "webhook_duplicate_url":
+            if exc.status != 409 or exc.code != "request_failed":
                 raise
-            endpoint = asyncio.run(hooks.find_by_url(destination))
+            try:
+                endpoint = asyncio.run(hooks.find_by_url(destination))
+            except CloudAPIError:
+                endpoint = None
             if endpoint is None:
                 raise
             created = False

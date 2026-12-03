@@ -11,7 +11,6 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from mobilerun_core import CloudPlan
 from mobilerun_sdk import (
     APIConnectionError,
     APIStatusError,
@@ -46,7 +45,6 @@ from mobilerun.errors import (
     CredentialFormatError,
     CredentialReadError,
 )
-from mobilerun.errors.cloud import BillingRequired
 from mobilerun.models.billing import Billing
 from tests.support.paths import REPO_ROOT
 
@@ -223,51 +221,6 @@ def test_resource_calls_cannot_skip_policy(adapter, resource, mode):
         create.assert_awaited_once_with(billing_preference=expected)
 
 
-@pytest.mark.parametrize("setting", list(Billing))
-@pytest.mark.parametrize(
-    "explicit", [None, *Billing, "paid", "included", "no_commerce"]
-)
-def test_cloud_phone_billing_resolution(
-    monkeypatch: pytest.MonkeyPatch, setting: Billing, explicit: Billing | str | None
-) -> None:
-    monkeypatch.setenv("MOBILERUN_BILLING", setting.value)
-    effective = setting if explicit is None else Billing(explicit)
-    if effective is Billing.NO_COMMERCE:
-        with pytest.raises(BillingRequired) as error:
-            BillingPolicy.cloud_phone_plan(billing=explicit)
-        assert error.value.given is Billing.NO_COMMERCE
-        assert error.value.needed is Billing.INCLUDED
-    else:
-        assert BillingPolicy.cloud_phone_plan(billing=explicit) == (
-            "auto" if effective is Billing.PAID else "subscription"
-        )
-
-
-@pytest.mark.parametrize(
-    "mode,plan,expected",
-    [
-        ("paid", "auto", "auto"),
-        ("paid", "minute", "minute"),
-        ("paid", "subscription", "subscription"),
-        ("included", "subscription", "subscription"),
-        ("included", "auto", Billing.PAID),
-        ("included", "minute", Billing.PAID),
-        ("no_commerce", "auto", Billing.PAID),
-        ("no_commerce", "minute", Billing.PAID),
-        ("no_commerce", "subscription", Billing.INCLUDED),
-    ],
-)
-def test_cloud_phone_plan_policy(
-    mode: Billing | str, plan: CloudPlan, expected: CloudPlan | Billing
-) -> None:
-    if isinstance(expected, Billing):
-        with pytest.raises(BillingRequired) as error:
-            BillingPolicy.cloud_phone_plan(plan, billing=mode)
-        assert error.value.needed is expected
-    else:
-        assert BillingPolicy.cloud_phone_plan(plan, billing=mode) == expected
-
-
 @pytest.mark.parametrize(
     "adapter,resource",
     [(numbers, "numbers"), (mailboxes, "mailboxes")],
@@ -314,10 +267,10 @@ def test_extra_body_cannot_reach_transport(adapter, field):
     assert not seen
 
 
-def test_cloud_phone_rejects_invalid_billing_before_core() -> None:
+def test_policy_rejects_invalid_billing_without_exposing_value() -> None:
     canary = "invalid-billing-canary"
     with pytest.raises(BillingError) as error:
-        BillingPolicy.cloud_phone_plan(billing=canary)
+        BillingPolicy(canary).require(Billing.PAID, "Create cloud phone")
     assert error.value.code == "invalid_billing"
     assert canary not in str(error.value)
 

@@ -21,7 +21,11 @@ from mobilerun.core.extensions import function
 from mobilerun.core.mailbox.base import Mailbox
 from mobilerun.errors import ExtensionClosed, PaymentRequired
 from mobilerun.models.billing import Billing, ResourcePlan
-from mobilerun.models.checkout import CheckoutCallback, PaymentSnapshot
+from mobilerun.models.checkout import (
+    AWAITING_PAYMENT_STATUSES,
+    CheckoutCallback,
+    PaymentSnapshot,
+)
 from mobilerun.models.context import ContextItem
 from mobilerun.utils.checkout.presentation import CheckoutMode, checkout_callback
 from mobilerun.utils.codes import verification_read_codes, wait_for_code
@@ -109,13 +113,13 @@ class CloudMailbox(Mailbox):
                 response = (
                     await self._mailboxes.retrieve(self.id)
                     if self._on_checkout is not None
-                    and created.data.status in ("awaiting_payment", "pending_payment")
+                    and created.data.status in AWAITING_PAYMENT_STATUSES
                     else created
                 )
             else:
                 response = await self._mailboxes.retrieve(self.id)
             self._address = response.data.address
-        if response.data.status in ("awaiting_payment", "pending_payment"):
+        if response.data.status in AWAITING_PAYMENT_STATUSES:
             await PaymentFlow(
                 "mailbox",
                 self.id,
@@ -147,12 +151,11 @@ class CloudMailbox(Mailbox):
                         self._address = data.address
                     if data.status == "active" and data.address:
                         return
-                    if data.status not in (
+                    if data.status not in {
+                        *AWAITING_PAYMENT_STATUSES,
                         "active",
                         "provisioning",
-                        "awaiting_payment",
-                        "pending_payment",
-                    ):
+                    }:
                         raise RuntimeError(
                             f"Mailbox {self.id} cannot become ready (status: {data.status})"
                         )

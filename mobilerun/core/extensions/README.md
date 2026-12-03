@@ -64,9 +64,16 @@ assert await labels.lookup("archive") == "ARCHIVE"
 | `functions.py` | `@function` declarations and `bind_atomic` |
 | `tool.py` | Tool descriptor and validated invocation |
 | `helpers/compiler.py` | Ordered tool discovery, schemas, and atomic expansion |
-| `base.py` | Extension name, context, and lifecycle |
+| `base.py` | Extension name, context, lifecycle, and pairing |
 
 Call `await extension.close()` to release resources owned by the extension.
 An extension that needs a phone receives it explicitly; the operator does not
 attach or close borrowed extensions. See [operators](../operator/README.md) for
 composition and context.
+
+Declare the native device actions an extension needs in `requires`.
+`check_bind(device, *, native=True)` validates the pairing without binding or
+acting on the device. Overrides must accept `native` and call
+`super().check_bind(device, native=native)` to retain base validation.
+Cloud task operators pass `native=False`: skip checks for native device
+actions, but still reject closed extensions and invalid device pairings.

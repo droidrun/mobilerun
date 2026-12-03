@@ -99,11 +99,13 @@ def test_only_purchased_proxy_is_released_on_close(
         monkeypatch.setattr(account.Proxies, "buy", purchase)
         monkeypatch.setattr(account.Proxies, "cancel", release)
         await CloudFixedProxy(ConnectProxyRef("borrowed")).close()
-        owned = await CloudFixedProxy.purchase("de")
+        owned = await CloudFixedProxy.purchase("de", name="german_proxy")
         assert owned.as_device_proxy() == ConnectProxyRef("bought")
+        assert owned.name == "german_proxy"
         await owned.close()
         await owned.close()
         assert [call.args for call in release.await_args_list] == [("bought",)]
+        assert purchase.await_count == 1
         assert purchase.await_args is not None
         assert purchase.await_args.kwargs["type"] == "dedicated_residential"
         product = await account.purchase_connect_proxy("de")

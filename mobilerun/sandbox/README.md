@@ -350,7 +350,7 @@ for the paid, device-free lifecycle check and its cleanup procedure.
 
 ### Send a function result to a webhook
 
-[Register an HTTPS receiver](../cli/webhook/README.md), then pass the returned endpoint UUID, not the URL:
+[Register an HTTPS receiver](../cli/README.md#webhook), then pass the returned endpoint UUID, not the URL:
 
 ```sh
 mobilerun webhook register https://receiver.example/results

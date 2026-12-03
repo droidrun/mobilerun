@@ -6,7 +6,6 @@ from typing import ClassVar, Generic, Literal
 
 CloudErrorCode = Literal[
     "request_failed",
-    "webhook_duplicate_url",
     "webhook_registration_in_progress",
     "webhook_replay_deleted",
     "missing_token",
@@ -285,7 +284,6 @@ class CloudError(MobilerunError):
                     hint = fields["_hint"]
                 break
         hints = {
-            "webhook_duplicate_url": "A webhook already exists for this URL.",
             "webhook_registration_in_progress": "Webhook registration is still in progress; retry with the same key.",
             "webhook_replay_deleted": "The webhook created with this key has been deleted.",
             "request_failed": hint,

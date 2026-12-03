@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 from mobilerun_core import (
     ConnectProxyRef,
+    HttpProxy,
     ProxyAlreadyConfigured,
     ProxyStatus,
     UnsupportedOperation,
@@ -14,8 +15,31 @@ from mobilerun_core import (
 
 from mobilerun.core.extensions import compile_tools, tool_dispatch_guard
 from mobilerun.core.proxy import CloudFixedProxy, CloudSocks5Proxy
+from mobilerun.core.proxy.base import Proxy
+from mobilerun.errors.operators import ExtensionBindError
 from mobilerun.errors.tools import ToolInvocationError
 from tests.support.devices import FakeDriver, fake_device
+
+
+@pytest.mark.parametrize("binding", ["same", "different", "unbound", "wrong_type"])
+def test_proxy_pairing_checks_handle_and_value_type(monkeypatch, binding) -> None:
+    phone = fake_device()
+    monkeypatch.setattr(phone, "supports", {"set_proxy", "proxy_status"}.__contains__)
+    monkeypatch.setattr(phone, "proxy_types", (HttpProxy,))
+    if binding == "wrong_type":
+        proxy = Proxy(ConnectProxyRef("borrowed"), device=phone)
+        with pytest.raises(ExtensionBindError, match="ConnectProxyRef"):
+            proxy.check_bind(phone)
+    else:
+        target = {"same": phone, "different": fake_device()}.get(binding)
+        proxy = Proxy(HttpProxy("example.test", 8080), device=target)
+        if binding == "same":
+            proxy.check_bind(phone)
+        else:
+            with pytest.raises(
+                ExtensionBindError, match="bound to the supplied device"
+            ):
+                proxy.check_bind(phone)
 
 
 def test_proxy_tools_and_explicit_replacement_reach_core_device(

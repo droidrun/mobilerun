@@ -19,14 +19,14 @@ from prompt_toolkit.application import create_app_session
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
+import mobilerun.cli.credentials as credentials
+import mobilerun.cli.proxy as proxy
 from mobilerun.cli.base import menu, prompts, safety
 from mobilerun.cli.base.prompts import SelectChoice, select_prompt_async
-from mobilerun.cli.credentials import group as credentials
 from mobilerun.cli.devices.app.uninstall import uninstall
 from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.utils import approval
 from mobilerun.cli.devices.utils.prompts import pickers
-from mobilerun.cli.proxy import group as proxy
 from mobilerun.clients.local.login_store import LoginStore
 from tests.support.devices import FakeDriver, fake_device
 
@@ -508,7 +508,7 @@ def test_json_redirect_does_not_make_stdout_noninteractive_look_interactive(
 ):
     import sys
 
-    from mobilerun.cli.proxy import group
+    import mobilerun.cli.proxy as group
     from mobilerun.clients.cloud import client as connection
 
     client = AsyncMock(side_effect=AssertionError("must not construct a client"))
@@ -657,13 +657,13 @@ def test_unknown_command_suggests_nearest_match() -> None:
     "module_name,command,args,action",
     [
         (
-            "mobilerun.cli.mailbox.group",
+            "mobilerun.cli.mailbox",
             "mailbox",
             ["release", "id1"],
             "release mailbox",
         ),
         (
-            "mobilerun.cli.phone_number.group",
+            "mobilerun.cli.phone_number",
             "number",
             ["release", "id1"],
             "release number",
@@ -776,7 +776,7 @@ def test_root_help_contains_examples() -> None:
 def test_release_warns_and_yes_skips_confirmation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from mobilerun.cli.mailbox import group
+    import mobilerun.cli.mailbox as group
 
     release = AsyncMock(
         return_value=SimpleNamespace(data=SimpleNamespace(status="cancel_scheduled"))

@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import builtins
 from datetime import datetime
-from typing import Literal, TypedDict, Unpack, cast
+from typing import Literal, Unpack, cast
 
-import httpx
 from mobilerun_sdk import AsyncMobilerun
-from mobilerun_sdk._types import Body, Headers, NotGiven, Query
 from mobilerun_sdk.types import (
     NumberCapacityResponse,
     NumberCountriesResponse,
@@ -23,6 +21,7 @@ from mobilerun_sdk.types.numbers.message_list_response import Item as MessageIte
 
 from mobilerun.clients.cloud.payments import PaymentFlow
 from mobilerun.clients.cloud.resource import CloudResource
+from mobilerun.clients.cloud.types import RequestOptions
 from mobilerun.errors import (
     CloudAPIError,
     CloudConflict,
@@ -30,28 +29,25 @@ from mobilerun.errors import (
     PurchaseInProgress,
 )
 from mobilerun.models.billing import Billing, ResourcePlan
-from mobilerun.models.checkout import Checkout, CheckoutCallback, PaymentSnapshot
+from mobilerun.models.checkout import (
+    AWAITING_PAYMENT,
+    Checkout,
+    CheckoutCallback,
+    PaymentSnapshot,
+)
 from mobilerun.utils.checkout.presentation import CheckoutMode, checkout_callback
 from mobilerun.utils.timestamps import to_api_timestamp
 
 
-class NumberCreateOptions(TypedDict, total=False):
+class NumberCreateOptions(RequestOptions, total=False):
     country: str
     label: str | None
-    extra_headers: Headers | None
-    extra_query: Query | None
-    extra_body: Body | None
-    timeout: float | httpx.Timeout | None | NotGiven
     idempotency_key: str | None
 
 
-class MessageOptions(TypedDict, total=False):
+class MessageOptions(RequestOptions, total=False):
     direction: Literal["all", "inbound", "outbound"]
     since: str | datetime
-    extra_headers: Headers | None
-    extra_query: Query | None
-    extra_body: Body | None
-    timeout: float | httpx.Timeout | None | NotGiven
 
 
 class Numbers(CloudResource):
@@ -118,7 +114,7 @@ class Numbers(CloudResource):
                     pending = [
                         item
                         for item in await self._list_pages(sdk)
-                        if item.state in {"awaiting_payment", "provisioning"}
+                        if item.state in {AWAITING_PAYMENT, "provisioning"}
                     ]
             except CloudAPIError:
                 # If lookup fails, keep the original purchase conflict.
@@ -133,7 +129,7 @@ class Numbers(CloudResource):
             country = params.get("country")
             # Provisioning may represent an included slot, not a paid checkout.
             if (
-                item.state == "awaiting_payment"
+                item.state == AWAITING_PAYMENT
                 and (
                     country is None
                     or (item.country_code or "").upper() == country.upper()

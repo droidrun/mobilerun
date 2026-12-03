@@ -62,25 +62,41 @@ def core(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     )
 
 
-@pytest.mark.parametrize("args", [["get"], ["set", "text"]])
-@pytest.mark.parametrize(
-    "target_args", [["emulator-5554"], ["http://ios.test", "--ios"]]
-)
-def test_clipboard_rejects_local_without_accessing_clipboard(
-    core: SimpleNamespace, args: list[str], target_args: list[str]
+@pytest.mark.parametrize("verb", ["get", "set"])
+@pytest.mark.parametrize("supported", [True, False], ids=["supported", "unsupported"])
+def test_portal_clipboard_uses_core_capabilities(
+    core: SimpleNamespace, verb: str, supported: bool
 ) -> None:
+    action = f"{verb}_clipboard"
+    if supported:
+        core.driver.supported.add(action)
+        core.driver.clipboard = "previous text"
     core.connect.side_effect = None
     core.connect.return_value = fake_device(driver=core.driver)
+    args = [verb, "text"] if verb == "set" else [verb]
     result = CliRunner().invoke(
-        device, ["input", "clipboard", *args, "--device", *target_args]
+        device,
+        ["input", "clipboard", *args, "--device", "http://portal.test", "--android"],
     )
 
-    assert result.exit_code == 2, result.output
-    assert "Clipboard commands require a cloud device ID." in result.stderr
-    assert "Traceback" not in result.output
+    if supported:
+        assert result.exit_code == 0, result.output
+        assert result.stderr == ""
+        assert core.driver.calls == [(action, tuple(args[1:]), {})]
+        if verb == "get":
+            assert result.stdout == "previous text\n"
+        else:
+            assert core.driver.clipboard == "text"
+    else:
+        assert result.exit_code == 1, result.output
+        assert result.stdout == ""
+        assert result.stderr.startswith(
+            f"Error: {action!r} is not supported on backend="
+        )
+        assert "Traceback" not in result.output
+        assert core.driver.calls == []
     core.connect.assert_awaited_once()
     core.close.assert_awaited_once()
-    assert core.driver.calls == []
 
 
 def test_location_prompts_for_device_before_coordinates(
@@ -305,7 +321,7 @@ else:
 def test_number_read_views_use_visual_language_and_keep_json(
     monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
-    module = importlib.import_module("mobilerun.cli.phone_number.group")
+    module = importlib.import_module("mobilerun.cli.phone_number")
     entry = (
         {"country": "US", "name": "United States", "in_stock": True, "plan_id": "plan"}
         if kind == "countries"
@@ -341,7 +357,7 @@ def test_workspace_upload_acknowledgements(
 
     from mobilerun.models import App
 
-    module = importlib.import_module("mobilerun.cli.workspace.group")
+    module = importlib.import_module("mobilerun.cli.workspace")
     path = tmp_path / "app.apk"
     path.write_bytes(b"fake")
     monkeypatch.setattr(

@@ -11,9 +11,7 @@ from mobilerun.cli.devices.utils.prompts.pickers import require_text
 @click.argument("text", required=False)
 @device_command
 async def clipboard_set(text: str | None, device: AsyncDevice) -> None:
-    """Set clipboard text on a cloud device."""
-    if device.info().backend != "cloud":
-        raise click.UsageError("Clipboard commands require a cloud device ID.")
+    """Set the device's clipboard text."""
     text = await require_text(text, "text")
     await device.set_clipboard(text)
     render.success(f"Clipboard set on {display_label(device.device_id)}")

@@ -175,15 +175,18 @@ def test_timeout_message():
     assert "Timed out after 30s" in CliRunner().invoke(command).output
 
 
-@pytest.mark.parametrize("module_name", ["anthropic", "langfuse", "openinference"])
-def test_known_optional_dependency_message(module_name):
+@pytest.mark.parametrize(
+    "module_name", ["anthropic", "langfuse", "openinference", "mobilerun.internal"]
+)
+def test_missing_module_uses_sanitized_generic_error(module_name):
     @click.command()
     def command():
         render_error(ModuleNotFoundError("private failure detail", name=module_name))
 
     output = CliRunner().invoke(command).output
-    assert "install the mobilerun-agents add-on" in output
+    assert "unexpected failure (use --debug for details)" in output
     assert "private failure detail" not in output
+    assert module_name not in output
 
 
 def test_account_canonical_and_auth_alias():
@@ -289,14 +292,6 @@ def test_skill_list_shows_installed_targets(monkeypatch):
     result = CliRunner().invoke(module.list_command, [])
     assert result.exit_code == 0, result.output
     assert "claude:user" in result.output
-
-
-def test_unknown_missing_module_keeps_debug_hint():
-    @click.command()
-    def command():
-        render_error(ModuleNotFoundError("missing", name="mobilerun.internal"))
-
-    assert "--debug" in CliRunner().invoke(command).output
 
 
 def test_variadic_picker_cancel_is_clean(monkeypatch):

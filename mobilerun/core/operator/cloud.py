@@ -45,6 +45,12 @@ class CloudTaskOperator(Operator):
         )
         self._tasks = Tasks(client=client, billing=self._billing)
 
+    def preflight(self, device: AsyncDevice) -> None:
+        """Check the pairing without requiring native verbs for the remote agent."""
+        self.check(device)
+        for extension in self.extensions:
+            extension.check_bind(device, native=False)
+
     def check(self, device: AsyncDevice) -> None:
         if device.info().backend != "cloud":
             raise OperatorNotSupported(

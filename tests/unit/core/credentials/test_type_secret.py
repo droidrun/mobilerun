@@ -27,6 +27,7 @@ from mobilerun.core.extensions import compile_tools
 from mobilerun.core.runs import ActionRecording
 from mobilerun.errors import CredentialError, CredentialFieldNotFound
 from mobilerun.errors.credentials import CredentialReadError
+from mobilerun.macro.errors import MacroSecretError
 from mobilerun.macro.models import MacroStep
 from mobilerun.macro.player import MacroPlayer
 from mobilerun.models.cloud_task import CloudCredentialReference
@@ -55,6 +56,26 @@ def test_type_secret_requires_explicit_device() -> None:
     assert asyncio.run(vault.list()) == [
         {"package": None, "name": "github", "fields": ["password"]}
     ]
+
+
+@pytest.mark.anyio
+async def test_macro_rejects_vault_without_protected_typing_before_playback() -> None:
+    driver = FakeDriver(supported={"tap"})
+    async with fake_device(driver=driver) as device:
+        vault = DictCredentials({"login": CANARY}, device=device)
+        player = MacroPlayer(device, extensions=[vault])
+        steps = [
+            MacroStep(schema_version=2, i=1, action="tap", args={"x": 1, "y": 2}),
+            MacroStep(
+                schema_version=2,
+                i=2,
+                action="extension_call",
+                args={"name": "vault.type_secret", "arguments": {"name": "login"}},
+            ),
+        ]
+        with pytest.raises(MacroSecretError, match="type_secret.*step 2"):
+            await player.replay_macro(steps)
+    assert driver.calls == []
 
 
 def test_compile_secret_atomics_without_exposing_values() -> None:

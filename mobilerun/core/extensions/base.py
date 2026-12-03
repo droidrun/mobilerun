@@ -7,6 +7,9 @@ import re
 from collections.abc import Sequence
 from typing import ClassVar
 
+from mobilerun_core import AsyncDevice
+
+from mobilerun.errors.operators import ExtensionBindError, ExtensionClosed
 from mobilerun.models.cloud_task import CloudTaskInputs
 from mobilerun.models.context import ContextItem
 
@@ -16,6 +19,7 @@ class Extension:
 
     default_name: ClassVar[str] = "extension"
     cloud_native: ClassVar[bool] = False
+    requires: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(self, *, name: str | None = None) -> None:
         self._name = self.default_name if name is None else name
@@ -27,6 +31,18 @@ class Extension:
     @property
     def name(self) -> str:
         return self._name
+
+    def check_bind(self, device: AsyncDevice, *, native: bool = True) -> None:
+        """Validate pairing; ``native=False`` skips only native device checks."""
+        if self._closed:
+            raise ExtensionClosed(f"Extension {self.name!r} is closed")
+        if not native:
+            return
+        missing = sorted(verb for verb in self.requires if not device.supports(verb))
+        if missing:
+            raise ExtensionBindError(
+                f"Extension {self.name!r} requires device actions: {', '.join(missing)}"
+            )
 
     async def context(self) -> Sequence[ContextItem]:
         """Return public metadata for an operator."""

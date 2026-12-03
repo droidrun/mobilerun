@@ -19,9 +19,7 @@ async with ScreenRecording(phone, runs_dir=Path("runs")) as rec:
 
 `ActionRecording` installs exclusive core action hooks and writes action rows.
 `ScreenRecording` adds fresh UI state and original PNG bytes before
-and after each action; ordinary reads generate no rows. Its async
-`checkpoint()` returns a structural fingerprint when available, without writing
-a row. The action-only checkpoint is a no-op. Post-action capture uses an
+and after each action; ordinary reads generate no rows. Post-action capture uses an
 unrecorded host timer set by `MOBILERUN_RUN_SETTLE_SECONDS` (`0` disables it).
 
 Drive each device from only one task at a time while recording. Core does not
@@ -74,13 +72,14 @@ appropriate.
 | --- | --- |
 | `recording.py` | Action hooks and extension recording scopes |
 | `outcome.py` | Capture literal tool failure without keeping the tool response |
-| `screen.py` | Screen recording and checkpoints |
+| `screen.py` | Screen recording |
 | `evidence.py` | Capture and write normalized, redacted native UI evidence and original PNGs |
 | `writer.py` | Append JSONL rows, publish run metadata and collect committed step IDs |
-| `helpers/policy.py` | Task-local recording vetoes and attribution |
+| [`utils/recording/policy.py`](../../utils/recording/policy.py) | Task-local recording vetoes and attribution |
 | `__init__.py` | Public run API |
 
-`RunWriter` also accepts caller-built rows. Those callers must redact values
-themselves. Each append advances `step_index` only after the row is written;
+`RunWriter` takes a factory for the initial `RunRecord` and accepts caller-built
+rows. Those callers must redact values themselves. Each append advances
+`step_index` only after the row is written;
 `finish()` atomically replaces `run.json`. Runs cannot be resumed and are not
 crash-durable. See [run values](../../models/recording.py).

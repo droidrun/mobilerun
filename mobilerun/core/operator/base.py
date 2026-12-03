@@ -56,7 +56,7 @@ class Operator(ABC):  # noqa: B024 - the base implementation deliberately raises
         timeout: float | None = None,
     ) -> ExecutionResult[T]:
         """Validate the device pairing and execute an instruction."""
-        self.check(device)
+        self.preflight(device)
         return await self._execute(
             device, instruction, output=output, max_steps=max_steps, timeout=timeout
         )
@@ -82,6 +82,12 @@ class Operator(ABC):  # noqa: B024 - the base implementation deliberately raises
         if not result.passed:
             raise ExpectationFailed(result)
         return result
+
+    def preflight(self, device: AsyncDevice) -> None:
+        """Validate extensions and the operator before executing on a device."""
+        for extension in self.extensions:
+            extension.check_bind(device)
+        self.check(device)
 
     def check(self, device: AsyncDevice) -> None:  # noqa: B027
         """Validate a pairing before use."""

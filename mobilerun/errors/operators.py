@@ -14,6 +14,10 @@ class ExtensionNotSupported(DeviceError):
     value_safe = True
 
 
+class ExtensionBindError(ExtensionNotSupported):
+    """An extension cannot be paired with the supplied device."""
+
+
 class ExtensionClosed(DeviceError):
     """The extension is shutting down or has already released its resource."""
 

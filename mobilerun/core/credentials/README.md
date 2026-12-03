@@ -68,4 +68,4 @@ masks for replay. This does not redact screenshot pixels.
 
 See [credential models](../../models/credentials.py),
 [credential utilities](../../utils/credentials/README.md),
-[extensions](../extensions/README.md) and [credential CLI](../../cli/credentials/README.md).
+[extensions](../extensions/README.md) and [credential CLI](../../cli/README.md#credentials).

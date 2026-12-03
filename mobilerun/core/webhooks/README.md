@@ -52,5 +52,5 @@ Set `MOBILERUN_WEBHOOK_PAGE_SIZE` and `MOBILERUN_WEBHOOK_PING_TIMEOUT` via
 
 `ping` uses the SDK’s `webhooks.test_delivery(id)` (`POST /webhooks/{id}/test`). The service signs and attempts delivery before returning the outcome and HTTP status, so there is no need to poll delivery history. Receiver error text is not returned. The SDK also exposes `deliveries.list_for_webhook` and `deliveries.retrieve_attempts` for history. See the [backend implementation](https://github.com/droidrun/webhooks-api/blob/94783f57f4c7c4e7c014ae3fcaf91c0b39396e09/src/modules/endpoints/service/endpoints.service.ts#L495-L530).
 
-See the [endpoint model](../../models/webhooks.py), [webhook CLI](../../cli/webhook/README.md),
+See the [endpoint model](../../models/webhooks.py), [webhook CLI](../../cli/README.md#webhook),
 and [sandbox result delivery](../../sandbox/README.md#send-a-function-result-to-a-webhook).

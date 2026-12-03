@@ -28,7 +28,11 @@ from mobilerun.errors import (
 )
 from mobilerun.errors.cloud import CloudAPIError, NumberAttachmentConflict
 from mobilerun.models.billing import Billing, ResourcePlan
-from mobilerun.models.checkout import CheckoutCallback, PaymentSnapshot
+from mobilerun.models.checkout import (
+    AWAITING_PAYMENT,
+    CheckoutCallback,
+    PaymentSnapshot,
+)
 from mobilerun.models.context import ContextItem
 from mobilerun.utils.checkout.presentation import CheckoutMode, checkout_callback
 from mobilerun.utils.codes import extract_code, verification_read_codes, wait_for_code
@@ -134,7 +138,7 @@ class CloudPhoneNumber(PhoneNumber):
                 self._id = data.number_id
                 self._owned = True
                 self._phone_number = None
-                if self._on_checkout is not None and data.state == "awaiting_payment":
+                if self._on_checkout is not None and data.state == AWAITING_PAYMENT:
                     ready = (await self._numbers.retrieve(self.id)).data
                     self._phone_number = ready.phone_number
                     data = ready
@@ -145,7 +149,7 @@ class CloudPhoneNumber(PhoneNumber):
                 self._phone_number = data.phone_number
                 binding = data.device_binding
                 self._device_id = binding.device_id if binding else None
-        if data.state == "awaiting_payment":
+        if data.state == AWAITING_PAYMENT:
             await PaymentFlow(
                 "phone number",
                 self.id,

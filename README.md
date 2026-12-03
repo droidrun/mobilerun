@@ -261,7 +261,7 @@ mobilerun webhook register https://receiver.example/results
 mobilerun webhook ping ENDPOINT_ID
 ```
 
-Save the one-time signing secret securely. Registration creates an endpoint but does not purchase resources. To deliver results, pass the ID to `@cloud("daily-report", webhook="<endpoint-id>")`. Deploying and running the sandbox flow can incur charges. See the [webhook CLI](mobilerun/cli/webhook/README.md) and [Python API](mobilerun/core/webhooks/README.md).
+Save the one-time signing secret securely. Registration creates an endpoint but does not purchase resources. To deliver results, pass the ID to `@cloud("daily-report", webhook="<endpoint-id>")`. Deploying and running the sandbox flow can incur charges. See the [webhook CLI](mobilerun/cli/README.md#webhook) and [Python API](mobilerun/core/webhooks/README.md).
 
 ### Structured output
 

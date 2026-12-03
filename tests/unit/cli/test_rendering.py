@@ -122,7 +122,7 @@ def test_proxy_list_and_status_show_metadata_without_credentials(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
 
-    import mobilerun.cli.proxy.group as module
+    import mobilerun.cli.proxy as module
     from mobilerun.clients.cloud import proxies
 
     proxy = NS(
@@ -205,7 +205,7 @@ def fake_proxy_pages(monkeypatch):
 def test_proxy_list_included_keeps_paging_after_filtered_page(
     fake_proxy_pages, as_json
 ):
-    from mobilerun.cli.proxy.group import proxy
+    from mobilerun.cli.proxy import proxy
 
     args = ["list", "--included"] + (["--json"] if as_json else [])
     result = CliRunner().invoke(proxy, args)
@@ -255,7 +255,7 @@ def test_proxy_menu_dispatches_included_list(monkeypatch, fake_proxy_pages):
 
 @pytest.mark.parametrize("as_json", [False, True])
 def test_proxy_list_included_empty(fake_proxy_pages, as_json):
-    from mobilerun.cli.proxy.group import proxy
+    from mobilerun.cli.proxy import proxy
 
     fake_proxy_pages[1].clear()
     args = ["list", "--included"] + (["--json"] if as_json else [])
@@ -270,8 +270,8 @@ def test_proxy_list_included_empty(fake_proxy_pages, as_json):
 
 def test_number_and_mailbox_lists_show_metadata_and_json(monkeypatch):
 
-    import mobilerun.cli.mailbox.group as mailbox
-    import mobilerun.cli.phone_number.group as number
+    import mobilerun.cli.mailbox as mailbox
+    import mobilerun.cli.phone_number as number
 
     monkeypatch.setattr(
         number.Numbers,
@@ -446,7 +446,7 @@ def test_doctor_summary_uses_status_lines(capsys):
 
 
 def test_number_list_plain_and_json(monkeypatch):
-    import mobilerun.cli.phone_number.group as module
+    import mobilerun.cli.phone_number as module
 
     monkeypatch.setattr(
         module.Numbers,
@@ -482,7 +482,7 @@ def test_number_list_plain_and_json(monkeypatch):
 
 
 def test_mailbox_empty_is_not_warning(monkeypatch):
-    import mobilerun.cli.mailbox.group as module
+    import mobilerun.cli.mailbox as module
 
     monkeypatch.setattr(module.Mailboxes, "list", AsyncMock(return_value=[]))
     result = CliRunner().invoke(module.mailbox, ["list"], env={"NO_COLOR": "1"})
@@ -490,7 +490,7 @@ def test_mailbox_empty_is_not_warning(monkeypatch):
 
 
 def test_workspace_files_list_plain(monkeypatch):
-    import mobilerun.cli.workspace.group as module
+    import mobilerun.cli.workspace as module
 
     monkeypatch.setattr(
         module.Workspace,
@@ -532,7 +532,7 @@ def test_non_charge_confirmation_omits_billing(
 
 
 def test_credentials_list_groups_by_app(monkeypatch):
-    import mobilerun.cli.credentials.group as module
+    import mobilerun.cli.credentials as module
 
     records = [
         {
@@ -577,7 +577,7 @@ def test_skills_list_plain(monkeypatch):
 
 
 def test_mailbox_status_uses_status_dot_and_preserves_json(monkeypatch):
-    import mobilerun.cli.mailbox.group as module
+    import mobilerun.cli.mailbox as module
 
     monkeypatch.setattr(
         module.Mailboxes,
@@ -602,7 +602,7 @@ def test_mailbox_status_uses_status_dot_and_preserves_json(monkeypatch):
 def test_proxy_status_is_a_status_not_a_success(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import mobilerun.cli.proxy.group as module
+    import mobilerun.cli.proxy as module
     from mobilerun.clients.cloud import proxies
 
     monkeypatch.setattr(
@@ -656,8 +656,8 @@ def test_task_status_dot_and_relative_timestamp_preserve_json(monkeypatch):
 
 
 def test_included_resources_are_labelled_and_json_unchanged(monkeypatch):
-    import mobilerun.cli.mailbox.group as mailbox
-    import mobilerun.cli.phone_number.group as number
+    import mobilerun.cli.mailbox as mailbox
+    import mobilerun.cli.phone_number as number
 
     monkeypatch.setattr(
         number.PhoneNumber, "included_available", AsyncMock(return_value=2)
@@ -683,7 +683,7 @@ def test_included_resources_are_labelled_and_json_unchanged(monkeypatch):
 
 
 def test_workspace_delete_acknowledges_and_preserves_json(monkeypatch):
-    import mobilerun.cli.workspace.group as module
+    import mobilerun.cli.workspace as module
 
     monkeypatch.setattr(module.Workspace, "delete_file", AsyncMock())
     runner = CliRunner()

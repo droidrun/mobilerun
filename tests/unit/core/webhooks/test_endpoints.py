@@ -7,7 +7,11 @@ import httpx
 import pytest
 from mobilerun_sdk import AsyncMobilerun
 
-from mobilerun.errors.cloud import CloudResourceNotFound, CloudValidationError
+from mobilerun.errors.cloud import (
+    CloudConflict,
+    CloudResourceNotFound,
+    CloudValidationError,
+)
 
 ID = str(UUID(int=7))
 URL = "https://receiver.example/path?token=test-sentinel"
@@ -57,7 +61,7 @@ def test_url_accepts_canonical_length_at_limit_after_trimming_slash():
 
 
 @pytest.fixture
-def service(monkeypatch):
+def service(monkeypatch, request):
     from mobilerun.core.webhooks import CloudWebhooks, cloud
 
     requests = []
@@ -88,7 +92,9 @@ def service(monkeypatch):
                 },
             )
         if req.method == "POST":
-            return httpx.Response(201, json={"data": {**row, "secret": SIGNATURE}})
+            return getattr(request, "param", None) or httpx.Response(
+                201, json={"data": {**row, "secret": SIGNATURE}}
+            )
         if req.method == "DELETE":
             return httpx.Response(204)
         if req.url.path.endswith("/webhooks"):
@@ -111,6 +117,7 @@ def service(monkeypatch):
         client = AsyncMobilerun(
             api_key="offline",
             base_url="https://api.example/v1",
+            max_retries=0,
             http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
         )
         clients.append(client)
@@ -118,6 +125,79 @@ def service(monkeypatch):
 
     monkeypatch.setattr(cloud, "cloud_client", factory)
     return CloudWebhooks(billing="no_commerce"), requests, clients
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("service", "error_type", "code"),
+    [
+        pytest.param(
+            httpx.Response(
+                409,
+                json={
+                    "code": "conflict",
+                    "message": "a webhook for this URL already exists",
+                },
+            ),
+            CloudConflict,
+            "request_failed",
+            id="generic-conflict",
+        ),
+        pytest.param(
+            httpx.Response(409, json={"message": URL + SIGNATURE}),
+            CloudConflict,
+            "request_failed",
+            id="codeless-conflict",
+        ),
+        pytest.param(
+            httpx.Response(
+                409,
+                json={
+                    "code": "idempotency_request_in_progress",
+                    "message": URL + SIGNATURE,
+                },
+            ),
+            CloudConflict,
+            "webhook_registration_in_progress",
+            id="in-progress",
+        ),
+        pytest.param(
+            httpx.Response(
+                404,
+                json={"code": "not_found", "message": URL + SIGNATURE},
+                headers={"Idempotent-Replayed": "true"},
+            ),
+            CloudResourceNotFound,
+            "webhook_replay_deleted",
+            id="deleted-replay",
+        ),
+        pytest.param(
+            httpx.Response(404, json={"code": "not_found", "message": URL + SIGNATURE}),
+            CloudResourceNotFound,
+            "request_failed",
+            id="not-replayed",
+        ),
+        pytest.param(
+            httpx.Response(
+                404, text=URL + SIGNATURE, headers={"Idempotent-Replayed": "true"}
+            ),
+            CloudResourceNotFound,
+            "request_failed",
+            id="replay-without-code",
+        ),
+    ],
+    indirect=["service"],
+)
+async def test_registration_classifies_http_errors_without_exposing_body(
+    service, error_type, code
+):
+    manager, _, _ = service
+    with pytest.raises(error_type) as error:
+        await manager.register(URL, event_types=[])
+
+    assert error.value.code == code
+    assert error.value.__context__ is None
+    assert URL not in str(error.value) and SIGNATURE not in str(error.value)
 
 
 @pytest.mark.anyio

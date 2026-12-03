@@ -20,12 +20,12 @@ _log_handler: CLILogHandler | None = None
 
 _COMMANDS = {
     "credentials": (
-        "mobilerun.cli.credentials.group",
+        "mobilerun.cli.credentials",
         "credentials",
         "Manage vault credentials for agent tasks.",
     ),
     "workspace": (
-        "mobilerun.cli.workspace.group",
+        "mobilerun.cli.workspace",
         "workspace",
         "Manage workspace files and apps.",
     ),
@@ -34,16 +34,16 @@ _COMMANDS = {
         "completion",
         "Install or print shell completion.",
     ),
-    "proxy": ("mobilerun.cli.proxy.group", "proxy", "Manage Connect proxies."),
-    "webhook": ("mobilerun.cli.webhook.group", "webhook", "Manage webhook endpoints."),
-    "task": ("mobilerun.cli.task.group", "task", "Check or stop cloud tasks."),
+    "proxy": ("mobilerun.cli.proxy", "proxy", "Manage Connect proxies."),
+    "webhook": ("mobilerun.cli.webhook", "webhook", "Manage webhook endpoints."),
+    "task": ("mobilerun.cli.task", "task", "Check or stop cloud tasks."),
     "number": (
-        "mobilerun.cli.phone_number.group",
+        "mobilerun.cli.phone_number",
         "number",
         "Manage cloud phone numbers.",
     ),
     "mailbox": (
-        "mobilerun.cli.mailbox.group",
+        "mobilerun.cli.mailbox",
         "mailbox",
         "Manage cloud email mailboxes.",
     ),
@@ -54,7 +54,7 @@ _COMMANDS = {
         "Interact with mobile devices.",
     ),
     "doctor": ("mobilerun.cli.doctor", "doctor", "Diagnose device connectivity."),
-    "plugins": ("mobilerun.cli.plugins.group", "plugins", "Inspect installed plugins."),
+    "plugins": ("mobilerun.cli.plugins", "plugins", "Inspect installed plugins."),
 }
 
 # Keep hidden commands addressable without importing command modules at startup.

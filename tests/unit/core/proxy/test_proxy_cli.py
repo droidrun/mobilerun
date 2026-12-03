@@ -13,9 +13,9 @@ from mobilerun_core import (
     ProxyStatus,
 )
 
+import mobilerun.cli.proxy as group
 from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.utils import approval
-from mobilerun.cli.proxy import group
 from mobilerun.core.proxy import account
 from tests.support.devices import FakeDriver
 

@@ -1,55 +1,48 @@
 import pytest
 
+from tests.support.devices import FakeDriver, fake_device
 
-def test_fingerprint_normalizes_camelcase_and_legacy_snapshots():
-    from mobilerun.utils.screen.fingerprint import screen_fingerprint
 
-    raw = {
-        "phone_state": {"packageName": "example", "activityName": "main"},
-        "a11y_tree": {
-            "children": [
+@pytest.mark.anyio
+async def test_fingerprint_uses_only_distinct_structural_keys():
+    from mobilerun.models import Fingerprint
+    from mobilerun.utils.screen.fingerprint import observation_fingerprint
+
+    driver = FakeDriver(
+        ui_tree={
+            "phone_state": {"packageName": " example ", "activityName": " main "},
+            "a11y_tree": [
                 {
-                    "resourceId": "example:id/edit",
+                    "resourceId": " example:id/edit ",
                     "className": "android.widget.EditText",
                     "text": "secret",
                     "isEditable": True,
                 },
-                {"className": "android.widget.Button", "text": "Save"},
-                {"className": "android.widget.Button", "text": "Discard"},
-            ]
-        },
-    }
-    older = {
-        "phone_state": {"package": "example", "activity": "main"},
-        "nodes": [
-            {"class": "Button", "text": "Save now"},
-            {
-                "resource_id": "example:id/edit",
-                "class": "EditText",
-                "value": "another-secret",
-            },
-        ],
-    }
-    observed = screen_fingerprint(raw)
-    assert observed == screen_fingerprint(older)
-    assert observed.model_dump() == {
-        "app": "example",
-        "activity": "main",
-        "elements": ("class:Button", "id:example:id/edit"),
-    }
+                {"className": " android.widget.Button ", "text": "Save"},
+                {"className": "Button", "resourceId": "   ", "text": "Discard"},
+                {"text": "not a structural key"},
+            ],
+        }
+    )
+    async with fake_device(driver=driver) as device:
+        observation = await device.observe(screenshot=False)
+    assert observation_fingerprint(observation) == Fingerprint(
+        app="example", activity="main", elements=("class:Button", "id:example:id/edit")
+    )
 
 
-def test_fingerprint_ignores_text_only_nodes_and_keeps_app_with_empty_tree():
+@pytest.mark.anyio
+@pytest.mark.parametrize("app", ["example", "  "])
+async def test_fingerprint_keeps_app_with_empty_tree_but_drops_empty_guard(app):
     from mobilerun.models import Fingerprint
-    from mobilerun.utils.screen.fingerprint import screen_fingerprint
+    from mobilerun.utils.screen.fingerprint import observation_fingerprint
 
-    assert screen_fingerprint({}) == Fingerprint(app=None, activity=None, elements=())
-    assert screen_fingerprint(
-        {"packageName": "example", "children": [{"text": "secret"}]}
-    ) == Fingerprint(
-        app="example",
-        activity=None,
-        elements=(),
+    driver = FakeDriver(ui_tree={"phone_state": {"packageName": app}, "a11y_tree": []})
+    async with fake_device(driver=driver) as device:
+        observation = await device.observe(screenshot=False)
+    expected = Fingerprint(app="example", activity=None, elements=())
+    assert observation_fingerprint(observation) == (
+        expected if app == "example" else None
     )
 
 

@@ -25,24 +25,20 @@ from mobilerun.config.settings import get_settings
 from mobilerun.models import (
     Actor,
     DeviceInfo,
-    Fingerprint,
     RunKind,
     RunRecord,
     RunStatus,
     RunStep,
 )
 from mobilerun.utils.json.redaction import safe_json
+from mobilerun.utils.recording.policy import recording_policy
 from mobilerun.utils.redaction import Redactor, redact, secret_scope
 
 from .evidence import Phase, ScreenFiles, ScreenSample
-from .helpers.policy import recording_policy
 from .outcome import ExtensionOutcome
 from .writer import RunWriter
 
 _OPAQUE_ARGS: Mapping[str, frozenset[str]] = {
-    "type_secret": frozenset({"secret"}),
-    "set_clipboard": frozenset({"value"}),
-    "set_proxy": frozenset({"proxy"}),
     "install_app": frozenset({"source"}),
     "push_file": frozenset({"source", "device_path"}),
     "delete_file": frozenset({"device_path"}),
@@ -174,10 +170,6 @@ class ActionRecording:
                 "failed" if self._faulted else status, failed_step=failed_step
             )
             self._finished = True
-
-    async def checkpoint(self) -> Fingerprint | None:
-        """No-op in action mode; screen mode returns a fresh structural guard."""
-        return None
 
     def _allowed(self) -> bool:
         return self._hooks is not None and not self._finished and recording_policy()[0]

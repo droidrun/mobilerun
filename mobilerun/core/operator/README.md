@@ -38,7 +38,14 @@ For a negative verdict or a missing verdict, `expect()` raises
 `ExpectationFailed` or `ExpectationInconclusive`, respectively.
 
 Implementers override `_execute(device, ...)` and can override `check(device)`
-to reject incompatible pairings before execution. Local implementations can use
+to reject incompatible pairings before execution. `do()` calls the public
+`operator.preflight(device)` first. Alternate execution paths, such as a
+recording operator that calls `_execute()` directly, must call `preflight()`
+before executing. It validates each extension's pairing and required device
+actions, then runs the operator's own check. Cloud tasks check lifecycle and
+handle identity but do not require native device actions for the remote agent.
+
+Local implementations can use
 `operator.tools()` to compile [declared extension functions](../extensions/README.md)
 and `await operator.context()` to collect extension context in caller-provided
 order. Cloud submission does not compile tools. For local LLM execution, use

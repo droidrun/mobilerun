@@ -18,6 +18,7 @@ Standalone helpers for images, verification codes, timestamps and terminal check
 | `terminal.py` | `can_prompt(output)`: the one check for whether a prompt drawn on a stream can be answered from stdin |
 | `redaction.py` | `Redactor`, `redact`, and `secret_scope` mask sensitive text, JSON values, and logs. `mask_url` sanitizes HTTP(S) URLs for display. |
 | `json/redaction.py` | Project safe JSON, masking sensitive keys and opaque values |
+| [`recording/`](recording/README.md) | Task-local recording vetoes and attribution |
 | `screen/` | Typed observation projection and safe fingerprint generation and matching |
 | `billing/`, `checkout/`, `network/` | Billing retry, checkout presentation and scoped transport log controls |
 | `tools/` | Task-local dispatch authorization and tool input masking |

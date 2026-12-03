@@ -4,7 +4,7 @@
 
 ### Breaking / Removed
 
-The framework uses `mobilerun-core[local]==2.0.0`. Import native devices, values and errors from `mobilerun_core`; the framework no longer imports driver packages directly.
+The framework uses `mobilerun-core[local]>=2.0.0,<3`. Import native devices, values and errors from `mobilerun_core`; the framework no longer imports driver packages directly.
 
 | Before (framework) | Now |
 | --- | --- |
@@ -21,18 +21,17 @@ The framework uses `mobilerun-core[local]==2.0.0`. Import native devices, values
 | `mobilerun.core.state`: `UIState`, `UIElement`, `StealthUIState`, `DeviceSnapshot`, `UIStateView`; `device.state.refresh()`, `device.screenshot()`, `device.tap_element(index)` | Use core `Observation` and `Element` via `await device.observe(screenshot=True)`. Use `await device.ui()` or `await device.screenshot_bytes()` for standalone reads. Core `tap_element` takes an `Element`. Use `ScreenProvider` for prompt text and `await device.tap_element(snapshot.element(index))` for indexed taps. There is no `StealthUIState` equivalent. |
 | `mobilerun.core.state`: `StateProvider`, `AndroidStateProvider`, `IOSStateProvider`, `ScreenshotOnlyStateProvider`; factories `android_state_provider`, `ios_state_provider`, `screenshot_state_provider` and `StateProviderFactory` | Import the provider classes from `mobilerun_core`. Core selects the default provider. The framework provider factories are gone. |
 | `StateProviderOptions`, `VisionResizePolicy`, state filters and formatters | Use `ScreenProvider`, `ScreenOptions` and `VisionResizePolicy` from `mobilerun.core.screen`. Import `ScreenView` and `ModelGeometry` from `mobilerun.models.screen`. |
-| `mobilerun.models.Location`, `mobilerun.models.UIElement`; framework `ProxyStatus` imports from `mobilerun.models`, `mobilerun.models.proxy`, `mobilerun.core.proxy` or `mobilerun.interfaces` | Import `Location`, `Element` and `ProxyStatus` from `mobilerun_core`. |
+| `mobilerun.models.Location`, `mobilerun.models.UIElement`; framework `ProxyStatus` imports from `mobilerun.models`, `mobilerun.models.proxy` or `mobilerun.core.proxy` | Import `Location`, `Element` and `ProxyStatus` from `mobilerun_core`. |
 | `mobilerun.models.DeviceFile`, `mobilerun.clients.cloud.files.list_device_files` | Use `await device.list_files(directory)` with core `FileEntry` values. `WorkspaceFile` still represents an account library file, not a device file. |
 | `device.supported_operations`, `DeviceOperationNotSupported` for native calls, framework `NoFocusedInput` and `UnsupportedStateCapability` | Use `device.supports(verb)` and `device.capabilities`; handle core `UnsupportedOperation` and `mobilerun_core.errors.NoFocusedInput`. Protected input uses `await device.type_secret(Secret(value))` and requires verified editable focus. |
 | `CredentialLookup`, `PlaceholderError`, `LocalCredentialsNotAllowed` | Removed. |
 | `mobilerun.models.billing.Plan` | Use `mobilerun_core.CloudPlan` or its string literals. |
 | Framework `DeviceNotReady`, `StateFetchFailed`, `ProxyNotActive` | No one-to-one exceptions. Use the core cloud handle's `wait_ready()`, native `observe()` with core errors, and `proxy_status()` for connected state. |
 | `proxy.bind(device, force=True)` | Core binds with `await device.set_proxy(value, replace=True)` and exposes `proxy_status()` and `clear_proxy()` where supported. Framework products still handle catalogue, purchase and selection; `proxy.apply(replace=True)` uses a device supplied explicitly. |
-| `mobilerun.interfaces.Proxy`; `ProxyTarget`, `CloudProxyTarget`, `AndroidProxyTarget` in `mobilerun.core.proxy.target` | Use `Proxy.status()` on a framework proxy configured with `device=`, or call the native `device.proxy_status()` directly. |
+| `ProxyTarget`, `CloudProxyTarget`, `AndroidProxyTarget` in `mobilerun.core.proxy.target` | Use `Proxy.status()` on a framework proxy configured with `device=`, or call the native `device.proxy_status()` directly. |
 | `CloudProxy`, `ExistingCloudProxy`, `LocalProxy` | Removed. Pass a core `ConnectProxyRef` for an existing Connect proxy or `HttpProxy` for an HTTP proxy to `device.set_proxy(...)` on a supported backend. |
 | `mobilerun.clients.cloud.apps`, `mobilerun.clients.cloud.files`, `mobilerun.clients.cloud.webhooks` | Use `Workspace` for account apps and files, and `CloudWebhooks` for organization webhooks. Use core device methods for on-device operations. |
-| `Webhooks` protocol in `mobilerun.interfaces.webhooks` | Use `CloudWebhooks` from `mobilerun.core.webhooks` and `WebhookEndpoint` from `mobilerun.models`. |
-| New `CloudDevice(...)` or `mobilerun.clients.cloud.devices.create(...)` | Use `await run.create_cloud(...)` with an explicit `ConnectProxyRef` and a core approval gate. Use `BillingPolicy.cloud_phone_plan(...)` to apply framework billing policy before provisioning. |
+| New `CloudDevice(...)` or `mobilerun.clients.cloud.devices.create(...)` | Use `await run.create_cloud(...)` with an explicit `ConnectProxyRef`, plan and core approval gate. Check billing with `BillingPolicy.require(...)` before provisioning. |
 | `MOBILERUN_CLOUD_DEVICE_TYPE` | Pass `device_type=` explicitly when provisioning. |
 | `devices.list_devices`, `devices.retrieve`, `devices.set_name` and old cloud lifecycle calls | `await run.list_cloud_devices()` for records; use `run.cloud_device(id)` to `refresh`, `wait_ready`, `rename`, `stop`, `resume`, `reboot`, `reset` or `terminate` without a UI connection. |
 | Framework Portal ping, release lookup, setup and Android diagnostic adapters | Use `run.local` for `ping_portal()`, `latest_portal_release()`, setup and `diagnose_android()`. Portal recovery is explicit. |
@@ -60,6 +59,9 @@ The framework uses `mobilerun-core[local]==2.0.0`. Import native devices, values
 - `Workspace.push_file` needs a full destination filename, not a directory. `Workspace.pull_file` uploads bytes read from the device to the account library.
 - `Workspace.upload_app` delegates APK upload to `AsyncMobilerun.upload_app` without connecting a device and still returns a framework `App`.
 - `mobilerun device screen ui` no longer repairs Portal automatically. A failed read does not restart Portal.
+- `mobilerun device input clipboard get` and `set` now work on any device that supports the requested clipboard action, including compatible local Portal devices.
+- Webhook registration uses structured `code` values for known errors rather than matching message text.
+- Task HTTP 404 responses now raise `CloudResourceNotFound` based on status alone, instead of guessing that a device is missing.
 - Device CLI handlers now receive core device handles directly. `device app install`, `device file rm`, and `device settings location set` now require confirmation unless you pass `--yes`. Core also gates app uninstall and cloud lifecycle operations such as stop, reboot, and terminate.
 - `mobilerun device cloud resume` requires `included` or `paid` billing for subscription phones and `paid` for all other strategies. Core still requires approval; `--yes` does not bypass billing policy.
 - `mobilerun proxy bind` requires core approval even for the first bind and refuses non-interactive use without `--yes`. Replacing an active proxy additionally requires `--force` or interactive confirmation. `proxy buy` keeps its existing billing policy, including one paid retry after an approved billing upgrade.
@@ -67,6 +69,8 @@ The framework uses `mobilerun-core[local]==2.0.0`. Import native devices, values
 
 ### Added
 
+- `mobilerun.interfaces` provides operation-only `Protocol`s for `Proxy`, `Webhooks`, `Mailbox`, `PhoneNumber`, `Credentials`, `AI` and `Tasks`. They leave resource ownership and lifecycle to implementations. Local conformance tests check built-in implementations without installing Functions.
+- `Extension.requires`, `Extension.check_bind(device)` and `Operator.preflight(device)` let callers check what an extension needs before running it. Operators now reject extensions bound to another device.
 - `ScreenProvider` projects core observations into indexed, redacted prompt text with model-to-native coordinate mapping.
 - `ActionRecording` stores actions, timestamps and outcomes. `ScreenRecording` adds before/after observations and stores screenshots at their original size.
 
@@ -74,6 +78,7 @@ The framework uses `mobilerun-core[local]==2.0.0`. Import native devices, values
 
 - Screen recording saves either artifact if the other read fails.
 - Number and mailbox payment recovery uses the existing resource ID: `PaymentRequired.resource_id` identifies the pending resource, and checkout timeouts report the ID for recovery in the dashboard without cancelling the resource.
+- Resuming a proxy purchase after checkout returns the same type of owned proxy as immediate purchase. Closing it releases the purchased proxy.
 - Framework cloud account errors are built from detached core error facts, preserving safe status, request ID and known error codes without retaining the original SDK response.
 - Macro replay validates portable calls against core action schemas. Recorded element taps preserve the native tap point and atomic tool calls keep their validation aliases; cloud-only holds and app-data wipes remain unsupported.
 - `mobilerun doctor` renders structured ADB and TCP facts, including the forwarded port and distinct missing-forward and unreachable-forward results. `mobilerun device list` includes offline and unauthorized Android devices.

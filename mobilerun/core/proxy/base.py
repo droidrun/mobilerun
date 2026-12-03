@@ -13,6 +13,7 @@ from mobilerun_core import (
 )
 
 from mobilerun.core.extensions import Extension, function
+from mobilerun.errors.operators import ExtensionBindError
 from mobilerun.models.context import ContextItem
 from mobilerun.utils.redaction import secret_scope
 
@@ -40,6 +41,7 @@ class Proxy(Extension, Generic[P]):
     """A selected proxy product, optionally used with an explicitly supplied phone."""
 
     default_name = "proxy"
+    requires = frozenset({"set_proxy", "proxy_status"})
 
     def __init__(
         self, value: P, *, device: AsyncDevice | None = None, name: str | None = None
@@ -47,6 +49,21 @@ class Proxy(Extension, Generic[P]):
         super().__init__(name=name)
         self._phone = device
         self._value = value
+
+    def check_bind(self, device: AsyncDevice, *, native: bool = True) -> None:
+        """Validate that this device can use the selected proxy value."""
+        super().check_bind(device, native=native)
+        if self._phone is None or self._phone is not device:
+            raise ExtensionBindError(
+                f"Proxy {self.name!r} must be bound to the supplied device"
+            )
+        if not native:
+            return
+        value = self.as_device_proxy()
+        if not isinstance(value, device.proxy_types):
+            raise ExtensionBindError(
+                f"The supplied device does not accept {type(value).__name__} proxies"
+            )
 
     def as_device_proxy(self) -> P:
         """Return the core value without connecting a phone or buying capacity."""

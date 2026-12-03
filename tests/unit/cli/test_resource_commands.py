@@ -8,11 +8,11 @@ import click
 import pytest
 from click.testing import CliRunner
 
-import mobilerun.cli.mailbox.group as mailbox_commands
-import mobilerun.cli.phone_number.group as number_commands
+import mobilerun.cli.mailbox as mailbox_commands
+import mobilerun.cli.phone_number as number_commands
 from mobilerun.cli.app import cli
-from mobilerun.cli.mailbox.group import Mailbox
-from mobilerun.cli.phone_number.group import PhoneNumber
+from mobilerun.cli.mailbox import Mailbox
+from mobilerun.cli.phone_number import PhoneNumber
 from mobilerun.models.billing import Billing
 
 

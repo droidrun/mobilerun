@@ -51,6 +51,8 @@ userinfo; the resolved core value holds credentials as `Secret`.
 `CloudFixedProxy.purchase(...)` and `CloudRotatingProxy.purchase(...)` **can
 incur charges**. A successfully returned product owns the purchase; call its
 `close()` to release it. Close never clears a phone or releases a borrowed ID.
+If purchase raises `PaymentRequired`, `await error.wait_until_paid(...)` returns
+the owned extension without another purchase.
 Use `purchase_connect_proxy(...)` for a persistent purchase and
 `release_connect_proxy(id)` for explicit release. The purchase result carries a
 `ref` you can pass to `device.set_proxy()` without rebuilding it. `no_commerce`
@@ -67,4 +69,4 @@ functions above when you only need product details without credentials.
 | `cloud_fixed.py`, `cloud_rotating.py` | Select Connect capacity; explicit owned purchase |
 | `cloud_socks5.py` | Bring your own SOCKS5 endpoint |
 
-See [proxy CLI](../../cli/proxy/README.md) and [extensions](../extensions/README.md).
+See [proxy CLI](../../cli/README.md#proxy) and [extensions](../extensions/README.md).

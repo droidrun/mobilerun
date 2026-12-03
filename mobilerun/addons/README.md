@@ -74,7 +74,7 @@ def test_handoff(monkeypatch):
     assert calls[0][1]["path"] == "/macros/routine/v1.jsonl"
 ```
 
-The `mobilerun/cli/plugins/` package contains the top-level CLI for this
+The `mobilerun/cli/plugins.py` module contains the top-level CLI for this
 core-side concern; `mobilerun/addons/` owns discovery and shared contracts.
 
 | File | Purpose |

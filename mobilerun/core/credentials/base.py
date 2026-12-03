@@ -17,6 +17,7 @@ from mobilerun.errors.credentials import (
     CredentialFieldNotFound,
     CredentialReadError,
 )
+from mobilerun.errors.operators import ExtensionBindError
 from mobilerun.models.context import ContextItem, JSONValue
 from mobilerun.models.credentials import (
     Credential,
@@ -79,6 +80,7 @@ def _secret_tools(
 
 class CredentialProvider(Extension, ABC):
     default_name = "vault"
+    requires = frozenset({"type_secret"})
     policies: tuple[CredentialPolicy, ...] = ()
 
     def __init__(
@@ -91,6 +93,15 @@ class CredentialProvider(Extension, ABC):
     def device(self) -> AsyncDevice | None:
         """The device bound to this vault for protected typing, if any."""
         return self._target
+
+    def check_bind(self, device: AsyncDevice, *, native: bool = True) -> None:
+        """Require protected typing only when the vault has a typing target."""
+        target = self.device
+        super().check_bind(device, native=native and target is not None)
+        if target is not None and target is not device:
+            raise ExtensionBindError(
+                f"Vault {self.name!r} is bound to a different device; use the same device handle"
+            )
 
     @abstractmethod
     def _known_entries(self) -> Iterable[tuple[str, str | None]]:

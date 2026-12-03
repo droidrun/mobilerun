@@ -9,7 +9,7 @@ from mobilerun_sdk import BadRequestError
 from pydantic import SecretStr
 
 from mobilerun.cli.app import cli
-from mobilerun.errors.cloud import CloudConflict
+from mobilerun.errors.cloud import CloudConflict, CloudServiceUnavailable
 from mobilerun.models import WebhookEndpoint
 
 URL = (
@@ -33,7 +33,7 @@ def test_webhook_group():
 
 @pytest.fixture
 def hooks(monkeypatch):
-    from mobilerun.cli.webhook import group
+    import mobilerun.cli.webhook as group
     from mobilerun.core.webhooks import DEFAULT_WEBHOOK_EVENT
 
     endpoint = WebhookEndpoint(
@@ -120,7 +120,7 @@ def test_read_redacts(hooks, args, flags):
 
 
 def test_delete_requires_confirmation(hooks, monkeypatch):
-    from mobilerun.cli.webhook import group
+    import mobilerun.cli.webhook as group
 
     assert invoke("delete", ID).exit_code != 0
     monkeypatch.setattr(group, "is_interactive", lambda: True)
@@ -137,7 +137,7 @@ def test_delete_requires_confirmation(hooks, monkeypatch):
 
 
 def test_url_is_the_only_prompt(hooks, monkeypatch):
-    from mobilerun.cli.webhook import group
+    import mobilerun.cli.webhook as group
 
     monkeypatch.setattr(group, "is_interactive", lambda: True)
 
@@ -194,12 +194,25 @@ def test_duplicate_race_rechecks_once(hooks, events, exit_code):
         None,
         replace(hooks.get.return_value, event_types=events),
     ]
-    hooks.register.side_effect = CloudConflict(
-        operation="Register webhook", status=409, code="webhook_duplicate_url"
-    )
+    hooks.register.side_effect = CloudConflict(operation="Register webhook", status=409)
     result = invoke("register", URL)
     assert result.exit_code == exit_code and "already registered" in result.stdout
     assert (USAGE in result.stdout) == (exit_code == 0)
+    assert hooks.find_by_url.await_count == 2 and hooks.register.await_count == 1
+
+
+@pytest.mark.parametrize("lookup_fails", [False, True])
+def test_registration_conflict_without_match_still_fails(hooks, lookup_fails):
+    hooks.register.side_effect = CloudConflict(operation="Register webhook", status=409)
+    if lookup_fails:
+        hooks.find_by_url.side_effect = [
+            None,
+            CloudServiceUnavailable(operation="List webhooks", status=503),
+        ]
+    result = invoke("register", URL)
+
+    assert result.exit_code == 1 and "HTTP 409" in result.output
+    assert "already registered" not in result.output
     assert hooks.find_by_url.await_count == 2 and hooks.register.await_count == 1
 
 
@@ -264,17 +277,14 @@ def test_flow_only_endpoint_cannot_be_reused_for_sms(hooks, flags, also_request_
 
 
 @pytest.mark.parametrize(
-    ("message", "expected"),
+    "message",
     [
-        ("endpoint limit reached (12 per org)", "endpoint limit"),
-        (
-            "eventTypes contains an unknown or non-webhook-deliverable type",
-            "non-webhook-deliverable",
-        ),
-        (f"failed {URL} {SECRET}", "withheld"),
+        "endpoint limit reached (12 per org)",
+        "eventTypes contains an unknown or non-webhook-deliverable type",
+        f"failed {URL} {SECRET}",
     ],
 )
-def test_400_redacts_untrusted_detail(hooks, message, expected):
+def test_400_returns_generic_validation_error(hooks, message):
     from mobilerun.core.webhooks.helpers.requests import request_webhook
 
     async def rejected():
@@ -290,13 +300,13 @@ def test_400_redacts_untrusted_detail(hooks, message, expected):
     hooks.register.side_effect = register
     result = invoke("register", URL, "--event-type", "test")
     hooks.register.assert_awaited_once_with(URL, event_types=("test",))
-    assert result.exit_code != 0 and expected in result.output
+    assert result.exit_code == 1 and "Check the supplied parameters." in result.output
     assert URL not in result.output and SECRET not in result.output
 
 
 @pytest.mark.parametrize("command", ["get", "delete", "ping"])
 def test_select_endpoint_or_empty(hooks, monkeypatch, command):
-    from mobilerun.cli.webhook import group
+    import mobilerun.cli.webhook as group
 
     monkeypatch.setattr(group, "is_interactive", lambda: True)
 

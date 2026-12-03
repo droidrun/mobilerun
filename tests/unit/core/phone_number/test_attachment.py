@@ -12,7 +12,7 @@ import pytest
 from click.testing import CliRunner
 from mobilerun_sdk import APIStatusError
 
-from mobilerun.cli.phone_number import group
+import mobilerun.cli.phone_number as group
 from mobilerun.core.phone_number import CloudPhoneNumber
 from mobilerun.errors import CloudConflict, CloudDeviceNotFound, ExtensionNotSupported
 from mobilerun.errors.cloud import BillingRequired, NumberAttachmentConflict

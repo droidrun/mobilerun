@@ -382,7 +382,7 @@ def test_noninteractive_group_still_shows_help():
 
 
 def test_workspace_apps_help_mentions_dashboard_app_store():
-    from mobilerun.cli.workspace.group import workspace
+    from mobilerun.cli.workspace import workspace
 
     result = CliRunner().invoke(workspace, ["apps", "--help"])
     assert result.exit_code == 0

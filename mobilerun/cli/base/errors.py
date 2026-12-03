@@ -58,12 +58,6 @@ def safe_error_message(error: BaseException) -> str:
         error.__cause__, CloudAuthRequired
     ):
         return "Not logged in. Run `mobilerun account login` or set MOBILERUN_API_KEY."
-    if (
-        isinstance(error, ModuleNotFoundError)
-        and error.name
-        and error.name.split(".")[0] in {"anthropic", "langfuse", "openinference"}
-    ):
-        return "Optional dependency missing; install the mobilerun-agents add-on."
     if isinstance(error, TimeoutError) and not isinstance(error, MobilerunError):
         return _line(error) or "Timed out"
     if isinstance(error, ExceptionGroup):

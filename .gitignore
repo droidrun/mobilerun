@@ -1,4 +1,5 @@
 dist/
+.DS_Store
 build/
 /cloud-screenshot.png
 /local-screenshot.png

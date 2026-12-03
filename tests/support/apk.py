@@ -1,4 +1,4 @@
-"""App descriptions and Android package inspection."""
+"""Inspect an Android APK before a smoke test installs it."""
 
 import re
 import shutil

@@ -15,6 +15,7 @@ from pydantic import JsonValue
 from mobilerun.core.credentials import CredentialProvider
 from mobilerun.core.extensions import Extension, Tool, compile_tools
 from mobilerun.core.runs import ActionRecording, observation_fingerprint
+from mobilerun.errors.operators import ExtensionBindError, ExtensionClosed
 from mobilerun.errors.tools import ToolArgumentsError, ToolCompilationError
 from mobilerun.macro.errors import (
     MacroError,
@@ -198,10 +199,14 @@ class MacroPlayer:
                 ) from None
             vault = vaults.get(args.name)
             if vault is not None:
-                if vault.device is not self.device:
+                if vault.device is None:
                     raise MacroSecretError(
                         f"Credential provider must use the same device at step {step.i}"
                     )
+                try:
+                    vault.check_bind(self.device)
+                except (ExtensionBindError, ExtensionClosed) as exc:
+                    raise MacroSecretError(f"{exc} at step {step.i}") from None
                 await self._validate_credential(vault, values, step.i)
             prepared.append(
                 _PreparedAction(

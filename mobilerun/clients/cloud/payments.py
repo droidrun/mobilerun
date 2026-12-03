@@ -7,7 +7,12 @@ from dataclasses import dataclass
 from typing import TypeVar
 
 from mobilerun.errors import CloudAPIError, PaymentRequired
-from mobilerun.models.checkout import Checkout, CheckoutCallback, PaymentSnapshot
+from mobilerun.models.checkout import (
+    AWAITING_PAYMENT_STATUSES,
+    Checkout,
+    CheckoutCallback,
+    PaymentSnapshot,
+)
 
 T = TypeVar("T")
 
@@ -19,7 +24,7 @@ class PaymentFlow:
     resource: str
     resource_id: str
     retrieve: Callable[[], Awaitable[PaymentSnapshot]]
-    awaiting: frozenset[str] = frozenset({"awaiting_payment", "pending_payment"})
+    awaiting: frozenset[str] = AWAITING_PAYMENT_STATUSES
     preparing: frozenset[str] = frozenset()
     active: frozenset[str] = frozenset({"active"})
     provisioning: frozenset[str] = frozenset({"provisioning"})

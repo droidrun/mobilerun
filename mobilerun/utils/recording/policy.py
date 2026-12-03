@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-from mobilerun.models import Actor
+from mobilerun.models.recording import Actor
 
 _policy: ContextVar[tuple[bool, Actor | None]] = ContextVar(
     "run_recording_policy", default=(True, None)

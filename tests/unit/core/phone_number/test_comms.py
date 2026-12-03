@@ -14,7 +14,7 @@ import pytest
 from click.testing import CliRunner
 from mobilerun_sdk import APIStatusError
 
-from mobilerun.cli.phone_number import group
+import mobilerun.cli.phone_number as group
 from mobilerun.clients.cloud import numbers
 from mobilerun.clients.cloud.errors import CloudErrorMapper
 from mobilerun.config.settings import get_settings

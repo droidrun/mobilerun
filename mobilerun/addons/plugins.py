@@ -76,9 +76,7 @@ def load(group: str, name: str) -> Any:
     entry = discover(group).get(name)
     if entry is None:
         message = f"Command '{name}' is not installed."
-        if name == "agent" or (
-            group == "mobilerun.operators" and name == "agent_macro"
-        ):
+        if name == "agent":
             message += (
                 " Install the mobilerun-agents add-on (see README: Agent add-on)."
             )

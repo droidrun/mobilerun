@@ -17,7 +17,7 @@ from mobilerun.models.billing import Billing
 
 @pytest.fixture
 def cli(monkeypatch):
-    from mobilerun.cli.task import group
+    import mobilerun.cli.task as group
 
     monkeypatch.setattr(menu, "is_interactive", lambda: False)
     return group

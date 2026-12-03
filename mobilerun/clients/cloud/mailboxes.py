@@ -28,7 +28,11 @@ from mobilerun.errors import (
     IncludedCapacityUnavailable,
 )
 from mobilerun.models.billing import Billing, ResourcePlan
-from mobilerun.models.checkout import CheckoutCallback, PaymentSnapshot
+from mobilerun.models.checkout import (
+    AWAITING_PAYMENT_STATUSES,
+    CheckoutCallback,
+    PaymentSnapshot,
+)
 from mobilerun.utils.checkout.presentation import CheckoutMode, checkout_callback
 
 
@@ -59,7 +63,7 @@ class Mailboxes(CloudResource):
                 with self._errors("Create mailbox"):
                     response = await sdk.mailboxes.create(**params)
                     data = response.data
-                    if data.status != "awaiting_payment":
+                    if data.status not in AWAITING_PAYMENT_STATUSES:
                         return response
                     mailbox_id = data.id
 

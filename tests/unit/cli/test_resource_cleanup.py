@@ -10,11 +10,11 @@ import click
 import pytest
 from click.testing import CliRunner
 
+import mobilerun.cli.mailbox as mailbox
+import mobilerun.cli.phone_number as number
+import mobilerun.cli.proxy as proxy
+import mobilerun.cli.workspace as workspace
 from mobilerun.cli.app import cli
-from mobilerun.cli.mailbox import group as mailbox
-from mobilerun.cli.phone_number import group as number
-from mobilerun.cli.proxy import group as proxy
-from mobilerun.cli.workspace import group as workspace
 
 
 def test_proxy_release_continues_after_failure_and_returns_json_array(monkeypatch):
@@ -136,9 +136,9 @@ def test_picker_output_does_not_contaminate_json(monkeypatch):
 def test_batch_commands_process_in_order_with_billing_and_safe_json(
     monkeypatch, command
 ):
-    from mobilerun.cli.mailbox import group as mailbox
-    from mobilerun.cli.phone_number import group as number
-    from mobilerun.cli.workspace import group as workspace
+    import mobilerun.cli.mailbox as mailbox
+    import mobilerun.cli.phone_number as number
+    import mobilerun.cli.workspace as workspace
     from mobilerun.models.billing import Billing
 
     calls = []
@@ -229,7 +229,7 @@ def test_batch_commands_process_in_order_with_billing_and_safe_json(
 
 
 def test_number_release_reports_not_cancellable_per_item(monkeypatch):
-    from mobilerun.cli.phone_number import group as number
+    import mobilerun.cli.phone_number as number
     from mobilerun.errors.cloud import NumberNotCancellable
 
     async def release(item):
@@ -251,8 +251,8 @@ def test_number_release_reports_not_cancellable_per_item(monkeypatch):
 
 @pytest.mark.parametrize("resource,noun", [("files", "file"), ("apps", "app")])
 def test_workspace_batch_confirmation_uses_full_noun(monkeypatch, resource, noun):
+    import mobilerun.cli.workspace as workspace
     from mobilerun.cli.base import menu, safety
-    from mobilerun.cli.workspace import group as workspace
 
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
     monkeypatch.setattr(safety, "confirm_prompt_async", AsyncMock(return_value=True))

@@ -24,14 +24,10 @@ class _StepCollection:
 class RunWriter:
     """Write one new run, without reopening, resuming or owning the device."""
 
-    def __init__(
-        self, record: RunRecord | Callable[[], RunRecord], runs_dir: Path
-    ) -> None:
-        self._factory = record if callable(record) else lambda: record
+    def __init__(self, record: Callable[[], RunRecord], runs_dir: Path) -> None:
+        self._factory = record
         self._record: RunRecord | None = None
         self._runs_dir = runs_dir
-        if isinstance(record, RunRecord):
-            self._get_record()
         self._step_index = 0
         self._started = False
         self._finished = False
@@ -57,10 +53,6 @@ class RunWriter:
     def run_dir(self) -> Path:
         """Return the artifact path, even before it exists."""
         return self._runs_dir / self._get_record().run_id
-
-    @property
-    def started_dir(self) -> Path | None:
-        return self.run_dir if self._started else None
 
     @property
     def step_index(self) -> int:

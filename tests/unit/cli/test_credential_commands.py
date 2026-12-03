@@ -15,8 +15,8 @@ from unittest.mock import AsyncMock
 import pytest
 from click.testing import CliRunner
 
+import mobilerun.cli.credentials as group
 from mobilerun.cli.app import cli
-from mobilerun.cli.credentials import group
 from mobilerun.clients.cloud import api_keys
 from mobilerun.clients.cloud.device_flow import DeviceAuthorization
 from mobilerun.clients.local.login_store import LoginStore

@@ -66,12 +66,22 @@ def test_missing_and_broken_plugins(monkeypatch):
     assert "plugin" in result.output.lower()
 
 
-@pytest.mark.parametrize("name", ["agent", "agent_macro", "other"])
-def test_missing_plugin_message_names_plugin_and_only_agent_has_hint(monkeypatch, name):
+@pytest.mark.parametrize(
+    "group,name",
+    [
+        ("mobilerun.cli", "agent"),
+        ("mobilerun.cli", "agent_macro"),
+        ("mobilerun.operators", "agent_macro"),
+        ("mobilerun.cli", "other"),
+    ],
+)
+def test_missing_plugin_message_names_plugin_and_only_agent_has_hint(
+    monkeypatch, group, name
+):
 
     monkeypatch.setattr(plugins, "discover", lambda group: {})
     with pytest.raises(plugins.MissingPlugin) as caught:
-        plugins.load("mobilerun.cli", name)
+        plugins.load(group, name)
     message = str(caught.value)
     assert f"Command '{name}' is not installed." in message
     assert (

@@ -40,7 +40,7 @@ def test_writer_starts_lazily_commits_rows_and_atomically_finishes(record, tmp_p
     from mobilerun.core.runs import RunWriter
 
     runs = tmp_path / "runs"
-    writer = RunWriter(record, runs)
+    writer = RunWriter(lambda: record, runs)
     assert writer.run_dir == runs / "run-1"
     assert writer.step_index == 0
     assert not runs.exists()
@@ -75,38 +75,42 @@ def test_writer_starts_lazily_commits_rows_and_atomically_finishes(record, tmp_p
         writer.append(_step(3))
 
 
-def test_finishing_an_unused_writer_leaves_no_files(record, tmp_path):
+def test_finishing_an_unused_writer_does_not_need_a_record(tmp_path):
     from mobilerun.core.runs import RunWriter
 
-    writer = RunWriter(record, tmp_path / "runs")
+    runs = tmp_path / "runs"
+    writer = RunWriter(lambda: pytest.fail("Unused run requested a record"), runs)
     writer.finish("cancelled")
-    assert not writer.run_dir.exists()
     with pytest.raises(RuntimeError):
         writer.start()
+    assert not runs.exists()
 
 
 def test_explicit_start_creates_empty_artifact_and_never_resumes(record, tmp_path):
     from mobilerun.core.runs import RunWriter
 
-    writer = RunWriter(record, tmp_path)
+    writer = RunWriter(lambda: record, tmp_path)
     assert writer.start() == writer.start() == writer.run_dir
     assert (writer.run_dir / "steps.jsonl").read_bytes() == b""
     with pytest.raises(FileExistsError):
-        RunWriter(record, tmp_path).append(_step())
+        RunWriter(lambda: record, tmp_path).append(_step())
     assert (writer.run_dir / "steps.jsonl").read_bytes() == b""
 
 
 def test_writer_rejects_invalid_rows_before_touching_disk(record, tmp_path):
     from mobilerun.core.runs import RunWriter
 
-    writer = RunWriter(record, tmp_path)
+    runs = tmp_path / "runs"
+    writer = RunWriter(lambda: record, runs)
     with pytest.raises(ValueError):
         writer.append(_step(2))
     with pytest.raises(ValueError):
         writer.append(_step().model_copy(update={"args": {"x": float("nan")}}))
+    invalid = RunWriter(lambda: record.model_copy(update={"run_id": "../escape"}), runs)
     with pytest.raises(ValueError):
-        RunWriter(record.model_copy(update={"run_id": "../escape"}), tmp_path)
-    assert not writer.run_dir.exists()
+        invalid.start()
+    assert not runs.exists()
+    assert not (tmp_path / "escape").exists()
     assert writer.step_index == 0
 
 
@@ -116,7 +120,7 @@ def test_failed_append_preserves_index_and_prevents_further_writes(
     from mobilerun.core.runs import RunWriter
     from mobilerun.core.runs import writer as writer_module
 
-    writer = RunWriter(record, tmp_path)
+    writer = RunWriter(lambda: record, tmp_path)
     writer.append(_step())
     path = writer.run_dir / "steps.jsonl"
     prior = path.read_bytes()
@@ -141,7 +145,7 @@ def test_failed_finish_does_not_replace_manifest_or_leave_temp_file(
 ):
     from mobilerun.core.runs import RunWriter
 
-    writer = RunWriter(record, tmp_path)
+    writer = RunWriter(lambda: record, tmp_path)
     writer.append(_step())
 
     def fail_replace(source, destination):
@@ -160,7 +164,7 @@ def test_short_append_rolls_back_incomplete_jsonl_row(record, tmp_path, monkeypa
     from mobilerun.core.runs import RunWriter
     from mobilerun.core.runs import writer as writer_module
 
-    writer = RunWriter(record, tmp_path)
+    writer = RunWriter(lambda: record, tmp_path)
     writer.append(_step())
     rows = writer.run_dir / "steps.jsonl"
     original = rows.read_bytes()

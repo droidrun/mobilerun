@@ -219,10 +219,11 @@ async def new_cloud_device_demo(run: AsyncMobilerun) -> None:
         # Step 1: the phone is automatically terminated when the context ends.
         settings = get_settings()
         proxy = await CloudRotatingProxy.select(settings.MOBILERUN_CLOUD_PROXY_COUNTRY)
+        BillingPolicy(settings.MOBILERUN_BILLING).require(
+            Billing.PAID, "Create cloud phone"
+        )
         async with await run.create_cloud(
-            plan=BillingPolicy.cloud_phone_plan(
-                "minute", billing=settings.MOBILERUN_BILLING
-            ),
+            plan="minute",
             keep=False,
             proxy=proxy.as_device_proxy(),
         ) as fresh:

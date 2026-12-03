@@ -1,18 +1,15 @@
-"""Cloud phone billing policy and account resource provisioning."""
+"""Cloud account resource provisioning."""
 
 import asyncio
 import logging
 from types import SimpleNamespace as NS
-from typing import cast
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from mobilerun_core import CloudPlan
 from mobilerun_sdk import APIStatusError
 
 from mobilerun.clients.cloud import numbers
-from mobilerun.clients.cloud.billing_policy import BillingPolicy
 from mobilerun.clients.cloud.payments import PaymentFlow
 from mobilerun.core.mailbox import CloudMailbox
 from mobilerun.core.phone_number import CloudPhoneNumber
@@ -22,74 +19,8 @@ from mobilerun.errors import (
     CloudError,
     PurchaseInProgress,
 )
-from mobilerun.errors.cloud import BillingRequired
 from mobilerun.models import Billing
 from mobilerun.models.checkout import PaymentSnapshot
-
-
-def test_bound_phone_adapter_reuses_factory_and_resolves_default_at_creation(
-    monkeypatch,
-):
-    monkeypatch.setenv("MOBILERUN_BILLING", "included")
-    assert BillingPolicy.cloud_phone_plan() == "subscription"
-    monkeypatch.setenv("MOBILERUN_BILLING", "paid")
-    assert BillingPolicy.cloud_phone_plan() == "auto"
-
-
-@pytest.mark.parametrize(
-    "environment,billing,plan,keep,expected",
-    [
-        (None, None, None, True, "auto"),
-        ("included", None, None, True, "subscription"),
-        ("no_commerce", "paid", "minute", False, "minute"),
-        ("paid", "included", "subscription", True, "subscription"),
-        ("paid", None, None, False, "auto"),
-    ],
-)
-def test_create_cloud_phone_applies_billing_before_core(
-    monkeypatch: pytest.MonkeyPatch,
-    environment: str | None,
-    billing: str | None,
-    plan: CloudPlan | None,
-    keep: bool,
-    expected: CloudPlan,
-) -> None:
-    if environment is None:
-        monkeypatch.delenv("MOBILERUN_BILLING", raising=False)
-    else:
-        monkeypatch.setenv("MOBILERUN_BILLING", environment)
-    assert BillingPolicy.cloud_phone_plan(plan, billing=billing) == expected
-
-
-@pytest.mark.parametrize(
-    "environment,billing,plan,required",
-    [
-        ("no_commerce", None, None, Billing.INCLUDED),
-        ("no_commerce", None, "minute", Billing.PAID),
-        ("paid", "no_commerce", "subscription", Billing.INCLUDED),
-        ("paid", "included", "auto", Billing.PAID),
-        ("included", None, "minute", Billing.PAID),
-    ],
-)
-def test_create_cloud_phone_rejects_restricted_billing(
-    monkeypatch: pytest.MonkeyPatch,
-    environment: str,
-    billing: str | None,
-    plan: CloudPlan | None,
-    required: Billing,
-) -> None:
-    monkeypatch.setenv("MOBILERUN_BILLING", environment)
-    with pytest.raises(BillingRequired) as caught:
-        BillingPolicy.cloud_phone_plan(plan, billing=billing)
-
-    assert caught.value.needed is required
-
-
-def test_create_cloud_phone_does_not_echo_invalid_plan() -> None:
-    with pytest.raises(ValueError, match="plan must be auto, subscription or minute"):
-        BillingPolicy.cloud_phone_plan(
-            cast(CloudPlan, "invalid-plan-canary"), billing="paid"
-        )
 
 
 def test_number_waits_for_active_with_configured_timeout(monkeypatch, caplog):

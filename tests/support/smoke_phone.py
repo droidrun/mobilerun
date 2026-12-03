@@ -7,9 +7,6 @@ from contextlib import asynccontextmanager
 from mobilerun_core import AsyncDevice, AsyncMobilerun, ConnectProxyRef
 from mobilerun_core.config import DEFAULT_CLOUD_READY_TIMEOUT_S
 
-from mobilerun.clients.cloud.billing_policy import BillingPolicy
-from mobilerun.models import Billing
-
 _VERIFY_TIMEOUT_S = 30.0
 
 
@@ -37,7 +34,7 @@ async def open_smoke_phone(
     device = await run.create_cloud(
         name=name,
         proxy=proxy,
-        plan=BillingPolicy.cloud_phone_plan("minute", billing=Billing.PAID),
+        plan="minute",
         keep=False,
         ready_timeout=ready_timeout,
     )

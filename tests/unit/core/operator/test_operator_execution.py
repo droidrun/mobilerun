@@ -2,6 +2,7 @@
 
 import ast
 import asyncio
+from collections.abc import Sequence
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from types import SimpleNamespace
@@ -14,21 +15,23 @@ from mobilerun_sdk import AsyncMobilerun, NotFoundError, UnprocessableEntityErro
 from pydantic import BaseModel
 
 from mobilerun.clients.cloud.tasks import Tasks as TaskResource
+from mobilerun.core.credentials import CloudCredentials, DictCredentials
 from mobilerun.core.extensions import Extension, function
 from mobilerun.core.operator import Operator
 from mobilerun.core.operator.cloud import CloudTaskOperator
 from mobilerun.errors import (
     BillingRequired,
-    CloudDeviceNotFound,
     CloudResourceNotFound,
     CloudTaskTimeout,
     CloudValidationError,
     ExpectationFailed,
     ExpectationInconclusive,
+    ExtensionClosed,
     InvalidCloudDeviceId,
     OperatorNotAvailable,
     OperatorNotSupported,
 )
+from mobilerun.errors.operators import ExtensionBindError
 from mobilerun.models.cloud_task import CloudCredentialReference, CloudTaskInputs
 from mobilerun.models.results import (
     ExecutionResult,
@@ -61,8 +64,8 @@ def test_core_has_no_agent_imports():
         pytest.param(
             404,
             {"detail": "Device 123 not found"},
-            CloudDeviceNotFound,
-            id="missing-device",
+            CloudResourceNotFound,
+            id="uncoded-missing-device",
         ),
         pytest.param(
             404,
@@ -256,8 +259,13 @@ T = TypeVar("T", bound=BaseModel)
 
 
 class InputOperator(Operator):
-    def __init__(self, task: ExecutionResult[ExpectationVerdict]) -> None:
-        super().__init__()
+    def __init__(
+        self,
+        task: ExecutionResult[ExpectationVerdict],
+        *,
+        extensions: Sequence[Extension] = (),
+    ) -> None:
+        super().__init__(extensions=extensions)
         self.task = task
         self.checked: list[AsyncDevice] = []
         self.executed: list[
@@ -281,6 +289,68 @@ class InputOperator(Operator):
         await device.type("hello world")
         await device.swipe(1, 2, 3, 4)
         return cast(ExecutionResult[T], self.task)
+
+
+@pytest.mark.anyio
+async def test_do_rejects_vault_bound_to_a_different_handle() -> None:
+    driver = FakeDriver()
+    typed = []
+
+    async def record(phone, event):
+        if event.action.name == "type_secret":
+            typed.append(phone)
+
+    class SecretOperator(Operator):
+        async def _execute(self, device, instruction, **kwargs):
+            tool = next(
+                tool for tool in self.tools() if tool.name == "vault.type_secret_login"
+            )
+            await tool.invoke({})
+            return ExecutionResult(success=True, device="AsyncDevice")
+
+    async with (
+        fake_device(driver=driver) as first,
+        fake_device() as second,
+        first.use_action_hooks(after=record),
+    ):
+        assert first.device_id == second.device_id
+        vault = DictCredentials({"login": "synthetic-password"}, device=first)
+        operator = SecretOperator(extensions=[vault])
+        with pytest.raises(ExtensionBindError, match="different device"):
+            await operator.do(second, "enter credential")
+    assert typed == []
+    assert driver.calls == []
+
+
+@pytest.mark.anyio
+async def test_do_rejects_missing_verb_before_check_or_execution() -> None:
+    class ClipboardExtension(Extension):
+        requires = frozenset({"get_clipboard"})
+
+    task = ExecutionResult[ExpectationVerdict](success=True, device="AsyncDevice")
+    operator = InputOperator(task, extensions=[ClipboardExtension()])
+    async with fake_device() as phone:
+        with pytest.raises(ExtensionBindError, match="get_clipboard"):
+            await operator.do(phone, "read clipboard")
+    assert operator.checked == []
+    assert operator.executed == []
+
+
+@pytest.mark.anyio
+async def test_preflight_rejects_closed_extension() -> None:
+    extension = Extension()
+    await extension.close()
+    async with fake_device() as phone:
+        with pytest.raises(ExtensionClosed):
+            Operator(extensions=[extension]).preflight(phone)
+
+
+def test_unbound_vault_preflight_does_not_require_typing() -> None:
+    phone = fake_device(driver=FakeDriver(supported=()))
+    assert not phone.supports("type_secret")
+    vault = DictCredentials({"login": "synthetic-password"})
+    Operator(extensions=[vault]).preflight(phone)
+    assert vault.device is None
 
 
 @pytest.mark.anyio
@@ -385,6 +455,62 @@ def cloud_phone(monkeypatch: pytest.MonkeyPatch) -> AsyncDevice:
     metadata = replace(phone.info(), backend="cloud")
     monkeypatch.setattr(phone, "info", lambda: metadata)
     return phone
+
+
+@pytest.mark.anyio
+async def test_cloud_do_rejects_pairing_from_cloud_native_override(
+    cloud_phone: AsyncDevice,
+) -> None:
+    bound_phone = fake_device()
+
+    class BoundExtension(NativeExtension):
+        def check_bind(self, device: AsyncDevice, *, native: bool = True) -> None:
+            super().check_bind(device, native=native)
+            if device is not bound_phone:
+                raise ExtensionBindError("extension is bound to another handle")
+
+    class Tasks(StreamedTasks):
+        async def run(self, **kwargs):
+            pytest.fail("a rejected pairing must not submit a task")
+
+    extension = BoundExtension("bound", ())
+    client = cast(AsyncMobilerun, SimpleNamespace(tasks=Tasks()))
+    operator = CloudTaskOperator(
+        client=client, extensions=[extension], billing="included"
+    )
+
+    with pytest.raises(ExtensionBindError, match="bound to another handle"):
+        await operator.do(cloud_phone, "noop")
+    assert extension.reads == 0
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("binding", ["unbound", "same", "different", "closed"])
+async def test_cloud_vault_preflight_ignores_only_native_verbs(
+    monkeypatch: pytest.MonkeyPatch, cloud_phone: AsyncDevice, binding: str
+) -> None:
+    def supports(verb: str) -> bool:
+        return False
+
+    monkeypatch.setattr(cloud_phone, "supports", supports)
+    target = {"same": cloud_phone, "different": fake_device()}.get(binding)
+    vault = CloudCredentials(api_key="fake-api-key", device=target)
+    operator = CloudTaskOperator(
+        client=cast(AsyncMobilerun, object()), extensions=[vault]
+    )
+    try:
+        if binding == "closed":
+            await vault.close()
+            with pytest.raises(ExtensionClosed):
+                operator.preflight(cloud_phone)
+        elif binding == "different":
+            with pytest.raises(ExtensionBindError, match="different device"):
+                operator.preflight(cloud_phone)
+        else:
+            operator.preflight(cloud_phone)
+        assert vault.device is target
+    finally:
+        await vault.close()
 
 
 @pytest.mark.anyio

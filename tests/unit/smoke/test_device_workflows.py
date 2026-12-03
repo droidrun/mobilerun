@@ -122,7 +122,7 @@ def test_cloud_config_default(cloud_ready, tmp_path):
 
 @pytest.fixture
 def counter_apk(real_smoke_apk: Path) -> Path:
-    from mobilerun.clients.local.apk import inspect_apk
+    from tests.support.apk import inspect_apk
 
     if not real_smoke_apk.is_file():
         pytest.skip("Counter smoke APK missing; set MOBILERUN_SMOKE_APK")

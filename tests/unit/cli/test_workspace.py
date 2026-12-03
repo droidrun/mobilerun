@@ -12,12 +12,12 @@ import pytest
 from click.testing import CliRunner
 from mobilerun_core import AppIdentity, InstalledApp
 
+import mobilerun.cli.workspace as group
 from mobilerun.cli.app import cli
 from mobilerun.cli.devices import device
 from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.utils import approval
 from mobilerun.cli.devices.utils.prompts import source
-from mobilerun.cli.workspace import group
 from mobilerun.clients.local.login_store import LoginStore
 from mobilerun.core.workspace import Workspace
 from mobilerun.models import App, WorkspaceFile

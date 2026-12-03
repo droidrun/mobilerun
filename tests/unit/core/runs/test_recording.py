@@ -13,6 +13,8 @@ from mobilerun_core import (
     AsyncDevice,
     HitlDenied,
     Secret,
+    Socks5Proxy,
+    UnsupportedOperation,
 )
 
 from mobilerun.clients.cloud import mailboxes, numbers
@@ -144,16 +146,36 @@ async def test_code_read_updates_all_recordings_in_context_but_not_another_task(
 
 
 @pytest.mark.anyio
-async def test_clipboard_payload_is_masked_without_known_values(tmp_path: Path) -> None:
+async def test_clipboard_payload_is_masked_and_taints_screen_evidence(
+    tmp_path: Path,
+) -> None:
     canary = "clipboard-canary"
     driver = FakeDriver()
     driver.supported.add("set_clipboard")
     phone = fake_device(driver=driver)
-    async with ActionRecording(phone, runs_dir=tmp_path) as rec:
+    async with ScreenRecording(phone, runs_dir=tmp_path) as rec:
         await phone.set_clipboard(canary)
     assert_absent_from_run(rec.run_dir, canary)
     (row,) = rows(rec.run_dir)
     assert row["ok"] and row["args"] == {"value": "***"}
+    assert row["after"] is None
+    state = json.loads((rec.run_dir / row["screens"]["after"]["json"]).read_text())
+    assert state["ui"] == "***"
+
+
+@pytest.mark.anyio
+async def test_proxy_credentials_are_masked_in_recorded_failure(tmp_path: Path) -> None:
+    canary = "proxy-password-canary"
+    proxy = Socks5Proxy("proxy.example.test", 1080, password=Secret(canary))
+    async with fake_device() as phone:
+        async with ActionRecording(phone, runs_dir=tmp_path) as rec:
+            with pytest.raises(UnsupportedOperation):
+                await phone.set_proxy(proxy)
+
+    assert_absent_from_run(rec.run_dir, canary)
+    (row,) = rows(rec.run_dir)
+    assert row["action"] == "set_proxy" and row["ok"] is False
+    assert row["args"]["proxy"] == "***"
 
 
 @pytest.mark.anyio
@@ -339,15 +361,12 @@ async def test_screen_recording_links_fresh_evidence_and_does_not_record_reads(
     driver = FakeDriver()
     phone = fake_device(driver=driver)
     async with ScreenRecording(phone, runs_dir=tmp_path) as rec:
-        assert await rec.checkpoint() is not None
-        assert not rec.run_dir.exists()
         await phone.observe()
+        assert not rec.run_dir.exists()
         await phone.tap(10, 20)
     (row,) = rows(rec.run_dir)
     assert row["action"] == "tap"
     assert [call[0] for call in driver.calls] == [
-        "get_ui_tree",
-        "screenshot",
         "get_ui_tree",
         "get_ui_tree",
         "screenshot",

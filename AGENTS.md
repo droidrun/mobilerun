@@ -17,7 +17,7 @@ examples, and dependency diagram.
 
 - `mobilerun/core/`: operators, extensions, screen views, recording and account resources.
 - `mobilerun-core` (separate package): native device actions, observation, lifecycle and action hooks.
-- `mobilerun/core/webhooks/`: organization webhook endpoints; commands in `mobilerun/cli/webhook/`.
+- `mobilerun/core/webhooks/`: organization webhook endpoints; commands in `mobilerun/cli/webhook.py`.
 - LLM-backed agent execution is in the separate `mobilerun-agents` package (not yet publicly published).
 - `mobilerun/clients/`: account service adapters and shared client helpers.
 - `mobilerun/models/`, `config/`, `errors/`, `logs/`, `utils/`: shared types and support.
@@ -68,8 +68,8 @@ the module that uses them. Only feature packages (`macro/`, `mcp/`, `skills/`,
 | Core tunable (e.g. webhook page size) | `mobilerun/config/settings.py` |
 | Framework core helper (e.g. redaction) | `mobilerun/utils/` |
 | Framework cloud account adapter | `mobilerun/clients/cloud/` |
-| Proxy CLI command | `mobilerun/cli/proxy/` |
-| Webhook CLI command | `mobilerun/cli/webhook/` |
+| Proxy CLI command | `mobilerun/cli/proxy.py` |
+| Webhook CLI command | `mobilerun/cli/webhook.py` |
 | Skills CLI | `mobilerun/skills/cli/` |
 
 ## Setup

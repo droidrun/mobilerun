@@ -170,8 +170,33 @@ def test_sdk_imports_stay_at_cloud_boundaries():
             ROOT / "clients" / "cloud"
         ):
             continue
+        sms_type_import_lines = set()
+        if path == ROOT / "interfaces" / "phone_number.py":
+            # The SMS port may name public generated models, but only in a
+            # top-level TYPE_CHECKING block; runtime SDK imports stay banned.
+            for block in ast.parse(path.read_text()).body:
+                if isinstance(block, ast.If) and isinstance(block.test, ast.Name):
+                    if block.test.id != "TYPE_CHECKING":
+                        continue
+                    for stmt in block.body:
+                        if (
+                            isinstance(stmt, ast.ImportFrom)
+                            and not stmt.level
+                            and stmt.module
+                            in {
+                                "mobilerun_sdk.types.numbers",
+                                "mobilerun_sdk.types.numbers.message_list_response",
+                            }
+                            and all(
+                                alias.name in {"MessageSendResponse", "Item"}
+                                for alias in stmt.names
+                            )
+                        ):
+                            sms_type_import_lines.add(stmt.lineno)
         for line, target in _references(path):
             if target == "mobilerun_sdk" or target.startswith("mobilerun_sdk."):
+                if line in sms_type_import_lines:
+                    continue
                 if path.is_relative_to(ROOT / "sandbox" / "clients"):
                     continue  # Sandbox is a self-contained plugin with its own adapter.
                 if path == ROOT / "core" / "phone_number" / "cloud.py" and target in {
@@ -181,6 +206,29 @@ def test_sdk_imports_stay_at_cloud_boundaries():
                     continue  # Attachment maps SDK errors where it coordinates binding.
                 violations.append(f"{path.relative_to(ROOT)}:{line}")
     assert not violations, violations
+
+
+def test_phone_interface_allows_only_public_type_only_sdk_imports(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setitem(globals(), "ROOT", tmp_path)
+    path = tmp_path / "interfaces" / "phone_number.py"
+    path.parent.mkdir()
+    declaration = "from mobilerun_sdk.types.numbers import MessageSendResponse"
+    path.write_text(
+        f"from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    {declaration}\n"
+    )
+    test_sdk_imports_stay_at_cloud_boundaries()
+
+    path.write_text(declaration + "\n")
+    with pytest.raises(AssertionError, match="interfaces/phone_number.py"):
+        test_sdk_imports_stay_at_cloud_boundaries()
+
+    path.write_text(
+        "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from mobilerun_sdk._types import Body\n"
+    )
+    with pytest.raises(AssertionError, match="interfaces/phone_number.py"):
+        test_sdk_imports_stay_at_cloud_boundaries()
 
 
 def test_clients_and_utils_do_not_import_core():
@@ -213,6 +261,7 @@ def test_utils_import_only_utils_from_mobilerun():
             "mobilerun.models.billing",
             "mobilerun.models.billing.Billing",
         ),
+        "utils/recording/policy.py": ("mobilerun.models.recording", "Actor"),
         "utils/screen/fingerprint.py": ("mobilerun.models.recording", "Fingerprint"),
         "utils/tools/dispatch.py": ("mobilerun.models.tool_call", "ToolCallInfo"),
         "utils/webhooks/urls.py": ("mobilerun.errors.cloud", "CloudValidationError"),
@@ -547,11 +596,7 @@ def test_resource_folder_contracts():
 
 
 def test_local_client_layout_and_import_boundaries():
-    expected = {
-        "apk.py",
-        "login_store.py",
-    }
-    assert expected <= {path.name for path in LOCAL.glob("*.py")}
+    assert (LOCAL / "login_store.py").is_file()
     # File credentials are a core provider, not a local-client adapter.
     assert (ROOT / "core" / "credentials" / "file.py").is_file()
     for path in LOCAL.glob("*.py"):
@@ -571,10 +616,11 @@ def test_local_client_layout_and_import_boundaries():
             ), path
 
 
-def test_cli_domains_have_readmes_and_no_common_package():
+def test_cli_packages_have_readmes_and_no_common_package():
     cli = ROOT / "cli"
     assert not (cli / "common").exists()
-    for domain in ("auth", "base", "devices", "phone_number", "mailbox", "proxy"):
+    assert (cli / "README.md").is_file()
+    for domain in ("auth", "base", "devices"):
         assert (cli / domain / "README.md").is_file(), domain
     assert not (cli / "comms.py").exists()
 

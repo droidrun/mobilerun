@@ -5,13 +5,10 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from functools import wraps
 from inspect import signature
-from typing import TYPE_CHECKING, Literal, ParamSpec, TypeVar, get_args
+from typing import Literal, ParamSpec, TypeVar
 
 from mobilerun.errors.cloud import BillingError, BillingRequired
 from mobilerun.models.billing import Billing, ResourcePlan
-
-if TYPE_CHECKING:
-    from mobilerun_core import CloudPlan
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -22,28 +19,6 @@ class BillingPolicy:
 
     def __init__(self, billing: Billing | str) -> None:
         self._billing = billing
-
-    @classmethod
-    def cloud_phone_plan(
-        cls, plan: CloudPlan | None = None, *, billing: Billing | str | None = None
-    ) -> CloudPlan:
-        """Authorize a creation plan before passing it to the core factory."""
-        from mobilerun_core import CloudPlan
-
-        from mobilerun.config.settings import get_settings
-
-        if plan is not None and (
-            not isinstance(plan, str) or plan not in get_args(CloudPlan)
-        ):
-            raise ValueError("plan must be auto, subscription or minute")
-        mode = billing if billing is not None else get_settings().MOBILERUN_BILLING
-        minimum = Billing.INCLUDED if plan in {None, "subscription"} else Billing.PAID
-        authorized = cls(mode).require(minimum, "Create cloud phone")
-        return (
-            plan
-            if plan is not None
-            else ("auto" if authorized is Billing.PAID else "subscription")
-        )
 
     def require(
         self,

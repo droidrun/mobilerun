@@ -16,14 +16,14 @@ from mobilerun_core import (
     ProxyStatus,
 )
 
+import mobilerun.cli.mailbox as mailbox
+import mobilerun.cli.phone_number as number
+import mobilerun.cli.proxy as proxy
 from mobilerun.cli.app import cli
 from mobilerun.cli.base import billing, choices, menu, safety
 from mobilerun.cli.devices.base import device, selection
 from mobilerun.cli.devices.utils import approval
 from mobilerun.cli.devices.utils.prompts import pickers
-from mobilerun.cli.mailbox import group as mailbox
-from mobilerun.cli.phone_number import group as number
-from mobilerun.cli.proxy import group as proxy
 from mobilerun.errors import CloudAuthenticationError, CloudPermissionDenied
 from tests.support.devices import fake_device
 

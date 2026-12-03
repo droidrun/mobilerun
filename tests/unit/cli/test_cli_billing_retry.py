@@ -11,10 +11,10 @@ import click
 import pytest
 from click.testing import CliRunner
 
+import mobilerun.cli.phone_number as number_cli
 from mobilerun.cli.app import cli as app
 from mobilerun.cli.base import menu, safety
 from mobilerun.cli.base.billing import billing_option, invoke_with_billing
-from mobilerun.cli.phone_number import group as number_cli
 from mobilerun.clients.cloud import client as cloud_connection
 from mobilerun.clients.cloud import numbers
 from mobilerun.clients.cloud.billing_policy import BillingPolicy

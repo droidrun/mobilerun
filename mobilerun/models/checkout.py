@@ -4,6 +4,9 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 
+AWAITING_PAYMENT = "awaiting_payment"
+AWAITING_PAYMENT_STATUSES = frozenset({AWAITING_PAYMENT, "pending_payment"})
+
 
 @dataclass(frozen=True)
 class Checkout:
