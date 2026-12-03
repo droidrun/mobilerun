@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from collections import deque
 from fractions import Fraction
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -15,6 +16,7 @@ from pydantic import (
     field_serializer,
     model_validator,
 )
+from pydantic.dataclasses import dataclass
 
 from mobilerun.agent.oneflows import structured_output_agent
 from mobilerun.agent.oneflows.structured_output_agent import StructuredOutputAgent
@@ -46,6 +48,37 @@ class DarkModeOutput(BaseModel):
 
     success: bool | None = None
     dark_mode_enabled: bool | None = Field(default=None, alias="darkModeEnabled")
+
+
+class SettingsOutput(BaseModel):
+    settings: DarkModeOutput
+
+
+class SettingsListOutput(BaseModel):
+    items: list[DarkModeOutput]
+
+
+class DroppedListItemOutput(RootModel[list[DarkModeOutput]]):
+    @model_validator(mode="after")
+    def drop_trailing_item(self):
+        self.root = self.root[:1]
+        return self
+
+
+class ReorderedDictOutput(RootModel[dict[int, DarkModeOutput]]):
+    @model_validator(mode="after")
+    def reverse_dict_order(self):
+        self.root = dict(reversed(self.root.items()))
+        return self
+
+
+class HashableSettings(DarkModeOutput):
+    model_config = ConfigDict(frozen=True)
+
+
+@dataclass
+class DataclassSettings:
+    settings: DarkModeOutput
 
 
 class DerivedOutput(BaseModel):
@@ -162,6 +195,28 @@ def run_agent():
             {"wireValue": "direct"},
         ),
         ('{"value":"direct"}', NameOnlyOutput(value="direct"), {"wireValue": "direct"}),
+        (
+            '{"settings":{"darkModeEnabled":true}}',
+            SettingsOutput(settings=DarkModeOutput(dark_mode_enabled=True)),
+            {"settings": {"success": None, "darkModeEnabled": True}},
+        ),
+        (
+            '{"items":[{"darkModeEnabled":true}]}',
+            SettingsListOutput(items=[DarkModeOutput(dark_mode_enabled=True)]),
+            {"items": [{"success": None, "darkModeEnabled": True}]},
+        ),
+        (
+            '{"darkModeEnabled":true}',
+            RootModel[DarkModeOutput](DarkModeOutput(dark_mode_enabled=True)),
+            {"success": None, "darkModeEnabled": True},
+        ),
+        (
+            '{"settings":{"darkModeEnabled":true}}',
+            RootModel[dict[str, DarkModeOutput]](
+                {"settings": DarkModeOutput(dark_mode_enabled=True)}
+            ),
+            {"settings": {"success": None, "darkModeEnabled": True}},
+        ),
     ],
     ids=[
         "plain-json",
@@ -180,6 +235,10 @@ def run_agent():
         "alias-choice-string",
         "alias-choice-path",
         "name-validation-with-alias-disabled",
+        "recognized-nested-field",
+        "recognized-list-element-field",
+        "recognized-model-root-field",
+        "recognized-dict-value-field",
     ],
 )
 def test_valid_json_skips_llm(run_agent, answer_text, expected, expected_json):
@@ -253,6 +312,62 @@ def test_scalar_normalized_by_before_validator_skips_second_parse(
         ('{"wireValue":"ignored"}', AliasChoicesOutput(alternate="inferred")),
         ('{"value":"ignored"}', AliasChoicesOutput(alternate="inferred")),
         ('{"wireValue":"ignored"}', NameOnlyOutput(value="inferred")),
+        (
+            '{"settings":{"message":"Dark mode enabled"}}',
+            SettingsOutput(settings=DarkModeOutput(dark_mode_enabled=True)),
+        ),
+        (
+            '{"items":[{"message":"x"}]}',
+            SettingsListOutput(items=[DarkModeOutput(dark_mode_enabled=True)]),
+        ),
+        (
+            '{"message":"x"}',
+            RootModel[DarkModeOutput](DarkModeOutput(dark_mode_enabled=True)),
+        ),
+        (
+            '[{"message":"x"}]',
+            RootModel[tuple[DarkModeOutput, ...]](
+                (DarkModeOutput(dark_mode_enabled=True),)
+            ),
+        ),
+        (
+            '{"settings":{"message":"x"}}',
+            RootModel[dict[str, DarkModeOutput]](
+                {"settings": DarkModeOutput(dark_mode_enabled=True)}
+            ),
+        ),
+        (
+            '[{"darkModeEnabled":false},{"message":"x"}]',
+            DroppedListItemOutput([DarkModeOutput(dark_mode_enabled=True)]),
+        ),
+        (
+            '{"01":{"darkModeEnabled":true},"02":{"darkModeEnabled":false}}',
+            ReorderedDictOutput({1: DarkModeOutput(dark_mode_enabled=True)}),
+        ),
+        (
+            '[{"message":"x"}]',
+            RootModel[deque[DarkModeOutput]](
+                deque([DarkModeOutput(dark_mode_enabled=True)])
+            ),
+        ),
+        (
+            '[{"message":"x"}]',
+            RootModel[set[HashableSettings]](
+                {HashableSettings(dark_mode_enabled=True)}
+            ),
+        ),
+        (
+            '[{"message":"x"}]',
+            RootModel[frozenset[HashableSettings]](
+                frozenset({HashableSettings(dark_mode_enabled=True)})
+            ),
+        ),
+        (
+            '{"settings":{"message":"x"}}',
+            RootModel[DataclassSettings](
+                DataclassSettings(DarkModeOutput(dark_mode_enabled=True))
+            ),
+        ),
     ],
     ids=[
         "prose",
@@ -266,6 +381,17 @@ def test_scalar_normalized_by_before_validator_skips_second_parse(
         "validation-alias-overrides-alias",
         "name-validation-not-enabled-for-aliased-field",
         "alias-validation-disabled",
+        "all-nested-fields-ignored",
+        "all-list-element-fields-ignored",
+        "all-model-root-fields-ignored",
+        "all-tuple-element-fields-ignored",
+        "all-dict-value-fields-ignored",
+        "validator-drops-trailing-list-item",
+        "validator-reorders-coerced-dict-keys",
+        "unsupported-deque-root",
+        "unsupported-set-root",
+        "unsupported-frozenset-root",
+        "unsupported-dataclass-root",
     ],
 )
 def test_other_answers_use_llm_extraction(run_agent, answer_text, inferred):
