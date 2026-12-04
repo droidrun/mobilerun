@@ -2,9 +2,11 @@
 
 import asyncio
 import json
+import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from click.testing import CliRunner
 from mobilerun_core import (
@@ -96,7 +98,29 @@ def test_cloud_error_warns_and_returns_local(monkeypatch, capsys, core):
     monkeypatch.setenv("MOBILERUN_API_KEY", "fake-key")
     assert [d.device_id for d in asyncio.run(discovery.discover_devices())] == ["usb"]
     output = capsys.readouterr().err
-    assert "--debug" in output and "private upstream detail" not in output
+    assert (
+        "offline or unavailable" in output and "private upstream detail" not in output
+    )
+
+
+def test_cloud_discovery_debug_log_omits_http_query(monkeypatch, caplog, capsys, core):
+    secret = "synthetic-private-inventory-value"
+    request = httpx.Request("GET", "https://example.invalid/", params={"key": secret})
+    response = httpx.Response(503, request=request)
+    with pytest.raises(httpx.HTTPStatusError) as error:
+        response.raise_for_status()
+    core.cloud.side_effect = error.value
+    monkeypatch.setenv("MOBILERUN_API_KEY", "fake-key")
+    monkeypatch.setattr(logging.getLogger("mobilerun"), "propagate", True)
+
+    with caplog.at_level(logging.DEBUG, logger=discovery.__name__):
+        assert [d.device_id for d in asyncio.run(discovery.discover_devices())] == [
+            "usb"
+        ]
+
+    assert "Cloud discovery fail" in caplog.text
+    assert secret not in caplog.text
+    assert secret not in capsys.readouterr().err
 
 
 def test_cloud_listing_uses_settings_base_url(monkeypatch, core):

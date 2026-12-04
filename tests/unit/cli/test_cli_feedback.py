@@ -106,7 +106,8 @@ def test_http_validation_details_are_bounded_and_never_echo_values():
 
 
 @pytest.mark.parametrize("wrapper", ["group", "cause", "context", "cycle"])
-def test_debug_does_not_expose_wrapped_http_status_errors(wrapper, capsys):
+@pytest.mark.parametrize("debug", [False, True])
+def test_does_not_expose_wrapped_http_status_errors(wrapper, debug, capsys):
     secret = "synthetic-private-http-value"
     request = httpx.Request("GET", "https://example.invalid/", params={"key": secret})
     response = httpx.Response(429, request=request, headers={"Retry-After": "30"})
@@ -124,7 +125,7 @@ def test_debug_does_not_expose_wrapped_http_status_errors(wrapper, capsys):
         error.__cause__ = error
         error.__context__ = http_error
 
-    render_error(error, debug=True)
+    render_error(error, debug=debug)
 
     stderr = capsys.readouterr().err
     assert secret not in stderr

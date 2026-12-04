@@ -143,23 +143,23 @@ def safe_error_message(error: BaseException) -> str:
 
 
 def render_error(error: BaseException, debug: bool = False) -> None:
+    pending = [error]
+    seen: set[int] = set()
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, httpx.HTTPStatusError):
+            # Wrappers can copy the raw HTTP error into their own messages.
+            click.echo(f"Error: {safe_error_message(current)}", err=True)
+            return
+        if isinstance(current, BaseExceptionGroup):
+            pending.extend(reversed(current.exceptions))
+        for linked in (current.__context__, current.__cause__):
+            if linked is not None:
+                pending.append(linked)
     if debug:
-        pending = [error]
-        seen: set[int] = set()
-        while pending:
-            current = pending.pop()
-            if id(current) in seen:
-                continue
-            seen.add(id(current))
-            if isinstance(current, httpx.HTTPStatusError):
-                # Wrappers can copy the raw HTTP error into their own messages.
-                click.echo(f"Error: {safe_error_message(current)}", err=True)
-                return
-            if isinstance(current, BaseExceptionGroup):
-                pending.extend(reversed(current.exceptions))
-            for linked in (current.__context__, current.__cause__):
-                if linked is not None:
-                    pending.append(linked)
         traceback.print_exception(error)
     elif isinstance(error, CloudAuthRequired) or isinstance(
         error.__cause__, CloudAuthRequired
@@ -173,9 +173,7 @@ def render_error(error: BaseException, debug: bool = False) -> None:
             label = f"{_line(notes[0])}: " if notes else ""
             message = (
                 safe_error_message(cause)
-                if isinstance(
-                    cause, (MobilerunError, httpx.HTTPStatusError, *_CORE_ERRORS)
-                )
+                if isinstance(cause, (MobilerunError, *_CORE_ERRORS))
                 else "Unexpected error (use --debug for details)"
             )
             render.error(f"{label}{message}")

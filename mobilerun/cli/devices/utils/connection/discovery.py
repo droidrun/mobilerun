@@ -81,8 +81,8 @@ async def discover_devices(
         reason = (
             safe_error_message(exc)
             if isinstance(exc, CloudLifecycleError)
-            else "use --debug for details"
+            else "offline or unavailable"
         )
         click.echo(f"Warning: Error listing cloud devices: {reason}", err=True)
-        logger.debug("Cloud discovery failure", exc_info=True)
+        logger.debug("Cloud discovery failed; returning available inventory.")
     return devices

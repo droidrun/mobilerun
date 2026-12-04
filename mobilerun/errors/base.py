@@ -167,7 +167,6 @@ _BILLING_OPERATIONS = frozenset(
         "retrieve",
         "run",
         "run_task",
-        "Deployment, endpoint run, or activation",
         "save",
         "screenshots",
         "send",
