@@ -501,11 +501,7 @@ def test_async_safety_decline_exits_zero(monkeypatch):
     prompt.assert_awaited_once_with("Continue?", default=False)
 
 
-def test_json_redirect_does_not_make_stdout_noninteractive_look_interactive(
-    monkeypatch,
-):
-    import sys
-
+def test_paid_proxy_json_requires_yes_without_a_terminal(monkeypatch):
     import mobilerun.cli.proxy as group
     from mobilerun.clients.cloud import client as connection
 
@@ -513,19 +509,12 @@ def test_json_redirect_does_not_make_stdout_noninteractive_look_interactive(
     monkeypatch.setattr(connection, "cloud_client", client)
     monkeypatch.setattr(safety, "confirm_prompt_async", AsyncMock(return_value=True))
 
-    def check_ttys():
-        monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
-        monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
-        if sys.stdout is not sys.stderr:
-            monkeypatch.setattr(sys.stdout, "isatty", lambda: False)
-        return sys.stdin.isatty() and sys.stdout.isatty()
-
-    monkeypatch.setattr(menu, "is_interactive", check_ttys)
     result = CliRunner().invoke(
-        group.proxy, ["buy", "--country", "US", "--json", "--billing", "included"]
+        group.proxy, ["buy", "--country", "US", "--json", "--billing", "paid"]
     )
     assert result.exit_code != 0
-    assert "--yes" in result.output
+    assert "without confirmation; pass --yes" in result.stderr
+    assert not result.stdout
     client.assert_not_called()
     safety.confirm_prompt_async.assert_not_awaited()
 

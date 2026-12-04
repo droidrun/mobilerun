@@ -3,13 +3,23 @@
 Import service Protocols from `mobilerun.interfaces` to type code that uses a
 service without constructing or owning it. Implementations need not inherit
 from these Protocols. Construct, bind, and close resources outside this API.
+Use the `Mailbox` and `PhoneNumber` Protocols here for caller annotations.
+Subclass [`mobilerun.core.mailbox.Mailbox`](../core/mailbox/README.md) or
+[`mobilerun.core.phone_number.PhoneNumber`](../core/phone_number/README.md)
+to implement a framework extension with the matching operator context and
+lifecycle. The cloud implementations are examples of those subclasses.
 
 The package exports `Mailbox`, `PhoneNumber`, `Credentials`, `Proxy`,
-`Webhooks`, `AI`, and `Tasks`. A mailbox address can be `None` before it is
+`Webhooks`, `AI`, `Tasks`, and `CloudTasks` (cloud task operator contract with
+per-call `billing`). A mailbox address can be `None` before it is
 resolved. SMS methods retain the public SDK response types for static typing;
-the declarations do not import the SDK at runtime. The `AI` contract likewise
-does not import OpenAI at runtime and has no built-in implementation. Never
-put the AI API key in logs or representations.
+the declarations do not import the SDK at runtime. `Credentials` exposes only
+metadata and protected typing, not raw values or storage hooks. The `AI`
+contract likewise does not import OpenAI at runtime and has no built-in
+implementation. Never put the AI API key in logs or representations.
+
+Architecture tests check the declared methods, async behavior, and signatures
+against the built-in implementations. AI is checked as a declaration only.
 
 ## Quick example
 

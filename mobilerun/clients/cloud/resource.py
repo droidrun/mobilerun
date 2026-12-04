@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager, nullcontext
-from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from mobilerun.clients.cloud.billing_policy import BillingPolicy
@@ -20,7 +19,7 @@ class CloudResource:
     def __init__(
         self,
         *,
-        billing: Billing | str,
+        billing: Billing | str | None = None,
         client: AsyncMobilerun | None = None,
         api_key: str | None = None,
         base_url: str | None = None,
@@ -45,29 +44,14 @@ class CloudResource:
     @contextmanager
     def _errors(operation: str) -> Iterator[None]:
         import httpx
-        from mobilerun_core import cloud_error_facts
-        from mobilerun_sdk import APIError, APIStatusError
+        from mobilerun_sdk import APIError
 
         from mobilerun.clients.cloud.errors import CloudErrorMapper
 
         try:
             yield
         except (APIError, httpx.HTTPError, httpx.InvalidURL) as exc:
-            facts = cloud_error_facts(exc)
-            # Core does not recognize account-only purchase codes. Retain only
-            # these known values; never carry the response body into the mapper.
-            if (
-                facts.status_code == 409
-                and isinstance(exc, APIStatusError)
-                and isinstance(exc.body, dict)
-            ):
-                code = exc.body.get("code")
-                if type(code) is str and code in {
-                    "included_capacity_unavailable",
-                    "purchase_in_progress",
-                }:
-                    facts = replace(facts, code=code)
-            failure = CloudErrorMapper.from_facts(facts, operation)
+            failure = CloudErrorMapper.from_exception(exc, operation)
         else:
             return
         try:
@@ -79,9 +63,12 @@ class CloudResource:
 
     @asynccontextmanager
     async def _request(
-        self, operation: str, minimum: Billing
+        self, operation: str, minimum: Billing, *, billing: Billing | str | None = None
     ) -> AsyncIterator[AsyncMobilerun]:
-        mode = self._billing.require(minimum, operation)
+        mode = self._billing_policy(billing).require(minimum, operation)
         async with self._client(mode) as sdk:
             with self._errors(operation):
                 yield sdk
+
+    def _billing_policy(self, billing: Billing | str | None) -> BillingPolicy:
+        return self._billing if billing is None else BillingPolicy(billing)

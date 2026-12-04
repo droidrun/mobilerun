@@ -3,9 +3,10 @@
 from importlib.metadata import EntryPoint
 from inspect import isabstract, signature
 
-from mobilerun.addons.plugins import discover, distribution_name
+from mobilerun.addons.plugins import discover, distribution_name, load_entry
 from mobilerun.addons.settings import OPERATOR_ENTRY_POINT_GROUP
 from mobilerun.core.operator.base import Operator
+from mobilerun.errors import PluginAPIVersionError
 from mobilerun.errors.operator_plugins import OperatorPluginError
 
 
@@ -25,7 +26,9 @@ def load_operator_entry(entry: EntryPoint) -> type[Operator]:
     """Validate a selected operator entry, as used by plugin diagnostics."""
     label = f"Operator plugin {entry.name!r} from {distribution_name(entry)!r}"
     try:
-        operator = entry.load()
+        operator = load_entry(entry)
+    except PluginAPIVersionError:
+        raise
     except Exception as error:
         raise OperatorPluginError(f"{label} failed to load.") from error
 

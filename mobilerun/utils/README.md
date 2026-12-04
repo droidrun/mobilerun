@@ -20,7 +20,7 @@ Standalone helpers for images, verification codes, timestamps and terminal check
 | `json/redaction.py` | Project safe JSON, masking sensitive keys and opaque values |
 | [`recording/`](recording/README.md) | Task-local recording vetoes and attribution |
 | `screen/` | Typed observation projection and safe fingerprint generation and matching |
-| `billing/`, `checkout/`, `network/` | Billing retry, checkout presentation and scoped transport log controls |
+| `checkout/`, `network/` | Checkout presentation and scoped transport log controls |
 | `tools/` | Task-local dispatch authorization and tool input masking |
 | `webhooks/urls.py` | Validate and canonicalize HTTPS webhook destinations |
 | `paths.py`, `prompts.py` | Resolve package paths and load prompts. Legacy `config/prompts` paths can read `mobilerun_agents/assets/prompts` without importing the add-on. |

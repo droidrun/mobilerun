@@ -196,7 +196,10 @@ def distribution(path: Path, name: str, entry: str) -> None:
 
 def test_malformed_distribution_does_not_disable_healthy_plugins(tmp_path, monkeypatch):
     distribution(tmp_path, "invalidmetadata", "malformed-line")
-    distribution(tmp_path, "validmetadata", "healthy = mobilerun.cli.doctor:doctor")
+    distribution(tmp_path, "validmetadata", "healthy = healthy_plugin:doctor")
+    (tmp_path / "healthy_plugin.py").write_text(
+        "from mobilerun.cli.doctor import doctor\nPLUGIN_API_VERSION = 1\n"
+    )
     monkeypatch.syspath_prepend(str(tmp_path))
     runner = CliRunner()
     help_result = runner.invoke(cli, ["--help"])

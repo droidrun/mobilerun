@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable
 from re import fullmatch
@@ -78,7 +77,7 @@ def _secret_tools(
     )
 
 
-class CredentialProvider(Extension, ABC):
+class CredentialProvider(Extension):
     default_name = "vault"
     requires = frozenset({"type_secret"})
     policies: tuple[CredentialPolicy, ...] = ()
@@ -88,6 +87,7 @@ class CredentialProvider(Extension, ABC):
     ) -> None:
         super().__init__(name=name)
         self._target = device
+        self._credentials: list[Credential] = []
 
     @property
     def device(self) -> AsyncDevice | None:
@@ -103,9 +103,9 @@ class CredentialProvider(Extension, ABC):
                 f"Vault {self.name!r} is bound to a different device; use the same device handle"
             )
 
-    @abstractmethod
     def _known_entries(self) -> Iterable[tuple[str, str | None]]:
         """Return public (name, package) pairs already available without I/O."""
+        return ((item.name, item.package) for item in self._credentials)
 
     def requires_approval(
         self, package: str | None, field: str, name: str | None
@@ -134,9 +134,13 @@ class CredentialProvider(Extension, ABC):
                 for credential in matches:
                     masks.register(credential.name, credential.fields[policy.field])
 
-    @abstractmethod
     async def _list_credentials(self, package: str | None = None) -> list[Credential]:
         """Read credentials internally."""
+        return [
+            item
+            for item in self._credentials
+            if package is None or item.package == package
+        ]
 
     async def _credential_metadata(
         self, package: str | None = None

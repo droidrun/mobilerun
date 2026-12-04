@@ -20,6 +20,21 @@ class Report:
     count: int
 
 
+def test_function_declaration_is_available_at_public_boundary():
+    @extensions.function
+    async def lookup() -> str:
+        """Look up the label."""
+        return "label"
+
+    declaration = extensions.get_function_declaration(lookup)
+    assert declaration is not None
+    assert (declaration.name, declaration.description) == (
+        "lookup",
+        "Look up the label.",
+    )
+    assert "get_function_declaration" in extensions.__all__
+
+
 def test_decorated_method_exposes_schemas_and_invokes_with_typed_arguments():
     class Mail(extensions.Extension):
         @extensions.function

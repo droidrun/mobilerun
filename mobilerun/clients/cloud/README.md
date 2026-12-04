@@ -42,12 +42,10 @@ substitutes a minute plan, or bypasses core approval.
 
 ```python
 from mobilerun.clients.cloud.billing_policy import BillingPolicy
-from mobilerun.config.settings import get_settings
-from mobilerun.models import Billing
 from mobilerun_core import ConnectProxyRef
 
 # Can incur per-minute charges. The factory's HITL gate must approve creation.
-BillingPolicy(get_settings().MOBILERUN_BILLING).require(Billing.PAID, "Create cloud phone")
+BillingPolicy().require_cloud_creation("minute")
 phone = await run.create_cloud(proxy=ConnectProxyRef(id=proxy_id), plan="minute")
 async with phone:
     await phone.observe()
@@ -79,28 +77,26 @@ app = await Workspace().upload_app("counter.apk")
 
 ## Billing
 
-Account SDK calls require explicit billing. Pass it when constructing the adapter
-or using the standalone SDK factory. Enum values and their strings work; `None`
-does not. Each operation declares its minimum explicitly, and renting a number
-or mailbox requires `PAID`. Missing billing raises `TypeError`, an invalid mode
-raises `BillingError`, and a lower mode raises `BillingRequired`
-with `needed`, `given`, and `operation`, all before transport. The order is
+Account resource adapters default to `MOBILERUN_BILLING` (normally `paid`). Pass
+`billing=` when constructing the adapter to set its policy, or on `Proxies.buy`,
+`Numbers.create`, `Mailboxes.create`, `Numbers.send`, or `Tasks.run` to override it for one
+call. The standalone SDK factory still requires explicit billing. Enum values
+and strings work. An invalid mode raises `BillingError`; a mode below the
+operation's minimum raises `BillingRequired` before transport. The order is
 `NO_COMMERCE < INCLUDED < PAID`. Import billing enums from `mobilerun.models`.
 
-Before core phone creation, pass your explicit billing mode or the configured
-`MOBILERUN_BILLING` (default `paid`) to `BillingPolicy` and call `require`.
-Require `INCLUDED` for `plan="subscription"` or `PAID` for `plan="auto"` or
-`plan="minute"`. Pass the chosen plan explicitly to `run.create_cloud`.
+Direct `mobilerun_core` callers bypass framework billing policy: core does not
+read `MOBILERUN_BILLING`. Before calling `run.create_cloud`, use
+`BillingPolicy(billing).require_cloud_creation(plan)` with the same plan.
+Only `subscription` is allowed with `included`; `auto`, `minute`, and an omitted
+plan require `paid`. Before calling core's `resume()`, use
+`BillingPolicy(billing).require(Billing.PAID, "Resume cloud phone")` for any plan.
+The framework resume CLI already runs that check. Omit `billing` to use the
+configured mode. Core approval is separate from billing policy.
 
-For a single operation whose guard runs before side effects, call
-`await with_billing_retry(operation, billing, yes=False)` from
-`mobilerun.utils.billing.retry`. The callback receives the mode for each attempt;
-the helper returns `(result, effective_billing)`. It prompts on a terminal only if
-the guard rejects the requested mode. `yes=True` authorizes one retry with the
-mode required by the guard without a prompt. Only a retry with `PAID` can charge.
-It does not retry checkout, transport errors,
-or an exhausted included quota. Do not wrap a batch or a callback that may do work
-before hitting a billing guard.
+Billing is never raised automatically. With `MOBILERUN_BILLING=no_commerce`,
+for example, `await Proxies().buy("US")` is refused; pass `billing="paid"` to
+explicitly allow the purchase (which may incur charges).
 
 | Function | Minimum mode |
 | --- | --- |
@@ -114,7 +110,7 @@ before hitting a billing guard.
 | `Proxies.buy` | `PAID` |
 | `Proxies.list`, `retrieve`, `cancel` | `NO_COMMERCE` |
 | `Vault.list`, `list_package`, `create_package`, `save`, `create_field`, `update`, `delete`, `delete_field` | `NO_COMMERCE` |
-| `Tasks.run` | `INCLUDED` (consumes task credits) |
+| `Tasks.run`, `CloudTaskOperator.do`, `CloudTaskOperator.expect` | `PAID` (task credit overage can incur pay-as-you-go charges) |
 | `Tasks.progress`, `status`, `stop`, `trajectory`, `screenshots` | `NO_COMMERCE` |
 
 | Mode | Phones | Numbers / mailboxes | Connect proxy |

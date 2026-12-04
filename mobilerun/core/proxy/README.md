@@ -7,9 +7,11 @@ applied automatically when a phone connects.
 ```python
 from mobilerun_core import ConnectProxyRef
 
+from mobilerun.clients.cloud.billing_policy import BillingPolicy
 from mobilerun.core.proxy import CloudFixedProxy
 
-# `run` is an AsyncMobilerun with an appropriate approval gate.
+# This can incur per-minute charges. `run` must also have an approval gate.
+BillingPolicy().require_cloud_creation("minute")
 phone = await run.create_cloud(proxy=ConnectProxyRef("my-connect-id"), plan="minute")
 
 # Wrap only when you want the extension tools.

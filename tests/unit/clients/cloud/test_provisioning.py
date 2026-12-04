@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from contextlib import nullcontext
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
@@ -21,6 +22,35 @@ from mobilerun.errors import (
 )
 from mobilerun.models import Billing
 from mobilerun.models.checkout import PaymentSnapshot
+from mobilerun.models.tool_call import ToolCallInfo
+from mobilerun.utils.tools.dispatch import tool_dispatch_guard
+
+
+@pytest.mark.parametrize("guard", ["deny", "allow", None])
+def test_direct_sms_send_honors_tool_dispatch_guard(guard):
+    send = AsyncMock()
+    sdk = NS(numbers=NS(messages=NS(send=send)))
+    number = CloudPhoneNumber("existing", client=sdk, billing="paid", name="office")
+    seen = []
+
+    def authorize(info):
+        seen.append(info)
+        if guard == "deny":
+            raise PermissionError("SMS disabled")
+
+    with tool_dispatch_guard(authorize) if guard else nullcontext():
+        if guard == "deny":
+            with pytest.raises(PermissionError, match="SMS disabled"):
+                asyncio.run(number.send("+123", "test"))
+            send.assert_not_awaited()
+        else:
+            asyncio.run(number.send("+123", "test"))
+            send.assert_awaited_once_with("existing", to="+123", body="test")
+    assert seen == (
+        [ToolCallInfo("office.send", "office.send", frozenset({"to", "text"}))]
+        if guard
+        else []
+    )
 
 
 def test_number_waits_for_active_with_configured_timeout(monkeypatch, caplog):

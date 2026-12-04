@@ -7,6 +7,7 @@ import logging
 import traceback
 from contextlib import asynccontextmanager
 from dataclasses import FrozenInstanceError, asdict
+from http import HTTPStatus
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock
@@ -14,10 +15,11 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 from mobilerun_core import AsyncDevice, DeviceDescriptor
-from mobilerun_sdk import APITimeoutError, AsyncMobilerun
+from mobilerun_sdk import APIStatusError, APITimeoutError, AsyncMobilerun
 from pydantic import BaseModel
 
 import mobilerun.core.credentials.cloud as cloud_vault
+from mobilerun.clients.cloud.errors import CloudErrorMapper
 from mobilerun.clients.cloud.tasks import Tasks as TaskResource
 from mobilerun.core.credentials import CloudCredentials, DictCredentials
 from mobilerun.core.extensions import Extension, function
@@ -25,8 +27,15 @@ from mobilerun.core.mailbox import CloudMailbox
 from mobilerun.core.operator.cloud import CloudTaskOperator
 from mobilerun.core.phone_number import CloudPhoneNumber
 from mobilerun.errors import (
+    BillingRequired,
+    CloudAPIError,
+    CloudResourceNotFound,
+    CloudServiceUnavailable,
+    CloudTaskCredentialInvalid,
+    CloudTaskCredentialServiceUnavailable,
     CloudTaskTimeout,
     CloudTimeout,
+    CloudValidationError,
     OperatorNotSupported,
 )
 from mobilerun.errors.tools import ToolInvocationError
@@ -142,9 +151,50 @@ class Output(BaseModel):
     ok: bool
 
 
+@pytest.mark.parametrize("entrypoint", ["run", "do", "expect"])
+@pytest.mark.parametrize(
+    "default,billing",
+    [
+        ("no_commerce", None),
+        ("included", None),
+        ("included", "paid"),
+        ("no_commerce", "paid"),
+    ],
+)
+def test_task_submission_billing_override(
+    monkeypatch, cloud_phone, entrypoint, default, billing
+):
+    monkeypatch.setenv("MOBILERUN_BILLING", default)
+    service = Tasks()
+    client = cast(AsyncMobilerun, SimpleNamespace(tasks=service))
+    extension = Extension(name="references")
+    extension.cloud_native = True
+    inputs = AsyncMock(return_value=CloudTaskInputs())
+    monkeypatch.setattr(extension, "cloud_task_inputs", inputs)
+    operator = CloudTaskOperator(client=client, extensions=[extension])
+    kwargs = {} if billing is None else {"billing": billing}
+    if entrypoint == "run":
+        call = TaskResource(client=client).run(device_id="phone", task="test", **kwargs)
+    elif entrypoint == "do":
+        call = operator.do(cloud_phone, "test", **kwargs)
+    else:
+        service.get_status.return_value.output = {"passed": True, "reason": "checked"}
+        call = operator.expect(cloud_phone, "test", **kwargs)
+
+    if billing is None:
+        with pytest.raises(BillingRequired, match="requires billing='paid'"):
+            asyncio.run(call)
+        service.run.assert_not_awaited()
+        inputs.assert_not_awaited()
+    else:
+        asyncio.run(call)
+        service.run.assert_awaited_once()
+        assert "billing" not in service.run.await_args.kwargs
+
+
 @pytest.fixture
 def task_billing(monkeypatch):
-    monkeypatch.setenv("MOBILERUN_BILLING", "included")
+    monkeypatch.setenv("MOBILERUN_BILLING", "paid")
 
 
 class Tasks:
@@ -190,7 +240,7 @@ def test_stream_output_and_lazy_artifacts(caplog, monkeypatch, task_billing):
         with caplog.at_level("INFO", logger="mobilerun.actions"):
             result = await CloudTaskOperator(
                 client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
-                billing=Billing.INCLUDED,
+                billing=Billing.PAID,
             ).do(
                 SimpleNamespace(
                     device_id="device", info=lambda: SimpleNamespace(backend="cloud")
@@ -230,7 +280,7 @@ def test_timeout_and_cancellation_stop_remote_task(cancel, stop_fails, task_bill
         pending = asyncio.create_task(
             CloudTaskOperator(
                 client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
-                billing=Billing.INCLUDED,
+                billing=Billing.PAID,
             ).do(
                 SimpleNamespace(
                     device_id="device", info=lambda: SimpleNamespace(backend="cloud")
@@ -275,7 +325,7 @@ def test_remote_stop_completes_despite_cancellation_during_cleanup(
         pending = asyncio.create_task(
             CloudTaskOperator(
                 client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
-                billing=Billing.INCLUDED,
+                billing=Billing.PAID,
             ).do(
                 SimpleNamespace(
                     device_id="device", info=lambda: SimpleNamespace(backend="cloud")
@@ -326,7 +376,7 @@ def test_status_error_does_not_stop_remote_task(
         with pytest.raises(expected) as caught:
             await CloudTaskOperator(
                 client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
-                billing=Billing.INCLUDED,
+                billing=Billing.PAID,
             ).do(
                 SimpleNamespace(
                     device_id="device", info=lambda: SimpleNamespace(backend="cloud")
@@ -347,7 +397,7 @@ def test_keyboard_interrupt_stops_remote_task(task_billing: None) -> None:
         with pytest.raises(KeyboardInterrupt):
             await CloudTaskOperator(
                 client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
-                billing=Billing.INCLUDED,
+                billing=Billing.PAID,
             ).do(
                 SimpleNamespace(
                     device_id="device", info=lambda: SimpleNamespace(backend="cloud")
@@ -471,7 +521,7 @@ def test_real_sdk_stream_and_wire_credentials(task_billing):
             http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
         ) as client:
             result = await CloudTaskOperator(
-                client=client, billing=Billing.INCLUDED, extensions=[References()]
+                client=client, billing=Billing.PAID, extensions=[References()]
             ).do(
                 SimpleNamespace(
                     device_id="device", info=lambda: SimpleNamespace(backend="cloud")
@@ -490,6 +540,101 @@ def test_local_results_have_no_cloud_artifacts(task_billing):
     result = ExecutionResult(success=True, device="local")
     assert not hasattr(result, "trajectory")
     assert not hasattr(result, "screenshots")
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "error_type", "base_error"),
+    [
+        (
+            422,
+            "credential_reference_invalid",
+            CloudTaskCredentialInvalid,
+            CloudValidationError,
+        ),
+        (
+            503,
+            "credential_service_unavailable",
+            CloudTaskCredentialServiceUnavailable,
+            CloudServiceUnavailable,
+        ),
+    ],
+)
+def test_task_credential_errors_are_classified_by_wire_code(
+    status: int,
+    code: str,
+    error_type: type[CloudAPIError],
+    base_error: type[CloudAPIError],
+) -> None:
+    """Classify by code without carrying the underlying credential information."""
+    body = {
+        "title": HTTPStatus(status).phrase,
+        "status": status,
+        "detail": "private backend detail",
+        "errors": [
+            {
+                "code": code,
+                "references": [
+                    {"packageName": "test.app", "credentialName": "private login"}
+                ],
+            }
+        ],
+        "code": code,
+    }
+    response = httpx.Response(
+        status, request=httpx.Request("POST", "https://sdk.test/v1/tasks")
+    )
+    exc = APIStatusError(str(body), response=response, body=body)
+
+    error = CloudErrorMapper.from_exception(exc, "Run cloud task")
+
+    assert type(error) is error_type
+    assert "private" not in str(error)
+    assert error.detail is None
+    assert type(CloudErrorMapper.from_exception(exc, "Poll cloud task")) is base_error
+    del body["code"]
+    assert type(CloudErrorMapper.from_exception(exc, "Run cloud task")) is base_error
+
+
+@pytest.mark.parametrize(
+    ("body", "operation"),
+    [
+        (
+            {
+                "title": "Not Found",
+                "status": 404,
+                "detail": "Device d not found.",
+                "errors": [],
+            },
+            "Run cloud task",
+        ),
+        (
+            {
+                "title": "Not Found",
+                "status": 404,
+                "detail": "Task not found",
+                "errors": [],
+            },
+            "Poll cloud task",
+        ),
+        (None, "Run cloud task"),
+        (["not a dictionary"], "Run cloud task"),
+        ({"code": ["credential_reference_invalid"]}, "Run cloud task"),
+        ({"code": "unrecognized-private-code"}, "Run cloud task"),
+    ],
+)
+def test_task_missing_or_unrecognized_codes_keep_status_fallback(
+    body: object, operation: str
+) -> None:
+    """Do not guess a more specific error from a 404 response's text or shape."""
+    response = httpx.Response(
+        404, request=httpx.Request("GET", "https://sdk.test/v1/tasks/task-1/status")
+    )
+    error = CloudErrorMapper.from_exception(
+        APIStatusError(str(body), response=response, body=body), operation
+    )
+    assert type(error) is CloudResourceNotFound
+    assert error.code == "request_failed"
+    assert "private" not in str(error)
 
 
 def test_task_boundary_does_not_probe_sdk_error_body():

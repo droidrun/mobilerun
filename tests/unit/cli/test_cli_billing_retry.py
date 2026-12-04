@@ -1,4 +1,4 @@
-"""Exercise billing consent through one fake Click command."""
+"""Ensure CLI consent never retries a refused purchase with higher billing."""
 
 import asyncio
 import json
@@ -13,11 +13,9 @@ from click.testing import CliRunner
 
 import mobilerun.cli.phone_number as number_cli
 from mobilerun.cli.app import cli as app
-from mobilerun.cli.base import menu, safety
-from mobilerun.cli.base.billing import billing_option, invoke_with_billing
+from mobilerun.cli.base import safety
 from mobilerun.clients.cloud import client as cloud_connection
 from mobilerun.clients.cloud import numbers
-from mobilerun.clients.cloud.billing_policy import BillingPolicy
 from mobilerun.models.billing import Billing
 
 
@@ -37,90 +35,7 @@ class TTYRunner(CliRunner):
 
 
 @pytest.mark.parametrize(
-    "mode,ttys,yes,answer,exit_code,attempts",
-    [
-        (Billing.PAID, (True, True, True), False, None, 0, [Billing.PAID]),
-        (
-            Billing.INCLUDED,
-            (True, False, True),
-            False,
-            True,
-            0,
-            [Billing.INCLUDED, Billing.PAID],
-        ),
-        (Billing.INCLUDED, (True, True, True), False, False, 1, [Billing.INCLUDED]),
-        (Billing.INCLUDED, (True, True, False), False, None, 1, [Billing.INCLUDED]),
-        (Billing.INCLUDED, (False, True, True), False, None, 1, [Billing.INCLUDED]),
-        (
-            Billing.NO_COMMERCE,
-            (False, False, False),
-            True,
-            None,
-            0,
-            [Billing.NO_COMMERCE, Billing.PAID],
-        ),
-    ],
-)
-def test_cli_billing_retry(monkeypatch, mode, ttys, yes, answer, exit_code, attempts):
-    attempted = []
-    purchased = []
-    prompts = []
-
-    async def purchase(*, billing):
-        billing = BillingPolicy(billing).require(Billing.PAID, "Buy Connect proxy")
-        purchased.append(billing)
-        return "proxy-id"
-
-    def operation(billing):
-        attempted.append(billing)
-        return purchase(billing=billing)
-
-    async def prompt(message, *, default):
-        assert answer is not None, "unexpected billing prompt"
-        assert "Buy Connect proxy" in message
-        assert default is False
-        prompts.append(message)
-        click.echo(message)
-        return answer
-
-    monkeypatch.setattr(safety, "confirm_prompt_async", prompt)
-
-    @click.group(cls=menu.MenuGroup)
-    def cli():
-        pass
-
-    @cli.command()
-    @click.option("--yes", is_flag=True)
-    @billing_option
-    def buy(billing, yes):
-        result, effective = asyncio.run(
-            invoke_with_billing(operation, Billing(billing), yes=yes)
-        )
-        click.echo(f"{result} {effective}")
-
-    result = TTYRunner(*ttys).invoke(
-        cli, ["buy", "--billing", mode.value, *(["--yes"] if yes else [])]
-    )
-    assert result.exit_code == exit_code, result.output
-    assert attempted == attempts
-    assert len(prompts) == (answer is not None)
-    if attempts[-1] is Billing.PAID:
-        assert result.stdout == "proxy-id paid\n"
-        assert purchased == [Billing.PAID]
-    else:
-        assert not result.stdout
-        assert not purchased
-    if answer is False:
-        assert "Cancelled" in result.stderr
-    elif exit_code:
-        assert all(
-            hint in result.stderr
-            for hint in ("--yes", "yes=True", "MOBILERUN_BILLING=paid")
-        )
-
-
-@pytest.mark.parametrize(
-    "command,plan,mode,interactive,yes,answer,runs,exit_code",
+    "command,plan,mode,override,interactive,yes,answer,runs,exit_code",
     [
         pytest.param(command, plan, *case)
         for command, plan in (
@@ -130,20 +45,19 @@ def test_cli_billing_retry(monkeypatch, mode, ttys, yes, answer, exit_code, atte
             ("number send", None),
         )
         for case in (
-            ("included", True, False, True, 1, 0),
-            ("included", True, False, False, 0, 1),
-            ("included", False, True, None, 1, 0),
-            ("included", False, False, None, 0, 1),
-            ("no_commerce", False, True, None, 1, 0),
+            ("included", None, True, False, None, 0, 1),
+            ("included", None, False, True, None, 0, 1),
+            ("no_commerce", None, False, True, None, 0, 1),
+            ("no_commerce", "paid", False, True, None, 1, 0),
         )
     ]
     + [
-        (command, "included", "paid", interactive, False, None, 1, 0)
+        (command, "included", "paid", None, interactive, False, None, 1, 0)
         for command in ("number create", "mailbox create")
         for interactive in (True, False)
     ]
     + [
-        (command, plan, "paid", interactive, yes, answer, runs, exit_code)
+        (command, plan, "paid", None, interactive, yes, answer, runs, exit_code)
         for command, plan in (
             ("number create", None),  # default auto can rent
             ("number create", "rent"),
@@ -161,8 +75,17 @@ def test_cli_billing_retry(monkeypatch, mode, ttys, yes, answer, exit_code, atte
         )
     ],
 )
-def test_resource_cli_retries_only_guarded_operation(
-    monkeypatch, command, plan, mode, interactive, yes, answer, runs, exit_code
+def test_resource_cli_requires_billing_and_charge_consent(
+    monkeypatch,
+    command,
+    plan,
+    mode,
+    override,
+    interactive,
+    yes,
+    answer,
+    runs,
+    exit_code,
 ):
     data = NS(
         number_id="num",
@@ -216,6 +139,8 @@ def test_resource_cli_retries_only_guarded_operation(
         args += ["number-id", "+15550100", "hello"]
     if plan is not None:
         args += ["--plan", plan]
+    if override is not None:
+        args += ["--billing", override]
 
     result = TTYRunner(interactive, interactive, interactive).invoke(
         app, [*args, *(["--yes"] if yes else [])]
@@ -231,10 +156,9 @@ def test_resource_cli_retries_only_guarded_operation(
     elif exit_code and mode == "paid":
         assert "without confirmation; pass --yes" in result.stderr
     elif exit_code:
-        assert all(
-            hint in result.stderr
-            for hint in ("--yes", "yes=True", "MOBILERUN_BILLING=paid")
-        )
+        assert "--billing paid" in result.stderr
+        assert 'billing="paid"' in result.stderr
+        assert "--yes" not in result.stderr
 
 
 @pytest.mark.parametrize("command", ["number create", "mailbox create"])
@@ -315,8 +239,8 @@ def test_typed_sms_records_one_explicit_schema_two_outcome(tmp_path, mode):
     "mode,plan,error",
     [
         ("paid", "auto", "without confirmation; pass --yes"),
-        ("included", "rent", "--yes"),
-        ("no_commerce", "auto", "--yes"),
+        ("included", "rent", "--billing paid"),
+        ("no_commerce", "auto", "--billing included"),
     ],
 )
 def test_number_create_json_refuses_without_country_lookup(
@@ -336,7 +260,7 @@ def test_number_create_json_refuses_without_country_lookup(
 
 
 @pytest.mark.parametrize("stdout_tty", [True, False])
-def test_number_create_json_picker_runs_before_escalation_on_stderr(
+def test_number_create_json_picker_runs_before_confirmation_on_stderr(
     monkeypatch, stdout_tty
 ):
     events = []
@@ -367,13 +291,11 @@ def test_number_create_json_picker_runs_before_escalation_on_stderr(
 
     @asynccontextmanager
     async def client(*args, **kwargs):
-        if kwargs["billing"] is Billing.INCLUDED:
-            yield NS(numbers=NS(countries=countries))
-            return
         assert kwargs["billing"] is Billing.PAID
         yield NS(
             numbers=NS(
                 create=create,
+                countries=countries,
                 retrieve=AsyncMock(
                     return_value=NS(data=NS(state="active", phone_number="+15550100"))
                 ),
@@ -382,7 +304,7 @@ def test_number_create_json_picker_runs_before_escalation_on_stderr(
 
     monkeypatch.setattr(cloud_connection, "cloud_client", client)
     result = TTYRunner(True, stdout_tty, True).invoke(
-        app, ["number", "create", "--plan", "rent", "--billing", "included", "--json"]
+        app, ["number", "create", "--plan", "rent", "--billing", "paid", "--json"]
     )
 
     assert result.exit_code == 0, result.output

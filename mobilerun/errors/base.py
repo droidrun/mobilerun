@@ -312,8 +312,8 @@ class CloudError(MobilerunError):
             )
             rendered = (
                 f"{label}: given billing={given!r}; requires billing={needed!r}. "
-                f'Pass --billing {needed} (CLI) or billing="{needed}" (Python). '
-                "Where supported, --yes (CLI) or yes=True (Python) authorizes only one retry. "
+                f'Pass --billing {needed} (CLI) or billing="{needed}" (Python) '
+                "to set an explicit billing mode. "
                 f"MOBILERUN_BILLING={needed} changes the default only."
             )
         elif code == "invalid_billing":

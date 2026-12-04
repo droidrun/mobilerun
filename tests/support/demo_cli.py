@@ -21,6 +21,7 @@ from mobilerun.cli.devices.utils.connection.device import pick_device
 from mobilerun.cli.devices.utils.targets import classify_target
 from mobilerun.config.loader import ConfigLoader
 from mobilerun.errors.base import MobilerunError
+from mobilerun.errors.cloud import BillingError
 
 UNREACHABLE = (
     CloudLifecycleError,
@@ -54,7 +55,9 @@ def run_live(work: Coroutine[Any, Any, int | None]) -> int:
         cause = error.exceptions[0]
         while isinstance(cause, BaseExceptionGroup):
             cause = cause.exceptions[0]
-        if isinstance(cause, (ValueError, TimeoutError, *UNREACHABLE)):
+        if isinstance(cause, BillingError):
+            message = safe_error_message(cause)
+        elif isinstance(cause, (ValueError, TimeoutError, *UNREACHABLE)):
             message = (
                 "Device or service is not reachable; check the target and connection."
             )

@@ -46,7 +46,11 @@ defines the states. `awaiting_payment` requires a checkout decision; it is not
 slow provisioning. Waiting never authorizes or completes payment. Device provisioning and waiting for an
 SMS are separate operations with different timeouts.
 
-`PhoneNumber` defines the interface. `CloudPhoneNumber` creates an owned number
+Use `mobilerun.interfaces.PhoneNumber` to annotate callers that only need
+messaging and identity. Subclass `mobilerun.core.phone_number.PhoneNumber` to
+implement a number extension with standard operator context and cleanup.
+
+`CloudPhoneNumber` creates an owned number
 when awaited, or retrieves an existing number by id. Creation accepts `billing`,
 `country` and `keep`.
 
@@ -69,9 +73,9 @@ Pass `extensions=[number]` to a local operator to expose `sms.messages` and
 `sms.wait_for_code`. Neither read needs an attached phone. `messages()` and
 `wait_for_code()` register code candidates with recordings active in the current
 task context so later action arguments are masked. Don't print or store
-verification codes. `send(to, text)` is
-a typed Python/CLI operation, not an operator tool; it may incur charges and
-uses the number's billing mode.
+verification codes. `send(to, text)` is a typed Python/CLI operation, not an
+operator tool. It may incur charges and requires `paid` billing. An active tool
+dispatch guard can still deny a direct call, including one made by another tool.
 
 ### Included quota and billing plan
 
@@ -86,6 +90,6 @@ to use enum values instead of strings.
 
 | File | Purpose |
 | --- | --- |
-| `base.py` | Shared resource contract |
+| `base.py` | Abstract implementation base for number extensions |
 | `cloud.py` | Cloud lifecycle, attachment and SMS tools |
 | `__init__.py` | Public exports |

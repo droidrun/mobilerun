@@ -48,10 +48,14 @@ class TaskRunOptions(RequestOptions, total=False):
 class Tasks(CloudResource):
     """Operate on the cloud tasks of one account."""
 
-    async def run(self, **params: Unpack[TaskRunOptions]) -> TaskRunResponse:
+    async def run(
+        self, *, billing: Billing | str | None = None, **params: Unpack[TaskRunOptions]
+    ) -> TaskRunResponse:
         """Run a task on an existing phone."""
-        async with self._request("Run cloud task", Billing.INCLUDED) as sdk:
-            return await sdk.tasks.run(**params)
+        mode = self._billing_policy(billing).require_task_run()
+        async with self._client(mode) as sdk:
+            with self._errors("Run cloud task"):
+                return await sdk.tasks.run(**params)
 
     async def progress(self, task_id: str) -> AsyncGenerator[str, None]:
         """Yield SSE lines with transport failures mapped."""

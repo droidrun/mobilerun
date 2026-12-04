@@ -1,6 +1,9 @@
 """Translate detached transport facts to framework errors."""
 
+from dataclasses import replace
+
 from mobilerun_core import CloudErrorFacts, cloud_error_facts
+from mobilerun_sdk import APIStatusError
 
 from mobilerun.errors import (
     CloudAPIError,
@@ -16,7 +19,12 @@ from mobilerun.errors import (
     CloudValidationError,
     InvalidCloudDeviceId,
 )
-from mobilerun.errors.cloud import NumberNotCancellable
+from mobilerun.errors.base import CloudErrorCode
+from mobilerun.errors.cloud import (
+    CloudTaskCredentialInvalid,
+    CloudTaskCredentialServiceUnavailable,
+    NumberNotCancellable,
+)
 
 
 class CloudErrorMapper:
@@ -35,7 +43,21 @@ class CloudErrorMapper:
         "timeout": CloudTimeout,
         "connection": CloudConnectionError,
     }
-    _operations: dict[tuple[str, int, str], tuple[type[CloudAPIError], str]] = {
+    _operations: dict[
+        tuple[str, int, str], tuple[type[CloudAPIError], CloudErrorCode]
+    ] = {
+        ("Register webhook", 409, "idempotency_request_in_progress"): (
+            CloudConflict,
+            "webhook_registration_in_progress",
+        ),
+        ("Run cloud task", 422, "credential_reference_invalid"): (
+            CloudTaskCredentialInvalid,
+            "request_failed",
+        ),
+        ("Run cloud task", 503, "credential_service_unavailable"): (
+            CloudTaskCredentialServiceUnavailable,
+            "request_failed",
+        ),
         ("Release number", 409, "not_cancellable"): (
             NumberNotCancellable,
             "request_failed",
@@ -68,6 +90,7 @@ class CloudErrorMapper:
     ) -> CloudAPIError:
         """Build an error without retaining payload or URL in its fields."""
         status = facts.status_code
+        code: CloudErrorCode
         kind, code = CloudAPIError, "request_failed"
         if status is not None:
             kind = cls._statuses.get(status, CloudAPIError)
@@ -94,4 +117,25 @@ class CloudErrorMapper:
         cls, exc: BaseException, operation: str, *, device: bool = False
     ) -> CloudAPIError:
         """Detach transport facts before building a safe framework error."""
-        return cls.from_facts(cloud_error_facts(exc), operation, device=device)
+        facts = cloud_error_facts(exc)
+        if isinstance(exc, APIStatusError) and isinstance(exc.body, dict):
+            code = exc.body.get("code")
+            if (
+                operation == "Register webhook"
+                and exc.status_code == 404
+                and code == "not_found"
+                and exc.response.headers.get("Idempotent-Replayed") == "true"
+            ):
+                return CloudResourceNotFound(
+                    operation=operation,
+                    status=404,
+                    code="webhook_replay_deleted",
+                )
+            # Core retains only its known codes. Keep framework codes only when
+            # the operation and status match an explicit mapping.
+            if (
+                type(code) is str
+                and (operation, exc.status_code, code) in cls._operations
+            ):
+                facts = replace(facts, code=code)
+        return cls.from_facts(facts, operation, device=device)

@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING, Protocol
 
+from mobilerun.models.billing import Billing
+
 if TYPE_CHECKING:
     from mobilerun_sdk.types.numbers import MessageSendResponse
     from mobilerun_sdk.types.numbers.message_list_response import Item as MessageItem
@@ -24,7 +26,9 @@ class PhoneNumber(Protocol):
 
     async def messages(self, *, after: datetime | None = None) -> list[MessageItem]: ...
 
-    async def send(self, to: str, text: str) -> MessageSendResponse: ...
+    async def send(
+        self, to: str, text: str, *, billing: Billing | str | None = None
+    ) -> MessageSendResponse: ...
 
     async def wait_for_code(
         self,

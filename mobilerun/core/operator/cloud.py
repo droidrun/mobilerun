@@ -6,11 +6,13 @@ import asyncio
 import logging
 from collections.abc import Callable, Sequence
 from contextlib import aclosing
+from functools import partial
 from typing import TypeVar, cast
 
 from mobilerun_core import AsyncDevice
 from pydantic import BaseModel, ValidationError
 
+from mobilerun.clients.cloud.billing_policy import BillingPolicy
 from mobilerun.clients.cloud.client import AsyncMobilerun
 from mobilerun.clients.cloud.tasks import Credential, TaskRunOptions, Tasks
 from mobilerun.config.settings import get_settings
@@ -19,7 +21,11 @@ from mobilerun.errors import CloudTaskTimeout, OperatorNotSupported
 from mobilerun.logs.actions import action_line, cloud_progress
 from mobilerun.logs.actions import logger as action_logger
 from mobilerun.models.billing import Billing
-from mobilerun.models.results import ExecutionResult
+from mobilerun.models.results import (
+    ExecutionResult,
+    ExpectationResult,
+    ExpectationVerdict,
+)
 
 from .base import Operator
 
@@ -40,8 +46,8 @@ class CloudTaskOperator(Operator):
     ) -> None:
         super().__init__(extensions=extensions)
         self._on_task_started = on_task_started
-        self._billing = Billing(
-            get_settings().MOBILERUN_BILLING if billing is None else billing
+        self._billing = BillingPolicy(billing).require(
+            Billing.NO_COMMERCE, "Cloud request"
         )
         self._tasks = Tasks(client=client, billing=self._billing)
 
@@ -68,6 +74,47 @@ class CloudTaskOperator(Operator):
                 "Omit them or use an operator from mobilerun-agents."
             )
 
+    async def do(
+        self,
+        device: AsyncDevice,
+        instruction: str,
+        *,
+        output: type[T] | None = None,
+        max_steps: int | None = None,
+        timeout: float | None = None,
+        billing: Billing | str | None = None,
+    ) -> ExecutionResult[T]:
+        """Validate the device and submit a task with optional per-call billing."""
+        self.preflight(device)
+        return await self._execute(
+            device,
+            instruction,
+            output=output,
+            max_steps=max_steps,
+            timeout=timeout,
+            billing=billing,
+        )
+
+    async def expect(
+        self,
+        device: AsyncDevice,
+        condition: str,
+        *,
+        timeout: float | None = None,
+        billing: Billing | str | None = None,
+    ) -> ExpectationResult:
+        """Verify a condition using the specified billing mode for this task."""
+        return await self._expect(
+            condition,
+            partial(
+                self.do,
+                device,
+                output=ExpectationVerdict,
+                timeout=timeout,
+                billing=billing,
+            ),
+        )
+
     async def _execute(
         self,
         device: AsyncDevice,
@@ -76,7 +123,11 @@ class CloudTaskOperator(Operator):
         output: type[T] | None = None,
         max_steps: int | None = None,
         timeout: float | None = None,
+        billing: Billing | str | None = None,
     ) -> ExecutionResult[T]:
+        mode = BillingPolicy(
+            self._billing if billing is None else billing
+        ).require_task_run()
         references: dict[str, set[str]] = {}
         for extension in self.extensions:
             inputs = await extension.cloud_task_inputs()
@@ -104,7 +155,7 @@ class CloudTaskOperator(Operator):
         deadline = asyncio.timeout(timeout)
         try:
             async with deadline:
-                response = await self._tasks.run(**params)
+                response = await self._tasks.run(billing=mode, **params)
                 task_id = response.id
                 if self._on_task_started is not None:
                     self._on_task_started(task_id)

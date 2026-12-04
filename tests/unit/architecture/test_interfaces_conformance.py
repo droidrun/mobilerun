@@ -1,27 +1,35 @@
 """Check the public service contracts without calling devices or cloud APIs."""
 
 import inspect
+from datetime import datetime
 from typing import Protocol, TypeVar, get_type_hints
 
 import pytest
 from mobilerun_core import AsyncDevice
 from mobilerun_sdk.types.numbers import MessageSendResponse
 from mobilerun_sdk.types.numbers.message_list_response import Item as MessageItem
-from pydantic import TypeAdapter
+from pydantic import BaseModel, TypeAdapter
 
 from mobilerun import interfaces
+from mobilerun.core import mailbox, phone_number
 from mobilerun.core.credentials import (
     CloudCredentials,
+    CredentialProvider,
     DictCredentials,
     EnvCredentials,
     FileCredentials,
 )
-from mobilerun.core.mailbox import CloudMailbox, Mailbox
+from mobilerun.core.extensions import Extension
+from mobilerun.core.mailbox import CloudMailbox
 from mobilerun.core.operator import Operator
-from mobilerun.core.phone_number import CloudPhoneNumber, PhoneNumber
-from mobilerun.core.proxy import CloudFixedProxy, CloudSocks5Proxy
+from mobilerun.core.operator.cloud import CloudTaskOperator
+from mobilerun.core.phone_number import CloudPhoneNumber
+from mobilerun.core.proxy import CloudFixedProxy, CloudRotatingProxy, CloudSocks5Proxy
 from mobilerun.core.webhooks import CloudWebhooks
+from mobilerun.interfaces.tasks import CloudTasks
+from mobilerun.macro.operator import MacroOperator
 from mobilerun.models import CredentialMetadata, ExecutionResult
+from mobilerun.models.billing import Billing
 
 
 def public_members(contract):
@@ -31,6 +39,37 @@ def public_members(contract):
         for name in vars(base).keys() | vars(base).get("__annotations__", {}).keys()
         if not name.startswith("_")
     }
+
+
+def normalize_tasks_signature(signature):
+    """Normalize independently named but equivalent Tasks.do type variables."""
+    output = signature.parameters.get("output")
+    if output is None:
+        return signature
+    variables = getattr(output.annotation, "__parameters__", ())
+    if len(variables) != 1 or not isinstance(variables[0], TypeVar):
+        return signature
+    (var,) = variables
+    if (
+        output.annotation != (type[var] | None)
+        or signature.return_annotation is not ExecutionResult[var]
+    ):
+        return signature
+    # Replace the variable with its immutable type constraints for comparison.
+    parameters = dict(signature.parameters)
+    parameters["output"] = output.replace(
+        annotation=(
+            var.__bound__,
+            var.__constraints__,
+            var.__covariant__,
+            var.__contravariant__,
+            getattr(var, "__infer_variance__", False),
+            getattr(var, "__default__", None),
+        )
+    )
+    return signature.replace(
+        parameters=parameters.values(), return_annotation=ExecutionResult
+    )
 
 
 def differences(contract, implementation):
@@ -43,6 +82,12 @@ def differences(contract, implementation):
         actual = inspect.getattr_static(implementation, name, None)
         if actual is None:
             drift.add(f"{name}: missing")
+            continue
+        if any(
+            vars(base).get("_is_protocol") and vars(base).get(name) is actual
+            for base in implementation.__mro__
+        ):
+            drift.add(f"{name}: inherited Protocol stub")
             continue
         if isinstance(expected, property):
             if not isinstance(actual, property) or actual.fset is not None:
@@ -60,13 +105,12 @@ def differences(contract, implementation):
         signatures = []
         for method in (expected, actual):
             namespace = None
-            # Only the Protocol needs help resolving its type-only imports.
-            if (
-                method is expected
-                and method.__module__ == interfaces.PhoneNumber.__module__
-            ):
+            if method.__module__ in {
+                interfaces.PhoneNumber.__module__,
+                phone_number.PhoneNumber.__module__,
+            }:
                 namespace = {
-                    **expected.__globals__,
+                    **method.__globals__,
                     "MessageItem": MessageItem,
                     "MessageSendResponse": MessageSendResponse,
                 }
@@ -82,27 +126,9 @@ def differences(contract, implementation):
                 )
             )
         expected_sig, actual_sig = signatures
-        if contract is interfaces.Tasks and name == "do":
-            # TypeVars with the same contract can be independently declared.
-            same_signature = str(expected_sig) == str(actual_sig)
-            if same_signature:
-                typevar_limits = []
-                for sig in signatures:
-                    output = sig.parameters["output"].annotation
-                    typevars = getattr(output, "__parameters__", ())
-                    # Pydantic specializes generic model returns at runtime.
-                    result = getattr(
-                        sig.return_annotation, "__pydantic_generic_metadata__", {}
-                    )
-                    typevars += result.get("parameters", ())
-                    typevar_limits.append(
-                        [(var.__bound__, var.__constraints__) for var in typevars]
-                    )
-                if typevar_limits[0] != typevar_limits[1]:
-                    drift.add(f"{name}: generic bound or constraints")
-        else:
-            same_signature = expected_sig == actual_sig
-        if not same_signature:
+        if name == "do" and interfaces.Tasks in contract.__mro__:
+            signatures = [normalize_tasks_signature(sig) for sig in signatures]
+        if signatures[0] != signatures[1]:
             drift.add(f"{name}: signature ({expected_sig} != {actual_sig})")
     return drift
 
@@ -112,14 +138,18 @@ def differences(contract, implementation):
     [
         (interfaces.Mailbox, CloudMailbox),
         (interfaces.PhoneNumber, CloudPhoneNumber),
+        (interfaces.Credentials, CredentialProvider),
         (interfaces.Credentials, CloudCredentials),
         (interfaces.Credentials, DictCredentials),
         (interfaces.Credentials, EnvCredentials),
         (interfaces.Credentials, FileCredentials),
         (interfaces.Proxy, CloudFixedProxy),
+        (interfaces.Proxy, CloudRotatingProxy),
         (interfaces.Proxy, CloudSocks5Proxy),
         (interfaces.Webhooks, CloudWebhooks),
         (interfaces.Tasks, Operator),
+        (CloudTasks, CloudTaskOperator),
+        (interfaces.Tasks, MacroOperator),
     ],
 )
 def test_implementation_conforms(contract, implementation):
@@ -142,6 +172,7 @@ def test_implementation_conforms(contract, implementation):
         ),
         (interfaces.AI, {"base_url", "api_key", "openai"}),
         (interfaces.Tasks, {"do"}),
+        (CloudTasks, {"do", "expect"}),
     ],
 )
 def test_protocol_surface_excludes_lifecycle(contract, members):
@@ -161,6 +192,7 @@ def test_protocol_surface_excludes_lifecycle(contract, members):
 
 
 def test_ai_client_declaration():
+    # AI is declaration-only: there is no in-repo implementation to compare.
     for name in ("base_url", "api_key"):
         member = inspect.getattr_static(interfaces.AI, name)
         assert isinstance(member, property) and member.fset is None
@@ -178,17 +210,43 @@ def test_conformance_detects_renamed_member():
     assert differences(interfaces.Proxy, RenamedProxy) == {"status: missing"}
 
 
+def test_conformance_rejects_an_inherited_protocol_stub():
+    class IncompleteProxy(interfaces.Proxy):
+        pass
+
+    assert differences(interfaces.Proxy, IncompleteProxy) == {
+        "status: inherited Protocol stub"
+    }
+
+
+def test_conformance_detects_parameter_and_async_drift():
+    class WrongMailbox(CloudMailbox):
+        def wait_for_code(
+            self,
+            sender: str | None = None,
+            *,
+            timeout: float = 60,
+            after: datetime | None = None,
+        ) -> str: ...
+
+    drift = differences(interfaces.Mailbox, WrongMailbox)
+    assert "wait_for_code: async-ness" in drift
+    assert any(entry.startswith("wait_for_code: signature") for entry in drift)
+
+
 def test_conformance_detects_sms_return_type_from_implementation_globals():
     class WrongResponse:
         pass
 
     namespace = {
+        "Billing": Billing,
         "CloudPhoneNumber": CloudPhoneNumber,
         "MessageSendResponse": WrongResponse,
     }
     exec(
         "class WrongPhoneNumber(CloudPhoneNumber):\n"
-        '    async def send(self, to: str, text: str) -> "MessageSendResponse": ...',
+        "    async def send(self, to: str, text: str, *, billing: Billing | str | None = None)"
+        ' -> "MessageSendResponse": ...',
         namespace,
     )
     drift = differences(interfaces.PhoneNumber, namespace["WrongPhoneNumber"])
@@ -209,9 +267,29 @@ def test_conformance_detects_tasks_typevar_bound_drift():
             timeout: float | None = None,
         ) -> ExecutionResult[T]: ...
 
-    assert differences(interfaces.Tasks, WrongTasks) == {
-        "do: generic bound or constraints"
-    }
+    (entry,) = differences(interfaces.Tasks, WrongTasks)
+    assert entry.startswith("do: signature")
+
+
+def test_conformance_detects_unrelated_tasks_output_typevar():
+    T = TypeVar("T", bound=BaseModel)
+    unrelated = TypeVar("T", bound=BaseModel)
+
+    class WrongTasks:
+        async def do(
+            self,
+            device: AsyncDevice,
+            instruction: str,
+            *,
+            output: type[T] | None = None,
+            max_steps: int | None = None,
+            timeout: float | None = None,
+        ) -> ExecutionResult[unrelated]: ...
+
+    assert any(
+        entry.startswith("do: signature")
+        for entry in differences(interfaces.Tasks, WrongTasks)
+    )
 
 
 def test_conformance_detects_inherited_protocol_member():
@@ -237,15 +315,21 @@ def test_conformance_reports_inherited_annotation_only_protocol_member():
 
 
 @pytest.mark.parametrize(
-    ("base", "methods"),
+    ("module", "contract", "resource"),
     [
-        (Mailbox, ("wait_for_code",)),
-        (PhoneNumber, ("messages", "send", "wait_for_code")),
+        (mailbox, interfaces.Mailbox, CloudMailbox),
+        (phone_number, interfaces.PhoneNumber, CloudPhoneNumber),
     ],
 )
-def test_resource_abc_declares_coroutines(base, methods):
-    for name in methods:
-        assert inspect.iscoroutinefunction(getattr(base, name)), name
+def test_comms_implementation_base_conforms_to_the_service_contract(
+    module, contract, resource
+):
+    base = getattr(module, contract.__name__, None)
+    assert base is not None, f"{module.__name__} must export {contract.__name__}"
+    assert issubclass(base, Extension)
+    assert issubclass(resource, base)
+    assert base.__abstractmethods__ == public_members(contract)
+    assert not (drift := differences(contract, base)), drift
 
 
 def test_credentials_metadata_supports_pydantic_action_schema():

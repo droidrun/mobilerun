@@ -3,6 +3,8 @@
 import asyncio
 import subprocess
 import sys
+import traceback
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -11,8 +13,10 @@ from click.testing import CliRunner
 from mobilerun_core import AppIdentity, InstalledApp
 
 from mobilerun.cli.devices.base import selection as device_selection
+from mobilerun.errors import BillingError, BillingRequired
 from mobilerun.models import Billing
 from tests.demos import app_demo, intro_demo, task_demo, vault_demo
+from tests.support import demo_cli
 from tests.support.devices import FakeDriver, fake_device
 from tests.support.paths import REPO_ROOT
 
@@ -91,7 +95,72 @@ def test_main_without_agent_opens_borrowed_devices(monkeypatch):
     assert run.closed
 
 
+def test_intro_passes_explicit_billing_to_provisioning_and_tasks(monkeypatch):
+    monkeypatch.setenv("MOBILERUN_BILLING", "no_commerce")
+    run = fake_run(monkeypatch, intro_demo, fake_device(), fake_device())
+    sdk = object()
+    operator = Mock()
+    monkeypatch.setattr(intro_demo, "AGENT", True)
+    monkeypatch.setattr(intro_demo, "cloud_client", Mock(return_value=nullcontext(sdk)))
+    monkeypatch.setattr(intro_demo, "AgentOperator", Mock())
+    monkeypatch.setattr(intro_demo, "CloudTaskOperator", Mock(return_value=operator))
+    monkeypatch.setattr(intro_demo, "print_skills", Mock())
+    for name in (
+        "local_demos",
+        "cloud_demos",
+        "multiple_devices_demo",
+        "new_cloud_device_demo",
+        "emulator_demo",
+    ):
+        monkeypatch.setattr(intro_demo, name, AsyncMock())
+
+    asyncio.run(intro_demo.main(cloud_device="borrowed", billing="paid"))
+
+    intro_demo.cloud_client.assert_called_once_with(billing=Billing.PAID)
+    intro_demo.CloudTaskOperator.assert_called_once_with(
+        client=sdk, billing=Billing.PAID
+    )
+    intro_demo.new_cloud_device_demo.assert_awaited_once_with(run, billing=Billing.PAID)
+    assert intro_demo.cloud_demos.await_args.args[1] is operator
+
+
+def test_intro_refuses_new_phone_before_setup_when_agent_disabled(monkeypatch):
+    monkeypatch.setattr(intro_demo, "AGENT", False)
+    monkeypatch.setattr(intro_demo, "NEW_CLOUD_DEVICE", True)
+    login = Mock(side_effect=AssertionError("unexpected login setup"))
+    monkeypatch.setattr(intro_demo.LoginStore, "from_settings", login)
+
+    with pytest.raises(BillingRequired, match="requires billing='paid'"):
+        asyncio.run(intro_demo.main(billing="no_commerce"))
+
+    login.assert_not_called()
+
+
+def test_intro_rejects_explicit_empty_billing_instead_of_using_paid_default(
+    monkeypatch,
+):
+    monkeypatch.setenv("MOBILERUN_BILLING", "paid")
+    login = Mock(side_effect=AssertionError("unexpected login setup"))
+    monkeypatch.setattr(intro_demo.LoginStore, "from_settings", login)
+
+    with pytest.raises(BillingError) as caught:
+        asyncio.run(intro_demo.main(billing=""))
+
+    assert caught.value.code == "invalid_billing"
+    login.assert_not_called()
+
+
+def test_intro_cli_does_not_echo_invalid_billing(capsys):
+    canary = "invalid-billing-canary"
+    with pytest.raises(SystemExit) as caught:
+        intro_demo.cli(["--live", "--yes", "--billing", canary])
+    assert caught.value.code == 2
+    assert canary not in capsys.readouterr().err
+    assert canary not in "".join(traceback.format_exception(caught.value))
+
+
 def test_intro_temporary_phone_uses_a_borrowed_proxy(monkeypatch, tmp_path):
+    monkeypatch.setenv("MOBILERUN_BILLING", "no_commerce")
     monkeypatch.chdir(tmp_path)
     driver = FakeDriver(device_id="temporary")
     run = fake_run(monkeypatch, intro_demo, fake_device(driver=driver))
@@ -99,7 +168,11 @@ def test_intro_temporary_phone_uses_a_borrowed_proxy(monkeypatch, tmp_path):
     rotating = SimpleNamespace(select=AsyncMock(return_value=proxy))
     monkeypatch.setattr(intro_demo, "CloudRotatingProxy", rotating, raising=False)
     monkeypatch.setattr(intro_demo, "NEW_CLOUD_DEVICE", True)
-    asyncio.run(intro_demo.new_cloud_device_demo(run))
+    with pytest.raises(BillingRequired):
+        asyncio.run(intro_demo.new_cloud_device_demo(run))
+    run.create_cloud.assert_not_awaited()
+    rotating.select.assert_not_awaited()
+    asyncio.run(intro_demo.new_cloud_device_demo(run, billing="paid"))
     run.create_cloud.assert_awaited_once()
     options = run.create_cloud.await_args.kwargs
     assert (options["plan"], options["keep"], options["proxy"]) == (
@@ -163,12 +236,16 @@ def test_declining_does_not_run_demo(monkeypatch, capsys, new_phone):
     assert "Cancelled" in capsys.readouterr().out
 
 
-def test_yes_runs_main(monkeypatch):
-    main = AsyncMock()
+@pytest.mark.parametrize(
+    "flags,expected", [([], Billing.NO_COMMERCE), (["--billing", "paid"], Billing.PAID)]
+)
+def test_yes_runs_main(monkeypatch, flags, expected):
+    monkeypatch.setenv("MOBILERUN_BILLING", "no_commerce")
+    main = AsyncMock(return_value=None)
     monkeypatch.setattr(intro_demo, "main", main)
     monkeypatch.setattr("builtins.input", lambda _: pytest.fail("unexpected prompt"))
-    intro_demo.cli(["--live", "--yes"])
-    main.assert_awaited_once_with(serial=None, cloud_device=None)
+    assert intro_demo.cli(["--live", "--yes", *flags]) == 0
+    main.assert_awaited_once_with(serial=None, cloud_device=None, billing=expected)
 
 
 def test_script_help_in_isolated_mode():
@@ -196,9 +273,41 @@ def test_script_help_in_isolated_mode():
     assert "--yes" in result.stdout
 
 
+@pytest.mark.parametrize("demo", [app_demo, intro_demo, task_demo])
+@pytest.mark.parametrize("default", ["included", "no_commerce"])
+def test_paid_demo_refuses_before_setup_and_shows_billing_hint(
+    monkeypatch, capsys, demo, default
+):
+    monkeypatch.setenv("MOBILERUN_BILLING", default)
+    factory = Mock(side_effect=AssertionError("unexpected setup"))
+    monkeypatch.setattr(demo, "AsyncMobilerun", factory)
+    monkeypatch.setattr(intro_demo, "AGENT", True)
+    if demo is task_demo:
+        monkeypatch.setattr(task_demo, "CloudRotatingProxy", factory)
+    if demo is not task_demo:
+        result = demo.cli(["--live", "--yes"])
+    else:
+        result = demo_cli.run_live(demo.main(yes=True))
+    assert result == 1
+    error = capsys.readouterr().err
+    assert "--billing paid" in error
+    assert "not reachable" not in error
+    factory.assert_not_called()
+
+
+def test_app_cli_accepts_billing_override(monkeypatch):
+    monkeypatch.setenv("MOBILERUN_BILLING", "no_commerce")
+    main = AsyncMock(return_value=None)
+    monkeypatch.setattr(app_demo, "main", main)
+    assert app_demo.cli(["--live", "--yes", "--billing", "paid"]) == 0
+    main.assert_awaited_once_with(
+        yes=True, serial=None, cloud_device=None, billing=Billing.PAID
+    )
+
+
 @pytest.mark.parametrize("expect_fails", [False, True])
 def test_app_demo_runs_on_both_devices(monkeypatch, capsys, expect_fails):
-    from contextlib import nullcontext
+    monkeypatch.setenv("MOBILERUN_BILLING", "no_commerce")
 
     drivers = [FakeDriver(device_id="usb"), FakeDriver(device_id="remote")]
     devices = [fake_device(driver=driver) for driver in drivers]
@@ -231,9 +340,9 @@ def test_app_demo_runs_on_both_devices(monkeypatch, capsys, expect_fails):
     monkeypatch.setattr(app_demo, "local_operator", lambda: operators[0])
     cloud_operator = Mock(return_value=operators[1])
     monkeypatch.setattr(app_demo, "CloudTaskOperator", cloud_operator)
-    asyncio.run(app_demo.main(yes=True, cloud_device="borrowed"))
+    asyncio.run(app_demo.main(yes=True, cloud_device="borrowed", billing="paid"))
 
-    cloud_operator.assert_called_once_with(client=client)
+    cloud_operator.assert_called_once_with(client=client, billing=Billing.PAID)
     run.create_cloud.assert_not_awaited()
     assert run.closed
     for i, (device, driver, operator) in enumerate(
@@ -292,7 +401,8 @@ def test_task_refuses_incompatible_billing_or_plan(monkeypatch, billing, plan):
     monkeypatch.setattr(task_demo, "AsyncMobilerun", factory)
     proxy = Mock()
     monkeypatch.setattr(task_demo, "CloudRotatingProxy", proxy)
-    with pytest.raises(ValueError, match="--plan"):
+    expected = BillingRequired if billing is not Billing.PAID else ValueError
+    with pytest.raises(expected, match="--billing paid|--plan minute"):
         asyncio.run(task_demo.main(yes=True, billing=billing, plan=plan))
     factory.assert_not_called()
     assert not proxy.mock_calls

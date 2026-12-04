@@ -8,9 +8,9 @@ from typing import cast, get_args
 
 from mobilerun_core import AsyncDevice
 
+from mobilerun.clients.cloud.billing_policy import BillingPolicy
 from mobilerun.clients.cloud.client import cloud_client
 from mobilerun.clients.cloud.secrets import FieldType, Vault
-from mobilerun.config.settings import get_settings
 from mobilerun.core.credentials.dict import DictCredentials
 from mobilerun.errors.base import is_value_safe
 from mobilerun.errors.cloud import CloudConflict, CloudResourceNotFound
@@ -50,8 +50,8 @@ class CloudCredentials(DictCredentials):
         name: str | None = None,
     ) -> None:
         super().__init__({}, device=device, name=name)
-        self._billing = Billing(
-            get_settings().MOBILERUN_BILLING if billing is None else billing
+        self._billing = BillingPolicy(billing).require(
+            Billing.NO_COMMERCE, "cloud_client"
         )
         self._client = cloud_client(api_key, base_url, billing=self._billing)
         self._vault = Vault(client=self._client, billing=self._billing)

@@ -4,6 +4,11 @@ List credential metadata, type a stored value into a focused field, or pass
 vault references to a cloud task. Providers borrow an optional core
 `AsyncDevice`; they never connect to or close it.
 
+Use `mobilerun.interfaces.Credentials` to type code that lists metadata or
+requests protected typing. The built-in `CredentialProvider` starts with an
+empty inventory; it does not require subclasses to implement private methods
+or expose secret values through the service contract.
+
 ## Quick example
 
 ```python

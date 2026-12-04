@@ -18,6 +18,7 @@ from mobilerun.core.credentials import (
     CloudCredentials,
     CredentialDeviceRequired,
     CredentialPolicy,
+    CredentialProvider,
     DictCredentials,
     EnvCredentials,
     FileCredentials,
@@ -36,6 +37,12 @@ from mobilerun.utils.redaction import redact
 from tests.support.devices import FakeDriver, fake_device
 
 CANARY = "protected-input-canary"
+
+
+def test_provider_needs_no_private_hooks_for_an_empty_vault() -> None:
+    vault = CredentialProvider()
+    assert asyncio.run(vault.list()) == []
+    assert [tool.name for tool in compile_tools([vault])] == ["vault.list"]
 
 
 def test_vault_exposes_read_only_device_binding() -> None:

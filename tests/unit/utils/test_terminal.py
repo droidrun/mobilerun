@@ -1,12 +1,14 @@
 """One check decides whether a prompt on a given stream can be answered."""
 
+import asyncio
 import sys
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
-from mobilerun.cli.base import menu
-from mobilerun.cli.base.billing import BillingConsentError, require_consent_possible
+from mobilerun.cli.base import menu, safety
+from mobilerun.cli.base.billing import BillingConsentError, confirm_paid_action
 from mobilerun.utils.terminal import can_prompt
 
 
@@ -39,8 +41,10 @@ def test_cli_and_billing_checks_differ_only_by_stream(
     monkeypatch.setattr(sys, "stdin", _stream(True))
     monkeypatch.setattr(sys, "stdout", _stream(stdout))
     monkeypatch.setattr(sys, "stderr", _stream(stderr))
+    prompt = AsyncMock(return_value=True)
+    monkeypatch.setattr(safety, "confirm_prompt_async", prompt)
     try:
-        require_consent_possible(yes=False)
+        asyncio.run(confirm_paid_action("Buy Connect proxy", yes=False))
     except BillingConsentError:
         can_bill = False
     else:
@@ -48,3 +52,4 @@ def test_cli_and_billing_checks_differ_only_by_stream(
     results = menu.is_interactive(), can_bill
     monkeypatch.undo()
     assert results == (menu_prompts, billing_prompts)
+    assert prompt.await_count == int(billing_prompts)

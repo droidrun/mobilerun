@@ -31,6 +31,8 @@ assert await labels.lookup("archive") == "ARCHIVE"
 - `@function` and `@function(...)` preserve the typed Python call. `name` and
   `description` default to the method name and its first docstring paragraph
   (empty without a docstring).
+- `get_function_declaration(method)` returns the `@function` metadata, or `None`
+  for an undeclared method, without invoking it.
 - Tool parameters must be typed and callable by keyword; the result must be
   annotated. `Tool.invoke()` validates strict JSON inputs and returns a
   JSON-safe result. Use `Tool.validate_arguments(arguments)` for the same strict

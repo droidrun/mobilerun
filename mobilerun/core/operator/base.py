@@ -1,7 +1,8 @@
 """Base interface for device operators."""
 
 from abc import ABC
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
+from functools import partial
 from typing import TypeVar
 
 from mobilerun_core import AsyncDevice
@@ -65,12 +66,20 @@ class Operator(ABC):  # noqa: B024 - the base implementation deliberately raises
         self, device: AsyncDevice, condition: str, *, timeout: float | None = None
     ) -> ExpectationResult:
         """Verify a condition, distinguishing a negative verdict from no verdict."""
+        return await self._expect(
+            condition,
+            partial(self.do, device, output=ExpectationVerdict, timeout=timeout),
+        )
+
+    @staticmethod
+    async def _expect(
+        condition: str,
+        execute: Callable[[str], Awaitable[ExecutionResult[ExpectationVerdict]]],
+    ) -> ExpectationResult:
         instruction = PromptLoader.render_template(
             load_prompt_text("devices/expect.jinja2"), {"condition": condition}
         )
-        task = await self.do(
-            device, instruction, output=ExpectationVerdict, timeout=timeout
-        )
+        task = await execute(instruction)
         if not task.success or task.output is None:
             raise ExpectationInconclusive(condition, task)
         result = ExpectationResult(

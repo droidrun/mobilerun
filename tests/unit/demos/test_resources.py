@@ -374,11 +374,13 @@ def test_included_attachment_refuses_unterminable_phone(phone_setup):
 
 
 def test_included_minute_rejected_before_purchase(phone_setup):
+    from mobilerun.errors import BillingRequired
+
     _, create = phone_setup
     options = phone_args(bind=True)
     options.billing = "included"
     options.plan = "minute"
-    with pytest.raises(ValueError, match="subscription"):
+    with pytest.raises(BillingRequired, match="--billing paid"):
         asyncio.run(phone_demo.main(options))
     create.assert_not_called()
 
@@ -651,10 +653,11 @@ def test_task_demo_included_subscription_rejected_before_creation(monkeypatch):
 
 
 def test_included_minute_is_rejected_before_creation(monkeypatch):
+    from mobilerun.errors import BillingRequired
     from mobilerun.models import Billing
 
     create = AsyncMock()
     monkeypatch.setattr(task_demo.CloudRotatingProxy, "select", create)
-    with pytest.raises(ValueError, match="subscription"):
+    with pytest.raises(BillingRequired, match="--billing paid"):
         asyncio.run(task_demo.main(yes=True, billing=Billing.INCLUDED, plan="minute"))
     create.assert_not_called()

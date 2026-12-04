@@ -6,9 +6,9 @@ import asyncio
 import builtins
 from collections.abc import Generator
 from datetime import datetime, timezone
-from types import TracebackType
 from typing import Any, Self
 
+from mobilerun.clients.cloud.billing_policy import BillingPolicy
 from mobilerun.clients.cloud.mailboxes import (
     MailboxCreateParams,
     MailboxDeleteResponse,
@@ -16,7 +16,6 @@ from mobilerun.clients.cloud.mailboxes import (
     MessageItem,
 )
 from mobilerun.clients.cloud.payments import PaymentFlow
-from mobilerun.config.settings import get_settings
 from mobilerun.core.extensions import function
 from mobilerun.core.mailbox.base import Mailbox
 from mobilerun.errors import ExtensionClosed, PaymentRequired
@@ -26,7 +25,6 @@ from mobilerun.models.checkout import (
     CheckoutCallback,
     PaymentSnapshot,
 )
-from mobilerun.models.context import ContextItem
 from mobilerun.utils.checkout.presentation import CheckoutMode, checkout_callback
 from mobilerun.utils.codes import verification_read_codes, wait_for_code
 from mobilerun.utils.redaction import remember_scoped_secrets
@@ -59,8 +57,8 @@ class CloudMailbox(Mailbox):
             raise ValueError("Resource id must not be empty")
         self._id = mailbox_id
         self._mailboxes = Mailboxes(
-            billing=Billing(
-                get_settings().MOBILERUN_BILLING if billing is None else billing
+            billing=BillingPolicy(billing).require(
+                Billing.NO_COMMERCE, "Cloud request"
             ),
             **connection,
         )
@@ -180,22 +178,11 @@ class CloudMailbox(Mailbox):
     async def __aenter__(self) -> Self:
         return await self
 
-    async def __aexit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc: BaseException | None,
-        tb: TracebackType | None,
-    ) -> None:
-        await self.close()
-
     @classmethod
     async def included_available(
         cls, *, billing: Billing | str | None = None, **connection: Any
     ) -> int | None:
         """Return a capacity snapshot (None if unlimited), not a reservation."""
-        billing = Billing(
-            get_settings().MOBILERUN_BILLING if billing is None else billing
-        )
         data = (await Mailboxes(billing=billing, **connection).capacity()).data
         return 0 if data.status == "not_included" else data.remaining
 
@@ -203,9 +190,7 @@ class CloudMailbox(Mailbox):
     async def list(
         cls, *, billing: Billing | str | None = None, **connection: Any
     ) -> builtins.list[Self]:
-        billing = Billing(
-            get_settings().MOBILERUN_BILLING if billing is None else billing
-        )
+        billing = BillingPolicy(billing).require(Billing.NO_COMMERCE, "Cloud request")
         result = []
         for item in await Mailboxes(billing=billing, **connection).list():
             mailbox = cls(item.id, billing=billing, **connection)
@@ -254,9 +239,6 @@ class CloudMailbox(Mailbox):
     def _ensure_open(self) -> None:
         if self._resource_closed:
             raise ExtensionClosed("Mailbox is closed")
-
-    async def context(self) -> tuple[ContextItem, ...]:
-        return (ContextItem(self.name, "mailbox", {"address": self.address}),)
 
     async def release(self) -> MailboxDeleteResponse:
         async with self._lock:

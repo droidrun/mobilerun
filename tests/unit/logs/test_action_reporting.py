@@ -75,7 +75,7 @@ def test_cloud_progress_reports_only_safe_actions(
             device_id=device_args[0] if device_args else "",
             info=lambda: SimpleNamespace(backend="cloud"),
         )
-        operator = CloudTaskOperator(client=client, billing="included")
+        operator = CloudTaskOperator(client=client, billing="paid")
         assert asyncio.run(operator.do(phone, "fake task")).success
     assert [record.message for record in caplog.records] == [expected]
 

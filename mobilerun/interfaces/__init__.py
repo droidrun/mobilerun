@@ -5,7 +5,16 @@ from .credentials import Credentials
 from .mailbox import Mailbox
 from .phone_number import PhoneNumber
 from .proxy import Proxy
-from .tasks import Tasks
+from .tasks import CloudTasks, Tasks
 from .webhooks import Webhooks
 
-__all__ = ["AI", "Credentials", "Mailbox", "PhoneNumber", "Proxy", "Tasks", "Webhooks"]
+__all__ = [
+    "AI",
+    "CloudTasks",
+    "Credentials",
+    "Mailbox",
+    "PhoneNumber",
+    "Proxy",
+    "Tasks",
+    "Webhooks",
+]

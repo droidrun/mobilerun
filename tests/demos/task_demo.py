@@ -16,7 +16,6 @@ from mobilerun_core import AsyncMobilerun  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
 from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
-from mobilerun.clients.cloud.billing_policy import BillingPolicy  # noqa: E402
 from mobilerun.clients.cloud.client import cloud_client  # noqa: E402
 from mobilerun.clients.local.login_store import LoginStore  # noqa: E402
 from mobilerun.config.settings import get_settings  # noqa: E402
@@ -26,8 +25,8 @@ from mobilerun.models import Billing  # noqa: E402
 from tests.demos.demo_billing import (  # noqa: E402
     add_billing,
     billing_value,
-    check_phone_plan,
     confirmation,
+    temporary_phone_plan,
 )
 from tests.support.demo_cli import add_mode, run_live  # noqa: E402
 
@@ -39,20 +38,11 @@ class AndroidVersion(BaseModel):
     version: str
 
 
-def check_temporary_phone_plan(billing: Billing, plan: str | None) -> None:
-    """Validate billing before any allocation; the demo must terminate its phone."""
-    check_phone_plan(billing, plan)
-    if billing != Billing.PAID or plan not in (None, "minute"):
-        raise ValueError(
-            "A temporary phone can only be terminated with --billing paid --plan minute"
-        )
-
-
 async def main(
     yes: bool = False, billing: Billing | None = None, plan: str | None = None
 ) -> None:
     billing = billing_value(billing)
-    check_temporary_phone_plan(billing, plan)
+    phone_plan = temporary_phone_plan(billing, plan)
     print(f"Billing: {billing.value}; phone plan: minute")
     if not yes:
         try:
@@ -62,7 +52,6 @@ async def main(
         if answer.strip().lower() not in {"y", "yes"}:
             print("Cancelled.")
             return
-    BillingPolicy(billing).require(Billing.PAID, "Create cloud phone")
     print("── cloud phone demo: start ──")
 
     # Step 1: Reuse or buy a US proxy, then create a temporary cloud phone.
@@ -80,7 +69,7 @@ async def main(
             cloud_client(billing=billing) as client,
             await run.create_cloud(
                 name="cloud-phone-demo",
-                plan="minute",
+                plan=phone_plan,
                 keep=False,
                 proxy=proxy.as_device_proxy(),
             ) as phone,
@@ -132,10 +121,6 @@ if __name__ == "__main__":
         sample = AndroidVersion.model_validate_json('{"version": "15"}')
         print(f"Offline typed result — Android version: {sample.version}")
         sys.exit(0)
-    try:
-        check_temporary_phone_plan(billing_value(args.billing), args.plan)
-    except ValueError as exc:
-        parser.error(str(exc))
     sys.exit(
         run_live(
             main(yes=args.yes, billing=billing_value(args.billing), plan=args.plan)

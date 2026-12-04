@@ -45,6 +45,10 @@ from mobilerun.errors import (
     CredentialFormatError,
     CredentialReadError,
 )
+from mobilerun.errors.cloud import (
+    CloudTaskCredentialInvalid,
+    CloudTaskCredentialServiceUnavailable,
+)
 from mobilerun.models.billing import Billing
 from tests.support.paths import REPO_ROOT
 
@@ -144,8 +148,8 @@ def test_core_objects_snapshot_settings_billing(monkeypatch):
 )
 def test_policy_matrix(monkeypatch, resource, setting, explicit):
     monkeypatch.setenv("MOBILERUN_BILLING", setting)
-    effective = None if explicit is None else Billing(explicit)
-    blocked = effective in (None, Billing.NO_COMMERCE) or (
+    effective = setting if explicit is None else Billing(explicit)
+    blocked = effective is Billing.NO_COMMERCE or (
         effective is Billing.INCLUDED and resource == "Connect proxies"
     )
     if resource == "Connect proxies":
@@ -273,6 +277,34 @@ def test_policy_rejects_invalid_billing_without_exposing_value() -> None:
         BillingPolicy(canary).require(Billing.PAID, "Create cloud phone")
     assert error.value.code == "invalid_billing"
     assert canary not in str(error.value)
+    assert canary not in "".join(traceback.format_exception(error.value))
+    assert error.value.__cause__ is None and error.value.__context__ is None
+    assert error.value.detail is None
+
+
+def test_core_billing_boundaries_redact_invalid_values():
+    from mobilerun.core.credentials import CloudCredentials
+    from mobilerun.core.mailbox import CloudMailbox
+    from mobilerun.core.operator.cloud import CloudTaskOperator
+    from mobilerun.core.phone_number import CloudPhoneNumber
+    from mobilerun.core.proxy.account import purchase_connect_proxy
+    from mobilerun.core.webhooks.cloud import CloudWebhooks
+
+    canary = "invalid-billing-canary"
+    for call in (
+        lambda: CloudMailbox("id", billing=canary),
+        lambda: CloudPhoneNumber("id", billing=canary),
+        lambda: CloudTaskOperator(client=NS(), billing=canary),
+        lambda: CloudCredentials(billing=canary),
+        lambda: CloudWebhooks(billing=canary),
+        lambda: asyncio.run(CloudMailbox.list(billing=canary)),
+        lambda: asyncio.run(CloudPhoneNumber.included_available("US", billing=canary)),
+        lambda: asyncio.run(purchase_connect_proxy("US", billing=canary)),
+    ):
+        with pytest.raises(ValueError) as caught:
+            call()
+        assert canary not in "".join(traceback.format_exception(caught.value)), call
+        assert isinstance(caught.value, BillingError)
 
 
 @pytest.mark.parametrize("adapter", [numbers, mailboxes])
@@ -336,7 +368,8 @@ def test_commerce_fields_in_extras_never_reach_real_transport(
 
 def test_cloud_helpers_do_not_import_sdk():
     """Checkout and error helpers are not independent transport boundaries."""
-    for name in ("errors", "payments", "device_flow", "signed_http"):
+    # The error mapper recognizes SDK exceptions but does not make requests.
+    for name in ("payments", "device_flow", "signed_http"):
         path = REPO_ROOT / "mobilerun/clients/cloud" / f"{name}.py"
         tree = ast.parse(path.read_text())
         for node in ast.walk(tree):
@@ -348,7 +381,7 @@ def test_cloud_helpers_do_not_import_sdk():
                 assert not (node.module or "").startswith("mobilerun_sdk")
 
 
-def test_sdk_cloud_boundaries_require_explicit_billing():
+def test_sdk_cloud_boundaries_enforce_billing_minimum():
     for path in (REPO_ROOT / "mobilerun/clients/cloud").glob("*.py"):
         if path.stem in {
             "billing_policy",
@@ -370,14 +403,40 @@ def test_sdk_cloud_boundaries_require_explicit_billing():
                 ) and not method.name.startswith("_"):
                     assert any(
                         isinstance(call, ast.Call)
-                        and ast.unparse(call.func)
-                        in {"self._request", "self._billing.require"}
-                        and any(
-                            ast.unparse(arg).startswith("Billing.") for arg in call.args
+                        and (
+                            ast.unparse(call.func)
+                            == "self._billing_policy(billing).require_task_run"
+                            or (
+                                ast.unparse(call.func)
+                                in {"self._request", "policy.require"}
+                                and any(
+                                    ast.unparse(arg).startswith("Billing.")
+                                    for arg in call.args
+                                )
+                            )
                         )
                         for call in ast.walk(method)
                     ), (path, method.name)
         assert "mobilerun.core" not in path.read_text(), path
+
+
+@pytest.mark.parametrize(
+    "status,code,expected",
+    [
+        (422, "credential_reference_invalid", CloudTaskCredentialInvalid),
+        (503, "credential_service_unavailable", CloudTaskCredentialServiceUnavailable),
+    ],
+)
+def test_task_run_raises_typed_credential_error(status, code, expected):
+    response = httpx.Response(
+        status, request=httpx.Request("POST", "https://example.test/tasks")
+    )
+    remote = APIStatusError("private detail", response=response, body={"code": code})
+    sdk = NS(tasks=NS(run=AsyncMock(side_effect=remote)))
+    with pytest.raises(expected) as caught:
+        asyncio.run(tasks.Tasks(client=sdk, billing="paid").run())
+    assert caught.value.__cause__ is None and caught.value.__context__ is None
+    assert "private detail" not in str(caught.value)
 
 
 @pytest.mark.parametrize(

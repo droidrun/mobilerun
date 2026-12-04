@@ -50,10 +50,11 @@ Even in `paid` mode, the CLI asks before buying a proxy (`proxy buy`), creating
 a number or mailbox that may rent (`number create`, `mailbox create`), sending SMS
 (`number send`), or resuming a metered device
 (`device cloud resume`). Explicit `--plan included` skips paid confirmation
-because it cannot rent. If billing must escalate to `paid`, the retry prompt is
-the only one. The prompt defaults to No, which cancels with exit status 1.
-Use `--yes` to skip the prompt; it is required for these chargeable operations
-in non-interactive shells. Destructive actions still require separate confirmation.
+because it cannot rent. The prompt defaults to No, which cancels with exit
+status 1. `--billing` overrides `MOBILERUN_BILLING` (normally `paid`); a mode
+below the required minimum is refused. `--yes` skips the confirmation prompt,
+not the billing check. It is required for these chargeable operations in
+non-interactive shells. Destructive actions still require separate confirmation.
 
 ## Contents
 
@@ -124,8 +125,7 @@ mobilerun mailbox create --billing paid --plan rent
 
 Plans: `auto` uses included quota first; `included` never rents; `rent` requires paid billing.
 In `paid` mode, `auto` and `rent` ask for confirmation because they can incur
-charges. `included` does not require paid confirmation. If a billing guard
-rejects the mode, the command can retry once after consent. Pass `--yes` to approve
+charges. `included` does not require paid confirmation. Pass `--yes` to approve
 without prompting; it is required in non-interactive shells when confirmation
 is needed. Exhausted included quota is not retried.
 
@@ -153,8 +153,7 @@ mobilerun number unbind NUMBER_ID
 
 Plans: `auto` uses included quota first; `included` never rents; `rent` requires paid billing.
 In `paid` mode, `auto` and `rent` ask for confirmation because they can incur
-charges. `included` does not require paid confirmation. If a billing guard
-rejects the mode, the command can retry once after consent. Pass `--yes` to approve
+charges. `included` does not require paid confirmation. Pass `--yes` to approve
 without prompting; it is required in non-interactive shells when confirmation
 is needed. Exhausted included quota is not retried.
 Without `--country`, `number included` lists the remaining included quota for all
@@ -201,9 +200,9 @@ interactively or pass `--force`.
 `--yes` alone never authorizes replacement. Closing the CLI's borrowed connection
 leaves the phone and its proxy configured.
 
-`proxy buy --country de` **can incur charges** and requires consent. If
-`--billing no_commerce` blocks a purchase, confirming the upgrade or passing
-`--yes` authorizes one retry with paid billing.
+`proxy buy --country de` **can incur charges** and requires consent. With
+`MOBILERUN_BILLING=no_commerce`, use `proxy buy --country de --billing paid --yes`
+to allow the charge and skip confirmation in automation.
 `proxy release ID...` requires consent and can disconnect phones using those
 proxies. Buy, bind, list, status and release support `--json`; progress goes to
 stderr. `proxy included` is the menu shortcut for `proxy list --included`.

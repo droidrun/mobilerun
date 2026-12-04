@@ -56,6 +56,7 @@ class Numbers(CloudResource):
     async def create(
         self,
         *,
+        billing: Billing | str | None = None,
         plan: ResourcePlan | str | None = None,
         on_checkout: CheckoutCallback | None = None,
         checkout: CheckoutMode = "error",
@@ -63,16 +64,17 @@ class Numbers(CloudResource):
         **params: Unpack[NumberCreateOptions],
     ) -> NumberCreateResponse:
         """Provision a number or expose checkout without buying a duplicate."""
-        mode = self._billing.require(
+        policy = self._billing_policy(billing)
+        mode = policy.require(
             Billing.INCLUDED, "Create number", plan=plan, invalid_operation="create"
         )
         on_checkout = checkout_callback(checkout, on_checkout)
-        self._billing.validate_create_params(params)
+        policy.validate_create_params(params)
         unknown = params.keys() - NumberCreateOptions.__annotations__.keys()
         if unknown:
             raise TypeError(f"Unexpected create options: {', '.join(sorted(unknown))}")
         purchase = cast(NumberCreateParams, params)
-        purchase["billing_preference"] = self._billing.resource_preference(plan)
+        purchase["billing_preference"] = policy.resource_preference(plan)
         async with self._client(mode) as sdk:
             try:
                 with self._errors("Create number"):
@@ -240,7 +242,14 @@ class Numbers(CloudResource):
                     return items
                 page += 1
 
-    async def send(self, number_id: str, to: str, text: str) -> MessageSendResponse:
+    async def send(
+        self,
+        number_id: str,
+        to: str,
+        text: str,
+        *,
+        billing: Billing | str | None = None,
+    ) -> MessageSendResponse:
         """Send an SMS using an existing number."""
-        async with self._request("Send SMS", Billing.PAID) as sdk:
+        async with self._request("Send SMS", Billing.PAID, billing=billing) as sdk:
             return await sdk.numbers.messages.send(number_id, to=to, body=text)

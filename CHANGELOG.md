@@ -4,6 +4,8 @@
 
 ### Breaking / Removed
 
+- Each plugin entry-point module, bundled or external, must declare the exact integer `PLUGIN_API_VERSION` it targets. The loader rejects missing or incompatible declarations.
+
 The framework uses `mobilerun-core[local]>=2.0.0,<3`. Import native devices, values and errors from `mobilerun_core`; the framework no longer imports driver packages directly.
 
 | Before (framework) | Now |
@@ -47,6 +49,7 @@ The framework uses `mobilerun-core[local]>=2.0.0,<3`. Import native devices, val
 
 ### Changed
 
+- `mobilerun.core.mailbox.Mailbox` and `mobilerun.core.phone_number.PhoneNumber` are implementation bases that conform to the matching `mobilerun.interfaces` Protocols. Subclass the core bases to implement extensions; use the Protocols to annotate callers.
 - An operator takes a device on every call: `await operator.do(device, instruction)` or `await operator.expect(device, condition)`. Choose the operator explicitly, including for hosted tasks.
 - Pass extensions to the operator with `extensions=[...]`. Only methods declared with `@function` become tools. `to_atomic` can replace a method with named, zero-argument async tools. Pass `device=` to credentials for typing, use `number.attach(device)` / `number.detach()`, and call mailboxes directly. Hosted tasks receive vault references, not secret values.
 - Vault provider provenance (`source`) is optional. Import `CredentialMetadata` from `mobilerun.models`.
@@ -63,13 +66,16 @@ The framework uses `mobilerun-core[local]>=2.0.0,<3`. Import native devices, val
 - Webhook registration uses structured `code` values for known errors rather than matching message text.
 - Task HTTP 404 responses now raise `CloudResourceNotFound` based on status alone, instead of guessing that a device is missing.
 - Device CLI handlers now receive core device handles directly. `device app install`, `device file rm`, and `device settings location set` now require confirmation unless you pass `--yes`. Core also gates app uninstall and cloud lifecycle operations such as stop, reboot, and terminate.
-- `mobilerun device cloud resume` requires `included` or `paid` billing for subscription phones and `paid` for all other strategies. Core still requires approval; `--yes` does not bypass billing policy.
-- `mobilerun proxy bind` requires core approval even for the first bind and refuses non-interactive use without `--yes`. Replacing an active proxy additionally requires `--force` or interactive confirmation. `proxy buy` keeps its existing billing policy, including one paid retry after an approved billing upgrade.
+- `mobilerun device cloud resume` requires `paid` billing for all phones. Core still requires approval; `--yes` does not bypass billing policy.
+- Cloud task submission requires `paid` billing because credit overage can incur pay-as-you-go charges. `Tasks.run`, `CloudTaskOperator.do`, and `CloudTaskOperator.expect` accept a per-call `billing=` override.
+- Framework demos check billing before provisioning cloud phones. `included` permits only subscription phones; minute or auto provisioning and all resumes require `paid`. Direct core calls do not apply framework billing policy.
+- `CloudPhoneNumber.send()` honors the tool dispatch guard even when called directly from another tool.
+- `mobilerun proxy bind` requires core approval even for the first bind and refuses non-interactive use without `--yes`. Replacing an active proxy additionally requires `--force` or interactive confirmation. `proxy buy` does not retry with higher billing. Under `MOBILERUN_BILLING=no_commerce`, pass `--billing paid` to allow a purchase; `--yes` only skips confirmation.
 - Device discovery and CLI selection use core `DeviceDescriptor` values. CLI JSON and the run file's `{platform, identifier}` shape are unchanged.
 
 ### Added
 
-- `mobilerun.interfaces` provides operation-only `Protocol`s for `Proxy`, `Webhooks`, `Mailbox`, `PhoneNumber`, `Credentials`, `AI` and `Tasks`. They leave resource ownership and lifecycle to implementations. Local conformance tests check built-in implementations without installing Functions.
+- `mobilerun.interfaces` provides operation-only `Protocol`s for `Proxy`, `Webhooks`, `Mailbox`, `PhoneNumber`, `Credentials`, `AI`, `Tasks` and `CloudTasks`. They leave resource ownership and lifecycle to implementations. Local conformance tests check built-in implementations without installing Functions.
 - `Extension.requires`, `Extension.check_bind(device)` and `Operator.preflight(device)` let callers check what an extension needs before running it. Operators now reject extensions bound to another device.
 - `ScreenProvider` projects core observations into indexed, redacted prompt text with model-to-native coordinate mapping.
 - `ActionRecording` stores actions, timestamps and outcomes. `ScreenRecording` adds before/after observations and stores screenshots at their original size.
@@ -85,6 +91,7 @@ The framework uses `mobilerun-core[local]>=2.0.0,<3`. Import native devices, val
 
 ### Internal
 
+- Removed the unused `MacroOperator._execute_macro` hop. Call `operator.do(...)`; subclasses implement `_execute(...)`.
 - Removed telephony SDK forwarders from `mobilerun.clients.cloud.devices`, the `mobilerun.cli.base.logging` module, and synchronous `confirm_action()` from `mobilerun.cli.base.safety`.
 - Removed the unused `resize_image_to_max_side()` and `resize_image_to_max_side_with_grid()` image helpers and the sandbox `replace_document()` and `create_trigger()` adapters.
 - Removed `skills_roots()`; use `skills_root()`.

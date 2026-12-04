@@ -1,5 +1,6 @@
 """Environment settings are read on demand; secret snapshots mask their values."""
 
+import traceback
 from pathlib import Path
 
 import pytest
@@ -7,6 +8,24 @@ from pydantic import ValidationError
 
 from mobilerun.config import env, settings
 from mobilerun.config.user_config import MobileConfig
+
+
+@pytest.mark.parametrize("value", ["invalid-billing-canary", ""])
+def test_billing_setting_rejects_invalid_values_without_echoing_input(
+    monkeypatch, value
+):
+    monkeypatch.setenv("MOBILERUN_BILLING", value)
+    with pytest.raises(ValidationError) as caught:
+        settings.get_settings()
+    error = caught.value
+    for rendered in (str(error), "".join(traceback.format_exception(error))):
+        assert "MOBILERUN_BILLING" in rendered
+        assert "input_value" not in rendered
+        assert not value or value not in rendered
+    assert not value or value not in error.json()
+    [issue] = error.errors()
+    assert issue["loc"] == ("MOBILERUN_BILLING",)
+    assert issue.get("input") != value
 
 
 @pytest.mark.parametrize(

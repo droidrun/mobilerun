@@ -24,7 +24,6 @@ from mobilerun.errors import (
 from mobilerun.errors.cloud import BillingError
 from mobilerun.models.billing import Billing
 from mobilerun.models.checkout import PaymentSnapshot
-from mobilerun.utils.billing.retry import with_billing_retry
 
 
 def _plan_client(create):
@@ -85,21 +84,10 @@ def test_authorized_rent_reaches_transport_only_once(resource):
     create = AsyncMock(return_value=NS(data=data))
     client = _plan_client(create)
 
-    async def confirm(error):
-        assert error.needed is Billing.PAID
-        create.assert_not_called()
-        return True
-
-    result, mode = asyncio.run(
-        with_billing_retry(
-            lambda billing: _creator(resource, billing, client)(plan="rent"),
-            Billing.INCLUDED,
-            prompt=confirm,
-            is_interactive=lambda: True,
-        )
+    result = asyncio.run(
+        _creator(resource, Billing.INCLUDED, client)(plan="rent", billing=Billing.PAID)
     )
     assert result.data is data
-    assert mode is Billing.PAID
     create.assert_awaited_once_with(billing_preference="rent")
 
 
@@ -114,13 +102,7 @@ def test_included_capacity_failure_never_replays_transport(resource):
     )
     client = _plan_client(create)
     with pytest.raises(IncludedCapacityUnavailable):
-        asyncio.run(
-            with_billing_retry(
-                lambda billing: _creator(resource, billing, client)(plan="auto"),
-                Billing.INCLUDED,
-                yes=True,
-            )
-        )
+        asyncio.run(_creator(resource, Billing.INCLUDED, client)(plan="auto"))
     create.assert_awaited_once_with(billing_preference="included_only")
 
 
@@ -132,21 +114,10 @@ def test_authorized_proxy_purchase_reaches_transport_only_once(monkeypatch):
     client = Mock(return_value=context)
     monkeypatch.setattr(cloud_connection, "cloud_client", client)
 
-    async def confirm(error):
-        assert error.needed is Billing.PAID
-        client.assert_not_called()
-        buy.assert_not_called()
-        return True
-
     result = asyncio.run(
-        with_billing_retry(
-            lambda billing: proxies.Proxies(billing=billing).buy("US"),
-            Billing.INCLUDED,
-            prompt=confirm,
-            is_interactive=lambda: True,
-        )
+        proxies.Proxies(billing=Billing.INCLUDED).buy("US", billing=Billing.PAID)
     )
-    assert result == (response, Billing.PAID)
+    assert result is response
     client.assert_called_once()
     buy.assert_awaited_once_with(country="US", type="residential")
 

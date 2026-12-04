@@ -103,7 +103,7 @@ def test_cloud_task_classifies_sdk_errors(status, body, expected):
         asyncio.run(
             TaskResource(
                 client=SimpleNamespace(tasks=SimpleNamespace(run=run)),
-                billing="included",
+                billing="paid",
             ).run(device_id="123", task="noop")
         )
     # The device-specific errors subclass the generic errors for the same status.
@@ -156,7 +156,7 @@ def test_cloud_operator_polls_and_validates_output(monkeypatch, cloud_phone):
 
     monkeypatch.setenv("MOBILERUN_CLOUD_TASK_POLL_INTERVAL_SECONDS", "0")
     result = asyncio.run(
-        CloudTaskOperator(client=SimpleNamespace(tasks=Tasks()), billing="included").do(
+        CloudTaskOperator(client=SimpleNamespace(tasks=Tasks()), billing="paid").do(
             cloud_phone,
             "t",
             output=ExampleOutput,
@@ -191,9 +191,7 @@ def test_cloud_operator_timeout_is_typed(cloud_phone):
 
     with pytest.raises(CloudTaskTimeout, match="task-timeout.*did not finish"):
         asyncio.run(
-            CloudTaskOperator(
-                client=SimpleNamespace(tasks=Tasks()), billing="included"
-            ).do(
+            CloudTaskOperator(client=SimpleNamespace(tasks=Tasks()), billing="paid").do(
                 cloud_phone,
                 "t",
                 timeout=0,
@@ -218,9 +216,7 @@ def test_cloud_operator_timeout_bounds_submit_and_status(slow_phase, cloud_phone
 
     with pytest.raises(CloudTaskTimeout):
         asyncio.run(
-            CloudTaskOperator(
-                client=SimpleNamespace(tasks=Tasks()), billing="included"
-            ).do(
+            CloudTaskOperator(client=SimpleNamespace(tasks=Tasks()), billing="paid").do(
                 cloud_phone,
                 "t",
                 timeout=0.01,
@@ -243,7 +239,7 @@ def test_cloud_invalid_output_returns_failed_typed_result(cloud_phone):
             )
 
     result = asyncio.run(
-        CloudTaskOperator(client=SimpleNamespace(tasks=Tasks()), billing="included").do(
+        CloudTaskOperator(client=SimpleNamespace(tasks=Tasks()), billing="paid").do(
             cloud_phone,
             "t",
             output=ExampleOutput,
@@ -475,9 +471,7 @@ async def test_cloud_do_rejects_pairing_from_cloud_native_override(
 
     extension = BoundExtension("bound", ())
     client = cast(AsyncMobilerun, SimpleNamespace(tasks=Tasks()))
-    operator = CloudTaskOperator(
-        client=client, extensions=[extension], billing="included"
-    )
+    operator = CloudTaskOperator(client=client, extensions=[extension], billing="paid")
 
     with pytest.raises(ExtensionBindError, match="bound to another handle"):
         await operator.do(cloud_phone, "noop")
@@ -548,7 +542,7 @@ async def test_cloud_do_submits_only_explicit_reference_inputs(
     operator = CloudTaskOperator(
         client=client,
         extensions=[first, second],
-        billing="included",
+        billing="paid",
         on_task_started=started.append,
     )
     result = await operator.do(

@@ -49,9 +49,9 @@ def list_plugins(check: bool, as_json: bool) -> None:
                         load_operator_entry(entry)
                         valid = True
                     elif group == CLI_ENTRY_POINT_GROUP:
-                        valid = isinstance(entry.load(), click.Command)
+                        valid = isinstance(registry.load_entry(entry), click.Command)
                     else:
-                        valid = callable(entry.load())
+                        valid = callable(registry.load_entry(entry))
                     status = "ok" if valid else "broken"
                 except Exception:
                     status = "broken"

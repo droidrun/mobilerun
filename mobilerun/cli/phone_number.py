@@ -11,7 +11,7 @@ from rich.text import Text
 from mobilerun.cli.base import render
 from mobilerun.cli.base.billing import (
     billing_option,
-    invoke_with_billing,
+    confirm_paid_action,
 )
 from mobilerun.cli.base.checkout import complete_checkout
 from mobilerun.cli.base.choices import cloud_devices, numbers
@@ -24,6 +24,7 @@ from mobilerun.cli.base.prompts import (
     select_prompt_async as select_prompt,
 )
 from mobilerun.cli.base.run import coro
+from mobilerun.clients.cloud.billing_policy import BillingPolicy
 from mobilerun.clients.cloud.client import cloud_client
 from mobilerun.clients.cloud.numbers import Numbers
 from mobilerun.config.settings import get_settings
@@ -141,17 +142,13 @@ async def number_countries(as_json: bool, billing: str) -> None:
 @click.option(
     "--yes", "-y", is_flag=True, help="Confirm SMS charges without prompting."
 )
-@billing_option
+@billing_option(minimum=Billing.PAID, operation="Send SMS")
 @coro
 async def number_send(
-    number_id: str, to: str, text: str, yes: bool, billing: str
+    number_id: str, to: str, text: str, yes: bool, billing: Billing
 ) -> None:
-    await invoke_with_billing(
-        lambda mode: PhoneNumber(number_id, billing=mode).send(to, text),
-        Billing(billing),
-        yes=yes,
-        confirm_paid="Send SMS",
-    )
+    await confirm_paid_action("Send SMS", yes=yes)
+    await PhoneNumber(number_id, billing=billing).send(to, text)
     render.success(f"Sent SMS from {number_id}")
 
 
@@ -244,6 +241,7 @@ async def number_create(
     plan: str,
     as_json: bool,
 ) -> None:
+    mode = BillingPolicy(billing).require(Billing.INCLUDED, "Create number", plan=plan)
     # With --json the picker draws on stderr, so stdout carries only the result.
     if not country and (can_prompt(sys.stderr) if as_json else is_interactive()):
         # Show countries and included quota first: they decide whether this costs.
@@ -270,20 +268,17 @@ async def number_create(
             country = await select_prompt("Choose a number country", choices)
         if country is None:
             raise click.Abort()
-    item, mode = await invoke_with_billing(
-        lambda attempt: complete_checkout(
-            PhoneNumber(
-                country=country,
-                billing=attempt,
-                plan=plan,
-                keep=True,
-                checkout="browser",
-                payment_timeout=payment_timeout,
-            )
-        ),
-        Billing(billing),
-        yes=yes,
-        confirm_paid=None if plan == "included" else "Create number",
+    if mode is Billing.PAID and plan != "included":
+        await confirm_paid_action("Create number", yes=yes)
+    item = await complete_checkout(
+        PhoneNumber(
+            country=country,
+            billing=mode,
+            plan=plan,
+            keep=True,
+            checkout="browser",
+            payment_timeout=payment_timeout,
+        )
     )
     try:
         data = (await Numbers(billing=mode).retrieve(item.id)).data

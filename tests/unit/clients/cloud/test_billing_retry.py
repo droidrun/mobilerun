@@ -1,108 +1,88 @@
-"""The shared retry policy uses guard failures, not failed transport calls."""
+"""Ensure the framework SDK boundary does not retry with higher billing."""
 
 import asyncio
-import os
-import select
-import signal
-import subprocess
-import sys
-from time import monotonic
-from types import SimpleNamespace
+from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock
 
 import pytest
-from prompt_toolkit import PromptSession
 
 from mobilerun.clients.cloud.billing_policy import BillingPolicy
+from mobilerun.clients.cloud.mailboxes import Mailboxes
+from mobilerun.clients.cloud.numbers import Numbers
+from mobilerun.clients.cloud.proxies import Proxies
+from mobilerun.core.phone_number import CloudPhoneNumber
 from mobilerun.errors import BillingError, BillingRequired
 from mobilerun.errors.base import is_value_safe
 from mobilerun.models.billing import Billing
-from mobilerun.utils.billing.retry import with_billing_retry
 
 
+@pytest.mark.parametrize("plan", [None, "auto", "minute", "subscription"])
+@pytest.mark.parametrize("default", list(Billing))
+def test_cloud_phone_creation_billing_minimum(monkeypatch, default, plan):
+    monkeypatch.setenv("MOBILERUN_BILLING", default.value)
+    allowed = default is Billing.PAID or (
+        default is Billing.INCLUDED and plan == "subscription"
+    )
+    if allowed:
+        assert BillingPolicy().require_cloud_creation(plan) is default
+    else:
+        with pytest.raises(BillingRequired):
+            BillingPolicy().require_cloud_creation(plan)
+    assert BillingPolicy("paid").require_cloud_creation(plan) is Billing.PAID
+
+
+@pytest.mark.parametrize("operation", ["proxy", "number", "mailbox", "sms", "core_sms"])
 @pytest.mark.parametrize(
-    "mode,tty,yes,answer,expected",
+    "default,explicit,allowed",
     [
-        (Billing.PAID, True, False, None, [Billing.PAID]),
-        (Billing.INCLUDED, True, False, "y", [Billing.INCLUDED, Billing.PAID]),
-        (Billing.INCLUDED, True, False, "", [Billing.INCLUDED]),
-        (Billing.INCLUDED, False, False, None, [Billing.INCLUDED]),
-        (Billing.NO_COMMERCE, False, True, None, [Billing.NO_COMMERCE, Billing.PAID]),
+        ("paid", None, True),
+        ("no_commerce", None, False),
+        ("no_commerce", Billing.PAID, True),
+        ("paid", Billing.NO_COMMERCE, False),
     ],
 )
-def test_retry_only_runs_after_consent(
-    monkeypatch, capsys, mode, tty, yes, answer, expected
+def test_purchase_respects_default_and_explicit_mode(
+    monkeypatch, operation, default, explicit, allowed
 ):
-    attempts = []
-    effects = []
-    replies = []
-
-    async def purchase(*, billing):
-        billing = BillingPolicy(billing).require(Billing.PAID, "Buy Connect proxy")
-        effects.append(billing)
-        return "proxy-id"
-
-    def operation(billing):
-        attempts.append(billing)
-        return purchase(billing=billing)
-
-    async def respond(self, message):
-        assert answer is not None, "unexpected billing prompt"
-        replies.append(answer)
-        sys.stderr.write(message)
-        return answer
-
-    monkeypatch.setattr(sys.stdin, "isatty", lambda: tty)
-    monkeypatch.setattr(sys.stderr, "isatty", lambda: tty)
-    monkeypatch.setattr(PromptSession, "prompt_async", respond)
-    if expected[-1] is Billing.PAID:
-        assert asyncio.run(with_billing_retry(operation, mode, yes=yes)) == (
-            "proxy-id",
-            Billing.PAID,
-        )
-        assert effects == [Billing.PAID]
+    monkeypatch.setenv("MOBILERUN_BILLING", default)
+    response = NS(
+        id="proxy",
+        status="active",
+        payment_url=None,
+        data=NS(
+            number_id="number",
+            id="mailbox",
+            state="active",
+            status="active",
+            checkout_url=None,
+        ),
+    )
+    purchase = AsyncMock(return_value=response)
+    sdk = NS(
+        connect=NS(proxies=NS(buy=purchase)),
+        numbers=NS(create=purchase, messages=NS(send=purchase)),
+        mailboxes=NS(create=purchase),
+    )
+    kwargs = {} if explicit is None else {"billing": explicit}
+    if operation == "proxy":
+        call = Proxies(client=sdk).buy("US", **kwargs)
+    elif operation == "number":
+        call = Numbers(client=sdk).create(country="US", **kwargs)
+    elif operation == "mailbox":
+        call = Mailboxes(client=sdk).create(**kwargs)
+    elif operation == "sms":
+        call = Numbers(client=sdk).send("number", "5550100", "hello", **kwargs)
     else:
-        with pytest.raises(BillingRequired) as caught:
-            asyncio.run(with_billing_retry(operation, mode, yes=yes))
-        error = caught.value
-        assert (error.needed, error.given, error.operation) == (
-            Billing.PAID,
-            mode,
-            "Buy Connect proxy",
-        )
-        assert is_value_safe(error)
-        assert all(
-            hint in str(error)
-            for hint in ("--yes", "yes=True", "MOBILERUN_BILLING=paid")
-        )
-        assert not effects
-    assert attempts == expected
-    assert replies == ([] if answer is None else [answer])
-    assert ("Buy Connect proxy" in capsys.readouterr().err) is (answer is not None)
-
-
-@pytest.mark.parametrize("second_failure", [BillingRequired, BillingError])
-def test_retry_never_catches_second_failure(second_failure):
-    attempts = []
-    failure = (
-        BillingRequired(
-            needed=Billing.PAID, given=Billing.INCLUDED, operation="Buy Connect proxy"
-        )
-        if second_failure is BillingRequired
-        else BillingError(code="billing_override")
-    )
-
-    async def operation(billing):
-        attempts.append(billing)
-        raise failure
-
-    with pytest.raises(second_failure) as caught:
-        asyncio.run(with_billing_retry(operation, Billing.INCLUDED, yes=True))
-    assert caught.value is failure
-    assert attempts == (
-        [Billing.INCLUDED, Billing.PAID]
-        if second_failure is BillingRequired
-        else [Billing.INCLUDED]
-    )
+        call = CloudPhoneNumber("number", client=sdk).send("5550100", "hello", **kwargs)
+    if allowed:
+        assert asyncio.run(call) is response
+        purchase.assert_awaited_once()
+    else:
+        with pytest.raises(BillingRequired, match="Pass --billing") as caught:
+            asyncio.run(call)
+        assert caught.value.given is Billing.NO_COMMERCE
+        assert is_value_safe(caught.value)
+        purchase.assert_not_awaited()
 
 
 def test_guard_error_never_renders_unknown_operation_text():
@@ -112,160 +92,6 @@ def test_guard_error_never_renders_unknown_operation_text():
     assert "private value" not in str(error)
     assert "private value" not in repr(error)
     assert is_value_safe(error)
-
-
-def test_nested_guard_rejects_second_attempt_with_explicit_billing_hint():
-    attempts = []
-    mutations = []
-
-    async def send(*, billing):
-        billing = BillingPolicy(billing).require(Billing.PAID, "Send SMS")
-        mutations.append(billing)
-
-    async def prepare(*, billing):
-        billing = BillingPolicy(billing).require(Billing.INCLUDED, "Run cloud task")
-        await send(billing=billing)
-
-    def operation(mode):
-        attempts.append(mode)
-        return prepare(billing=mode)
-
-    with pytest.raises(BillingRequired) as caught:
-        asyncio.run(with_billing_retry(operation, Billing.NO_COMMERCE, yes=True))
-    error = caught.value
-    assert (error.given, error.needed, error.operation) == (
-        Billing.INCLUDED,
-        Billing.PAID,
-        "Send SMS",
-    )
-    assert attempts == [Billing.NO_COMMERCE, Billing.INCLUDED]
-    assert not mutations
-    assert 'Pass --billing paid (CLI) or billing="paid" (Python).' in str(error)
-    assert str(error).index("--billing paid") < str(error).index("--yes")
-
-
-def test_sdk_prompt_sigint_exits_without_enter():
-    pty = pytest.importorskip("pty")
-    master, slave = pty.openpty()
-    script = """
-import asyncio
-from mobilerun.clients.cloud.billing_policy import BillingPolicy
-from mobilerun.utils.billing.retry import with_billing_retry
-from mobilerun.models.billing import Billing
-
-async def purchase(*, billing):
-    BillingPolicy(billing).require(Billing.PAID, "Buy Connect proxy")
-    raise AssertionError('purchase must not run')
-
-try:
-    asyncio.run(with_billing_retry(lambda mode: purchase(billing=mode), Billing.INCLUDED))
-except KeyboardInterrupt:
-    raise SystemExit(130)
-"""
-    try:
-        with subprocess.Popen(
-            [sys.executable, "-c", script],
-            stdin=slave,
-            stdout=subprocess.PIPE,
-            stderr=slave,
-        ) as process:
-            os.close(slave)
-            slave = None
-            try:
-                prompt = b""
-                deadline = monotonic() + 5
-                while b"[y/N]" not in prompt:
-                    assert select.select(
-                        [master], [], [], max(0, deadline - monotonic())
-                    )[0], prompt
-                    chunk = os.read(master, 4096)
-                    assert chunk, prompt
-                    prompt += chunk
-                process.send_signal(signal.SIGINT)
-                process.communicate(timeout=3)
-                assert process.returncode == 130
-            finally:
-                if process.poll() is None:
-                    process.kill()
-    finally:
-        os.close(master)
-        if slave is not None:
-            os.close(slave)
-
-
-@pytest.mark.parametrize(
-    "given,needed", [("no_commerce", Billing.INCLUDED), ("included", Billing.PAID)]
-)
-def test_retry_uses_exact_guard_minimum(monkeypatch, capsys, given, needed):
-    attempts = []
-
-    async def purchase(*, billing):
-        billing = BillingPolicy(billing).require(needed, "Buy Connect proxy")
-        return billing
-
-    def operation(billing):
-        attempts.append(billing)
-        return purchase(billing=billing)
-
-    async def respond(self, message):
-        sys.stderr.write(message)
-        return "yes"
-
-    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
-    monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
-    monkeypatch.setattr(PromptSession, "prompt_async", respond)
-    assert asyncio.run(with_billing_retry(operation, given)) == (needed, needed)
-    assert attempts[0] is Billing(given) and attempts[1] is needed
-    prompt = capsys.readouterr().err
-    assert f"{needed.value} billing" in prompt
-    assert ("charges may apply" in prompt) is (needed is Billing.PAID)
-
-
-def test_truthy_yes_does_not_authorize_noninteractive_retry():
-    attempts = []
-
-    async def send(*, billing):
-        billing = BillingPolicy(billing).require(Billing.PAID, "Send SMS")
-        pytest.fail("unapproved charge")
-
-    def operation(billing):
-        attempts.append(billing)
-        return send(billing=billing)
-
-    with pytest.raises(BillingRequired):
-        asyncio.run(
-            with_billing_retry(
-                operation, Billing.INCLUDED, yes="false", is_interactive=lambda: False
-            )
-        )
-    assert attempts == [Billing.INCLUDED]
-
-
-@pytest.mark.parametrize(
-    "stdin_tty,stderr_tty", [(None, True), (True, None), (True, False)]
-)
-def test_sdk_does_not_prompt_without_visible_terminal(
-    monkeypatch, stdin_tty, stderr_tty
-):
-    async def send(*, billing):
-        billing = BillingPolicy(billing).require(Billing.PAID, "Send SMS")
-        pytest.fail("unapproved charge")
-
-    def unexpected_prompt(*args, **kwargs):
-        pytest.fail("billing prompt requires interactive stdin and stderr")
-
-    monkeypatch.setattr("prompt_toolkit.PromptSession", unexpected_prompt)
-    with monkeypatch.context() as patch:
-        for name, tty in (("stdin", stdin_tty), ("stderr", stderr_tty)):
-            patch.setattr(
-                sys,
-                name,
-                None if tty is None else SimpleNamespace(isatty=lambda tty=tty: tty),
-            )
-        with pytest.raises(BillingRequired, match="--billing paid"):
-            asyncio.run(
-                with_billing_retry(lambda mode: send(billing=mode), Billing.INCLUDED)
-            )
 
 
 @pytest.mark.parametrize("plan", ["auto", "included", None])

@@ -1,6 +1,7 @@
 """Billing modes shared by configuration and core resources."""
 
 from enum import StrEnum
+from typing import Self
 
 
 class Billing(StrEnum):
@@ -9,6 +10,16 @@ class Billing(StrEnum):
     NO_COMMERCE = "no_commerce"
     INCLUDED = "included"
     PAID = "paid"
+
+    @classmethod
+    def try_parse(cls, value: object) -> Self | None:
+        """Normalize a mode without propagating errors that echo the input."""
+        if not isinstance(value, str):
+            return None
+        try:
+            return cls(value)
+        except ValueError:
+            return None
 
 
 class ResourcePlan(StrEnum):

@@ -3,17 +3,30 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
+from mobilerun.config.settings import get_settings
 from mobilerun.errors.cloud import BillingError, BillingRequired
 from mobilerun.models.billing import Billing, ResourcePlan
+
+if TYPE_CHECKING:
+    from mobilerun_core import CloudPlan
 
 
 class BillingPolicy:
     """Authorize commerce before opening an SDK client or issuing a request."""
 
-    def __init__(self, billing: Billing | str) -> None:
-        self._billing = billing
+    def __init__(self, billing: Billing | str | None = None) -> None:
+        self._billing = get_settings().MOBILERUN_BILLING if billing is None else billing
+
+    def require_cloud_creation(self, plan: CloudPlan | None = None) -> Billing:
+        """Authorize provisioning before calling core; only subscription is included."""
+        minimum = Billing.INCLUDED if plan == "subscription" else Billing.PAID
+        return self.require(minimum, "Create cloud phone")
+
+    def require_task_run(self) -> Billing:
+        """Authorize task submission, which may incur credit overage."""
+        return self.require(Billing.PAID, "Run cloud task")
 
     def require(
         self,
@@ -27,29 +40,31 @@ class BillingPolicy:
         try:
             if plan is not None and ResourcePlan(plan) is ResourcePlan.RENT:
                 minimum = Billing.PAID
-            mode = Billing(self._billing)
-        except (ValueError, TypeError) as exc:
-            raise BillingError(
-                operation=invalid_operation or operation,
-                code="invalid_billing",
-                required_billing=minimum.value,
-                detail=self._billing,
-            ) from exc
-        if list(Billing).index(mode) < list(Billing).index(minimum):
-            raise BillingRequired(needed=minimum, given=mode, operation=operation)
-        return mode
+        except (ValueError, TypeError):
+            pass
+        else:
+            mode = Billing.try_parse(self._billing)
+            if mode is not None:
+                if list(Billing).index(mode) < list(Billing).index(minimum):
+                    raise BillingRequired(
+                        needed=minimum, given=mode, operation=operation
+                    )
+                return mode
+        raise BillingError(
+            operation=invalid_operation or operation,
+            code="invalid_billing",
+            required_billing=minimum.value,
+        )
 
     def resource_preference(
         self, plan: ResourcePlan | str | None = None
     ) -> Literal["included", "included_only", "rent"]:
         """Translate a number or mailbox plan to the SDK billing preference."""
+        mode = self.require(Billing.NO_COMMERCE, "Cloud request", plan=plan)
         resource_plan = ResourcePlan.AUTO if plan is None else ResourcePlan(plan)
         if resource_plan is ResourcePlan.RENT:
             return "rent"
-        if (
-            resource_plan is ResourcePlan.INCLUDED
-            or Billing(self._billing) is Billing.INCLUDED
-        ):
+        if resource_plan is ResourcePlan.INCLUDED or mode is Billing.INCLUDED:
             return "included_only"
         return "included"
 

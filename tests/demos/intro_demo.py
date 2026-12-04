@@ -28,7 +28,11 @@ from mobilerun.core.runs import ActionRecording  # noqa: E402
 from mobilerun.macro import MacroOperator, build_macro  # noqa: E402
 from mobilerun.models import Billing  # noqa: E402
 from mobilerun.skills import list_skills  # noqa: E402
-from tests.demos.demo_billing import confirmation  # noqa: E402
+from tests.demos.demo_billing import (
+    add_billing,
+    billing_value,
+    confirmation,
+)  # noqa: E402
 from tests.support.demo_cli import add_mode, choose_cloud, run_live  # noqa: E402
 from tests.support.devices import fake_device  # noqa: E402
 
@@ -198,15 +202,15 @@ async def cloud_app_install_demo(cloud: AsyncDevice) -> None:
 # ════════════════════════════════════════════════════════════════════════════
 
 
-async def new_cloud_device_demo(run: AsyncMobilerun) -> None:
+async def new_cloud_device_demo(
+    run: AsyncMobilerun, *, billing: Billing | str | None = None
+) -> None:
     print("── new cloud device demo: start ──")
     if NEW_CLOUD_DEVICE:
         # Step 1: the phone is automatically terminated when the context ends.
+        BillingPolicy(billing).require_cloud_creation("minute")
         settings = get_settings()
         proxy = await CloudRotatingProxy.select(settings.MOBILERUN_CLOUD_PROXY_COUNTRY)
-        BillingPolicy(settings.MOBILERUN_BILLING).require(
-            Billing.PAID, "Create cloud phone"
-        )
         async with await run.create_cloud(
             plan="minute",
             keep=False,
@@ -302,7 +306,17 @@ async def offline() -> None:
         await credentials_demo(device)
 
 
-async def main(*, serial: str | None = None, cloud_device: str | None = None) -> None:
+async def main(
+    *,
+    serial: str | None = None,
+    cloud_device: str | None = None,
+    billing: Billing | str | None = None,
+) -> None:
+    mode = billing_value(billing)
+    if NEW_CLOUD_DEVICE:
+        BillingPolicy(mode).require_cloud_creation("minute")
+    if AGENT:
+        BillingPolicy(mode).require_task_run()
     async with AsyncExitStack() as stack:
         run = await stack.enter_async_context(
             AsyncMobilerun(
@@ -319,11 +333,9 @@ async def main(*, serial: str | None = None, cloud_device: str | None = None) ->
         )
         local_operator = cloud_operator = None
         if AGENT:
-            sdk = await stack.enter_async_context(
-                cloud_client(billing=get_settings().MOBILERUN_BILLING)
-            )
+            sdk = await stack.enter_async_context(cloud_client(billing=mode))
             local_operator = AgentOperator()
-            cloud_operator = CloudTaskOperator(client=sdk)
+            cloud_operator = CloudTaskOperator(client=sdk, billing=mode)
         print_skills()
 
         # Run both devices at once, keeping each device's demos in order.
@@ -332,13 +344,14 @@ async def main(*, serial: str | None = None, cloud_device: str | None = None) ->
             demos.create_task(cloud_demos(cloud, cloud_operator))
 
         await multiple_devices_demo(((device, local_operator), (cloud, cloud_operator)))
-        await new_cloud_device_demo(run)
+        await new_cloud_device_demo(run, billing=mode)
         await emulator_demo(run)
 
 
 def cli(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     add_mode(parser)
+    add_billing(parser)
     parser.add_argument("--serial", help="Local Android serial")
     parser.add_argument("--cloud-device", help="Existing cloud device ID")
     parser.add_argument("--yes", action="store_true", help="Approve paid usage")
@@ -358,7 +371,13 @@ def cli(argv: list[str] | None = None) -> int:
             return 0
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
     logging.getLogger("mobilerun.actions").setLevel(logging.INFO)
-    return run_live(main(serial=args.serial, cloud_device=args.cloud_device))
+    return run_live(
+        main(
+            serial=args.serial,
+            cloud_device=args.cloud_device,
+            billing=billing_value(args.billing),
+        )
+    )
 
 
 if __name__ == "__main__":

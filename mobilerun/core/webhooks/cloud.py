@@ -9,6 +9,7 @@ from mobilerun_sdk.types.webhook_list_response import Item
 from mobilerun_sdk.types.webhook_retrieve_response import Data as Retrieved
 from pydantic import SecretStr
 
+from mobilerun.clients.cloud.billing_policy import BillingPolicy
 from mobilerun.clients.cloud.client import cloud_client
 from mobilerun.config.settings import get_settings
 from mobilerun.errors.cloud import CloudTimeout, CloudValidationError
@@ -26,10 +27,8 @@ class CloudWebhooks:
     """Each operation closes its own client. Finding an endpoint does not transfer ownership."""
 
     def __init__(self, *, billing: Billing | str | None = None) -> None:
-        self._billing = (
-            Billing(billing)
-            if billing is not None
-            else get_settings().MOBILERUN_BILLING
+        self._billing = BillingPolicy(billing).require(
+            Billing.NO_COMMERCE, "Cloud request"
         )
 
     async def register(

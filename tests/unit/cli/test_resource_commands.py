@@ -1,6 +1,7 @@
 """CLI contracts for mailbox, phone number and proxy resources."""
 
 import json
+import traceback
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, Mock
 
@@ -107,8 +108,15 @@ def test_codes_are_only_explicit_cli_output(monkeypatch, group, command, resourc
 
 @pytest.mark.parametrize("group", ["number", "mailbox"])
 def test_create_invalid_billing_is_usage_error(group):
-    result = CliRunner().invoke(cli, [group, "create", "--yes", "--billing", "invalid"])
+    canary = "invalid-billing-canary"
+    args = [group, "create", "--yes", "--billing", canary]
+    result = CliRunner().invoke(cli, args)
     assert result.exit_code == 2
+    assert canary not in result.output
+    assert all(mode in result.output for mode in ("no_commerce", "included", "paid"))
+    with pytest.raises(click.BadParameter) as caught:
+        CliRunner().invoke(cli, args, standalone_mode=False, catch_exceptions=False)
+    assert canary not in "".join(traceback.format_exception(caught.value))
 
 
 @pytest.mark.parametrize(

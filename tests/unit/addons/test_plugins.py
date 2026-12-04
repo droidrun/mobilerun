@@ -5,10 +5,13 @@ import os
 import shutil
 import subprocess
 import sys
+import tomllib
 from copy import deepcopy
 from dataclasses import dataclass
+from importlib import import_module
+from importlib.metadata import EntryPoint
 from importlib.util import find_spec
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import click
 import pytest
@@ -18,7 +21,11 @@ from mobilerun.addons import plugins
 from mobilerun.cli.app import _run_agent_macro, cli
 from mobilerun.config.user_config import MobileConfig
 from mobilerun.core.operator import Operator
+from mobilerun.errors import PluginAPIVersionError
+from mobilerun.version import PLUGIN_API_VERSION as SUPPORTED_PLUGIN_API_VERSION
 from tests.support.paths import REPO_ROOT
+
+PLUGIN_API_VERSION = 1
 
 
 @dataclass
@@ -26,12 +33,63 @@ class Entry:
     name: str
     value: object
     loads: int = 0
+    module: str = __name__
 
     def load(self):
         self.loads += 1
         if isinstance(self.value, Exception):
             raise self.value
         return self.value
+
+
+@pytest.mark.parametrize(
+    "declaration,reported", [(None, "missing"), (2, "2"), (True, "not an integer")]
+)
+@pytest.mark.parametrize("distribution", ["demo-plugin", "mobilerun"])
+def test_load_rejects_missing_or_incompatible_plugin_api(
+    monkeypatch, declaration, reported, distribution
+):
+    module = ModuleType("example_plugin")
+    module.command = click.Command("example")
+    # A compatible attribute on the export must not override its module.
+    module.command.PLUGIN_API_VERSION = 1
+    if declaration is not None:
+        module.PLUGIN_API_VERSION = declaration
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    entry = EntryPoint("example", "example_plugin:command", "mobilerun.cli")._for(
+        SimpleNamespace(metadata={"Name": distribution})
+    )
+    monkeypatch.setattr(plugins.metadata, "entry_points", lambda *, group: [entry])
+    with pytest.raises(PluginAPIVersionError) as caught:
+        plugins.load("mobilerun.cli", "example")
+    assert "example" in str(caught.value)
+    assert f"declared {reported}" in str(caught.value)
+    assert "supported version: 1" in str(caught.value)
+    assert not isinstance(caught.value, click.ClickException)
+    result = CliRunner().invoke(cli, ["example"])
+    assert result.exit_code == 1
+    assert f"declared {reported}; supported version: 1" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "declared,error_type,message",
+    [
+        (2, PluginAPIVersionError, "declared 2; supported version: 1"),
+        (1, click.ClickException, "failed to load"),
+    ],
+)
+def test_load_checks_version_before_resolving_missing_export(
+    monkeypatch, declared, error_type, message
+):
+    module = ModuleType("example_plugin")
+    module.PLUGIN_API_VERSION = declared
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    entry = EntryPoint("example", "example_plugin:removed_command", "mobilerun.cli")
+    monkeypatch.setattr(plugins.metadata, "entry_points", lambda *, group: [entry])
+
+    with pytest.raises(error_type, match=message) as caught:
+        plugins.load("mobilerun.cli", "example")
+    assert type(caught.value) is error_type
 
 
 def test_help_discovers_plugins_without_loading(monkeypatch):
@@ -219,6 +277,35 @@ def test_plugin_list_is_lazy_and_reports_shadowed_and_check_status(monkeypatch):
     assert CliRunner().invoke(cli, ["--help"]).exit_code == 0
 
 
+@pytest.mark.parametrize(
+    "expected_group,target",
+    [
+        ("mobilerun.cli", click.Command("example")),
+        ("mobilerun.macro_handoff", lambda **kwargs: None),
+        ("mobilerun.operators", type("Inventory", (Operator,), {})),
+    ],
+)
+def test_plugin_check_reports_incompatible_module_as_broken(
+    monkeypatch, expected_group, target
+):
+    module = ModuleType("example_plugin")
+    module.PLUGIN_API_VERSION = 2
+    entry = Entry("example", target, module=module.__name__)
+    entry.dist = SimpleNamespace(metadata={"Name": "demo-plugin"}, version="1.2")
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    monkeypatch.setattr(
+        plugins.metadata,
+        "entry_points",
+        lambda *, group: [entry] if group == expected_group else [],
+    )
+    result = CliRunner().invoke(cli, ["plugins", "list", "--json", "--check"])
+
+    assert result.exit_code == 0, result.output
+    [row] = json.loads(result.output)
+    assert row["status"] == "broken"
+    assert entry.loads == 0
+
+
 def test_first_party_plugin_wins_duplicate_and_list_agrees(monkeypatch):
 
     first = Entry("extra", click.Command("extra"))
@@ -248,6 +335,20 @@ def test_first_party_commands_are_entry_points():
         entries[name].dist.metadata["Name"].lower() == "mobilerun"
         for name in ("macro", "mcp", "skills")
     )
+    for name in ("macro", "mcp", "skills"):
+        result = CliRunner().invoke(cli, [name, "--help"])
+        assert result.exit_code == 0, result.output
+
+
+def test_bundled_entry_modules_declare_supported_plugin_api_version():
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())["project"]
+    for entries in project["entry-points"].values():
+        for value in entries.values():
+            module = import_module(value.split(":", 1)[0])
+            declared = vars(module).get("PLUGIN_API_VERSION")
+            assert (
+                type(declared) is int and declared == SUPPORTED_PLUGIN_API_VERSION
+            ), f"{value} declares {declared!r}; expected {SUPPORTED_PLUGIN_API_VERSION}"
 
 
 def test_fake_addon_operator_and_macro_handoff(monkeypatch, tmp_path):
@@ -321,7 +422,6 @@ def test_fake_addon_operator_and_macro_handoff(monkeypatch, tmp_path):
 
 
 def test_fake_agent_entry_point_is_discovered(monkeypatch):
-    import types
     from importlib import metadata
 
     from mobilerun.cli.base import menu
@@ -347,7 +447,8 @@ def test_fake_agent_entry_point_is_discovered(monkeypatch):
     def login():
         pass
 
-    module = types.ModuleType("fake_agent_plugin")
+    module = ModuleType("fake_agent_plugin")
+    module.PLUGIN_API_VERSION = 1
     module.agent = agent
     monkeypatch.setitem(sys.modules, module.__name__, module)
     entry = metadata.EntryPoint(

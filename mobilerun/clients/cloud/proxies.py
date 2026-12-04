@@ -54,6 +54,7 @@ class Proxies(CloudResource):
         self,
         country: str,
         *,
+        billing: Billing | str | None = None,
         type: Literal["dedicated_residential", "residential", "mobile"] = "residential",
         on_checkout: CheckoutCallback | None = None,
         checkout: CheckoutMode = "error",
@@ -61,11 +62,12 @@ class Proxies(CloudResource):
         **params: Unpack[BuyParams],
     ) -> ProxyBuyResponse:
         """Purchase Connect proxy capacity or hand off checkout for the new proxy."""
-        mode = self._billing.require(
+        policy = self._billing_policy(billing)
+        mode = policy.require(
             Billing.PAID, "Buy Connect proxy", invalid_operation="buy_proxy"
         )
         on_checkout = checkout_callback(checkout, on_checkout)
-        self._billing.validate_create_params(params)
+        policy.validate_create_params(params)
         unknown = params.keys() - BuyParams.__annotations__.keys()
         if unknown:
             raise TypeError(

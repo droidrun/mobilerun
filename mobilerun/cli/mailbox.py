@@ -7,13 +7,14 @@ import click
 from mobilerun.cli.base import render
 from mobilerun.cli.base.billing import (
     billing_option,
-    invoke_with_billing,
+    confirm_paid_action,
 )
 from mobilerun.cli.base.checkout import complete_checkout
 from mobilerun.cli.base.choices import mailboxes
 from mobilerun.cli.base.cleanup import cleanup
 from mobilerun.cli.base.menu import MenuGroup, PromptingArgument
 from mobilerun.cli.base.run import coro
+from mobilerun.clients.cloud.billing_policy import BillingPolicy
 from mobilerun.clients.cloud.mailboxes import Mailboxes
 from mobilerun.core.extensions import ToolInvocationError
 from mobilerun.core.mailbox import CloudMailbox as Mailbox
@@ -129,19 +130,17 @@ async def mailbox_list(billing: str, as_json: bool) -> None:
 async def mailbox_create(
     billing: str, yes: bool, payment_timeout: float, plan: str, as_json: bool
 ) -> None:
-    item, mode = await invoke_with_billing(
-        lambda attempt: complete_checkout(
-            Mailbox(
-                billing=attempt,
-                plan=plan,
-                keep=True,
-                checkout="browser",
-                payment_timeout=payment_timeout,
-            )
-        ),
-        Billing(billing),
-        yes=yes,
-        confirm_paid=None if plan == "included" else "Create mailbox",
+    mode = BillingPolicy(billing).require(Billing.INCLUDED, "Create mailbox", plan=plan)
+    if mode is Billing.PAID and plan != "included":
+        await confirm_paid_action("Create mailbox", yes=yes)
+    item = await complete_checkout(
+        Mailbox(
+            billing=mode,
+            plan=plan,
+            keep=True,
+            checkout="browser",
+            payment_timeout=payment_timeout,
+        )
     )
     try:
         data = (await Mailboxes(billing=mode).retrieve(item.id)).data

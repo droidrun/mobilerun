@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, TypedDict, TypeVar, Unpack
+from typing import TypedDict, TypeVar, Unpack
 
 from mobilerun_core import AsyncDevice
 from pydantic import BaseModel
@@ -11,7 +11,6 @@ from pydantic import BaseModel
 from mobilerun.core.extensions import Extension
 from mobilerun.core.operator import Operator
 from mobilerun.macro.builder import load_macro
-from mobilerun.macro.models import MacroStep
 from mobilerun.macro.player import MacroPlayer
 from mobilerun.models.results import ExecutionResult
 
@@ -53,19 +52,9 @@ class MacroOperator(Operator):
         player = MacroPlayer(device, extensions=self.extensions, **self.player_options)
         steps = load_macro(self.macro_file or instruction)
         async with asyncio.timeout(timeout):
-            return await self._execute_macro(player, device, steps, max_steps=max_steps)
-
-    async def _execute_macro(
-        self,
-        player: MacroPlayer,
-        device: AsyncDevice,
-        steps: list[MacroStep],
-        *,
-        max_steps: int | None = None,
-    ) -> ExecutionResult[Any]:
-        success = await player.replay_macro(
-            steps, start_from_step=self.start_from_step, max_steps=max_steps
-        )
+            success = await player.replay_macro(
+                steps, start_from_step=self.start_from_step, max_steps=max_steps
+            )
         return ExecutionResult(
             success=success,
             answer="Macro replay completed" if success else "Macro action failed",

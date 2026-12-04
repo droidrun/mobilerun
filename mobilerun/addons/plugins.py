@@ -2,12 +2,16 @@
 
 import logging
 import re
-from importlib import metadata
+from importlib import import_module, metadata
 from typing import Any
 
 import click
 
+from mobilerun.errors import PluginAPIVersionError
+from mobilerun.version import PLUGIN_API_VERSION
+
 logger = logging.getLogger(__name__)
+_UNDECLARED = object()
 
 
 class MissingPlugin(click.ClickException, ModuleNotFoundError):
@@ -71,6 +75,25 @@ def distribution_name(entry: metadata.EntryPoint) -> str:
     return dist.metadata.get("Name", "unknown") if dist else "unknown"
 
 
+def load_entry(entry: metadata.EntryPoint) -> Any:
+    """Check the selected add-on module's API version before resolving its export."""
+    module = import_module(entry.module)
+    declared = vars(module).get("PLUGIN_API_VERSION", _UNDECLARED)
+    if type(declared) is int and declared == PLUGIN_API_VERSION:
+        return entry.load()
+    if declared is _UNDECLARED:
+        detail = "missing"
+    elif type(declared) is int:
+        detail = str(declared)
+    else:
+        detail = "not an integer"
+    raise PluginAPIVersionError(
+        f"Plugin {entry.name!r} from {distribution_name(entry)!r} has an incompatible "
+        f"PLUGIN_API_VERSION (declared {detail}; supported version: "
+        f"{PLUGIN_API_VERSION})."
+    )
+
+
 def load(group: str, name: str) -> Any:
     """Load one plugin, reporting missing and broken installations safely."""
     entry = discover(group).get(name)
@@ -82,7 +105,9 @@ def load(group: str, name: str) -> Any:
             )
         raise MissingPlugin(message)
     try:
-        return entry.load()
+        return load_entry(entry)
+    except PluginAPIVersionError:
+        raise
     except Exception as error:
         logger.debug("Plugin %s failed to load (%s)", name, type(error).__name__)
         distribution = distribution_name(entry)

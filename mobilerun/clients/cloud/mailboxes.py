@@ -42,6 +42,7 @@ class Mailboxes(CloudResource):
     async def create(
         self,
         *,
+        billing: Billing | str | None = None,
         plan: ResourcePlan | str | None = None,
         on_checkout: CheckoutCallback | None = None,
         checkout: CheckoutMode = "error",
@@ -49,15 +50,16 @@ class Mailboxes(CloudResource):
         **params: Unpack[MailboxCreateParams],
     ) -> MailboxCreateResponse:
         """Provision a mailbox or hand off checkout for the new mailbox."""
-        mode = self._billing.require(
+        policy = self._billing_policy(billing)
+        mode = policy.require(
             Billing.INCLUDED, "Create mailbox", plan=plan, invalid_operation="create"
         )
         on_checkout = checkout_callback(checkout, on_checkout)
-        self._billing.validate_create_params(params)
+        policy.validate_create_params(params)
         unknown = params.keys() - MailboxCreateParams.__annotations__.keys()
         if unknown:
             raise TypeError(f"Unexpected create options: {', '.join(sorted(unknown))}")
-        params["billing_preference"] = self._billing.resource_preference(plan)
+        params["billing_preference"] = policy.resource_preference(plan)
         async with self._client(mode) as sdk:
             try:
                 with self._errors("Create mailbox"):

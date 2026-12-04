@@ -22,6 +22,8 @@ from .cloud import (
     CloudRateLimited,
     CloudResourceNotFound,
     CloudServiceUnavailable,
+    CloudTaskCredentialInvalid,
+    CloudTaskCredentialServiceUnavailable,
     CloudTaskTimeout,
     CloudTimeout,
     CloudValidationError,
@@ -46,6 +48,7 @@ from .operators import (
     OperatorNotAvailable,
     OperatorNotSupported,
 )
+from .plugins import PluginAPIVersionError
 
 __all__ = [
     "ExtensionClosed",
@@ -61,6 +64,7 @@ __all__ = [
     "BillingRequired",
     "IncludedCapacityUnavailable",
     "PaymentRequired",
+    "PluginAPIVersionError",
     "CloudAuthenticationError",
     "CloudConflict",
     "CloudConnectionError",
@@ -78,6 +82,8 @@ __all__ = [
     "CloudAPIError",
     "CloudAuthRequired",
     "CloudDeviceNotFound",
+    "CloudTaskCredentialInvalid",
+    "CloudTaskCredentialServiceUnavailable",
     "CloudTaskTimeout",
     "DeviceAuthError",
     "ExpectationFailed",

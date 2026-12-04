@@ -41,7 +41,7 @@ def test_bound_task_can_poll_but_cannot_submit_under_no_commerce():
         billing="no_commerce",
     )
     assert asyncio.run(resource.status("task-id")) is status
-    with pytest.raises(BillingRequired, match="requires billing='included'"):
+    with pytest.raises(BillingRequired, match="requires billing='paid'"):
         asyncio.run(resource.run(device_id="phone", task="do not submit"))
     submit.assert_not_awaited()
 

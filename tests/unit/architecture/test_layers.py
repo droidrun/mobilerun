@@ -170,9 +170,12 @@ def test_sdk_imports_stay_at_cloud_boundaries():
         ):
             continue
         sms_type_import_lines = set()
-        if path == ROOT / "interfaces" / "phone_number.py":
-            # The SMS port may name public generated models, but only in a
-            # top-level TYPE_CHECKING block; runtime SDK imports stay banned.
+        if path in {
+            ROOT / "interfaces" / "phone_number.py",
+            ROOT / "core" / "phone_number" / "base.py",
+        }:
+            # The SMS Protocol and base may name public generated models, but
+            # only for type checking; runtime SDK imports stay banned.
             for block in ast.parse(path.read_text()).body:
                 if isinstance(block, ast.If) and isinstance(block.test, ast.Name):
                     if block.test.id != "TYPE_CHECKING":
@@ -252,12 +255,6 @@ def test_root_import_scanner_detects_both_import_forms(tmp_path):
 def test_utils_import_only_utils_from_mobilerun():
     """Standalone utilities must not depend on domain packages."""
     typed_boundaries = {
-        "utils/billing/retry.py": (
-            "mobilerun.errors.cloud",
-            "mobilerun.errors.cloud.BillingRequired",
-            "mobilerun.models.billing",
-            "mobilerun.models.billing.Billing",
-        ),
         "utils/recording/policy.py": ("mobilerun.models.recording", "Actor"),
         "utils/screen/fingerprint.py": ("mobilerun.models.recording", "Fingerprint"),
         "utils/tools/dispatch.py": ("mobilerun.models.tool_call", "ToolCallInfo"),
@@ -586,8 +583,14 @@ def test_resource_folder_contracts():
         assert (support / f"{name}.py").is_file()
     for name in ("phone_number", "mailbox", "proxy", "credentials"):
         folder = ROOT / "core" / name
-        assert (folder / "base.py").is_file()
         assert (folder / "README.md").is_file()
+    for name in ("phone_number", "mailbox"):
+        folder = ROOT / "core" / name
+        assert (ROOT / "interfaces" / f"{name}.py").is_file()
+        assert (folder / "cloud.py").is_file()
+        assert (folder / "base.py").is_file()
+    for name in ("proxy", "credentials"):
+        assert (ROOT / "core" / name / "base.py").is_file()
     assert (ROOT / "core" / "operator" / "cloud.py").is_file()
     assert not any((ROOT / "core" / "comms").glob("*.py"))
 

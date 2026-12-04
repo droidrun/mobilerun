@@ -18,7 +18,7 @@ from mobilerun.cli.app import cli
 from mobilerun.clients.cloud import numbers
 from mobilerun.clients.cloud.mailboxes import Mailboxes
 from mobilerun.core.extensions import ToolInvocationError, compile_tools
-from mobilerun.core.mailbox import CloudMailbox
+from mobilerun.core.mailbox import CloudMailbox, Mailbox
 from mobilerun.core.phone_number import CloudPhoneNumber
 from mobilerun.errors import PaymentRequired, PurchaseInProgress
 from mobilerun.models.billing import Billing
@@ -35,6 +35,37 @@ def message(id="msg-1"):
         subject="Your code",
         preview="Hello",
     )
+
+
+def test_local_mailbox_inherits_operator_context_and_context_manager_cleanup():
+    class LocalMailbox(Mailbox):
+        @property
+        def address(self):
+            return "local@example.test"
+
+        async def wait_for_code(self, *, sender=None, timeout=60, after=None):
+            return "123456"
+
+        async def __aenter__(self):
+            return self
+
+        async def on_close(self):
+            closed.append(True)
+
+    closed = []
+
+    async def run():
+        async with LocalMailbox() as mailbox:
+            (item,) = await mailbox.context()
+            assert (item.source, item.kind, item.data) == (
+                "email",
+                "mailbox",
+                {"address": "local@example.test"},
+            )
+        await mailbox.close()
+
+    asyncio.run(run())
+    assert closed == [True]
 
 
 def test_mailbox_messages_paginates_and_uses_existing_client():

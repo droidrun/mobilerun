@@ -2,14 +2,13 @@
 
 import json
 import sys
-from collections.abc import Awaitable
 from contextlib import redirect_stdout
 
 import click
 from mobilerun_core import AsyncDevice, ConnectProxyRef, ProxyAlreadyConfigured
 
 from mobilerun.cli.base import menu, render
-from mobilerun.cli.base.billing import billing_option, invoke_with_billing
+from mobilerun.cli.base.billing import billing_option, confirm_paid_action
 from mobilerun.cli.base.checkout import complete_checkout
 from mobilerun.cli.base.choices import proxies
 from mobilerun.cli.base.cleanup import cleanup
@@ -26,7 +25,7 @@ from mobilerun.core.proxy import (
     release_connect_proxy,
 )
 from mobilerun.models.billing import Billing
-from mobilerun.models.proxy import ProxyProduct, ProxyProductType
+from mobilerun.models.proxy import ProxyProductType
 
 
 @click.group(cls=MenuGroup)
@@ -236,12 +235,12 @@ async def proxy_status(proxy_id: str, billing: str, as_json: bool) -> None:
     default="residential",
     help="Proxy network type. Use dedicated_residential for a fixed IP.",
 )
-@billing_option
+@billing_option(minimum=Billing.PAID, operation="Buy Connect proxy")
 @coro
 async def proxy_buy(
     country: str,
     proxy_type: ProxyProductType,
-    billing: str,
+    billing: Billing,
     yes: bool,
     payment_timeout: float,
     as_json: bool,
@@ -249,19 +248,15 @@ async def proxy_buy(
     if proxy_type not in ("residential", "dedicated_residential", "mobile"):
         raise click.BadParameter("Invalid proxy type", param_hint="--type")
 
-    def purchase(mode: Billing) -> Awaitable[ProxyProduct]:
-        return complete_checkout(
-            purchase_connect_proxy(
-                country,
-                proxy_type=proxy_type,
-                billing=mode,
-                checkout="browser",
-                payment_timeout=payment_timeout,
-            )
+    await confirm_paid_action("Buy Connect proxy", yes=yes)
+    result = await complete_checkout(
+        purchase_connect_proxy(
+            country,
+            proxy_type=proxy_type,
+            billing=billing,
+            checkout="browser",
+            payment_timeout=payment_timeout,
         )
-
-    result, _ = await invoke_with_billing(
-        purchase, Billing(billing), yes=yes, confirm_paid="Buy Connect proxy"
     )
     if as_json:
         click.echo(

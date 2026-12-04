@@ -31,7 +31,11 @@ with `on_checkout`. The default, `checkout="error"`, does not print or open a br
 if payment times out or is interrupted they cancel the pending resource. A preparation
 timeout names the resource and asks you to check the dashboard.
 
-`Mailbox` defines address and code waiting. Await `CloudMailbox(billing=...)` to
+Use `mobilerun.interfaces.Mailbox` to annotate callers that only need the
+address and code waiting. Subclass `mobilerun.core.mailbox.Mailbox` to implement
+a mailbox extension with standard operator context and cleanup.
+
+Await `CloudMailbox(billing=...)` to
 create an owned mailbox, or pass an id to retrieve one. `keep=True` retains it.
 Closing an existing mailbox handle does not release that mailbox. For raw SDK
 responses without handle ownership, use the [bound Mailboxes adapter](../../clients/cloud/README.md).
@@ -55,6 +59,6 @@ Import `ResourcePlan` from `mobilerun.models` for enum values.
 
 | File | Purpose |
 | --- | --- |
-| `base.py` | Shared resource contract |
+| `base.py` | Abstract implementation base for mailbox extensions |
 | `cloud.py` | Cloud lifecycle and email tools |
 | `__init__.py` | Public exports |

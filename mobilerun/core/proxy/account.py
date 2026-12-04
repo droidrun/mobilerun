@@ -6,7 +6,6 @@ from typing import Protocol, TypedDict, TypeVar
 from mobilerun_core import ConnectProxyRef
 
 from mobilerun.clients.cloud.proxies import BuyParams, Proxies
-from mobilerun.config.settings import get_settings
 from mobilerun.errors.cloud import CloudAPIError, PaymentRequired
 from mobilerun.models.billing import Billing
 from mobilerun.models.checkout import CheckoutCallback
@@ -76,7 +75,7 @@ async def list_connect_proxies(
     if proxy_type is not None:
         filters["type"] = [proxy_type]
 
-    proxies = Proxies(billing=Billing(billing))
+    proxies = Proxies(billing=billing)
     page = 1
     while True:
         result = await _account_call(
@@ -99,9 +98,7 @@ async def get_connect_proxy(
 ) -> ProxyProduct:
     """Read account product status, not the proxy status of a phone."""
     ref = ConnectProxyRef(id)
-    return _product(
-        await _account_call(Proxies(billing=Billing(billing)).retrieve(ref.id))
-    )
+    return _product(await _account_call(Proxies(billing=billing).retrieve(ref.id)))
 
 
 async def release_connect_proxy(
@@ -109,7 +106,7 @@ async def release_connect_proxy(
 ) -> None:
     """Explicitly release an account proxy, including a caller-supplied ID."""
     ref = ConnectProxyRef(id)
-    await _account_call(Proxies(billing=Billing(billing)).cancel(ref.id))
+    await _account_call(Proxies(billing=billing).cancel(ref.id))
 
 
 async def purchase_connect_proxy(
@@ -123,7 +120,6 @@ async def purchase_connect_proxy(
     on_checkout: CheckoutCallback | None = None,
 ) -> ProxyProduct:
     """Buy a persistent account proxy (may charge); release it explicitly."""
-    mode = get_settings().MOBILERUN_BILLING if billing is None else Billing(billing)
     if product_name is not None and "://" in product_name:
         raise ValueError("Use a display name, not a URL, for the proxy product")
     params: BuyParams = {}
@@ -131,7 +127,7 @@ async def purchase_connect_proxy(
         params["name"] = product_name
     try:
         result = await _account_call(
-            Proxies(billing=mode).buy(
+            Proxies(billing=billing).buy(
                 country,
                 type=proxy_type,
                 checkout=checkout,

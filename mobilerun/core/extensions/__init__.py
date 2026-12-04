@@ -9,7 +9,7 @@ from mobilerun.models.tool_call import ToolCallInfo
 from mobilerun.utils.tools.dispatch import tool_dispatch_guard
 
 from .base import Extension
-from .functions import bind_atomic, function
+from .functions import bind_atomic, function, get_function_declaration
 from .helpers.compiler import compile_tools
 from .tool import Tool
 
@@ -23,5 +23,6 @@ __all__ = [
     "bind_atomic",
     "compile_tools",
     "function",
+    "get_function_declaration",
     "tool_dispatch_guard",
 ]

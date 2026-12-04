@@ -1,6 +1,8 @@
 """The retired command only shows a migration hint unless a plugin owns it."""
 
+import sys
 from importlib.metadata import EntryPoint
+from types import ModuleType
 
 import click
 import pytest
@@ -60,8 +62,11 @@ def test_run_plugin_takes_precedence(cli_entries, monkeypatch):
     def plugin_run(mode):
         click.echo(f"plugin run: {mode}")
 
+    module = ModuleType("example_plugin.cli")
+    module.PLUGIN_API_VERSION = 1
+    module.run = plugin_run
+    monkeypatch.setitem(sys.modules, module.__name__, module)
     entry = EntryPoint("run", "example_plugin.cli:run", "mobilerun.cli")
-    monkeypatch.setattr(EntryPoint, "load", lambda self: plugin_run)
     cli_entries.append(entry)
 
     result = CliRunner().invoke(cli, ["run", "--mode", "plugin-specific"])

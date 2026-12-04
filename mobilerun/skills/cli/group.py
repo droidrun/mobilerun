@@ -3,6 +3,7 @@
 import click
 
 from mobilerun.cli.base.menu import MenuGroup
+from mobilerun.version import PLUGIN_API_VERSION as PLUGIN_API_VERSION
 
 from .install import install_command
 from .list import list_command

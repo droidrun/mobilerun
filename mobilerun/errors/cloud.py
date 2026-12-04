@@ -3,7 +3,7 @@
 from collections.abc import Awaitable, Callable
 from typing import ClassVar, Generic, Literal, TypeVar
 
-from mobilerun.errors.base import CloudError, CredentialError, _billing_operation_label
+from mobilerun.errors.base import CloudError, CredentialError
 from mobilerun.models.billing import Billing
 from mobilerun.models.checkout import Checkout
 
@@ -106,15 +106,6 @@ class BillingRequired(BillingError):
             detail=self.given.value,
         )
 
-    @property
-    def confirmation(self) -> str:
-        """Describe the operation and the billing mode required for a retry."""
-        warning = " (charges may apply)" if self.needed is Billing.PAID else ""
-        return (
-            f"{_billing_operation_label(self.operation)} requires higher billing. "
-            f"Retry with {self.needed.value} billing{warning}?"
-        )
-
 
 class IncludedCapacityUnavailable(BillingError):
     """Included inventory is exhausted; arbitrary country text is never rendered."""
@@ -145,6 +136,18 @@ class CloudAuthRequired(CloudAuthenticationError):
 
 class CloudDeviceNotFound(CloudResourceNotFound):
     """The requested cloud device does not exist."""
+
+
+class CloudTaskCredentialInvalid(CloudValidationError):
+    """A task references a missing or changed saved credential."""
+
+    _hint: ClassVar[str] = "Select the saved credential again."
+
+
+class CloudTaskCredentialServiceUnavailable(CloudServiceUnavailable):
+    """The task service could not validate the supplied credential references."""
+
+    _hint: ClassVar[str] = "Retry task submission when credentials can be validated."
 
 
 class CloudTaskTimeout(CloudTimeout):

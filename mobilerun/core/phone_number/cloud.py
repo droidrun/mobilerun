@@ -7,12 +7,12 @@ import inspect
 import logging
 from collections.abc import Awaitable, Generator
 from datetime import datetime, timezone
-from types import TracebackType
 from typing import Any, Self, TypeVar
 
 from mobilerun_core import AsyncDevice
 from mobilerun_sdk import APIError
 
+from mobilerun.clients.cloud.billing_policy import BillingPolicy
 from mobilerun.clients.cloud.errors import CloudErrorMapper
 from mobilerun.clients.cloud.numbers import MessageItem, MessageSendResponse, Numbers
 from mobilerun.clients.cloud.payments import PaymentFlow
@@ -33,11 +33,12 @@ from mobilerun.models.checkout import (
     CheckoutCallback,
     PaymentSnapshot,
 )
-from mobilerun.models.context import ContextItem
+from mobilerun.models.tool_call import ToolCallInfo
 from mobilerun.utils.checkout.presentation import CheckoutMode, checkout_callback
 from mobilerun.utils.codes import extract_code, verification_read_codes, wait_for_code
 from mobilerun.utils.redaction import remember_scoped_secrets, secret_scope
 from mobilerun.utils.timestamps import to_api_timestamp
+from mobilerun.utils.tools.dispatch import authorize_tool
 
 logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
@@ -68,8 +69,8 @@ class CloudPhoneNumber(PhoneNumber):
         if number_id == "":
             raise ValueError("Resource id must not be empty")
         self._id = number_id
-        self._billing = Billing(
-            get_settings().MOBILERUN_BILLING if billing is None else billing
+        self._billing = BillingPolicy(billing).require(
+            Billing.NO_COMMERCE, "Cloud request"
         )
         if plan is not None:
             ResourcePlan(plan)
@@ -223,22 +224,11 @@ class CloudPhoneNumber(PhoneNumber):
                 f"Number {self.id} did not become active within {timeout:g}s; last state={state}"
             ) from exc
 
-    async def __aexit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc: BaseException | None,
-        tb: TracebackType | None,
-    ) -> None:
-        await self.close()
-
     @classmethod
     async def included_available(
         cls, country: str, *, billing: Billing | str | None = None, **connection: Any
     ) -> int:
         """Return a capacity snapshot, not a reservation."""
-        billing = Billing(
-            get_settings().MOBILERUN_BILLING if billing is None else billing
-        )
         data = (await Numbers(billing=billing, **connection).capacity(country)).data
         return 0 if data.status == "not_included" else data.remaining
 
@@ -246,9 +236,7 @@ class CloudPhoneNumber(PhoneNumber):
     async def list(
         cls, *, billing: Billing | str | None = None, **connection: Any
     ) -> list[Self]:
-        billing = Billing(
-            get_settings().MOBILERUN_BILLING if billing is None else billing
-        )
+        billing = BillingPolicy(billing).require(Billing.NO_COMMERCE, "Cloud request")
         result = []
         for item in await Numbers(billing=billing, **connection).list():
             number = cls(item.id, billing=billing, **connection)
@@ -276,13 +264,17 @@ class CloudPhoneNumber(PhoneNumber):
             direction="inbound",
         )
 
-    async def send(self, to: str, text: str) -> MessageSendResponse:
+    async def send(
+        self, to: str, text: str, *, billing: Billing | str | None = None
+    ) -> MessageSendResponse:
         """Send an SMS message to a phone number."""
+        label = f"{self.name}.send"
+        authorize_tool(ToolCallInfo(label, label, frozenset({"to", "text"})))
         async with self._lock:
             self._ensure_open()
             with secret_scope(to, text):
                 try:
-                    return await self._numbers.send(self.id, to, text)
+                    return await self._numbers.send(self.id, to, text, billing=billing)
                 except CloudAPIError as exc:
                     failure = exc
         # Preserve billing and cloud error types, without the SDK error body.
@@ -431,9 +423,6 @@ class CloudPhoneNumber(PhoneNumber):
                     return True
             self._attached_device_id = self._device_id = None
             return False
-
-    async def context(self) -> tuple[ContextItem, ...]:
-        return (ContextItem(self.name, "phone_number", {"number": self.phone_number}),)
 
     async def release(self) -> Any:
         async with self._lock:

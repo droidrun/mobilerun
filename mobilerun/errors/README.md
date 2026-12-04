@@ -17,6 +17,7 @@ failures such as `UnsupportedOperation` from `mobilerun_core.errors`.
 | `device.py` | OAuth device-flow login errors (account authentication) |
 | `operators.py` | Operator, extension and expectation failures |
 | `operator_plugins.py`, `tools.py` | Operator plugin and tool failures |
+| `plugins.py` | Plugin API compatibility failures shared by the CLI and operators |
 
 ## Quick example
 
@@ -48,6 +49,12 @@ Positional messages set instance `value_safe=False`. Use `code` for the
 supported fixed remediation templates. An extension tool failure reports the
 tool name without carrying a provider error message or cause. Direct service
 calls do not pass through the tool boundary.
+
+The cloud mapper recognizes credential-reference errors during task submission:
+`CloudTaskCredentialInvalid` for invalid references and
+`CloudTaskCredentialServiceUnavailable` when the service cannot validate them.
+Missing devices and tasks both map to `CloudResourceNotFound` when the service
+returns HTTP 404 without a specific code.
 
 Stock cloud errors render a private, write-once message rather than mutable
 `.args`. `is_value_safe` revalidates rendering and rejects changed `.args`.
