@@ -1,0 +1,255 @@
+"""Cloud task operator and device pairing validation."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Callable, Sequence
+from contextlib import aclosing
+from functools import partial
+from typing import TypeVar, cast
+
+from mobilerun_core import AsyncDevice
+from pydantic import BaseModel, ValidationError
+
+from mobilerun.clients.cloud.billing_policy import BillingPolicy
+from mobilerun.clients.cloud.client import AsyncMobilerun
+from mobilerun.clients.cloud.tasks import Credential, TaskRunOptions, Tasks
+from mobilerun.config.settings import get_settings
+from mobilerun.core.extensions import Extension
+from mobilerun.errors import CloudTaskTimeout, OperatorNotSupported
+from mobilerun.logs.actions import action_line, cloud_progress
+from mobilerun.logs.actions import logger as action_logger
+from mobilerun.models.billing import Billing
+from mobilerun.models.results import (
+    ExecutionResult,
+    ExpectationResult,
+    ExpectationVerdict,
+)
+
+from .base import Operator
+
+T = TypeVar("T", bound=BaseModel)
+logger = logging.getLogger(__name__)
+
+
+class CloudTaskOperator(Operator):
+    """Submit tasks through a borrowed SDK client for an existing cloud phone."""
+
+    def __init__(
+        self,
+        *,
+        client: AsyncMobilerun,
+        billing: Billing | str | None = None,
+        extensions: Sequence[Extension] = (),
+        on_task_started: Callable[[str], None] | None = None,
+    ) -> None:
+        super().__init__(extensions=extensions)
+        self._on_task_started = on_task_started
+        self._billing = BillingPolicy(billing).require(
+            Billing.NO_COMMERCE, "Cloud request"
+        )
+        self._tasks = Tasks(client=client, billing=self._billing)
+
+    def preflight(self, device: AsyncDevice) -> None:
+        """Check the pairing without requiring native verbs for the remote agent."""
+        self.check(device)
+        for extension in self.extensions:
+            extension.check_bind(device, native=False)
+
+    def check(self, device: AsyncDevice) -> None:
+        if device.info().backend != "cloud":
+            raise OperatorNotSupported(
+                "The supplied device is not a cloud device. "
+                "Use an operator from mobilerun-agents for local LLM tasks."
+            )
+        local = [
+            extension.name
+            for extension in self.extensions
+            if not extension.cloud_native
+        ]
+        if local:
+            raise OperatorNotSupported(
+                f"Cloud tasks cannot use non-cloud-native extensions: {', '.join(local)}. "
+                "Omit them or use an operator from mobilerun-agents."
+            )
+
+    async def do(
+        self,
+        device: AsyncDevice,
+        instruction: str,
+        *,
+        output: type[T] | None = None,
+        max_steps: int | None = None,
+        timeout: float | None = None,
+        billing: Billing | str | None = None,
+    ) -> ExecutionResult[T]:
+        """Validate the device and submit a task with optional per-call billing."""
+        self.preflight(device)
+        return await self._execute(
+            device,
+            instruction,
+            output=output,
+            max_steps=max_steps,
+            timeout=timeout,
+            billing=billing,
+        )
+
+    async def expect(
+        self,
+        device: AsyncDevice,
+        condition: str,
+        *,
+        timeout: float | None = None,
+        billing: Billing | str | None = None,
+    ) -> ExpectationResult:
+        """Verify a condition using the specified billing mode for this task."""
+        return await self._expect(
+            condition,
+            partial(
+                self.do,
+                device,
+                output=ExpectationVerdict,
+                timeout=timeout,
+                billing=billing,
+            ),
+        )
+
+    async def _execute(
+        self,
+        device: AsyncDevice,
+        instruction: str,
+        *,
+        output: type[T] | None = None,
+        max_steps: int | None = None,
+        timeout: float | None = None,
+        billing: Billing | str | None = None,
+    ) -> ExecutionResult[T]:
+        mode = BillingPolicy(
+            self._billing if billing is None else billing
+        ).require_task_run()
+        references: dict[str, set[str]] = {}
+        for extension in self.extensions:
+            inputs = await extension.cloud_task_inputs()
+            for reference in inputs.credential_references:
+                references.setdefault(reference.package, set()).add(reference.name)
+        credentials: list[Credential] = [
+            {"package_name": package, "credential_names": sorted(names)}
+            for package, names in references.items()
+        ]
+        params: TaskRunOptions = {"device_id": device.device_id, "task": instruction}
+        if output is not None:
+            params["output_schema"] = output.model_json_schema()
+        if max_steps is not None:
+            params["max_steps"] = max_steps
+        if credentials:
+            params["credentials"] = credentials
+
+        settings = get_settings()
+        timeout = (
+            settings.MOBILERUN_CLOUD_TASK_TIMEOUT_SECONDS
+            if timeout is None
+            else timeout
+        )
+        task_id = "unknown"
+        deadline = asyncio.timeout(timeout)
+        try:
+            async with deadline:
+                response = await self._tasks.run(billing=mode, **params)
+                task_id = response.id
+                if self._on_task_started is not None:
+                    self._on_task_started(task_id)
+                try:
+                    step_count = 0
+                    async with aclosing(self._tasks.progress(task_id)) as lines:
+                        async for line in lines:
+                            if line.startswith("data:") and (
+                                parsed := cloud_progress(line[5:].strip())
+                            ):
+                                action, step = parsed
+                                step_count += 1
+                                action_logger.info(
+                                    "%s",
+                                    action_line(
+                                        device.device_id[:8] or "unknown",
+                                        "task",
+                                        step or step_count,
+                                        action,
+                                    ),
+                                )
+                except Exception:
+                    # Streaming is optional; status is authoritative.
+                    logger.warning("Cloud task progress unavailable; polling status")
+                while True:
+                    state = await self._tasks.status(task_id)
+                    if state.status in {"completed", "failed", "cancelled"}:
+                        break
+                    await asyncio.sleep(
+                        settings.MOBILERUN_CLOUD_TASK_POLL_INTERVAL_SECONDS
+                    )
+
+                success = bool(state.succeeded)
+                answer = state.message
+                parsed_output = None
+                if output is not None and state.output is not None:
+                    try:
+                        parsed_output = output.model_validate(state.output)
+                    except ValidationError as exc:
+                        success = False
+                        answer = str(exc)
+                result_type: type[ExecutionResult[T]] = (
+                    cast(
+                        type[ExecutionResult[T]],
+                        ExecutionResult.__class_getitem__(output),
+                    )
+                    if output is not None
+                    else ExecutionResult
+                )
+                return result_type(
+                    success=success,
+                    answer=answer,
+                    output=parsed_output,
+                    steps=state.steps,
+                    task_id=task_id,
+                    device=type(device).__name__,
+                )
+        except (TimeoutError, asyncio.CancelledError, KeyboardInterrupt) as exc:
+            # A request timeout does not mean the overall wait deadline expired.
+            timed_out = isinstance(exc, TimeoutError)
+            if timed_out and not deadline.expired():
+                raise
+            cancellation = await self._stop(task_id)
+            if not timed_out:
+                raise
+            if cancellation is not None:
+                raise cancellation from None
+            raise CloudTaskTimeout(
+                operation="Run cloud task",
+                code="task_timeout",
+                resource_id=task_id,
+                timeout=timeout,
+            ) from exc
+
+    async def _stop(self, task_id: str) -> asyncio.CancelledError | None:
+        if task_id == "unknown":
+            return None
+
+        async def stop_with_timeout() -> None:
+            try:
+                async with asyncio.timeout(
+                    get_settings().MOBILERUN_CLOUD_TASK_STOP_TIMEOUT_SECONDS
+                ):
+                    await self._tasks.stop(task_id)
+            except (Exception, asyncio.CancelledError):
+                # Best effort: cleanup must not mask the caller's outcome.
+                logger.warning("Could not stop cloud task %s", task_id)
+
+        # Keep waiting for the bounded stop even if the caller is cancelled again.
+        cleanup = asyncio.create_task(stop_with_timeout())
+        cancellation = None
+        while not cleanup.done():
+            try:
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError as exc:
+                cancellation = exc
+        return cancellation

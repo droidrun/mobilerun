@@ -1,0 +1,20 @@
+# Screen models
+
+`ScreenView` is the prompt projection shared by live observations and agent
+history. Its `ProjectedElement` rows carry input-unit bounds and reported UI
+flags. `ModelGeometry` translates model coordinates back to native input.
+
+```python
+from mobilerun.models.screen import ModelGeometry
+
+geometry = ModelGeometry(input_size=(1080, 2400), normalized=True)
+assert geometry.to_device(500, 500) == (540, 1200)
+```
+
+| File | Role |
+| --- | --- |
+| `view.py` | Prompt text, projected rows, focus and privacy-aware serialization |
+| `element.py` | A typed prompt row, not a native action target |
+| `geometry.py` | Model-to-input geometry and rounding |
+
+See [the screen provider](../../core/screen/README.md) for live target dispatch.

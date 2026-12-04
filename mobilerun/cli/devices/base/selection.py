@@ -1,0 +1,38 @@
+"""Own a core client for the lifetime of one CLI command."""
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from mobilerun_core import AsyncMobilerun
+
+from mobilerun.cli.devices.utils.approval import AsyncHitlGate, cli_hitl_gate
+from mobilerun.clients.local.login_store import LoginStore
+from mobilerun.config.settings import get_settings
+from mobilerun.errors.base import CredentialError
+from mobilerun.errors.cloud import CloudAuthRequired
+
+
+@asynccontextmanager
+async def open_client(
+    *,
+    base_url: str | None = None,
+    cloud: bool = False,
+    local_only: bool = False,
+    hitl_gate: AsyncHitlGate | None = None,
+) -> AsyncIterator[AsyncMobilerun]:
+    """Own one command's core client, without requiring login for local work."""
+    key = None
+    if not local_only:
+        try:
+            key = LoginStore.from_settings().resolve_api_key()
+        except CredentialError:
+            if cloud:
+                raise
+    if cloud and not key:
+        raise CloudAuthRequired("No cloud API key found.")
+    async with AsyncMobilerun(
+        bearer=key,
+        base_url=base_url or get_settings().MOBILERUN_CLOUD_BASE_URL,
+        hitl_gate=cli_hitl_gate() if hitl_gate is None else hitl_gate,
+    ) as run:
+        yield run

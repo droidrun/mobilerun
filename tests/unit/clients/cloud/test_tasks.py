@@ -1,0 +1,651 @@
+"""Cloud task inputs, execution lifecycle, and offline SDK contracts."""
+
+import ast
+import asyncio
+import json
+import logging
+import traceback
+from contextlib import asynccontextmanager
+from dataclasses import FrozenInstanceError, asdict
+from http import HTTPStatus
+from types import SimpleNamespace
+from typing import cast
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+from mobilerun_core import AsyncDevice, DeviceDescriptor
+from mobilerun_sdk import APIStatusError, APITimeoutError, AsyncMobilerun
+from pydantic import BaseModel
+
+import mobilerun.core.credentials.cloud as cloud_vault
+from mobilerun.clients.cloud.errors import CloudErrorMapper
+from mobilerun.clients.cloud.tasks import Tasks as TaskResource
+from mobilerun.core.credentials import CloudCredentials, DictCredentials
+from mobilerun.core.extensions import Extension, function
+from mobilerun.core.mailbox import CloudMailbox
+from mobilerun.core.operator.cloud import CloudTaskOperator
+from mobilerun.core.phone_number import CloudPhoneNumber
+from mobilerun.errors import (
+    BillingRequired,
+    CloudAPIError,
+    CloudResourceNotFound,
+    CloudServiceUnavailable,
+    CloudTaskCredentialInvalid,
+    CloudTaskCredentialServiceUnavailable,
+    CloudTaskTimeout,
+    CloudTimeout,
+    CloudValidationError,
+    OperatorNotSupported,
+)
+from mobilerun.errors.tools import ToolInvocationError
+from mobilerun.models import CloudCredentialReference, CloudTaskInputs
+from mobilerun.models.billing import Billing
+from mobilerun.models.results import (
+    ExecutionResult,
+    ExpectationResult,
+    ExpectationVerdict,
+)
+from tests.support.paths import REPO_ROOT
+
+
+@pytest.fixture
+def cloud_phone() -> AsyncDevice:
+    # The task operator uses only public device identity and backend metadata.
+    return cast(
+        AsyncDevice,
+        SimpleNamespace(
+            device_id="phone", info=lambda: DeviceDescriptor("phone", "cloud")
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        pytest.param(lambda: DictCredentials({}), id="local-vault"),
+        pytest.param(lambda: CloudMailbox("m"), id="mailbox"),
+        pytest.param(lambda: CloudPhoneNumber("number"), id="phone-number"),
+        pytest.param(lambda: Extension(name="custom"), id="custom"),
+    ],
+)
+def test_cloud_task_rejects_non_native_extensions(factory, cloud_phone, monkeypatch):
+    execute = AsyncMock()
+    monkeypatch.setattr(TaskResource, "run", execute)
+    operator = CloudTaskOperator(
+        client=cast(AsyncMobilerun, SimpleNamespace()), extensions=[factory()]
+    )
+    with pytest.raises(OperatorNotSupported, match="non-cloud-native extensions"):
+        asyncio.run(operator.do(cloud_phone, "task"))
+    execute.assert_not_awaited()
+
+
+def test_default_cloud_task_contract_and_reference_only_models():
+    assert Extension.cloud_native is False
+    assert CloudCredentials.cloud_native is True
+    assert asyncio.run(Extension().cloud_task_inputs()) == CloudTaskInputs()
+    inputs = CloudTaskInputs((CloudCredentialReference("app", "login"),))
+    assert json.loads(json.dumps(asdict(inputs))) == {
+        "credential_references": [{"package": "app", "name": "login"}]
+    }
+    with pytest.raises(FrozenInstanceError):
+        inputs.credential_references = ()
+    with pytest.raises(TypeError):
+        CloudCredentialReference("app", "login", values={"password": "secret"})
+    with pytest.raises(TypeError):
+        CloudCredentialReference("app", {"password": "secret"})
+
+
+def test_cloud_operator_merges_only_opted_in_extensions(monkeypatch, cloud_phone):
+    class Contribution(Extension):
+        cloud_native = True
+
+        async def cloud_task_inputs(self) -> CloudTaskInputs:
+            return CloudTaskInputs(
+                (
+                    CloudCredentialReference("app", self.name),
+                    CloudCredentialReference("app", "shared"),
+                )
+            )
+
+    run = AsyncMock(return_value=SimpleNamespace(id="task-1"))
+    monkeypatch.setattr(TaskResource, "run", run)
+    service = Tasks()
+    client = cast(AsyncMobilerun, SimpleNamespace(tasks=service))
+    operator = CloudTaskOperator(
+        client=client,
+        extensions=[Contribution(name="first"), Contribution(name="second")],
+    )
+    asyncio.run(operator.do(cloud_phone, "sign in"))
+    assert service.closed
+    assert run.await_args.kwargs["device_id"] == "phone"
+    assert run.await_args.kwargs["credentials"] == [
+        {"package_name": "app", "credential_names": ["first", "second", "shared"]}
+    ]
+
+
+def test_tool_errors_stay_wrapped_without_backend_details():
+    class Failing(Extension):
+        @function
+        async def fail(self) -> None:
+            """Demonstrate safe tool error conversion."""
+            raise RuntimeError("private backend details")
+
+    async def scenario():
+        extension = Failing()
+        operator = CloudTaskOperator(
+            client=cast(AsyncMobilerun, SimpleNamespace()), extensions=[extension]
+        )
+        (tool,) = operator.tools()
+        for call in (extension.fail, lambda: tool.invoke({})):
+            with pytest.raises(ToolInvocationError) as raised:
+                await call()
+            assert "private backend details" not in "".join(
+                traceback.format_exception(raised.value)
+            )
+
+    asyncio.run(scenario())
+
+
+class Output(BaseModel):
+    ok: bool
+
+
+@pytest.mark.parametrize("entrypoint", ["run", "do", "expect"])
+@pytest.mark.parametrize(
+    "default,billing",
+    [
+        ("no_commerce", None),
+        ("included", None),
+        ("included", "paid"),
+        ("no_commerce", "paid"),
+    ],
+)
+def test_task_submission_billing_override(
+    monkeypatch, cloud_phone, entrypoint, default, billing
+):
+    monkeypatch.setenv("MOBILERUN_BILLING", default)
+    service = Tasks()
+    client = cast(AsyncMobilerun, SimpleNamespace(tasks=service))
+    extension = Extension(name="references")
+    extension.cloud_native = True
+    inputs = AsyncMock(return_value=CloudTaskInputs())
+    monkeypatch.setattr(extension, "cloud_task_inputs", inputs)
+    operator = CloudTaskOperator(client=client, extensions=[extension])
+    kwargs = {} if billing is None else {"billing": billing}
+    if entrypoint == "run":
+        call = TaskResource(client=client).run(device_id="phone", task="test", **kwargs)
+    elif entrypoint == "do":
+        call = operator.do(cloud_phone, "test", **kwargs)
+    else:
+        service.get_status.return_value.output = {"passed": True, "reason": "checked"}
+        call = operator.expect(cloud_phone, "test", **kwargs)
+
+    if billing is None:
+        with pytest.raises(BillingRequired, match="requires billing='paid'"):
+            asyncio.run(call)
+        service.run.assert_not_awaited()
+        inputs.assert_not_awaited()
+    else:
+        asyncio.run(call)
+        service.run.assert_awaited_once()
+        assert "billing" not in service.run.await_args.kwargs
+
+
+@pytest.fixture
+def task_billing(monkeypatch):
+    monkeypatch.setenv("MOBILERUN_BILLING", "paid")
+
+
+class Tasks:
+    def __init__(self, *, block=False):
+        self.block = block
+        self.started = asyncio.Event()
+        self.stop = AsyncMock()
+        self.run = AsyncMock(return_value=SimpleNamespace(id="task-1"))
+        self.get_status = AsyncMock(
+            return_value=SimpleNamespace(
+                status="completed",
+                succeeded=True,
+                message="done",
+                output={"ok": True},
+                steps=2,
+            )
+        )
+        self.get_trajectory = AsyncMock(return_value="trajectory")
+        self.screenshots = SimpleNamespace(list=AsyncMock(return_value=["image"]))
+        self.with_streaming_response = self
+
+    @asynccontextmanager
+    async def attach(self, task_id, *, timeout):
+        assert task_id == "task-1" and timeout is None
+        try:
+            yield self
+        finally:
+            self.closed = True
+
+    async def iter_lines(self):
+        self.started.set()
+        yield "event: progress"
+        yield 'data: {"secret": "do-not-log"}'
+        if self.block:
+            await asyncio.Event().wait()
+
+
+def test_stream_output_and_lazy_artifacts(caplog, monkeypatch, task_billing):
+    monkeypatch.setattr(logging.getLogger("mobilerun"), "propagate", True)
+
+    async def run():
+        tasks = Tasks()
+        with caplog.at_level("INFO", logger="mobilerun.actions"):
+            result = await CloudTaskOperator(
+                client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
+                billing=Billing.PAID,
+            ).do(
+                SimpleNamespace(
+                    device_id="device", info=lambda: SimpleNamespace(backend="cloud")
+                ),
+                "go",
+                output=Output,
+            )
+        assert result.output is not None
+        assert result.task_id is not None
+        assert result.output.ok and tasks.closed
+        client = cast(AsyncMobilerun, SimpleNamespace(tasks=tasks))
+        assert (
+            await TaskResource(client=client, billing=Billing.INCLUDED).trajectory(
+                result.task_id
+            )
+            == "trajectory"
+        )
+        assert await TaskResource(client=client, billing=Billing.INCLUDED).screenshots(
+            result.task_id
+        ) == ["image"]
+        tasks.run.assert_awaited_once_with(
+            device_id="device", task="go", output_schema=Output.model_json_schema()
+        )
+        assert not caplog.records
+        assert "_cloud_client" not in result.model_dump()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("stop_fails", [False, True], ids=["stop-ok", "stop-error"])
+@pytest.mark.parametrize("cancel", [False, True])
+def test_timeout_and_cancellation_stop_remote_task(cancel, stop_fails, task_billing):
+    async def run():
+        tasks = Tasks(block=True)
+        if stop_fails:
+            tasks.stop.side_effect = RuntimeError("stop unavailable")
+        pending = asyncio.create_task(
+            CloudTaskOperator(
+                client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
+                billing=Billing.PAID,
+            ).do(
+                SimpleNamespace(
+                    device_id="device", info=lambda: SimpleNamespace(backend="cloud")
+                ),
+                "go",
+                timeout=10 if cancel else 0.02,
+            )
+        )
+        await asyncio.wait_for(tasks.started.wait(), timeout=2)
+        if cancel:
+            pending.cancel()
+        with pytest.raises(asyncio.CancelledError if cancel else CloudTaskTimeout):
+            await pending
+        tasks.stop.assert_awaited_once_with("task-1")
+        assert tasks.closed
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("cancel_first", "expected_message"),
+    [
+        pytest.param(False, "cancelled during stop", id="deadline"),
+        pytest.param(True, "initial cancellation", id="caller-cancellation"),
+    ],
+)
+def test_remote_stop_completes_despite_cancellation_during_cleanup(
+    cancel_first: bool, expected_message: str, task_billing: None
+) -> None:
+    async def run() -> None:
+        tasks = Tasks(block=True)
+        stop_started = asyncio.Event()
+        finish_stop = asyncio.Event()
+        stopped = []
+
+        async def stop(task_id: str) -> None:
+            stop_started.set()
+            await finish_stop.wait()
+            stopped.append(task_id)
+
+        tasks.stop.side_effect = stop
+        pending = asyncio.create_task(
+            CloudTaskOperator(
+                client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
+                billing=Billing.PAID,
+            ).do(
+                SimpleNamespace(
+                    device_id="device", info=lambda: SimpleNamespace(backend="cloud")
+                ),
+                "go",
+                timeout=10 if cancel_first else 0,
+            )
+        )
+        async with asyncio.timeout(2):
+            if cancel_first:
+                await tasks.started.wait()
+                pending.cancel("initial cancellation")
+            await stop_started.wait()
+            pending.cancel("cancelled during stop")
+            await asyncio.sleep(0)  # Deliver cancellation while the stop is blocked.
+            exited_before_stop = pending.done()
+            finish_stop.set()
+            with pytest.raises(asyncio.CancelledError) as caught:
+                await pending
+
+        assert stopped == ["task-1"]
+        assert not exited_before_stop
+        assert caught.value.args == (expected_message,)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        pytest.param(RuntimeError("status unavailable"), RuntimeError, id="read-error"),
+        pytest.param(
+            APITimeoutError(
+                httpx.Request("GET", "https://sdk.test/v1/tasks/task-1/status")
+            ),
+            CloudTimeout,
+            id="sdk-timeout",
+        ),
+        pytest.param(TimeoutError("read timed out"), TimeoutError, id="plain-timeout"),
+    ],
+)
+def test_status_error_does_not_stop_remote_task(
+    error: Exception, expected: type[Exception], task_billing: None
+) -> None:
+    async def run() -> None:
+        tasks = Tasks()
+        tasks.get_status.side_effect = error
+        with pytest.raises(expected) as caught:
+            await CloudTaskOperator(
+                client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
+                billing=Billing.PAID,
+            ).do(
+                SimpleNamespace(
+                    device_id="device", info=lambda: SimpleNamespace(backend="cloud")
+                ),
+                "go",
+            )
+        assert type(caught.value) is expected
+        tasks.get_status.assert_awaited_once_with("task-1")
+        tasks.stop.assert_not_awaited()
+
+    asyncio.run(run())
+
+
+def test_keyboard_interrupt_stops_remote_task(task_billing: None) -> None:
+    async def run() -> None:
+        tasks = Tasks()
+        tasks.get_status.side_effect = KeyboardInterrupt
+        with pytest.raises(KeyboardInterrupt):
+            await CloudTaskOperator(
+                client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
+                billing=Billing.PAID,
+            ).do(
+                SimpleNamespace(
+                    device_id="device", info=lambda: SimpleNamespace(backend="cloud")
+                ),
+                "go",
+            )
+        tasks.stop.assert_awaited_once_with("task-1")
+
+    asyncio.run(run())
+
+
+def test_local_credentials_rejected_before_any_api(monkeypatch, cloud_phone):
+    read = AsyncMock(side_effect=AssertionError("must not read vault"))
+    execute = AsyncMock()
+    monkeypatch.setattr(TaskResource, "run", execute)
+    monkeypatch.setattr(cloud_vault.Vault, "list", read)
+
+    async def run():
+        vault = CloudCredentials(api_key="test")
+        try:
+            operator = CloudTaskOperator(
+                client=cast(AsyncMobilerun, SimpleNamespace()),
+                extensions=[vault, DictCredentials({"secret": "value"}, name="local")],
+            )
+            with pytest.raises(
+                OperatorNotSupported, match="non-cloud-native extensions"
+            ):
+                await operator.do(cloud_phone, "go")
+        finally:
+            await vault.close()
+
+    asyncio.run(run())
+    read.assert_not_awaited()
+    execute.assert_not_awaited()
+
+
+def test_vault_passes_only_references(monkeypatch, task_billing, cloud_phone):
+    items = [
+        SimpleNamespace(
+            package_name="com.example",
+            credential_name="login",
+            fields=[SimpleNamespace(field_type="password", value="never-send")],
+        )
+    ]
+    monkeypatch.setattr(cloud_vault.Vault, "list", AsyncMock(return_value=items))
+    execute = AsyncMock(return_value=SimpleNamespace(id="task-1"))
+    monkeypatch.setattr(TaskResource, "run", execute)
+
+    async def run():
+        vault = CloudCredentials(api_key="test")
+        try:
+            operator = CloudTaskOperator(
+                client=cast(AsyncMobilerun, SimpleNamespace(tasks=Tasks())),
+                extensions=[vault],
+            )
+            assert (await operator.do(cloud_phone, "go")).success
+            assert "never-send" not in repr(await vault.cloud_task_inputs())
+        finally:
+            await vault.close()
+
+    asyncio.run(run())
+    assert execute.await_args.kwargs["credentials"] == [
+        {"package_name": "com.example", "credential_names": ["login"]}
+    ]
+    assert "never-send" not in repr(execute.await_args)
+
+
+def test_expectation_retains_task_id_without_transport_context(task_billing):
+    task = ExecutionResult[ExpectationVerdict](
+        success=True, device="cloud", task_id="id"
+    )
+    result = ExpectationResult(
+        passed=True, condition="visible", reason="yes", task=task
+    )
+    assert result.task.task_id == "id"
+    assert not hasattr(result, "trajectory")
+    assert not hasattr(task, "_cloud_client") and not hasattr(task, "_billing")
+
+
+def test_real_sdk_stream_and_wire_credentials(task_billing):
+    seen = []
+
+    def handler(request):
+        seen.append(request.url.path)
+        if request.url.path == "/v1/tasks":
+            body = json.loads(request.content)
+            assert body["outputSchema"] == Output.model_json_schema()
+            assert body["credentials"] == [
+                {"packageName": "com.example", "credentialNames": ["login"]}
+            ]
+            return httpx.Response(
+                200, json={"id": "task-1", "status": "queued", "streamUrl": ""}
+            )
+        if request.url.path.endswith("/attach"):
+            return httpx.Response(
+                200,
+                text="event: progress\ndata: {}\n\n",
+                headers={"content-type": "text/event-stream"},
+            )
+        return httpx.Response(
+            200,
+            json={
+                "status": "completed",
+                "succeeded": True,
+                "message": "done",
+                "output": {"ok": True},
+                "steps": 1,
+            },
+        )
+
+    class References(Extension):
+        cloud_native = True
+
+        async def cloud_task_inputs(self):
+            return CloudTaskInputs((CloudCredentialReference("com.example", "login"),))
+
+    async def run():
+        async with AsyncMobilerun(
+            api_key="test",
+            base_url="https://sdk.test/v1",
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        ) as client:
+            result = await CloudTaskOperator(
+                client=client, billing=Billing.PAID, extensions=[References()]
+            ).do(
+                SimpleNamespace(
+                    device_id="device", info=lambda: SimpleNamespace(backend="cloud")
+                ),
+                "go",
+                output=Output,
+            )
+            assert result.output is not None
+            assert result.success and result.output.ok
+
+    asyncio.run(run())
+    assert seen == ["/v1/tasks", "/v1/tasks/task-1/attach", "/v1/tasks/task-1/status"]
+
+
+def test_local_results_have_no_cloud_artifacts(task_billing):
+    result = ExecutionResult(success=True, device="local")
+    assert not hasattr(result, "trajectory")
+    assert not hasattr(result, "screenshots")
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "error_type", "base_error"),
+    [
+        (
+            422,
+            "credential_reference_invalid",
+            CloudTaskCredentialInvalid,
+            CloudValidationError,
+        ),
+        (
+            503,
+            "credential_service_unavailable",
+            CloudTaskCredentialServiceUnavailable,
+            CloudServiceUnavailable,
+        ),
+    ],
+)
+def test_task_credential_errors_are_classified_by_wire_code(
+    status: int,
+    code: str,
+    error_type: type[CloudAPIError],
+    base_error: type[CloudAPIError],
+) -> None:
+    """Classify by code without carrying the underlying credential information."""
+    body = {
+        "title": HTTPStatus(status).phrase,
+        "status": status,
+        "detail": "private backend detail",
+        "errors": [
+            {
+                "code": code,
+                "references": [
+                    {"packageName": "test.app", "credentialName": "private login"}
+                ],
+            }
+        ],
+        "code": code,
+    }
+    response = httpx.Response(
+        status, request=httpx.Request("POST", "https://sdk.test/v1/tasks")
+    )
+    exc = APIStatusError(str(body), response=response, body=body)
+
+    error = CloudErrorMapper.from_exception(exc, "Run cloud task")
+
+    assert type(error) is error_type
+    assert "private" not in str(error)
+    assert error.detail is None
+    assert type(CloudErrorMapper.from_exception(exc, "Poll cloud task")) is base_error
+    del body["code"]
+    assert type(CloudErrorMapper.from_exception(exc, "Run cloud task")) is base_error
+
+
+@pytest.mark.parametrize(
+    ("body", "operation"),
+    [
+        (
+            {
+                "title": "Not Found",
+                "status": 404,
+                "detail": "Device d not found.",
+                "errors": [],
+            },
+            "Run cloud task",
+        ),
+        (
+            {
+                "title": "Not Found",
+                "status": 404,
+                "detail": "Task not found",
+                "errors": [],
+            },
+            "Poll cloud task",
+        ),
+        (None, "Run cloud task"),
+        (["not a dictionary"], "Run cloud task"),
+        ({"code": ["credential_reference_invalid"]}, "Run cloud task"),
+        ({"code": "unrecognized-private-code"}, "Run cloud task"),
+    ],
+)
+def test_task_missing_or_unrecognized_codes_keep_status_fallback(
+    body: object, operation: str
+) -> None:
+    """Do not guess a more specific error from a 404 response's text or shape."""
+    response = httpx.Response(
+        404, request=httpx.Request("GET", "https://sdk.test/v1/tasks/task-1/status")
+    )
+    error = CloudErrorMapper.from_exception(
+        APIStatusError(str(body), response=response, body=body), operation
+    )
+    assert type(error) is CloudResourceNotFound
+    assert error.code == "request_failed"
+    assert "private" not in str(error)
+
+
+def test_task_boundary_does_not_probe_sdk_error_body():
+    path = REPO_ROOT / "mobilerun/clients/cloud/tasks.py"
+    tree = ast.parse(path.read_text())
+    assert not any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "getattr"
+        and len(node.args) >= 2
+        and isinstance(node.args[1], ast.Constant)
+        and node.args[1].value == "body"
+        for node in ast.walk(tree)
+    )
