@@ -16,7 +16,7 @@ The framework adds operators, extensions, prompt-ready screens, recording, macro
 | [diagnostics/](diagnostics/) · [assets/](assets/) | Doctor output and bundled assets. |
 | [cli/](cli/) | Framework commands and shared CLI helpers. |
 | [macro/](macro/) | Build and replay schema-2 macros. |
-| [mcp/](mcp/) · [sandbox/](sandbox/) · [skills/](skills/) | MCP setup, sandbox apps and coding-agent skills. |
+| [mcp/](mcp/) · [skills/](skills/) | MCP setup and coding-agent skills. |
 | [addons/](addons/) | Discover installed add-ons. |
 | `__main__.py`, `version.py` | Module CLI entry point and package/plugin version. |
 | `mobilerun-agents` (separate package) | Local LLM operators, integrations and agent commands. |

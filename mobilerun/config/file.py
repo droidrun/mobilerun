@@ -166,13 +166,15 @@ class ConfigFile(ABC, Generic[T]):
             Path(target.name).unlink(missing_ok=True)
 
     @classmethod
-    def update(cls, edit: Callable[[T], None]) -> Path:
+    def update(
+        cls, edit: Callable[[T], None], *, config_path: str | None = None
+    ) -> Path:
         """Edit the configured user file under an interprocess lock."""
         env_path = get_settings().MOBILERUN_CONFIG if cls.USE_ENV_PATH else None
-        configured = bool(env_path and env_path.strip())
-        path = Path(env_path) if env_path and configured else cls.get_user_config_path()
+        selected = config_path or (env_path if env_path and env_path.strip() else None)
+        path = Path(selected) if selected else cls.get_user_config_path()
         with cls._lock(path.resolve()):
-            if configured or path.exists():
+            if selected or path.exists():
                 config = cls._load_user_config(path, edit=edit)
             else:
                 config = cls.config_type()

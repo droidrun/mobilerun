@@ -26,6 +26,10 @@ credentials. Device-kind flags are `-a/-i/-c/-v`; `--base-url` sets the cloud AP
 URL. Android ADB transport preferences come from config when Android is selected
 explicitly or from the picker.
 
+Use `mobilerun device connect --config other.yaml` to save a default in an
+existing alternate config, and `mobilerun device disconnect --config other.yaml`
+to clear that file's default.
+
 `@cloud_command` injects a `CloudDeviceHandle` as `device`, without connecting
 to the phone. `@run_command` injects only `run: AsyncMobilerun` for commands that
 use `run.local` or need to resolve their own inputs. All three decorators supply

@@ -14,7 +14,7 @@ from tests.support.paths import REPO_ROOT
     ("name", "output"),
     [
         ("app_demo", "counter"),
-        ("intro_demo", "Hello, world!"),
+        ("intro_demo", "skills:"),
         ("mailbox_demo", "Offline preview"),
         ("phone_demo", "Offline preview"),
         ("proxy_demo", "Offline preview"),
@@ -32,32 +32,6 @@ def test_demo_defaults_to_offline(name, output):
     )
     assert result.returncode == 0, result.stderr
     assert output in result.stdout
-
-
-@pytest.mark.parametrize("name", ["atc_demo", "webhook_static_demo"])
-def test_sandbox_demo_help_does_not_deploy(name):
-    code = """import runpy
-import sys
-import mobilerun.sandbox
-import mobilerun.sandbox.app
-
-def blocked(*args, **kwargs):
-    raise AssertionError('--help attempted a cloud deployment')
-
-mobilerun.sandbox.deploy = blocked
-mobilerun.sandbox.app.deploy = blocked
-path = sys.argv[1]
-sys.argv = [path, '--help']
-runpy.run_path(path, run_name='__main__')
-"""
-    result = subprocess.run(
-        [sys.executable, "-c", code, str(REPO_ROOT / "tests" / "demos" / f"{name}.py")],
-        capture_output=True,
-        text=True,
-        timeout=15,
-    )
-    assert result.returncode == 0, result.stderr
-    assert "--yes" in result.stdout
 
 
 def test_vault_reports_disconnected_device_in_one_line(monkeypatch, capsys):

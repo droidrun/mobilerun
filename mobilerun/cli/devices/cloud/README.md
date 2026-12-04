@@ -7,10 +7,9 @@ Core asks for one confirmation for every change (`--yes` in automation). Status
 is read-only. Terminate permanently deletes the phone and its data.
 Missing IDs offer the cloud-device picker on a terminal.
 
-`resume` rejects `no_commerce` before device selection. It reads the billing
-strategy once so core can warn about possible charges for minute, auto or unknown
-plans. Under `included` or `paid` billing, approval authorizes that one resume,
-including any charges. `--yes` does not override `no_commerce`.
+`resume` requires `paid` billing before device selection because the backend
+does not offer an included-only resume. Core warns that charges may apply.
+`--yes` approves the resume without prompting but does not override billing.
 
 ```sh
 mobilerun device cloud status

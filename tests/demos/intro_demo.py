@@ -27,7 +27,6 @@ from mobilerun.core.proxy import CloudRotatingProxy  # noqa: E402
 from mobilerun.core.runs import ActionRecording  # noqa: E402
 from mobilerun.macro import MacroOperator, build_macro  # noqa: E402
 from mobilerun.models import Billing  # noqa: E402
-from mobilerun.sandbox import cloud  # noqa: E402
 from mobilerun.skills import list_skills  # noqa: E402
 from tests.demos.demo_billing import confirmation  # noqa: E402
 from tests.support.demo_cli import add_mode, choose_cloud, run_live  # noqa: E402
@@ -52,20 +51,6 @@ def AgentOperator() -> "Operator":
     from mobilerun_agents import AgentOperator as operator
 
     return operator()
-
-
-class GreetingInput(BaseModel):
-    name: str = "world"
-
-
-class GreetingOutput(BaseModel):
-    message: str
-
-
-# Declare a device-free endpoint. Deployment is a separate, explicit step.
-@cloud("intro-demo-hello")
-def hello(input: GreetingInput) -> GreetingOutput:
-    return GreetingOutput(message=f"Hello, {input.name}!")
 
 
 async def local_basics(device: AsyncDevice) -> None:
@@ -292,11 +277,7 @@ async def multiple_devices_demo(
     print("── multi-device demo: done ──")
 
 
-def sandbox_and_skills() -> None:
-    # A direct call runs locally, without a device or deployment.
-    print("sandbox function (local):", hello(GreetingInput()).message)
-
-    # List the bundled skills.
+def print_skills() -> None:
     print("skills:", [skill.name for skill in list_skills()])
 
 
@@ -316,7 +297,7 @@ async def cloud_demos(cloud: AsyncDevice, operator: "Operator | None") -> None:
 
 
 async def offline() -> None:
-    sandbox_and_skills()
+    print_skills()
     async with fake_device() as device:
         await credentials_demo(device)
 
@@ -343,7 +324,7 @@ async def main(*, serial: str | None = None, cloud_device: str | None = None) ->
             )
             local_operator = AgentOperator()
             cloud_operator = CloudTaskOperator(client=sdk)
-        sandbox_and_skills()
+        print_skills()
 
         # Run both devices at once, keeping each device's demos in order.
         async with asyncio.TaskGroup() as demos:

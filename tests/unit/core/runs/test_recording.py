@@ -1,6 +1,7 @@
 import asyncio
 import json
 from datetime import UTC, datetime
+from enum import Enum
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -16,8 +17,10 @@ from mobilerun_core import (
     Socks5Proxy,
     UnsupportedOperation,
 )
+from pydantic import BaseModel
 
 from mobilerun.clients.cloud import mailboxes, numbers
+from mobilerun.core.extensions import Extension, compile_tools, function
 from mobilerun.core.mailbox import CloudMailbox
 from mobilerun.core.phone_number import CloudPhoneNumber
 from mobilerun.core.runs import (
@@ -325,6 +328,101 @@ async def test_extension_call_suppresses_nested_rows_and_redacts_args(
     assert [row["action"] for row in written] == ["extension_call", "tap"]
     assert written[0]["args"] == {"name": "mail.confirm", "arguments": {"text": "***"}}
     assert written[0]["result"] is None
+
+
+@pytest.mark.anyio
+async def test_sensitive_tool_records_no_nested_input(tmp_path):
+    phone = fake_device()
+
+    class Form(Extension):
+        @function(sensitive_parameters=("text",))
+        async def fill(self, text: str) -> None:
+            await phone.type(text)
+            await phone.tap(1, 2)
+
+    (tool,) = compile_tools([Form(name="form")])
+    canary = "sensitive-tool-input"
+    async with ActionRecording(phone, runs_dir=tmp_path) as rec:
+        async with rec.extension_call(tool.canonical_name, {"text": "***"}):
+            await tool.invoke({"text": canary})
+        assert rec.redactor.sensitive_ui
+    (row,) = rows(rec.run_dir)
+    assert row["action"] == "extension_call"
+    assert_absent_from_run(rec.run_dir, canary)
+
+
+@pytest.mark.anyio
+async def test_extension_call_snapshots_typed_arguments_before_execution(tmp_path):
+    class Mode(Enum):
+        FAST = "fast"
+
+    class Options(BaseModel):
+        names: list[str]
+
+    options = Options(names=["before"])
+    async with ActionRecording(fake_device(), runs_dir=tmp_path) as rec:
+        async with rec.extension_call(
+            "example.run", {"mode": Mode.FAST, "options": options}
+        ):
+            options.names.append("after")
+    (row,) = rows(rec.run_dir)
+    assert row["args"]["arguments"] == {
+        "mode": "fast",
+        "options": {"names": ["before"]},
+    }
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "circular", [False, True], ids=["non-utf8-bytes", "circular-list"]
+)
+async def test_unserializable_extension_args_do_not_block_call_or_enter_macro(
+    tmp_path, monkeypatch, circular
+):
+    monkeypatch.setenv("MOBILERUN_MACRO_DIRECTORY", str(tmp_path / "macros"))
+    driver = FakeDriver()
+    phone = fake_device(driver=driver)
+    if circular:
+        value = []
+        value.append(value)
+    else:
+        value = b"\xff"
+
+    async with ActionRecording(phone, runs_dir=tmp_path) as rec:
+        async with rec.extension_call("example.run", {"value": value, "label": "keep"}):
+            await phone.tap(1, 2)
+
+    assert driver.calls == [("tap", (1, 2), {})]
+    (row,) = rows(rec.run_dir)
+    assert row["action"] == "extension_call" and row["ok"]
+    assert row["args"]["arguments"] == (
+        "***" if circular else {"value": "***", "label": "keep"}
+    )
+    with pytest.raises(MacroError, match="No replayable steps"):
+        build_macro(rec.run_dir / "steps.jsonl", "unserializable")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("raises", [False, True])
+async def test_failed_extension_call_keeps_redacted_pre_execution_snapshot(
+    tmp_path, raises
+):
+    phone = fake_device()
+    values = ["before", "482913"]
+    async with ActionRecording(phone, runs_dir=tmp_path) as rec:
+        rec.redactor.remember_codes("482913")
+        if raises:
+            with pytest.raises(ValueError):
+                async with rec.extension_call("example.run", {"values": values}):
+                    values.append("after")
+                    raise ValueError("failed")
+        else:
+            async with rec.extension_call("example.run", {"values": values}) as outcome:
+                values.append("after")
+                outcome.set_result(False)
+    (row,) = rows(rec.run_dir)
+    assert row["ok"] is False
+    assert row["args"]["arguments"] == {"values": ["before", "***"]}
 
 
 @pytest.mark.anyio

@@ -5,13 +5,20 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 import click
+import httpx
 import pytest
 from click.testing import CliRunner
-from mobilerun_core import ActionHookError, ActionHooksAlreadyInstalledError
+from mobilerun_core import (
+    ActionHookError,
+    ActionHooksAlreadyInstalledError,
+    CloudErrorFacts,
+    CloudLifecycleError,
+)
+from mobilerun_core.errors import CloudRequestError
 
 from mobilerun.cli.app import LazyGroup
 from mobilerun.cli.base import menu
-from mobilerun.cli.base.errors import render_error
+from mobilerun.cli.base.errors import render_error, safe_error_message
 from mobilerun.errors.base import DeviceError
 
 
@@ -51,6 +58,78 @@ def group_failure():
 @sample.command()
 def click_failure():
     raise click.ClickException("first\nsecond")
+
+
+def test_detached_cloud_lifecycle_error_preserves_safe_validation_fact():
+    error = CloudLifecycleError("refresh", "request failed", status_code=422)
+    error.__cause__ = CloudRequestError(
+        CloudErrorFacts("status", "StatusError", 422, None, invalid_device_id=True)
+    )
+    message = safe_error_message(error)
+    assert "HTTP 422" in message
+    assert "device ID" in message
+    assert "validation" in message
+
+
+@pytest.mark.parametrize("retry_after,visible", [("30", True), ("private-data", False)])
+def test_http_rate_limit_renders_only_safe_retry_after(retry_after, visible):
+    request = httpx.Request("GET", "https://example.invalid/?token=private-data")
+    response = httpx.Response(
+        429, headers={"Retry-After": retry_after}, request=request
+    )
+    error = httpx.HTTPStatusError("private-data", request=request, response=response)
+    message = safe_error_message(error)
+    assert "HTTP 429" in message
+    assert "Wait before retrying" in message
+    assert ("Retry-After: 30" in message) is visible
+    assert "private-data" not in message
+
+
+def test_http_validation_details_are_bounded_and_never_echo_values():
+    request = httpx.Request("POST", "https://example.invalid/")
+    response = httpx.Response(
+        422,
+        request=request,
+        json={
+            "detail": [
+                {"type": "missing", "msg": "private-data", "input": "private-data"}
+            ]
+            * 30
+        },
+    )
+    error = httpx.HTTPStatusError("private-data", request=request, response=response)
+    message = safe_error_message(error)
+    assert "required field is missing" in message
+    assert "more" in message
+    assert len(message) < 400
+    assert "private-data" not in message
+
+
+@pytest.mark.parametrize("wrapper", ["group", "cause", "context", "cycle"])
+def test_debug_does_not_expose_wrapped_http_status_errors(wrapper, capsys):
+    secret = "synthetic-private-http-value"
+    request = httpx.Request("GET", "https://example.invalid/", params={"key": secret})
+    response = httpx.Response(429, request=request, headers={"Retry-After": "30"})
+    http_error = httpx.HTTPStatusError(secret, request=request, response=response)
+    error = click.ClickException(str(http_error))
+    if wrapper == "group":
+        error = ExceptionGroup(
+            "operations failed", [ExceptionGroup("batch", [http_error])]
+        )
+    elif wrapper == "cause":
+        error.__cause__ = http_error
+    elif wrapper == "context":
+        error.__context__ = http_error
+    else:
+        error.__cause__ = error
+        error.__context__ = http_error
+
+    render_error(error, debug=True)
+
+    stderr = capsys.readouterr().err
+    assert secret not in stderr
+    assert "HTTP 429" in stderr
+    assert "Retry-After: 30" in stderr
 
 
 def test_expected_error_is_one_line():
@@ -195,7 +274,6 @@ def test_account_canonical_and_auth_alias():
     runner = CliRunner()
     assert "account" in runner.invoke(cli, ["--help"]).output
     assert runner.invoke(cli, ["account", "--help"]).exit_code == 0
-    assert runner.invoke(cli, ["sandbox", "--help"]).exit_code == 0
 
 
 def test_variadic_choices_use_multiselect(monkeypatch):
@@ -354,21 +432,3 @@ def test_unknown_skills_offer_list_and_close_match(
     result = runner.invoke(skills, ["show", "bogus"])
     assert result.exit_code == 1
     assert "Did you mean" not in result.output
-
-
-def test_sandbox_visible_in_root_help() -> None:
-    from mobilerun.cli.app import cli
-
-    output = CliRunner().invoke(cli, ["--help"]).output
-    assert "sandbox" in output and "Deploy and run cloud functions." in output
-
-
-def test_sandbox_visible_in_root_menu() -> None:
-
-    from mobilerun.cli.app import cli
-
-    with click.Context(cli) as ctx:
-        choice = next(
-            choice for choice in cli.menu_choices(ctx) if choice.value == "sandbox"
-        )
-        assert choice.hint == "Deploy and run cloud functions."

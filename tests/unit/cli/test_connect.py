@@ -82,7 +82,9 @@ def test_connect_discovered_sets_default(monkeypatch, core):
         ),
     )
     saved = []
-    monkeypatch.setattr(connect, "save_default_device", saved.append)
+    monkeypatch.setattr(
+        connect, "save_default_device", lambda target, **kw: saved.append(target)
+    )
     result = CliRunner().invoke(device, ["connect", "usb"])
     assert result.exit_code == 0, result.output
     assert result.stdout.strip() == "✓ Connected usb (default device)"
@@ -112,7 +114,9 @@ def test_connect_picker_add_address(monkeypatch, core):
     monkeypatch.setattr(approval, "is_interactive", lambda: True)
     monkeypatch.setattr(approval, "confirm_prompt_async", prompt)
     saved = []
-    monkeypatch.setattr(connect, "save_default_device", saved.append)
+    monkeypatch.setattr(
+        connect, "save_default_device", lambda target, **kw: saved.append(target)
+    )
     result = CliRunner().invoke(device, ["connect"])
     assert result.exit_code == 0, result.output
     assert labels[-1] == "Add device by address (host:port)…"
@@ -139,7 +143,9 @@ def test_disconnect_default_tcp(monkeypatch, core):
         True, "1.2.3.4:5555", "disconnect_android"
     )
     saved = []
-    monkeypatch.setattr(disconnect, "save_default_device", saved.append)
+    monkeypatch.setattr(
+        disconnect, "save_default_device", lambda target, **kw: saved.append(target)
+    )
     result = CliRunner().invoke(device, ["disconnect", "--yes"])
     assert result.exit_code == 0, result.output
     assert result.stdout.strip() == "✓ Disconnected 1.2.3.4:5555"
@@ -147,12 +153,17 @@ def test_disconnect_default_tcp(monkeypatch, core):
     core.disconnect.assert_awaited_once_with("1.2.3.4:5555")
 
 
-def test_connect_disconnect_preserve_config(monkeypatch, tmp_path):
-    path = tmp_path / "config.yaml"
+@pytest.mark.parametrize("via_flag", [False, True], ids=["env", "flag"])
+def test_connect_disconnect_preserve_config(monkeypatch, tmp_path, via_flag):
+    default = ConfigLoader.get_user_config_path()
+    ConfigLoader.load()
+    before = default.read_bytes()
+    path = tmp_path / "alternate.yaml"
     path.write_text(
         f"_version: {CURRENT_VERSION}\ndevice:\n  serial: old\n  use_tcp: true\ncustom: retained\n"
     )
-    monkeypatch.setenv("MOBILERUN_CONFIG", str(path))
+    args = ["--config", str(path)] if via_flag else []
+    monkeypatch.setenv("MOBILERUN_CONFIG", str(default if via_flag else path))
     monkeypatch.setattr(
         connect,
         "discover_devices",
@@ -161,16 +172,17 @@ def test_connect_disconnect_preserve_config(monkeypatch, tmp_path):
         ),
     )
     runner = CliRunner()
-    result = runner.invoke(device, ["connect", "usb"])
+    result = runner.invoke(device, ["connect", "usb", *args])
     assert result.exit_code == 0, result.output
     data = yaml.safe_load(path.read_text())
     assert data["device"]["serial"] == "usb" and data["device"]["use_tcp"] is True
     assert data["custom"] == "retained"
-    result = runner.invoke(device, ["disconnect"])
+    result = runner.invoke(device, ["disconnect", *args])
     assert result.exit_code == 0, result.output
     data = yaml.safe_load(path.read_text())
     assert data["device"].get("serial") is None and data["device"]["use_tcp"]
     assert data["custom"] == "retained"
+    assert default.read_bytes() == before
 
 
 def test_connect_unreachable_does_not_save(monkeypatch, core):
@@ -178,7 +190,9 @@ def test_connect_unreachable_does_not_save(monkeypatch, core):
     core.connect.side_effect = None
     core.connect.return_value = SetupResult(False, "host:5555", "connect_android")
     saved = []
-    monkeypatch.setattr(connect, "save_default_device", saved.append)
+    monkeypatch.setattr(
+        connect, "save_default_device", lambda target, **kw: saved.append(target)
+    )
     result = CliRunner().invoke(device, ["connect", "host:5555", "--yes"])
     assert result.exit_code == 1
     assert "Failed to connect to host:5555" in result.output
@@ -194,7 +208,9 @@ def test_disconnect_specific_other_tcp_keeps_default(monkeypatch, core):
     core.disconnect.side_effect = None
     core.disconnect.return_value = SetupResult(True, "host:5555", "disconnect_android")
     saved = []
-    monkeypatch.setattr(disconnect, "save_default_device", saved.append)
+    monkeypatch.setattr(
+        disconnect, "save_default_device", lambda target, **kw: saved.append(target)
+    )
     result = CliRunner().invoke(device, ["disconnect", "host:5555", "--yes"])
     assert result.exit_code == 0, result.output
     assert result.stdout.strip() == "✓ Disconnected host:5555"
@@ -223,7 +239,9 @@ def test_connect_picker_selects_discovered_device(monkeypatch):
     )
     monkeypatch.setattr(connect, "select_prompt", AsyncMock(return_value="usb"))
     saved = []
-    monkeypatch.setattr(connect, "save_default_device", saved.append)
+    monkeypatch.setattr(
+        connect, "save_default_device", lambda target, **kw: saved.append(target)
+    )
     result = CliRunner().invoke(device, ["connect"])
     assert result.exit_code == 0, result.output
     assert result.stdout.strip() == "✓ Connected usb (default device)"
@@ -238,7 +256,9 @@ def test_disconnect_failure_does_not_clear_default(monkeypatch, core):
     )
     core.disconnect.side_effect = OSError("offline")
     saved = []
-    monkeypatch.setattr(disconnect, "save_default_device", saved.append)
+    monkeypatch.setattr(
+        disconnect, "save_default_device", lambda target, **kw: saved.append(target)
+    )
     result = CliRunner().invoke(device, ["disconnect", "--yes"])
     assert result.exit_code == 1
     assert "--debug" in result.output and "offline" not in result.output
@@ -281,6 +301,10 @@ def test_interactive_discovery_honors_kind(monkeypatch, core, kind, expected):
         core.cloud_inventory.return_value = [record]
     else:
         core.inventory.return_value = [SimpleNamespace(info=lambda: record)]
+    if kind == "ios":
+        adb = DeviceDescriptor("usb", "local-android-adb", "android", state="device")
+        core.inventory.return_value.insert(0, SimpleNamespace(info=lambda: adb))
+        monkeypatch.setenv("ANDROID_SERIAL", "usb")
     monkeypatch.setattr(device_base, "is_interactive", lambda: True)
     monkeypatch.setattr(
         selection.LoginStore, "resolve_api_key", lambda self: "test-key"

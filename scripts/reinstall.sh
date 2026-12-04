@@ -7,7 +7,7 @@
 # Core is installed as a normal package built from the working tree, including
 # uncommitted changes (your core checkout stays untouched). It overrides the
 # mobilerun-core version pin in pyproject.toml, so a local 2.x core works.
-# mobilerun is installed editable with the sandbox + dev extras.
+# mobilerun is installed editable with the dev extra.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -45,7 +45,7 @@ echo "mobilerun-core[local] @ file://$core" >"$override"
 # Fresh build of the core working tree (no stale uv build cache) + editable mobilerun.
 uv pip install --python "$py" --override "$override" \
   --reinstall-package mobilerun-core --refresh-package mobilerun-core --no-cache \
-  -e ".[sandbox,dev]"
+  -e ".[dev]"
 
 "$py" - <<'PY'
 import importlib.metadata as md

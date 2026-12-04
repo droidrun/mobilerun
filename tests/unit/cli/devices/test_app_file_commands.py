@@ -311,6 +311,20 @@ def test_push_prompts_for_source_after_connecting(driver, monkeypatch, tmp_path)
     assert driver.files["/sdcard/Download/a.txt"] == b"hello"
 
 
+def test_unsupported_push_does_not_look_up_workspace_files(driver, monkeypatch):
+    driver.supported.discard("push_file")
+    lookup = AsyncMock(return_value=[])
+    monkeypatch.setattr(Workspace, "list_files", lookup)
+
+    result = CliRunner().invoke(
+        device, ["file", "push", "--file-id", "asset", "serial"]
+    )
+
+    assert result.exit_code == 1
+    assert result.stderr.startswith("Error: 'push_file' is not supported")
+    lookup.assert_not_awaited()
+
+
 @pytest.mark.parametrize(
     "group,verb,flag", [("app", "install", "--app-id"), ("file", "push", "--file-id")]
 )

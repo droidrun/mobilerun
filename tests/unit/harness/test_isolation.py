@@ -174,7 +174,7 @@ sys.exit(result)
             "-c",
             script,
             "tests/unit/harness/test_isolation.py::test_user_paths_are_isolated",
-            "tests/unit/smoke/test_sandbox_functions.py::test_device_free_sandbox_endpoint",
+            "tests/unit/smoke/test_webhook_cli.py::test_webhook_cli_lifecycle",
         ],
         cwd=REPO_ROOT,
         env={

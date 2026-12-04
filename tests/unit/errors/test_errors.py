@@ -57,7 +57,6 @@ def test_error_classes_discovered_by_ast_share_root():
         "OperatorNotAvailable",
         "OperatorNotSupported",
         "MacroMismatch",
-        "SandboxNotImplemented",
     }
     for path in root.rglob("*.py"):
         if path.name == "__init__.py" or "clients/cloud" in str(path):

@@ -17,15 +17,17 @@ async def open_client(
     *,
     base_url: str | None = None,
     cloud: bool = False,
+    local_only: bool = False,
     hitl_gate: AsyncHitlGate | None = None,
 ) -> AsyncIterator[AsyncMobilerun]:
     """Own one command's core client, without requiring login for local work."""
-    try:
-        key = LoginStore.from_settings().resolve_api_key()
-    except CredentialError:
-        if cloud:
-            raise
-        key = None
+    key = None
+    if not local_only:
+        try:
+            key = LoginStore.from_settings().resolve_api_key()
+        except CredentialError:
+            if cloud:
+                raise
     if cloud and not key:
         raise CloudAuthRequired("No cloud API key found.")
     async with AsyncMobilerun(

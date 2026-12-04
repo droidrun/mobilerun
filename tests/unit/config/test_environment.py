@@ -38,6 +38,26 @@ def test_factories_return_fresh_snapshots(monkeypatch):
     assert settings.get_settings().MOBILERUN_CONFIG == "second.yaml"
 
 
+@pytest.mark.parametrize(
+    "canonical,expected",
+    [
+        (None, "https://api.mobilerun.ai/v1"),
+        ("", "https://api.mobilerun.ai/v1"),
+        ("https://canonical.invalid", "https://canonical.invalid"),
+    ],
+)
+def test_shared_cloud_base_url_ignores_cli_only_aliases(
+    monkeypatch, canonical, expected
+):
+    monkeypatch.setenv("MOBILERUN_BASE_URL", "https://new.invalid")
+    monkeypatch.setenv("MOBILERUN_API_BASE_URL", "https://legacy.invalid")
+    if canonical is None:
+        monkeypatch.delenv("MOBILERUN_CLOUD_BASE_URL", raising=False)
+    else:
+        monkeypatch.setenv("MOBILERUN_CLOUD_BASE_URL", canonical)
+    assert settings.get_settings().MOBILERUN_CLOUD_BASE_URL == expected
+
+
 def test_nonflag_empty_values_and_defaults(monkeypatch):
     for name in ("MOBILERUN_CONFIG", "MOBILERUN_AUTH_URL", "MOBILERUN_CLOUD_BASE_URL"):
         monkeypatch.setenv(name, "")

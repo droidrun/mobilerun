@@ -1,7 +1,6 @@
 """Package layout, import boundaries and optional-feature isolation contracts."""
 
 import ast
-import os
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -65,7 +64,7 @@ class Block(importlib.abc.MetaPathFinder):
 sys.meta_path.insert(0, Block())
 original = metadata.entry_points
 def filtered(*args, **kwargs):
-    return [entry for entry in original(*args, **kwargs) if not (entry.group == "mobilerun.cli" and entry.name == feature)]
+    return [entry for entry in original(*args, **kwargs) if not (entry.group == "mobilerun.cli" and entry.module.split(".")[0:2] == ["mobilerun", feature]) ]
 metadata.entry_points = filtered
 import mobilerun
 import mobilerun.core
@@ -197,8 +196,6 @@ def test_sdk_imports_stay_at_cloud_boundaries():
             if target == "mobilerun_sdk" or target.startswith("mobilerun_sdk."):
                 if line in sms_type_import_lines:
                     continue
-                if path.is_relative_to(ROOT / "sandbox" / "clients"):
-                    continue  # Sandbox is a self-contained plugin with its own adapter.
                 if path == ROOT / "core" / "phone_number" / "cloud.py" and target in {
                     "mobilerun_sdk",
                     "mobilerun_sdk.APIError",
@@ -629,7 +626,6 @@ def test_cli_packages_have_readmes_and_no_common_package():
 INITIALIZER_EXCEPTIONS = {
     "__init__.py": "Lazy public exports",
     "core/__init__.py": "Lazy public core exports",
-    "sandbox/__init__.py": "Actionable error when the optional routines dependency is missing",
 }
 
 
@@ -657,16 +653,6 @@ def test_initializers_only_export_names():
             continue
         tree = ast.parse(path.read_text(), filename=str(path))
         relative = path.relative_to(ROOT).as_posix()
-        if relative == "sandbox/clients/__init__.py":
-            imported_transports = {
-                alias.asname
-                for stmt in tree.body
-                if isinstance(stmt, ast.ImportFrom) and stmt.level == 1
-                for alias in stmt.names
-                if alias.name.endswith("Transport") and alias.asname == f"_{alias.name}"
-            }
-        else:
-            imported_transports = set()
         for index, node in enumerate(tree.body):
             if relative in INITIALIZER_EXCEPTIONS and (
                 isinstance(node, ast.Assign)
@@ -680,29 +666,12 @@ def test_initializers_only_export_names():
                         "_CORE_EXPORTS",
                     },
                     "core/__init__.py": {"_EXPORT_MODULES"},
-                    "sandbox/__init__.py": set(),
                 }[relative]
                 or isinstance(node, ast.FunctionDef)
-                and relative != "sandbox/__init__.py"
                 and node.name in {"__getattr__", "__dir__"}
-                or relative == "sandbox/__init__.py"
-                and isinstance(node, ast.Try)
             ):
                 continue
             if isinstance(node, (ast.Import, ast.ImportFrom)):
-                continue
-            # The sandbox front door binds static operations directly, without
-            # instantiating transports or going through a second aliases module.
-            if (
-                isinstance(node, ast.Assign)
-                and len(node.targets) == 1
-                and isinstance(target := node.targets[0], ast.Name)
-                and isinstance(node.value, ast.Attribute)
-                and isinstance(node.value.value, ast.Name)
-                and node.value.value.id in imported_transports
-                and target.id == node.value.attr
-                and not target.id.startswith("_")
-            ):
                 continue
             if (
                 isinstance(node, ast.If)
@@ -894,30 +863,3 @@ def test_mcp_format_is_owned_by_mcp_and_registry_override(monkeypatch):
     )
     assert isinstance(_agent_format("custom"), MCPFormat)
     assert _agent_format("custom").servers_key == "custom_servers"
-
-
-def test_sandbox_missing_dependency_has_install_hint():
-    code = """
-import importlib.abc
-import sys
-class BlockFunctions(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path=None, target=None):
-        if fullname == "mobilerun_functions":
-            raise ModuleNotFoundError("blocked", name=fullname)
-sys.meta_path.insert(0, BlockFunctions())
-import mobilerun
-import mobilerun.cli.app
-try:
-    from mobilerun.sandbox import Context
-except ImportError as exc:
-    assert "pip install 'mobilerun[sandbox]'" in str(exc), str(exc)
-else:
-    raise AssertionError("sandbox import unexpectedly succeeded")
-"""
-    result = subprocess.run(
-        [sys.executable, "-c", code],
-        capture_output=True,
-        text=True,
-        env=os.environ.copy(),
-    )
-    assert result.returncode == 0, result.stderr

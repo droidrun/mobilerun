@@ -68,7 +68,10 @@ class FakeRun:
     async def mutate(self, verb: str, *args: str) -> None:
         details: dict[str, Any] = {"device_id": CLOUD}
         if verb == "resume":
-            details["may_be_charged"] = self.metadata.billing_strategy != "subscription"
+            details["may_be_charged"] = (
+                not self.refresh.await_count
+                or self.metadata.billing_strategy != "subscription"
+            )
         if not await self.gate(f"device.{verb}", details):
             raise HitlDenied(f"device.{verb}", "not approved")
         await self.dispatch(verb, *args)
@@ -199,48 +202,36 @@ def test_destructive_mutation_uses_one_core_confirmation(
         run.dispatch.assert_not_awaited()
 
 
-@pytest.mark.parametrize("strategy", ["subscription", "minute", "auto", None])
-def test_no_commerce_blocks_resume_even_with_yes(
-    run: FakeRun, strategy: str | None
-) -> None:
-    run.metadata = record(billing_strategy=strategy)
-    result = invoke("resume", CLOUD, "--billing", "no_commerce", "--yes")
-    assert result.exit_code == 1 and "billing" in result.stderr
-    run.open.assert_not_called()
-
-
-@pytest.mark.parametrize("mode", ["paid", "included"])
-@pytest.mark.parametrize("strategy", ["minute", "auto", None, "subscription"])
-def test_resume_checks_strategy_on_same_handle_and_warns_for_metered(
-    run: FakeRun, monkeypatch: pytest.MonkeyPatch, mode: str, strategy: str | None
-) -> None:
-    run.metadata = record(billing_strategy=strategy)
-    prompt = interactive(monkeypatch, accepted=True)
-    result = invoke("resume", CLOUD, "--billing", mode)
-    if mode == "included" and strategy != "subscription":
-        assert result.exit_code == 1 and "--billing paid" in result.stderr
-        run.refresh.assert_awaited_once_with()
-        run.dispatch.assert_not_awaited()
-        prompt.assert_not_awaited()
-        return
-    assert result.exit_code == 0, result.output
-    assert f"Resumed {CLOUD}" in result.stdout
-    run.cloud_device.assert_called_once_with(CLOUD)
-    run.refresh.assert_awaited_once_with()
-    run.dispatch.assert_awaited_once_with("resume")
-    prompt.assert_awaited_once()
-    assert prompt.await_args is not None
-    assert ("charges may apply" in prompt.await_args.args[0]) == (
-        strategy != "subscription"
-    )
-
-
-@pytest.mark.parametrize("mode", ["included", "paid"])
-def test_subscription_resume_still_requires_approval_noninteractively(
+@pytest.mark.parametrize("mode", ["no_commerce", "included"])
+def test_restricted_billing_blocks_resume_even_with_yes(
     run: FakeRun, mode: str
 ) -> None:
     run.metadata = record(billing_strategy="subscription")
-    result = invoke("resume", CLOUD, "--billing", mode)
+    result = invoke("resume", CLOUD, "--billing", mode, "--yes")
+    assert result.exit_code == 1 and "--billing paid" in result.stderr
+    run.open.assert_not_called()
+    run.dispatch.assert_not_awaited()
+
+
+def test_paid_resume_warns_about_charges(
+    run: FakeRun, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run.metadata = record(billing_strategy="subscription")
+    prompt = interactive(monkeypatch, accepted=True)
+    result = invoke("resume", CLOUD, "--billing", "paid")
+    assert result.exit_code == 0, result.output
+    assert f"Resumed {CLOUD}" in result.stdout
+    run.cloud_device.assert_called_once_with(CLOUD)
+    run.refresh.assert_not_awaited()
+    run.dispatch.assert_awaited_once_with("resume")
+    prompt.assert_awaited_once_with(
+        "Approve device resume (charges may apply)?", default=False
+    )
+
+
+def test_paid_resume_still_requires_approval_noninteractively(run: FakeRun) -> None:
+    run.metadata = record(billing_strategy="subscription")
+    result = invoke("resume", CLOUD, "--billing", "paid")
     assert result.exit_code == 1 and "--yes" in result.stderr, result.output
     run.dispatch.assert_not_awaited()
 
@@ -266,19 +257,12 @@ def test_resume_declined_paid_consent_does_not_dispatch(
     run.dispatch.assert_not_awaited()
 
 
-@pytest.mark.parametrize("strategy", ["subscription", "minute"])
-@pytest.mark.parametrize("mode", ["included", "paid"])
 def test_resume_yes_supplies_explicit_consent_without_prompt(
-    run: FakeRun, monkeypatch: pytest.MonkeyPatch, strategy: str, mode: str
+    run: FakeRun, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    run.metadata = record(billing_strategy=strategy)
+    run.metadata = record()
     prompt = interactive(monkeypatch, accepted=False)
-    result = invoke("resume", CLOUD, "--billing", mode, "-y")
-    if mode == "included" and strategy == "minute":
-        assert result.exit_code == 1 and "--billing paid" in result.stderr
-        prompt.assert_not_awaited()
-        run.dispatch.assert_not_awaited()
-        return
+    result = invoke("resume", CLOUD, "--billing", "paid", "-y")
     assert result.exit_code == 0, result.output
     prompt.assert_not_awaited()
     run.dispatch.assert_awaited_once_with("resume")

@@ -451,4 +451,5 @@ class CloudPhoneNumber(PhoneNumber):
             if self._owned and not self._keep:
                 await self._numbers.delete(self.id)
                 self._owned = False
+            self._device_id = None
             self._resource_closed = True

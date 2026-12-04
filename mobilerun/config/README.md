@@ -119,6 +119,12 @@ arrival. Debug logging on `mobilerun.core.phone_number.cloud` shows progress.
 All shared settings are read afresh by `get_settings()`. Field names equal their
 case-sensitive environment names.
 
+For cloud API URLs, an explicit `base_url` (or `--base-url` on commands that
+offer it) takes precedence over `MOBILERUN_CLOUD_BASE_URL`. When that setting is
+unset or empty, the default is `https://api.mobilerun.ai/v1`. The old
+`MOBILERUN_BASE_URL` and `MOBILERUN_API_BASE_URL` names were CLI option aliases;
+they do not configure shared authenticated clients.
+
 | Section | Environment variables |
 | --- | --- |
 | Paths | `MOBILERUN_USER_CONFIG_DIR`, `MOBILERUN_CONFIG`, `MOBILERUN_CREDENTIALS_FILE`, `MOBILERUN_MACRO_DIRECTORY` (macro list; defaults to `<MOBILERUN_USER_CONFIG_DIR>/macros`), `MOBILERUN_LOG_LEVEL` |

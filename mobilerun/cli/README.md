@@ -240,7 +240,7 @@ mobilerun webhook ping ID
 mobilerun webhook delete ID --yes
 ```
 
-Enter the URL. Registration defaults to flow results (`workflow.step.emit`). Use the returned ID with `@cloud("my-function", webhook="<id>")` or as `endpointId` in a flow's `webhooks.send` step. To override the default, pass `--event-type EVENT` once per event; the backend validates the filter. Deploying and running a [sandbox flow](../sandbox/README.md#send-a-function-result-to-a-webhook) can incur charges.
+Enter the URL. Registration defaults to flow results (`workflow.step.emit`). Use the returned ID as `endpointId` in a flow's `webhooks.send` step. To override the default, pass `--event-type EVENT` once per event; the backend validates the filter.
 
 The interactive prompt echoes the URL as you type. With no ID, `get`, `ping` and `delete` let you pick an endpoint in a terminal. In noninteractive use, pass the endpoint ID and use `--yes` to confirm deletion. Delete only an endpoint you own or are authorized to remove. `ping` sends a signed test POST, reports the receiver's HTTP status if available, and exits nonzero if delivery fails.
 

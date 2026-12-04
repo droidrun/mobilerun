@@ -18,8 +18,11 @@ from mobilerun.cli.devices.utils.targets import adb_tcp_address, classify_target
 
 @click.command(short_help="Choose default device")
 @click.argument("target", required=False)
+@click.option("--config", "config_path", type=click.Path(exists=True, dir_okay=False))
 @run_command
-async def connect(target: str | None, run: AsyncMobilerun) -> None:
+async def connect(
+    target: str | None, config_path: str | None, run: AsyncMobilerun
+) -> None:
     """Choose the device Mobilerun uses by default (picker, ID, or host:port for network devices)."""
     if target is None and not is_interactive():
         raise click.ClickException("Pass a device id or host:port.")
@@ -64,5 +67,5 @@ async def connect(target: str | None, run: AsyncMobilerun) -> None:
         if not result.success:
             raise click.ClickException(f"Failed to connect to {target}")
         target = result.facts.get("transport_serial", result.serial)
-    save_default_device(target)
+    save_default_device(target, config_path=config_path)
     render.success(f"Connected {display_label(target)} (default device)")

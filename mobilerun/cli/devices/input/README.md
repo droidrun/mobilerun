@@ -7,7 +7,7 @@ opens its menu on a terminal or shows help.
 
 The CLI selects the device before prompting for missing input. Use `--device`
 when supplying a device without all positional operands.
-`long-press` uses a one-second swipe in place and is not available on iOS.
+`long-press` uses a one-second swipe in place and requires swipe support.
 
 ```sh
 mobilerun device input tap 200 200 emulator-5554

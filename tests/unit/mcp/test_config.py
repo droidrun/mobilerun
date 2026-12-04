@@ -1,5 +1,6 @@
 """Local MCP configuration and installer safety contracts."""
 
+import asyncio
 import json
 
 import pytest
@@ -515,16 +516,14 @@ def test_symlinked_config_preserved(tmp_path, monkeypatch):
 
 
 def test_atomic_write_uses_portable_chmod(tmp_path, monkeypatch):
-    from mobilerun.mcp import installer, utils
+    import os
 
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(
-        utils.os,
-        "fchmod",
-        lambda *args: pytest.fail("fchmod is not portable"),
-        raising=False,
-    )
-    assert installer.install("cursor", "user") == "installed"
+    from mobilerun.core.credentials.file import FileCredentials
+
+    monkeypatch.delattr(os, "fchmod", raising=False)
+    credentials = FileCredentials(tmp_path / "credentials.yaml")
+    asyncio.run(credentials.save(None, "account", {"password": "private"}))
+    assert (tmp_path / "credentials.yaml").is_file()
 
 
 def test_custom_agent_uses_registry_format(tmp_path, monkeypatch):

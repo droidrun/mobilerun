@@ -658,13 +658,3 @@ def test_included_minute_is_rejected_before_creation(monkeypatch):
     with pytest.raises(ValueError, match="subscription"):
         asyncio.run(task_demo.main(yes=True, billing=Billing.INCLUDED, plan="minute"))
     create.assert_not_called()
-
-
-def test_static_webhook_returns_result_without_a_device():
-    from tests.demos import webhook_static_demo
-
-    assert webhook_static_demo.main(webhook_static_demo.Input()).model_dump() == {
-        "message": "hello from mobilerun",
-        "source": "webhook-static-demo",
-        "ok": True,
-    }

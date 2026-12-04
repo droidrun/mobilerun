@@ -36,8 +36,8 @@ def test_retry_only_runs_after_consent(
     effects = []
     replies = []
 
-    @BillingPolicy.guard(Billing.PAID, operation="Buy Connect proxy")
     async def purchase(*, billing):
+        billing = BillingPolicy(billing).require(Billing.PAID, "Buy Connect proxy")
         effects.append(billing)
         return "proxy-id"
 
@@ -118,12 +118,12 @@ def test_nested_guard_rejects_second_attempt_with_explicit_billing_hint():
     attempts = []
     mutations = []
 
-    @BillingPolicy.guard(Billing.PAID, operation="Send SMS")
     async def send(*, billing):
+        billing = BillingPolicy(billing).require(Billing.PAID, "Send SMS")
         mutations.append(billing)
 
-    @BillingPolicy.guard(Billing.INCLUDED, operation="Run cloud task")
     async def prepare(*, billing):
+        billing = BillingPolicy(billing).require(Billing.INCLUDED, "Run cloud task")
         await send(billing=billing)
 
     def operation(mode):
@@ -153,8 +153,8 @@ from mobilerun.clients.cloud.billing_policy import BillingPolicy
 from mobilerun.utils.billing.retry import with_billing_retry
 from mobilerun.models.billing import Billing
 
-@BillingPolicy.guard(Billing.PAID)
 async def purchase(*, billing):
+    BillingPolicy(billing).require(Billing.PAID, "Buy Connect proxy")
     raise AssertionError('purchase must not run')
 
 try:
@@ -199,8 +199,8 @@ except KeyboardInterrupt:
 def test_retry_uses_exact_guard_minimum(monkeypatch, capsys, given, needed):
     attempts = []
 
-    @BillingPolicy.guard(needed, operation="Buy Connect proxy")
     async def purchase(*, billing):
+        billing = BillingPolicy(billing).require(needed, "Buy Connect proxy")
         return billing
 
     def operation(billing):
@@ -224,8 +224,8 @@ def test_retry_uses_exact_guard_minimum(monkeypatch, capsys, given, needed):
 def test_truthy_yes_does_not_authorize_noninteractive_retry():
     attempts = []
 
-    @BillingPolicy.guard(Billing.PAID, operation="Send SMS")
     async def send(*, billing):
+        billing = BillingPolicy(billing).require(Billing.PAID, "Send SMS")
         pytest.fail("unapproved charge")
 
     def operation(billing):
@@ -247,8 +247,8 @@ def test_truthy_yes_does_not_authorize_noninteractive_retry():
 def test_sdk_does_not_prompt_without_visible_terminal(
     monkeypatch, stdin_tty, stderr_tty
 ):
-    @BillingPolicy.guard(Billing.PAID, operation="Send SMS")
     async def send(*, billing):
+        billing = BillingPolicy(billing).require(Billing.PAID, "Send SMS")
         pytest.fail("unapproved charge")
 
     def unexpected_prompt(*args, **kwargs):

@@ -66,8 +66,8 @@ def test_cli_billing_retry(monkeypatch, mode, ttys, yes, answer, exit_code, atte
     purchased = []
     prompts = []
 
-    @BillingPolicy.guard(Billing.PAID, operation="Buy Connect proxy")
     async def purchase(*, billing):
+        billing = BillingPolicy(billing).require(Billing.PAID, "Buy Connect proxy")
         purchased.append(billing)
         return "proxy-id"
 

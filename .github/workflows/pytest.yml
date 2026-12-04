@@ -24,4 +24,4 @@ jobs:
         run: python -m pip install uv
 
       - name: Run unit tests
-        run: uv run --locked --extra sandbox --extra dev pytest tests/unit
+        run: uv run --locked --extra dev pytest tests/unit

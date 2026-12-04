@@ -61,8 +61,9 @@ the phone's state before retrying. `detach()` returns whether it removed a link.
 
 The caller closes the number. Close detaches a link made by this handle and
 releases a number purchased by this handle (unless `keep=True`). It neither
-detaches a pre-existing link nor releases a number supplied by ID. A closed
-handle cannot be reopened or used for backend operations.
+detaches a pre-existing link nor releases a number supplied by ID. Close clears
+the local `device_id` even if a pre-existing link remains on the server. A
+closed handle cannot be reopened or used for backend operations.
 
 Pass `extensions=[number]` to a local operator to expose `sms.messages` and
 `sms.wait_for_code`. Neither read needs an attached phone. `messages()` and

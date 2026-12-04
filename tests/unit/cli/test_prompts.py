@@ -283,7 +283,9 @@ def test_menu_connect_prompts_address(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(connect_module, "select_prompt", AsyncMock(side_effect=select))
     monkeypatch.setattr(connect_module, "text_prompt", AsyncMock(side_effect=text))
     saved = []
-    monkeypatch.setattr(connect_module, "save_default_device", saved.append)
+    monkeypatch.setattr(
+        connect_module, "save_default_device", lambda target, **kw: saved.append(target)
+    )
     result = CliRunner().invoke(device, [])
     assert result.exit_code == 0, result.output
     assert seen[-1] == "Add device by address (host:port)…"
@@ -335,7 +337,11 @@ def test_disconnect_clears_default(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(selection, "AsyncMobilerun", owner)
     saved = []
-    monkeypatch.setattr(disconnect_module, "save_default_device", saved.append)
+    monkeypatch.setattr(
+        disconnect_module,
+        "save_default_device",
+        lambda target, **kw: saved.append(target),
+    )
     result = CliRunner().invoke(device, ["disconnect"])
     assert result.exit_code == 0, result.output
     assert result.stdout.strip() == "✓ Disconnected serial-1"
@@ -425,14 +431,6 @@ def test_required_text_cancels_after_whitespace(
     assert result.exit_code == 0, result.output
     assert "Cancelled." in result.output
     assert "connected:" not in result.output
-
-
-def test_sandbox_deploy_requires_file_in_automation() -> None:
-    from mobilerun.cli.app import cli
-
-    result = CliRunner().invoke(cli, ["sandbox", "deploy"])
-    assert result.exit_code == 2
-    assert "Missing argument 'FILE'" in result.output
 
 
 def test_sync_confirmation_default_and_escape(monkeypatch):

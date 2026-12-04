@@ -49,7 +49,7 @@ assert result.exit_code == 0, result.output
 commands = {line.split()[0] for line in result.output.splitlines() if line.startswith("  ") and line.strip()}
 assert feature not in commands, result.output
 assert "mobilerun " + feature + " " not in result.output, result.output
-assert {"device", "sandbox", "mcp", "macro", "skills"} - {feature} <= commands
+assert {"device", "mcp", "macro", "skills"} - {feature} <= commands
 example = "mobilerun device --help" if feature == "skills" else "mobilerun skills install"
 assert example in result.output, result.output
 

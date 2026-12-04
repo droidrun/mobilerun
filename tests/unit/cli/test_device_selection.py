@@ -51,6 +51,7 @@ def core(monkeypatch):
 
     monkeypatch.setattr(selection, "AsyncMobilerun", Factory)
     return SimpleNamespace(
+        adb=adb,
         cloud=cloud,
         connect=connect,
         driver=driver,
@@ -118,7 +119,13 @@ def test_cloud_list_errors_are_fatal(monkeypatch, core):
 def test_bad_login_does_not_hide_local_state(core, tmp_path, monkeypatch, args):
     path = tmp_path / "bad.json"
     path.write_text("{")
-    monkeypatch.setattr(LoginStore, "from_settings", lambda: LoginStore(path))
+    credential_reads = []
+
+    def store():
+        credential_reads.append(core.adb.await_count)
+        return LoginStore(path)
+
+    monkeypatch.setattr(LoginStore, "from_settings", store)
     result = CliRunner().invoke(device, ["list", *args])
     assert "credentials" in result.stderr.lower()
     if "--cloud" in args:
@@ -128,6 +135,7 @@ def test_bad_login_does_not_hide_local_state(core, tmp_path, monkeypatch, args):
         assert json.loads(result.stdout)[0]["state"] == "device"
     else:
         assert result.exit_code == 0 and "usb" in result.stdout
+    assert credential_reads == ([0] if "--cloud" in args else [1])
 
 
 def test_list_marks_saved_default(core):

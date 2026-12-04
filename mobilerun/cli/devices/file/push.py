@@ -3,7 +3,7 @@ import posixpath
 from pathlib import Path
 
 import click
-from mobilerun_core import AsyncDevice
+from mobilerun_core import AsyncDevice, UnsupportedOperation
 
 from mobilerun.cli.devices.base.commands.source import SourceCommand
 from mobilerun.cli.devices.base.device import device_command
@@ -28,6 +28,12 @@ async def push(
     path: str | None, file_id: str | None, dest: str | None, device: AsyncDevice
 ) -> None:
     """Push a local or workspace file to a device."""
+    if not device.supports("push_file"):
+        raise UnsupportedOperation(
+            verb="push_file",
+            backend=device.info().backend,
+            reason="the connected device does not advertise file uploads",
+        )
     path, file_id = await select_source_async(path, file_id, apps=False)
     item = None
     workspace = Workspace()

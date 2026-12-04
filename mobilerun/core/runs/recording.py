@@ -20,6 +20,7 @@ from uuid import uuid4
 
 from mobilerun_core import Action, ActionCall, ActionEvent, AsyncDevice
 from pydantic import JsonValue
+from pydantic_core import to_jsonable_python
 
 from mobilerun.config.settings import get_settings
 from mobilerun.models import (
@@ -282,7 +283,7 @@ class ActionRecording:
 
     @asynccontextmanager
     async def extension_call(
-        self, name: str, arguments: Mapping[str, JsonValue]
+        self, name: str, arguments: Mapping[str, object]
     ) -> AsyncIterator[ExtensionOutcome]:
         """Group one authorized, validated tool call; await all its child work inside.
 
@@ -295,7 +296,17 @@ class ActionRecording:
             return
         if self._faulted:
             raise RuntimeError("Recording sink failed; finish the run")
-        projected = safe_json(dict(arguments), self.redactor)
+        try:
+            projected = safe_json(
+                to_jsonable_python(dict(arguments), fallback=lambda _: "***"),
+                self.redactor,
+            )
+        except Exception:
+            # A snapshot is evidence, not a prerequisite for executing the tool.
+            try:
+                projected = safe_json(dict(arguments), self.redactor)
+            except Exception:
+                projected = "***"
         before = await self._sample()
         started = datetime.now(UTC)
         scope = _ExtensionScope()

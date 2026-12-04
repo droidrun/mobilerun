@@ -59,7 +59,6 @@ _COMMANDS = {
 
 # Keep hidden commands addressable without importing command modules at startup.
 _HIDDEN_COMMANDS: frozenset[str] = frozenset()
-_REMOVABLE_FEATURES = frozenset({"sandbox", "mcp", "macro", "skills"})
 
 
 # Approved compatibility exception: diagnose the old command without forwarding it.
@@ -107,7 +106,7 @@ def _entry_package_exists(entry: metadata.EntryPoint) -> bool:
     if not module:
         return True
     parts = module.split(".", 2)
-    if len(parts) < 2 or parts[0] != "mobilerun" or parts[1] not in _REMOVABLE_FEATURES:
+    if len(parts) < 2 or parts[0] != "mobilerun":
         return True
     package = ".".join(parts[:2])
     if package in sys.modules:

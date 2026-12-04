@@ -27,7 +27,10 @@ def private_credential_writer(destination: Path) -> Iterator[TextIO]:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             if sys.platform != "win32" and os.name != "nt":
-                os.fchmod(stream.fileno(), 0o600)
+                if hasattr(os, "fchmod"):
+                    os.fchmod(stream.fileno(), 0o600)
+                else:
+                    os.chmod(path, 0o600)
             yield stream
         os.replace(path, destination)
     finally:

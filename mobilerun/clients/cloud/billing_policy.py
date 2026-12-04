@@ -2,16 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
-from functools import wraps
-from inspect import signature
-from typing import Literal, ParamSpec, TypeVar
+from collections.abc import Mapping
+from typing import Literal
 
 from mobilerun.errors.cloud import BillingError, BillingRequired
 from mobilerun.models.billing import Billing, ResourcePlan
-
-P = ParamSpec("P")
-R = TypeVar("R")
 
 
 class BillingPolicy:
@@ -57,29 +52,6 @@ class BillingPolicy:
         ):
             return "included_only"
         return "included"
-
-    @classmethod
-    def guard(
-        cls, minimum: Billing, *, operation: str | None = None
-    ) -> Callable[[Callable[P, R]], Callable[P, R]]:
-        """Authorize unbound sandbox entry points before creating their coroutine."""
-
-        def decorate(function: Callable[P, R]) -> Callable[P, R]:
-            sig = signature(function)
-
-            @wraps(function)
-            def guarded(*args: P.args, **kwargs: P.kwargs) -> R:
-                bound = sig.bind(*args, **kwargs)
-                bound.arguments["billing"] = cls(bound.arguments["billing"]).require(
-                    minimum,
-                    operation or function.__name__,
-                    invalid_operation=function.__name__,
-                )
-                return function(*bound.args, **bound.kwargs)
-
-            return guarded
-
-        return decorate
 
     @staticmethod
     def validate_create_params(params: Mapping[str, object]) -> None:

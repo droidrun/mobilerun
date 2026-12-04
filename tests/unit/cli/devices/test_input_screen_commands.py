@@ -96,14 +96,23 @@ def test_input_command_trace_and_acknowledgement(
     assert result.stderr == ""
 
 
-def test_long_press_rejects_ios_without_swiping(factory: SimpleNamespace) -> None:
+@pytest.mark.parametrize("supports_swipe", [False, True])
+def test_long_press_follows_swipe_capability(
+    factory: SimpleNamespace, supports_swipe: bool
+) -> None:
+    if not supports_swipe:
+        factory.driver.supported.discard("swipe")
     result = CliRunner().invoke(
         device, ["input", "long-press", "1", "2", "http://phone", "--ios"]
     )
-    assert result.exit_code == 1
-    assert result.stderr == "Error: long-press is not supported on iOS\n"
     assert len(factory.connected) == 1
-    assert factory.driver.calls == []
+    if supports_swipe:
+        assert result.exit_code == 0, result.output
+        assert factory.driver.calls == [("swipe", (1, 2, 1, 2), {"duration_ms": 1000})]
+    else:
+        assert result.exit_code == 1
+        assert result.stderr.startswith("Error: 'swipe' is not supported")
+        assert factory.driver.calls == []
 
 
 def test_tap_prompts_after_connecting_and_hides_url_secrets(factory, monkeypatch):
@@ -160,6 +169,18 @@ def test_unsupported_portal_clipboard_is_a_clean_error(factory, verb) -> None:
     assert result.stdout == ""
     assert result.stderr.startswith(f"Error: '{verb}_clipboard' is not supported")
     assert factory.driver.calls == []
+
+
+def test_unsupported_clipboard_set_does_not_prompt(factory, monkeypatch) -> None:
+    monkeypatch.setattr(pickers, "is_interactive", lambda: True)
+    prompt = AsyncMock(return_value="text")
+    monkeypatch.setattr(pickers, "text_prompt_async", prompt)
+    result = CliRunner().invoke(
+        device, ["input", "clipboard", "set", "--device", "serial"]
+    )
+    assert result.exit_code == 1
+    assert result.stderr.startswith("Error: 'set_clipboard' is not supported")
+    prompt.assert_not_awaited()
 
 
 def test_screenshot_saves_bytes_and_prints_path(

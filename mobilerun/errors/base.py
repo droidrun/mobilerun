@@ -167,7 +167,7 @@ _BILLING_OPERATIONS = frozenset(
         "retrieve",
         "run",
         "run_task",
-        "Sandbox deployment, endpoint run, or activation",
+        "Deployment, endpoint run, or activation",
         "save",
         "screenshots",
         "send",

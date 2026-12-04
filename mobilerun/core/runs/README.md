@@ -48,6 +48,11 @@ payload. Nested actions on this recorder's phone are grouped into the tool row.
 Await all spawned work before leaving the scope and do not interleave unrelated
 phone actions with it. Mask declared sensitive parameters before passing args
 and register newly learned values with `rec.redactor` before the scope exits.
+Arguments are snapshotted as JSON before dispatch, including enum values and
+Pydantic models. Failed rows keep the redacted snapshot for audit, but macro
+building only includes successful, replayable rows.
+Unsupported argument values are masked instead of blocking the tool call;
+masked rows are not replayable.
 
 `recording_scope(enabled=False)` suppresses rows in the current task and its
 children. A nested scope cannot lift an ancestor's veto. `recording_scope(by="agent")`

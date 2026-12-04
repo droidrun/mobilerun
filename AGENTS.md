@@ -22,7 +22,7 @@ examples, and dependency diagram.
 - `mobilerun/clients/`: account service adapters and shared client helpers.
 - `mobilerun/models/`, `config/`, `errors/`, `logs/`, `utils/`: shared types and support.
 - `mobilerun/cli/`: command groups and shared CLI helpers.
-- `mobilerun/macro/`, `sandbox/`, `skills/`: independent framework features.
+- `mobilerun/macro/`, `mcp/`, `skills/`: independent framework features.
 - `mobilerun-agents` (separate package): agent execution, integrations and agent commands.
 - `tests/unit/`: unit tests and opt-in real-world smoke tests.
 - `skills/`: git submodule; `hatch_build.py` bundles its files in the wheel.
@@ -36,10 +36,10 @@ for the CLI entry point and fake-driver exceptions.
 ## Where code goes
 
 **Could someone delete this folder and still use the rest of Mobilerun?**
-If yes, it belongs in an optional feature (`sandbox/`,
-`mcp/`, `macro/`, `skills/`); if not, put it in `core/` or a shared package.
-For example, `sandbox/` is removable; `core/webhooks/` is not, because the
-webhook CLI and sandbox both use it. In `mobilerun/`, `core/` holds domain
+If yes, it belongs in an optional feature (`mcp/`, `macro/`, `skills/`);
+if not, put it in `core/` or a shared package.
+For example, `macro/` is removable; `core/webhooks/` is not, because the
+webhook CLI uses it. In `mobilerun/`, `core/` holds domain
 interfaces that use a device, plus account resources. Native phone behavior lives
 in `mobilerun-core`. Account resources live in their own core folders or on
 `Workspace`. See the [topic map](mobilerun/core/README.md#topic-map).
@@ -56,8 +56,8 @@ are part of core, not features: they never get their own `settings.py`,
 `config/settings.py`, helpers in `utils/<topic>/`, errors in `errors/`, models in
 `models/`. Domain constants that callers need (e.g. a default event type) are
 exported from the subpackage's `__init__.py`; backend limits stay private in
-the module that uses them. Only feature packages (`macro/`, `mcp/`, `skills/`,
-`sandbox/`, `addons/`) own a `settings.py`.
+the module that uses them. Feature packages (`macro/`, `mcp/`, `skills/`,
+`addons/`) may own a `settings.py`.
 
 | New code | Location |
 | --- | --- |
@@ -80,11 +80,11 @@ Use Python 3.11–3.13. From the repository root:
 git submodule update --init
 python -m venv .venv
 source .venv/bin/activate
-pip install -e '.[sandbox,dev]'
+pip install -e '.[dev]'
 ```
 
 The equivalent uv-based setup is `uv venv` followed by
-`uv pip install -e '.[sandbox,dev]'`. Activate the environment before using the commands
+`uv pip install -e '.[dev]'`. Activate the environment before using the commands
 below, or invoke tools directly from `.venv/bin/`.
 
 ## Tests and checks
@@ -116,7 +116,7 @@ documented CI gate.
 Smoke tests are opt-in and can use real devices, cloud resources and LLM tokens.
 **Ask the user before running any paid smoke test, cloud operation or LLM call.**
 Review [smoke setup, costs and cleanup](tests/unit/smoke/README.md) first.
-Webhook smoke tests use `webhook.site`; paid sandbox runs delete the webhook endpoints they create.
+Webhook smoke tests use `webhook.site` and delete the webhook endpoints they create.
 
 ```bash
 # After approval: read-only checks can list cloud devices when a key is present.

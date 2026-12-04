@@ -24,7 +24,6 @@ from mobilerun.core.proxy import CloudSocks5Proxy
 from mobilerun.core.workspace import Workspace
 from mobilerun.errors import CloudAPIError, CloudPermissionDenied, CloudValidationError
 from mobilerun.models.billing import Billing
-from mobilerun.sandbox.clients import run_logs
 from mobilerun.utils.redaction import redact, secret_scope
 
 
@@ -102,17 +101,13 @@ def test_socks5_tool_masks_credentials_in_debug_log_records(
     )
 
 
-@pytest.mark.parametrize("kind", ["logs", "file"])
 @pytest.mark.parametrize("status", [200, 403])
-def test_signed_transfers_hide_queries(kind, status, monkeypatch, caplog, tmp_path):
+def test_signed_file_upload_hides_query(status, monkeypatch, caplog, tmp_path):
     url = "https://storage.invalid/blob?sig=first-canary"
-    redirected = "https://cdn.invalid/log?sig=second-canary"
     seen = []
 
     def respond(request):
         seen.append(str(request.url))
-        if kind == "logs" and len(seen) == 1:
-            return httpx.Response(302, headers={"Location": redirected})
         return httpx.Response(status, text="data")
 
     caplog.set_level(logging.INFO, logger="httpx")
@@ -123,25 +118,20 @@ def test_signed_transfers_hide_queries(kind, status, monkeypatch, caplog, tmp_pa
         lambda **kw: actual(transport=httpx.MockTransport(respond), **kw),
     )
     sdk = AsyncMock()
-    kw = {"billing": "no_commerce"}
-    if kind == "logs":
-        sdk.compute.runs.logs.return_value = {"url": url}
-        call = run_logs("id", client=sdk, **kw)
-    else:
-        path = tmp_path / "file.apk"
-        path.write_bytes(b"data")
-        monkeypatch.setattr(
-            cloud_connection, "cloud_client", lambda *a, **kw: nullcontext(sdk)
-        )
-        sdk.files.upload_url.return_value = NS(put_url=url, file_id="file")
-        sdk.files.confirm.return_value = NS(
-            file_id="file",
-            filename=path.name,
-            mime_type="application/octet-stream",
-            size_bytes=4,
-            created_at=None,
-        )
-        call = Workspace(**kw).upload_file(path)
+    path = tmp_path / "file.apk"
+    path.write_bytes(b"data")
+    monkeypatch.setattr(
+        cloud_connection, "cloud_client", lambda *a, **kw: nullcontext(sdk)
+    )
+    sdk.files.upload_url.return_value = NS(put_url=url, file_id="file")
+    sdk.files.confirm.return_value = NS(
+        file_id="file",
+        filename=path.name,
+        mime_type="application/octet-stream",
+        size_bytes=4,
+        created_at=None,
+    )
+    call = Workspace(billing="no_commerce").upload_file(path)
 
     text = ""
     if status == 403:
@@ -150,10 +140,9 @@ def test_signed_transfers_hide_queries(kind, status, monkeypatch, caplog, tmp_pa
         text = "".join(traceback.format_exception(err.value))
     else:
         asyncio.run(call)
-    assert seen == ([url, redirected] if kind == "logs" else [url])
-    for marker in ("first-canary", "second-canary"):
-        assert marker not in text
-        assert all(marker not in record.getMessage() for record in caplog.records)
+    assert seen == [url]
+    assert "first-canary" not in text
+    assert all("first-canary" not in record.getMessage() for record in caplog.records)
 
 
 def rejection(status, body):

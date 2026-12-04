@@ -3,7 +3,6 @@
 The base package discovers add-ons using installed distribution entry points.
 Discovery reads metadata without importing the add-on. First-party macro, mcp,
 and skills commands use the same mechanism in the `mobilerun` distribution.
-Sandbox registers its CLI group through the same entry-point mechanism.
 
 ## Write a plugin
 

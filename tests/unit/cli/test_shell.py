@@ -6,7 +6,9 @@ import logging
 import subprocess
 import sys
 from contextlib import contextmanager
+from importlib.metadata import EntryPoint
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import click
@@ -14,10 +16,22 @@ import pytest
 from click.testing import CliRunner
 from mobilerun_core import LocalDevices, PortalStatus, PortalUnavailable
 
+from mobilerun.addons import plugins
 from mobilerun.cli.app import cli
 from mobilerun.cli.base import menu
 
 completion = importlib.import_module("mobilerun.cli.base.completion")
+
+
+def test_root_help_hides_missing_first_party_plugin(monkeypatch):
+    entry = EntryPoint(
+        name="retired", value="mobilerun.retired.cli:command", group="mobilerun.cli"
+    )._for(SimpleNamespace(metadata={"Name": "mobilerun"}))
+    monkeypatch.setattr(plugins.metadata, "entry_points", lambda *, group: [entry])
+
+    result = CliRunner().invoke(cli, ["--help"])
+    assert result.exit_code == 0, result.output
+    assert "  retired " not in result.output
 
 
 class CompletionRunner(CliRunner):

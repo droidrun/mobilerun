@@ -17,14 +17,8 @@ from tests.support.devices import FakeDriver, fake_device
 from tests.support.paths import REPO_ROOT
 
 
-def test_import_does_not_load_agent_addon_or_deploy():
+def test_import_does_not_load_agent_addon():
     code = """import builtins
-import mobilerun.sandbox as sandbox
-
-def blocked(*args, **kwargs):
-    raise AssertionError('demo attempted deployment during import')
-
-sandbox.deploy = blocked
 original = builtins.__import__
 def guarded(name, *args, **kwargs):
     if name.startswith(('mobilerun.agents', 'mobilerun_agents')):
@@ -37,11 +31,6 @@ import tests.demos.intro_demo
         [sys.executable, "-c", code], capture_output=True, text=True
     )
     assert result.returncode == 0, result.stderr
-
-
-def test_sandbox_example_runs_locally():
-    greeting = intro_demo.hello(intro_demo.GreetingInput(name="Ada"))
-    assert greeting.message == "Hello, Ada!"
 
 
 def test_agent_demo_uses_public_operator(monkeypatch):
@@ -82,7 +71,7 @@ def test_main_without_agent_opens_borrowed_devices(monkeypatch):
     run = fake_run(monkeypatch, intro_demo, device, cloud)
     monkeypatch.setattr(intro_demo, "AGENT", False)
     monkeypatch.setattr(intro_demo, "cloud_client", Mock(), raising=False)
-    monkeypatch.setattr(intro_demo, "sandbox_and_skills", Mock())
+    monkeypatch.setattr(intro_demo, "print_skills", Mock())
     for name in (
         "local_demos",
         "cloud_demos",

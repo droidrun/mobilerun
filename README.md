@@ -67,8 +67,6 @@ uv add mobilerun
 uv tool install mobilerun
 ```
 
-Sandbox APIs require `pip install 'mobilerun[sandbox]'`.
-
 Local AI agents require `mobilerun-agents`, a separate add-on that is not yet publicly published. There is no public pip or uv install command for the add-on. The base CLI, direct device actions and macros do not require it.
 
 ## 60-second quickstart
@@ -103,7 +101,7 @@ asyncio.run(main())
 - **Screens:** Use `ScreenProvider` for prompt-ready UI and optional screenshots.
 - **Recording:** Capture action timings or add before/after screenshots and UI state.
 - **Structured output:** Return typed results from tasks.
-- **Webhooks:** Send [sandbox function results](mobilerun/sandbox/README.md#send-a-function-result-to-a-webhook) to an HTTPS receiver.
+- **Webhooks:** [Register and test HTTPS endpoints](mobilerun/core/webhooks/README.md) for cloud events.
 - **Custom tools:** Declare extension methods with `@function` and pass the extensions to an operator.
 - **Docker:** The repository's [Dockerfile](Dockerfile) builds a container whose entrypoint is the Mobilerun CLI.
 
@@ -261,7 +259,7 @@ mobilerun webhook register https://receiver.example/results
 mobilerun webhook ping ENDPOINT_ID
 ```
 
-Save the one-time signing secret securely. Registration creates an endpoint but does not purchase resources. To deliver results, pass the ID to `@cloud("daily-report", webhook="<endpoint-id>")`. Deploying and running the sandbox flow can incur charges. See the [webhook CLI](mobilerun/cli/README.md#webhook) and [Python API](mobilerun/core/webhooks/README.md).
+Save the one-time signing secret securely. Registration creates an endpoint but does not purchase resources. Use the endpoint ID in the cloud workflow that sends the results. See the [webhook CLI](mobilerun/cli/README.md#webhook) and [Python API](mobilerun/core/webhooks/README.md).
 
 ### Structured output
 

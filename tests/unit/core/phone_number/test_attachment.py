@@ -124,7 +124,9 @@ def test_close_leaves_existing_server_link_when_not_created_here(phone):
         sdk = PhoneNumbers("new")
         number = await CloudPhoneNumber("new", client=sdk.client)
         await number.attach(phone)
+        assert number.device_id == "phone"
         await number.close()
+        assert number.device_id is None
         assert sdk.current == "new" and sdk.writes == []
 
     asyncio.run(run())

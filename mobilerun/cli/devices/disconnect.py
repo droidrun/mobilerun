@@ -14,10 +14,13 @@ from mobilerun.config.loader import ConfigLoader
 
 @click.command()
 @click.argument("target", required=False)
+@click.option("--config", "config_path", type=click.Path(exists=True, dir_okay=False))
 @run_command
-async def disconnect(target: str | None, run: AsyncMobilerun) -> None:
+async def disconnect(
+    target: str | None, config_path: str | None, run: AsyncMobilerun
+) -> None:
     """Clear the default, or disconnect a specific network device."""
-    default = ConfigLoader.load(None).device.serial
+    default = ConfigLoader.load(config_path).device.serial
     if target is None:
         if default is None:
             click.echo("No default device.")
@@ -39,5 +42,5 @@ async def disconnect(target: str | None, run: AsyncMobilerun) -> None:
         if not result.success:
             raise click.ClickException(f"Failed to disconnect {label}")
     if target == default:
-        save_default_device(None)
+        save_default_device(None, config_path=config_path)
     render.success(f"Disconnected {label}")

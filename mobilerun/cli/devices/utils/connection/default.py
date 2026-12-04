@@ -19,6 +19,8 @@ def device_target(
     return config.serial, kind
 
 
-def save_default_device(serial: str | None) -> None:
+def save_default_device(serial: str | None, *, config_path: str | None = None) -> None:
     """Persist the selected device without replacing other settings."""
-    ConfigLoader.update(lambda config: setattr(config.device, "serial", serial))
+    ConfigLoader.update(
+        lambda config: setattr(config.device, "serial", serial), config_path=config_path
+    )

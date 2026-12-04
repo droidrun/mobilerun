@@ -5,8 +5,8 @@
 after confirmation. Transfer progress goes to stderr; paths and JSON stay on stdout.
 `--dest` names a device directory; without it, uploads go to `/sdcard/Download`
 or, for images and videos, `/sdcard/DCIM/Camera`. Local ADB uploads also scan
-images and videos. The CLI selects the device before asking for a missing path
-or source. Pass `--yes` to approve `rm` without a prompt; scripts must pass it
+images and videos. The CLI checks upload support before asking for a missing
+path or source. Pass `--yes` to approve `rm` without a prompt; scripts must pass it
 explicitly.
 
 ```sh
