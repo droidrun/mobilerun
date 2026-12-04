@@ -373,3 +373,13 @@ def test_review_exec_preserves_stdout(sdk):  # noqa: F811
     result = invoke("exec", ID, "printf 'X\n\n'")
     assert result.exit_code == 0, result.output
     assert result.stdout == "X\n\n"
+
+
+def test_exec_keeps_ansi_when_not_a_tty(sdk):  # noqa: F811
+    sdk.client.compute.sandboxes.exec.return_value = command(
+        stdout="\x1b[31mX\x1b[0m\n", stderr="\x1b[32mY\x1b[0m\n"
+    )
+    result = invoke("exec", ID, "ls")
+    assert result.exit_code == 0, result.output
+    assert result.stdout == "\x1b[31mX\x1b[0m\n"
+    assert result.stderr == "\x1b[32mY\x1b[0m\n"

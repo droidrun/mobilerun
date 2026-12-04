@@ -6,6 +6,7 @@ from pathlib import Path
 
 import click
 
+from mobilerun.cli.files import refuse_existing, write_file
 from mobilerun.cli.options import (
     TIMEOUT_EXIT_CODE,
     Group,
@@ -19,10 +20,8 @@ from mobilerun.cli.options import (
     json_option,
     no_input_option,
     print_models,
-    refuse_existing,
     stdout,
     verbose_option,
-    write_file,
 )
 
 # Server-side long-poll for the first exec response, and the extra wait for it to finish.
@@ -177,9 +176,9 @@ def exec_sandbox(
         emit(result.model_dump(mode="json", by_alias=True), json_output=True)
     else:
         if result.stdout:
-            click.echo(result.stdout, file=stdout(), nl=False)
+            click.echo(result.stdout, file=stdout(), nl=False, color=True)
         if result.stderr:
-            click.echo(result.stderr, err=True, nl=False)
+            click.echo(result.stderr, err=True, nl=False, color=True)
     if result.status == "running":
         click.echo(
             f"Command {result.command_id} is still running and may still finish "

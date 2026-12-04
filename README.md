@@ -400,7 +400,8 @@ mobilerun function delete hello.py --all --yes
 immutable version when that name exists. `--name` overrides the name;
 `--description` applies to a new function, and `--manifest` reads manifest JSON.
 It waits up to 60 seconds for inspection; `--no-wait` returns immediately.
-A rejected version exits 1; a pending upload exits 0 and explains how to check it.
+A rejected version exits 1; a pending upload with `--no-wait` exits 0 and says it is
+still pending; a wait that times out exits 124.
 `list --name NAME` filters by exact name; `versions NAME_OR_ID` lists versions.
 `show` and `pull` select the latest version by default, or accept `--version N`.
 `pull` verifies SHA-256 and requires `--force` to overwrite an existing file.
@@ -414,8 +415,8 @@ automation. `--no-input` prevents prompts, and requires `--yes`.
 pins a version. Cloud runs cannot target a device. Inherited `MOBILERUN_TARGET` and
 `MOBILERUN_DEVICE` settings are ignored for cloud runs; explicit device flags
 require `--local`.
-`--wait` waits up to 60 seconds for completion (`--timeout SECONDS` changes this
-wait budget) and then up to 60 seconds for logs,
+`--wait` waits up to 60 seconds for completion and logs together (`--timeout SECONDS`
+changes this one budget),
 using the SDK's `Run.wait_logs()` before obtaining a download link. JSON output
 includes `logDownload`; human output prints the result and logs URL.
 `logs RUN_ID` also waits for logs to settle. Unavailable or expired logs give an

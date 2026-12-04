@@ -15,6 +15,7 @@ from pathlib import Path
 import click
 from click.core import ParameterSource
 
+from mobilerun.cli.files import refuse_existing, write_file
 from mobilerun.cli.options import (
     INVALID_EXIT_CODE,
     TIMEOUT_EXIT_CODE,
@@ -35,10 +36,8 @@ from mobilerun.cli.options import (
     print_model,
     print_models,
     redact_secrets,
-    refuse_existing,
     target_option,
     verbose_option,
-    write_file,
 )
 
 # Total wait for inspection, validation, cloud runs and logs.
@@ -169,10 +168,7 @@ def _check_remote(path, wait, api_url, json_output):
     elif item.valid:
         _emit_summary(document)
     if pending:
-        click.echo(
-            f"Validation still pending; run `mobilerun function check {path} --remote` again.",
-            err=True,
-        )
+        click.echo(f"Validation {item.id} is still pending.", err=True)
         if wait:
             raise click.exceptions.Exit(TIMEOUT_EXIT_CODE)
         return
@@ -532,7 +528,14 @@ def _emit_run(run, json_output, *, log_download=None):
 
 
 def _poll_until(
-    client, item, fetch, is_final, first_pause=1, pause=2, resource_id=None
+    client,
+    item,
+    fetch,
+    is_final,
+    first_pause=1,
+    pause=2,
+    resource_id=None,
+    version=None,
 ):
     import httpx
     from mobilerun_sdk import APIConnectionError, APIError
@@ -558,7 +561,10 @@ def _poll_until(
         except APIConnectionError:
             break
         except APIError as exc:
-            click.echo(f"Created {resource_id or item.id}; polling failed.", err=True)
+            created = resource_id or item.id
+            if version is not None:
+                created = f"{created} version {version}"
+            click.echo(f"Created {created}; polling failed.", err=True)
             converted = convert_api_error(exc)
             raise click.ClickException(converted[0]) from None
         delay = pause
@@ -641,6 +647,7 @@ def push_function(
                 ).data,
                 lambda value: value.status != "pending_inspection",
                 resource_id=item.id,
+                version=pushed.version,
             )
             item.latest_version = pushed
     _print_function(item, json_output)

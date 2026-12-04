@@ -431,7 +431,9 @@ def test_check_remote_no_wait(sdk, file, clock):
     result = check(file, "--no-wait")
     assert result.exit_code == 0, result.output
     assert result.stdout == f"{ID1}\n"
-    assert f"mobilerun function check {file} --remote" in result.stderr
+    assert f"Validation {ID1} is still pending." in result.stderr
+    assert "again" not in result.stderr
+    assert "--remote" not in result.stderr
     assert clock.sleeps == []
     sdk.functions.validations.retrieve.assert_not_called()
 
@@ -1088,3 +1090,17 @@ def test_review_validation_poll_timeout_stays_pending(sdk, file, clock):
     assert result.exit_code == 124, result.output
     assert result.stdout == f"{ID1}\n"
     assert "still pending" in result.stderr
+
+
+def test_push_poll_failure_names_function_and_version(sdk, file, clock):
+    sdk.functions.list.return_value = page()
+    sdk.functions.create.return_value.data = record(status="pending_inspection")
+    request = httpx.Request("GET", "https://example.test/v1/versions")
+    sdk.functions.versions.retrieve.side_effect = APIStatusError(
+        "gone",
+        response=httpx.Response(404, request=request),
+        body={"code": "not_found", "message": "Version not found"},
+    )
+    result = invoke("push", file)
+    assert result.exit_code == 1, result.output
+    assert f"Created {ID2} version 2; polling failed." in result.stderr
