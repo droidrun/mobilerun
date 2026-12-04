@@ -76,6 +76,9 @@ def test_tree_and_short_options():
         "doctor",
         "env",
         "completion",
+        "function",
+        "routine",
+        "sandbox",
     }
     assert set(cli.commands["device"].commands) == {
         "list",
@@ -107,6 +110,7 @@ def test_tree_and_short_options():
         "-c": "--config",
         "-v": "--verbose",
         "-j": "--json",
+        "-o": "--output",
         "-p": "--provider",
         "-m": "--model",
         "-u": "--llm-url",
@@ -909,3 +913,32 @@ def test_device_commands_do_not_accept_tcp_or_unused_list_flags():
         ), path
     for flag in ("-a", "-d", "-P"):
         assert runner.invoke(cli, ["device", "list", flag, "x"]).exit_code == 2
+
+
+@pytest.mark.parametrize(
+    "environment,expected",
+    [
+        ({"MOBILERUN_BASE_URL": "https://new.invalid"}, "https://new.invalid"),
+        (
+            {"MOBILERUN_API_BASE_URL": "https://legacy.invalid"},
+            "https://legacy.invalid",
+        ),
+        (
+            {
+                "MOBILERUN_BASE_URL": "https://new.invalid",
+                "MOBILERUN_API_BASE_URL": "https://legacy.invalid",
+            },
+            "https://new.invalid",
+        ),
+    ],
+)
+def test_review_env_base_url_resolution(monkeypatch, environment, expected):
+    monkeypatch.delenv("MOBILERUN_BASE_URL", raising=False)
+    result = CliRunner().invoke(cli, ["env", "-j"], env=environment)
+    assert result.exit_code == 0, result.output
+    rows = {row["variable"]: row for row in json.loads(result.stdout)}
+    assert rows["MOBILERUN_BASE_URL"] == {
+        "variable": "MOBILERUN_BASE_URL",
+        "value": expected,
+        "source": "env",
+    }
