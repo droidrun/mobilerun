@@ -33,6 +33,7 @@ from mobilerun.macro import build_macro
 from mobilerun.macro.builder import load_macro
 from mobilerun.macro.errors import MacroError
 from mobilerun.macro.player import MacroPlayer
+from mobilerun.models import SmsMessage
 from mobilerun.utils.redaction import redact, secret_scope
 from tests.support.devices import FakeDriver, fake_device
 
@@ -101,6 +102,29 @@ async def test_verification_code_is_masked_and_not_replayed(
     assert typed["ok"] and typed["args"]["text"] == "***"
     macro = build_macro(rec.run_dir / "steps.jsonl", "tap-only")
     assert [(step.i, step.action.name) for step in load_macro(macro)] == [(1, "tap")]
+
+
+@pytest.mark.anyio
+async def test_recording_masks_code_in_mapped_message(tmp_path, monkeypatch):
+    canary = "761823"
+    item = SimpleNamespace(
+        id="sms",
+        direction="inbound",
+        body=f"Your code is {canary}",
+        peer_number=None,
+        detected_sender=None,
+        status="received",
+        occurred_at=datetime.now(UTC),
+    )
+    monkeypatch.setattr(numbers.Numbers, "messages", AsyncMock(return_value=[item]))
+    number = CloudPhoneNumber("existing")
+    phone = fake_device()
+    async with ActionRecording(phone, runs_dir=tmp_path) as rec:
+        (message,) = await number.messages()
+        assert isinstance(message, SmsMessage)
+        await phone.type(canary)
+    assert_absent_from_run(rec.run_dir, canary)
+    assert rows(rec.run_dir)[0]["args"]["text"] == "***"
 
 
 @pytest.mark.anyio

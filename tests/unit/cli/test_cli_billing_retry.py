@@ -4,6 +4,7 @@ import asyncio
 import json
 import sys
 from contextlib import asynccontextmanager, contextmanager
+from datetime import datetime, timezone
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
@@ -136,6 +137,17 @@ def test_resource_cli_requires_billing_and_charge_consent(
         )
         args += ["--country", "US"]
     elif command == "number send":
+        mutate.return_value = NS(
+            data=NS(
+                id="m1",
+                direction="outbound",
+                status="queued",
+                occurred_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                body=None,
+                peer_number=None,
+                detected_sender=None,
+            )
+        )
         args += ["number-id", "+15550100", "hello"]
     if plan is not None:
         args += ["--plan", plan]
@@ -197,7 +209,19 @@ def test_typed_sms_records_one_explicit_schema_two_outcome(tmp_path, mode):
     from tests.support.devices import fake_device
     from tests.support.macro import read_run_steps
 
-    send = AsyncMock()
+    send = AsyncMock(
+        return_value=NS(
+            data=NS(
+                id="m1",
+                direction="outbound",
+                status="queued",
+                occurred_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                body="hello",
+                peer_number=None,
+                detected_sender=None,
+            )
+        )
+    )
     release = AsyncMock()
     retrieve = AsyncMock(
         return_value=NS(

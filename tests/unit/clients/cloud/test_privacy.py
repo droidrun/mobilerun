@@ -131,7 +131,7 @@ def test_signed_file_upload_hides_query(status, monkeypatch, caplog, tmp_path):
         size_bytes=4,
         created_at=None,
     )
-    call = Workspace(billing="no_commerce").upload_file(path)
+    call = Workspace(billing="no_commerce").upload_file(path, billing="paid")
 
     text = ""
     if status == 403:

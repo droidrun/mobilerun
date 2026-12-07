@@ -230,10 +230,17 @@ def redact(text: str) -> str:
     return _redact_variants(text, variants)
 
 
-def remember_scoped_secrets(*values: str) -> None:
-    """Register trusted secret values in the current scope and enclosing recorders."""
+def remember_scoped_secrets(*values: str, include_enclosing: bool = False) -> None:
+    """Register trusted secrets in the current scope and enclosing recorders.
+
+    With ``include_enclosing``, also register in scopes visible to ``redact``
+    within the current run's isolation boundary.
+    """
     if values:
-        for redactor in _scoped_redactors(recording_ingress=True):
+        redactors = set(_scoped_redactors(recording_ingress=True))
+        if include_enclosing:
+            redactors.update(_scoped_redactors())
+        for redactor in redactors:
             redactor.remember_sensitive(values)
 
 

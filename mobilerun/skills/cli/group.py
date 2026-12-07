@@ -3,12 +3,13 @@
 import click
 
 from mobilerun.cli.base.menu import MenuGroup
-from mobilerun.version import PLUGIN_API_VERSION as PLUGIN_API_VERSION
 
 from .install import install_command
 from .list import list_command
 from .show import show_command
 from .uninstall import uninstall_command
+
+PLUGIN_API_VERSION = 1
 
 
 @click.group(cls=MenuGroup)

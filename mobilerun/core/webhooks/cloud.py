@@ -18,12 +18,13 @@ from mobilerun.models.webhooks import WebhookEndpoint
 from mobilerun.utils.redaction import secret_scope
 from mobilerun.utils.webhooks.urls import validate_webhook_url
 
+from .base import Webhooks
 from .helpers.requests import request_webhook
 
 DEFAULT_WEBHOOK_EVENT = "workflow.step.emit"
 
 
-class CloudWebhooks:
+class CloudWebhooks(Webhooks):
     """Each operation closes its own client. Finding an endpoint does not transfer ownership."""
 
     def __init__(self, *, billing: Billing | str | None = None) -> None:

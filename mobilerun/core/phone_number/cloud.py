@@ -7,14 +7,17 @@ import inspect
 import logging
 from collections.abc import Awaitable, Generator
 from datetime import datetime, timezone
+from types import TracebackType
 from typing import Any, Self, TypeVar
 
 from mobilerun_core import AsyncDevice
 from mobilerun_sdk import APIError
+from mobilerun_sdk.types.numbers.message_list_response import Item as HistoryMessage
+from mobilerun_sdk.types.numbers.message_send_response import Data as SentMessage
 
 from mobilerun.clients.cloud.billing_policy import BillingPolicy
 from mobilerun.clients.cloud.errors import CloudErrorMapper
-from mobilerun.clients.cloud.numbers import MessageItem, MessageSendResponse, Numbers
+from mobilerun.clients.cloud.numbers import Numbers
 from mobilerun.clients.cloud.payments import PaymentFlow
 from mobilerun.config.settings import get_settings
 from mobilerun.core.extensions import function
@@ -27,17 +30,18 @@ from mobilerun.errors import (
     PurchaseInProgress,
 )
 from mobilerun.errors.cloud import CloudAPIError, NumberAttachmentConflict
+from mobilerun.models import SmsMessage
 from mobilerun.models.billing import Billing, ResourcePlan
 from mobilerun.models.checkout import (
     AWAITING_PAYMENT,
     CheckoutCallback,
     PaymentSnapshot,
 )
+from mobilerun.models.context import ContextItem
 from mobilerun.models.tool_call import ToolCallInfo
 from mobilerun.utils.checkout.presentation import CheckoutMode, checkout_callback
 from mobilerun.utils.codes import extract_code, verification_read_codes, wait_for_code
 from mobilerun.utils.redaction import remember_scoped_secrets, secret_scope
-from mobilerun.utils.timestamps import to_api_timestamp
 from mobilerun.utils.tools.dispatch import authorize_tool
 
 logger = logging.getLogger(__name__)
@@ -179,6 +183,17 @@ class CloudPhoneNumber(PhoneNumber):
     async def __aenter__(self) -> Self:
         return await self
 
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        await self.close()
+
+    async def context(self) -> tuple[ContextItem, ...]:
+        return (ContextItem(self.name, "phone_number", {"number": self.phone_number}),)
+
     async def wait_ready(self, *, timeout: float | None = None) -> Self:
         """Wait for GET number data.state=active; payment is never automated."""
         self._ensure_open()
@@ -247,7 +262,7 @@ class CloudPhoneNumber(PhoneNumber):
         return result
 
     @function
-    async def messages(self, *, after: datetime | None = None) -> list[MessageItem]:
+    async def messages(self, *, after: datetime | None = None) -> list[SmsMessage]:
         """List inbound messages received by this number."""
         async with self._lock:
             self._ensure_open()
@@ -257,26 +272,48 @@ class CloudPhoneNumber(PhoneNumber):
             )
             return history
 
-    async def _incoming_messages(self, after: datetime | None) -> list[MessageItem]:
-        return await self._numbers.messages(
+    async def _incoming_messages(self, after: datetime | None) -> list[SmsMessage]:
+        items = await self._numbers.messages(
             self.id,
-            after=to_api_timestamp(after) if after is not None else None,
+            after=after,
             direction="inbound",
+        )
+        return [self._to_sms(item) for item in items]
+
+    @staticmethod
+    def _to_sms(item: HistoryMessage | SentMessage) -> SmsMessage:
+        return SmsMessage(
+            id=item.id,
+            direction=item.direction,
+            status=item.status,
+            occurred_at=item.occurred_at,
+            body=item.body,
+            peer_number=item.peer_number,
+            detected_sender=item.detected_sender,
         )
 
     async def send(
         self, to: str, text: str, *, billing: Billing | str | None = None
-    ) -> MessageSendResponse:
+    ) -> SmsMessage:
         """Send an SMS message to a phone number."""
         label = f"{self.name}.send"
         authorize_tool(ToolCallInfo(label, label, frozenset({"to", "text"})))
         async with self._lock:
             self._ensure_open()
-            with secret_scope(to, text):
-                try:
-                    return await self._numbers.send(self.id, to, text, billing=billing)
-                except CloudAPIError as exc:
-                    failure = exc
+            try:
+                with secret_scope(to, text):
+                    response = await self._numbers.send(
+                        self.id, to, text, billing=billing
+                    )
+                    message = self._to_sms(response.data)
+            except CloudAPIError as exc:
+                failure = exc
+            else:
+                remember_scoped_secrets(
+                    *(value for value in (message.body, message.peer_number) if value),
+                    include_enclosing=True,
+                )
+                return message
         # Preserve billing and cloud error types, without the SDK error body.
         failure.__context__ = None
         raise failure.with_traceback(None) from None

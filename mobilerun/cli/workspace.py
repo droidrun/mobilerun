@@ -8,12 +8,14 @@ from dataclasses import asdict
 import click
 
 from mobilerun.cli.base import render
+from mobilerun.cli.base.billing import billing_option, confirm_paid_action
 from mobilerun.cli.base.cleanup import cleanup
 from mobilerun.cli.base.errors import safe_error_message
 from mobilerun.cli.base.menu import MenuGroup, PromptingArgument
 from mobilerun.cli.base.prompts import SelectChoice
 from mobilerun.cli.base.run import coro
 from mobilerun.core.workspace import Workspace
+from mobilerun.models.billing import Billing
 
 
 def file_choices(ctx: click.Context) -> list[SelectChoice]:
@@ -44,17 +46,22 @@ def files() -> None:
 
 @files.command("upload")
 @click.option("--json", "as_json", is_flag=True)
+@click.option("--yes", "-y", is_flag=True, help="Approve without prompting.")
+@billing_option(minimum=Billing.PAID, operation="Prepare file upload")
 @click.argument(
     "paths", nargs=-1, required=True, type=click.Path(exists=True, dir_okay=False)
 )
 @coro
-async def upload_files(paths: tuple[str, ...], as_json: bool) -> None:
+async def upload_files(
+    paths: tuple[str, ...], as_json: bool, yes: bool, billing: Billing
+) -> None:
     """Upload local files to the workspace."""
+    await confirm_paid_action("Upload workspace files", yes=yes)
     entries = []
     for path in paths:
         click.echo(f"Uploading {path}…", err=True)
         try:
-            item = await Workspace().upload_file(path)
+            item = await Workspace().upload_file(path, billing=billing)
         except (click.Abort, click.exceptions.Exit):
             raise
         except Exception as exc:
@@ -195,14 +202,17 @@ async def list_apps(as_json: bool) -> None:
 
 @apps.command("upload")
 @click.option("--json", "as_json", is_flag=True)
+@click.option("--yes", "-y", is_flag=True, help="Approve without prompting.")
+@billing_option(minimum=Billing.PAID, operation="Prepare cloud app upload")
 @click.argument(
     "apk", cls=PromptingArgument, type=click.Path(exists=True, dir_okay=False)
 )
 @coro
-async def upload_app(apk: str, as_json: bool) -> None:
+async def upload_app(apk: str, as_json: bool, yes: bool, billing: Billing) -> None:
     """Upload an APK to the workspace."""
+    await confirm_paid_action("Upload a workspace APK", yes=yes)
     click.echo(f"Uploading {apk}…", err=True)
-    item = await Workspace().upload_app(apk)
+    item = await Workspace().upload_app(apk, billing=billing)
     if as_json:
         click.echo(
             json.dumps(

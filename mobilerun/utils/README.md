@@ -63,6 +63,9 @@ scope. Nested temporary scopes inherit existing masks and taint but don't change
 their parent. Trusted readers and credential providers use
 `remember_scoped_secrets(*values)` to register values in the current redactor and
 all enclosing recording redactors without affecting later independent runs.
+Successful SMS sends use `include_enclosing=True` to keep returned secrets
+masked after temporary tool scopes exit, without crossing an independent run's
+redaction boundary.
 
 Recorders open a scope that keeps surrounding masks visible. Framework mailbox
 and phone-number readers register returned verification codes in the current

@@ -1,14 +1,17 @@
 """Bound SDK operations for cloud tasks."""
 
-from collections.abc import AsyncGenerator, Iterable
-from typing import Literal, Required, Unpack
+from collections.abc import AsyncGenerator, Mapping
+from typing import Unpack
 
+import httpx
+from mobilerun_sdk import NotGiven, Omit, not_given
 from mobilerun_sdk.types import (
     TaskGetStatusResponse,
     TaskGetTrajectoryResponse,
     TaskRunResponse,
     TaskStopResponse,
 )
+from mobilerun_sdk.types import TaskRunParams as TaskRunParams
 from mobilerun_sdk.types.task_run_params import Credential as Credential
 from mobilerun_sdk.types.tasks import ScreenshotListResponse
 
@@ -17,45 +20,38 @@ from mobilerun.clients.cloud.types import RequestOptions
 from mobilerun.models.billing import Billing
 
 
-class TaskRunOptions(RequestOptions, total=False):
-    """SDK options for submitting a task, with device and task required."""
-
-    device_id: Required[str]
-    task: Required[str]
-    accessibility: bool
-    apps: list[str] | tuple[str, ...]
-    continue_on_failure: bool
-    credentials: Iterable[Credential]
-    display_id: int
-    execution_timeout: int
-    files: list[str] | tuple[str, ...]
-    humanize: bool
-    internal: bool
-    llm_model: str
-    max_steps: int
-    output_schema: dict[str, object] | None
-    reasoning: bool
-    recording_enabled: bool
-    stealth: bool
-    subagent_model: str
-    system_prompt: str | None
-    temperature: float
-    vision: bool
-    vpn_country: Literal["US", "BR", "FR", "DE", "IN", "JP", "KR", "ZA"] | None
-    idempotency_key: str | None
-
-
 class Tasks(CloudResource):
     """Operate on the cloud tasks of one account."""
 
     async def run(
-        self, *, billing: Billing | str | None = None, **params: Unpack[TaskRunOptions]
+        self,
+        *,
+        billing: Billing | str | None = None,
+        extra_headers: Mapping[str, str | Omit] | None = None,
+        extra_query: Mapping[str, object] | None = None,
+        extra_body: object = None,
+        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        idempotency_key: str | None = None,
+        **params: Unpack[TaskRunParams],
     ) -> TaskRunResponse:
         """Run a task on an existing phone."""
         mode = self._billing_policy(billing).require_task_run()
+        options: RequestOptions = {}
+        if extra_headers is not None:
+            options["extra_headers"] = extra_headers
+        if extra_query is not None:
+            options["extra_query"] = extra_query
+        if extra_body is not None:
+            options["extra_body"] = extra_body
+        if timeout is not not_given:
+            options["timeout"] = timeout
         async with self._client(mode) as sdk:
             with self._errors("Run cloud task"):
-                return await sdk.tasks.run(**params)
+                if idempotency_key is not None:
+                    return await sdk.tasks.run(
+                        **params, **options, idempotency_key=idempotency_key
+                    )
+                return await sdk.tasks.run(**params, **options)
 
     async def progress(self, task_id: str) -> AsyncGenerator[str, None]:
         """Yield SSE lines with transport failures mapped."""

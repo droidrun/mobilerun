@@ -42,10 +42,11 @@ substitutes a minute plan, or bypasses core approval.
 
 ```python
 from mobilerun.clients.cloud.billing_policy import BillingPolicy
+from mobilerun.models import Billing
 from mobilerun_core import ConnectProxyRef
 
 # Can incur per-minute charges. The factory's HITL gate must approve creation.
-BillingPolicy().require_cloud_creation("minute")
+BillingPolicy().require(Billing.PAID, "Create cloud phone")
 phone = await run.create_cloud(proxy=ConnectProxyRef(id=proxy_id), plan="minute")
 async with phone:
     await phone.observe()
@@ -65,14 +66,14 @@ apps and files, and [CloudWebhooks](../../core/webhooks/README.md) for endpoints
 
 ## App library
 
-`Workspace().upload_app(path)` uses core to inspect an APK with Android build-tools `aapt`,
+`Workspace().upload_app(path, billing="paid")` uses core to inspect an APK with Android build-tools `aapt`,
 hashes it, and uploads it to the cloud library. Install Android SDK build-tools
 and set `ANDROID_HOME`/`ANDROID_SDK_ROOT` or put `aapt` on `PATH`.
 
 ```python
 from mobilerun import Workspace
 
-app = await Workspace().upload_app("counter.apk")
+app = await Workspace().upload_app("counter.apk", billing="paid")
 ```
 
 ## Billing
@@ -87,7 +88,8 @@ operation's minimum raises `BillingRequired` before transport. The order is
 
 Direct `mobilerun_core` callers bypass framework billing policy: core does not
 read `MOBILERUN_BILLING`. Before calling `run.create_cloud`, use
-`BillingPolicy(billing).require_cloud_creation(plan)` with the same plan.
+`BillingPolicy(billing).require(minimum, "Create cloud phone")`, where `minimum`
+is `Billing.INCLUDED` for `plan == "subscription"` and `Billing.PAID` otherwise.
 Only `subscription` is allowed with `included`; `auto`, `minute`, and an omitted
 plan require `paid`. Before calling core's `resume()`, use
 `BillingPolicy(billing).require(Billing.PAID, "Resume cloud phone")` for any plan.

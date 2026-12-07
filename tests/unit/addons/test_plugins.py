@@ -92,6 +92,31 @@ def test_load_checks_version_before_resolving_missing_export(
     assert type(caught.value) is error_type
 
 
+@pytest.mark.parametrize(
+    "declaration,error_type,message",
+    [
+        ("2", PluginAPIVersionError, "declared 2; supported version: 1"),
+        ("1", click.ClickException, "failed to load"),
+        ("int('1')", PluginAPIVersionError, "declared not an integer"),
+    ],
+)
+def test_load_validates_source_before_module_execution(
+    monkeypatch, tmp_path, declaration, error_type, message
+):
+    marker = tmp_path / "executed"
+    (tmp_path / "source_plugin.py").write_text(
+        f"PLUGIN_API_VERSION = {declaration}\n"
+        f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
+        "raise RuntimeError('broken plugin')\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    entry = EntryPoint("example", "source_plugin:command", "mobilerun.cli")
+    monkeypatch.setattr(plugins.metadata, "entry_points", lambda *, group: [entry])
+    with pytest.raises(error_type, match=message):
+        plugins.load("mobilerun.cli", "example")
+    assert marker.exists() is (error_type is click.ClickException)
+
+
 def test_help_discovers_plugins_without_loading(monkeypatch):
 
     @click.command()

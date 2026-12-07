@@ -40,7 +40,7 @@ def temporary_phone_plan(billing: Billing, plan: str | None) -> CloudPlan:
     """Resolve a core phone plan that cannot overrun billing or skip cleanup."""
     if plan not in (None, "minute"):
         raise ValueError("A temporary cloud phone requires --plan minute.")
-    BillingPolicy(billing).require_cloud_creation("minute")
+    BillingPolicy(billing).require(Billing.PAID, "Create cloud phone")
     return "minute"
 
 

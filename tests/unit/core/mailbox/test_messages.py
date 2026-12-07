@@ -37,7 +37,7 @@ def message(id="msg-1"):
     )
 
 
-def test_local_mailbox_inherits_operator_context_and_context_manager_cleanup():
+def test_local_mailbox_has_no_default_context_and_can_be_closed_explicitly():
     class LocalMailbox(Mailbox):
         @property
         def address(self):
@@ -46,22 +46,15 @@ def test_local_mailbox_inherits_operator_context_and_context_manager_cleanup():
         async def wait_for_code(self, *, sender=None, timeout=60, after=None):
             return "123456"
 
-        async def __aenter__(self):
-            return self
-
         async def on_close(self):
             closed.append(True)
 
     closed = []
 
     async def run():
-        async with LocalMailbox() as mailbox:
-            (item,) = await mailbox.context()
-            assert (item.source, item.kind, item.data) == (
-                "email",
-                "mailbox",
-                {"address": "local@example.test"},
-            )
+        mailbox = LocalMailbox()
+        assert await mailbox.context() == ()
+        assert not hasattr(mailbox, "__aexit__")
         await mailbox.close()
 
     asyncio.run(run())

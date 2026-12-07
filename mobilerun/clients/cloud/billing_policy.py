@@ -3,14 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 from mobilerun.config.settings import get_settings
 from mobilerun.errors.cloud import BillingError, BillingRequired
 from mobilerun.models.billing import Billing, ResourcePlan
-
-if TYPE_CHECKING:
-    from mobilerun_core import CloudPlan
 
 
 class BillingPolicy:
@@ -18,11 +15,6 @@ class BillingPolicy:
 
     def __init__(self, billing: Billing | str | None = None) -> None:
         self._billing = get_settings().MOBILERUN_BILLING if billing is None else billing
-
-    def require_cloud_creation(self, plan: CloudPlan | None = None) -> Billing:
-        """Authorize provisioning before calling core; only subscription is included."""
-        minimum = Billing.INCLUDED if plan == "subscription" else Billing.PAID
-        return self.require(minimum, "Create cloud phone")
 
     def require_task_run(self) -> Billing:
         """Authorize task submission, which may incur credit overage."""

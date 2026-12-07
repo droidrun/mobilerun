@@ -18,16 +18,25 @@ import mobilerun.cli.phone_number as group
 from mobilerun.clients.cloud import numbers
 from mobilerun.clients.cloud.errors import CloudErrorMapper
 from mobilerun.config.settings import get_settings
-from mobilerun.core.extensions import ToolInvocationError, compile_tools
+from mobilerun.core.extensions import (
+    Extension,
+    ToolInvocationError,
+    compile_tools,
+    function,
+)
 from mobilerun.core.mailbox import CloudMailbox as Mailbox
 from mobilerun.core.phone_number import CloudPhoneNumber as PhoneNumber
 from mobilerun.core.runs import ActionRecording
 from mobilerun.errors import CloudConflict, ExtensionClosed
 from mobilerun.errors.base import is_value_safe
 from mobilerun.errors.cloud import CloudAPIError
+from mobilerun.models import SmsMessage
 from mobilerun.models.billing import Billing
 from mobilerun.utils import codes
 from mobilerun.utils.codes import extract_code
+from mobilerun.utils.json.redaction import safe_json
+from mobilerun.utils.redaction import Redactor, secret_scope
+from mobilerun.utils.tools.dispatch import tool_dispatch_guard
 from tests.support.devices import fake_device
 
 
@@ -251,7 +260,88 @@ def test_extract_code(text, expected):
     assert extract_code(text) == expected
 
 
-def test_sms_wait_filters_sender_and_after_and_send(sdk):
+def sms_item(**fields):
+    aliases = {"peer_number": "peerNumber", "detected_sender": "detectedSender"}
+    return numbers.MessageItem.model_construct(
+        **(
+            {
+                "id": "m1",
+                "direction": "inbound",
+                "status": "received",
+                "createdAt": datetime(2026, 1, 1, tzinfo=timezone.utc),
+                "occurredAt": datetime(2026, 1, 1, tzinfo=timezone.utc),
+            }
+            | {aliases.get(name, name): value for name, value in fields.items()}
+        )
+    )
+
+
+def test_send_returns_sms_message(sdk):
+    item = sms_item(
+        direction="outbound", status="queued", body="hello", peer_number="destination"
+    )
+    sdk.numbers.messages.send.return_value = NS(data=item)
+    assert run(
+        PhoneNumber("number-id", client=sdk).send("destination", "hello")
+    ) == SmsMessage(
+        id="m1",
+        direction="outbound",
+        status="queued",
+        occurred_at=item.occurred_at,
+        body="hello",
+        peer_number="destination",
+    )
+
+
+def test_messages_map_inbound_items(sdk):
+    item = sms_item(body="hello", peer_number="origin", detected_sender="Example")
+    sdk.numbers.messages.list.return_value = page([item])
+    assert run(PhoneNumber("number-id", client=sdk).messages()) == [
+        SmsMessage(
+            id="m1",
+            direction="inbound",
+            status="received",
+            occurred_at=item.occurred_at,
+            body="hello",
+            peer_number="origin",
+            detected_sender="Example",
+        )
+    ]
+
+
+def test_messages_passes_datetime_to_adapter(sdk):
+    after = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    listing = AsyncMock(return_value=[])
+    with patch.object(numbers.Numbers, "messages", listing):
+        assert run(PhoneNumber("number-id", client=sdk).messages(after=after)) == []
+    listing.assert_awaited_once_with("number-id", after=after, direction="inbound")
+
+
+@pytest.mark.parametrize(
+    "optional", [{}, dict(body=None, peer_number=None, detected_sender=None)]
+)
+def test_mapping_tolerates_missing_optional_fields(sdk, optional):
+    item = sms_item(**optional)
+    sdk.numbers.messages.list.return_value = page([item])
+    (result,) = run(PhoneNumber("number-id", client=sdk).messages())
+    assert result == SmsMessage(
+        id="m1", direction="inbound", status="received", occurred_at=item.occurred_at
+    )
+
+
+def test_mapping_ignores_unknown_status_and_extra_fields(sdk):
+    item = sms_item(status="new-provider-status", extra="provider-only")
+    sdk.numbers.messages.list.return_value = page([item])
+    (result,) = run(PhoneNumber("number-id", client=sdk).messages())
+    assert result == SmsMessage(
+        id="m1",
+        direction="inbound",
+        status="new-provider-status",
+        occurred_at=item.occurred_at,
+    )
+
+
+def test_wait_for_code_reads_mapped_body(sdk):
     after = datetime.now(timezone.utc)
     message = {
         "id": "id",
@@ -262,6 +352,7 @@ def test_sms_wait_filters_sender_and_after_and_send(sdk):
     }
     sdk.numbers.messages.list.return_value = page(
         [
+            sms_item(detected_sender="Example", body=None),
             numbers.MessageItem.model_validate(
                 {**message, "detectedSender": "Other", "body": "Code 1111"}
             ),
@@ -349,7 +440,7 @@ def test_history_masks_codes_in_direct_recording(
     sdk, resource, message, typed, tmp_path
 ):
     if resource is PhoneNumber:
-        sdk.numbers.messages.list.return_value = page([NS(body=message)])
+        sdk.numbers.messages.list.return_value = page([sms_item(body=message)])
         field = "body"
     else:
         sdk.mailboxes.messages.list.return_value = NS(
@@ -382,17 +473,45 @@ def test_history_masks_codes_in_direct_recording(
 
 def test_sms_wait_does_not_guess_a_code_from_a_grouped_message(sdk):
     sdk.numbers.messages.list.return_value = page(
-        [NS(body="Your code: 12 34 56 10 minutes")]
+        [sms_item(body="Your code: 12 34 56 10 minutes")]
     )
     with pytest.raises(ToolInvocationError, match="failed"):
         run(PhoneNumber("known-id", client=sdk).wait_for_code(timeout=0.05))
 
 
 @pytest.mark.parametrize("resource", [PhoneNumber, Mailbox])
+def test_cloud_context_and_aexit_still_work(sdk, resource):
+    number = resource is PhoneNumber
+
+    async def exercise():
+        provider = resource("known-id", client=sdk)
+        ready = AsyncMock(return_value=provider)
+        close = AsyncMock(wraps=provider.close)
+        with (
+            patch.object(provider, "_ready", ready),
+            patch.object(provider, "close", close),
+        ):
+            async with provider as opened:
+                assert opened is provider
+                (item,) = await provider.context()
+                assert (item.source, item.kind, item.data) == (
+                    ("sms", "phone_number", {"number": None})
+                    if number
+                    else ("email", "mailbox", {"address": None})
+                )
+            close.assert_awaited_once_with()
+
+    run(exercise())
+
+
+@pytest.mark.parametrize("resource", [PhoneNumber, Mailbox])
 def test_wait_for_code_masks_the_returned_code(sdk, resource, tmp_path):
     if resource is PhoneNumber:
         sdk.numbers.messages.list.return_value = page(
-            [NS(body="Support: 021 555 12 34"), NS(body="Your code: 938271")]
+            [
+                sms_item(body="Support: 021 555 12 34"),
+                sms_item(body="Your code: 938271"),
+            ]
         )
         expected, grouped = "938271", "938 271"
     else:
@@ -501,10 +620,104 @@ def test_sms_tools_read_without_exposing_send_or_recording_codes(caplog):
             )
             history = await tools["sms.messages"].invoke({})
             assert isinstance(history, list) and history[0]["body"] == "Code 012345"
-            assert (await number.send("to", "body")).data.id == "one"
+            assert (await number.send("to", "body")).id == "one"
             assert "012345" not in repr(await number.context()) + caplog.text
 
     asyncio.run(run())
+
+
+def test_send_tool_result_serializes_and_masks_code(sdk):
+    text = "Code 012345"
+    outbound_body = f"{text} — sent"
+    recipient = "+15551234567"
+    number = PhoneNumber("number-id", client=sdk)
+    sdk.numbers.messages.send.return_value = NS(
+        data=sms_item(direction="outbound", body=outbound_body, peer_number=recipient)
+    )
+
+    class Caller(Extension):
+        @function
+        async def send(self) -> SmsMessage:
+            message = await number.send("destination", text)
+            assert message.body == outbound_body and message.peer_number == recipient
+            return message
+
+    (tool,) = compile_tools([Caller()])
+    with secret_scope() as redactor:
+        result = run(tool.invoke({}))
+        assert isinstance(result, dict)
+        assert result["id"] == "m1" and result["body"] == outbound_body
+        assert result["peer_number"] == recipient
+        assert result["occurred_at"] == "2026-01-01T00:00:00Z"
+        assert safe_json(result, redactor) == {
+            **result,
+            "body": "***",
+            "peer_number": "***",
+        }
+
+
+@pytest.mark.parametrize("isolated", [False, True], ids=["enclosing", "isolated"])
+def test_sensitive_tool_send_masks_result_only_in_its_run(sdk, isolated):
+    body, recipient = "Your code is 482913", "+15551234567"
+    number = PhoneNumber("number-id", client=sdk, billing="paid")
+    sdk.numbers.messages.send.return_value = NS(
+        data=sms_item(direction="outbound", body=body, peer_number=recipient)
+    )
+
+    class Caller(Extension):
+        @function(sensitive_parameters=("target",))
+        async def send(self, target: str) -> SmsMessage:
+            return await number.send(target, "message")
+
+    (tool,) = compile_tools([Caller()])
+    with secret_scope() as enclosing:
+        with secret_scope(redactor=Redactor() if isolated else None) as active:
+            result = run(tool.invoke({"target": "original-target"}))
+            assert isinstance(result, dict)
+            assert result["body"] == body and result["peer_number"] == recipient
+            masked = {**result, "body": "***", "peer_number": "***"}
+            assert safe_json(result, active) == masked
+            assert active.redact("original-target") == "original-target"
+        assert safe_json(result, enclosing) == (result if isolated else masked)
+
+
+def test_send_masks_body_and_recipient_in_recorder_outside_isolated_scope(
+    sdk, tmp_path
+):
+    body, recipient = "ok", "+15551234567"
+    sdk.numbers.messages.send.return_value = NS(
+        data=sms_item(direction="outbound", body=body, peer_number=recipient)
+    )
+
+    async def exercise():
+        async with (
+            fake_device() as device,
+            ActionRecording(device, runs_dir=tmp_path) as recorder,
+        ):
+            with secret_scope(redactor=Redactor()):
+                await PhoneNumber("number", billing="paid", client=sdk).send(
+                    recipient, body
+                )
+            await device.type(body)
+            await device.type(recipient)
+        return recorder.run_dir
+
+    directory = run(exercise())
+    rows = (directory / "steps.jsonl").read_text().splitlines()
+    assert [json.loads(row)["args"]["text"] for row in rows] == ["***", "***"]
+
+
+def test_denied_send_does_not_register_secrets(sdk):
+    recipient, body = "+15551234567", "Code 012345"
+
+    def deny(_):
+        raise PermissionError("SMS disabled")
+
+    with secret_scope() as redactor, tool_dispatch_guard(deny):
+        with pytest.raises(PermissionError, match="SMS disabled"):
+            run(PhoneNumber("number", billing="paid", client=sdk).send(recipient, body))
+        assert not redactor
+    sdk.numbers.messages.send.assert_not_awaited()
 
 
 def test_send_does_not_disclose_recipient_or_sms_body(sdk, caplog):
@@ -521,8 +734,10 @@ def test_send_does_not_disclose_recipient_or_sms_body(sdk, caplog):
         )
 
     sdk.numbers.messages.send.side_effect = error
-    with pytest.raises(CloudAPIError) as caught:
-        run(PhoneNumber("number", billing="paid", client=sdk).send(target, body))
+    with secret_scope() as redactor:
+        with pytest.raises(CloudAPIError) as caught:
+            run(PhoneNumber("number", billing="paid", client=sdk).send(target, body))
+        assert not redactor
     output = "".join(traceback.format_exception(caught.value)) + caplog.text
     assert target not in output and body not in output
     assert caught.value.__context__ is None and caught.value.__cause__ is None

@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from click.testing import CliRunner
@@ -48,8 +48,40 @@ def core_owner(monkeypatch):
     return connect
 
 
-def test_workspace_cli_upload_list_and_delete_safety(monkeypatch, tmp_path):
+@pytest.mark.parametrize("subgroup", ["files", "apps"])
+@pytest.mark.parametrize("mode", ["no_commerce", "included", "paid"])
+@pytest.mark.parametrize("explicit", [False, True])
+def test_workspace_cli_upload_requires_paid(
+    monkeypatch, tmp_path, subgroup, mode, explicit
+):
+    monkeypatch.setenv("MOBILERUN_BILLING", "no_commerce" if explicit else mode)
+    method = "upload_file" if subgroup == "files" else "upload_app"
+    upload = AsyncMock(
+        return_value=SimpleNamespace(
+            id="file",
+            resource_id="app",
+            name="Upload",
+            identity=AppIdentity("org.example"),
+        )
+    )
+    monkeypatch.setattr(group.Workspace, method, upload)
+    path = tmp_path / "app.apk"
+    path.touch()
+    args = ["workspace", subgroup, "upload", str(path), "--yes"]
+    if explicit:
+        args.extend(["--billing", mode])
+    result = CliRunner().invoke(cli, args)
+    if mode == "paid":
+        assert result.exit_code == 0, result.output
+        upload.assert_awaited_once_with(str(path), billing="paid")
+    else:
+        assert result.exit_code == 1 and "--billing paid" in result.output
+        assert f"given billing={mode!r}" in result.output
+        upload.assert_not_awaited()
 
+
+def test_workspace_cli_upload_list_and_delete_safety(monkeypatch, tmp_path):
+    monkeypatch.setenv("MOBILERUN_BILLING", "no_commerce")
     item = WorkspaceFile("f1", "a.png", "image/png", 3, datetime.now(timezone.utc))
     monkeypatch.setattr(group.Workspace, "upload_file", AsyncMock(return_value=item))
     monkeypatch.setattr(group.Workspace, "list_files", AsyncMock(return_value=[item]))
@@ -57,7 +89,9 @@ def test_workspace_cli_upload_list_and_delete_safety(monkeypatch, tmp_path):
     path = tmp_path / "a.png"
     path.write_bytes(b"png")
     runner = CliRunner()
-    result = runner.invoke(cli, ["workspace", "files", "upload", str(path)])
+    result = runner.invoke(
+        cli, ["workspace", "files", "upload", str(path), "--billing", "paid", "--yes"]
+    )
     assert result.exit_code == 0, result.output
     assert "f1" in result.output
     result = runner.invoke(cli, ["workspace", "files", "list", "--json"])
@@ -92,7 +126,10 @@ def test_workspace_app_operations_and_removed_commands(monkeypatch, tmp_path):
     path = tmp_path / "test.apk"
     path.write_bytes(b"apk")
     runner = CliRunner()
-    for args in (["list", "--json"], ["upload", str(path)]):
+    for args in (
+        ["list", "--json"],
+        ["upload", str(path), "--billing", "paid", "--yes"],
+    ):
         result = runner.invoke(cli, ["workspace", "apps", *args])
         assert result.exit_code == 0, result.output
     assert (
@@ -227,13 +264,18 @@ def default_config(monkeypatch):
 
 @pytest.mark.usefixtures("default_config")
 def test_workspace_id_forwards_cloud_install_options(monkeypatch, core_owner):
+    from importlib import import_module
+
     app = App(AppIdentity("pkg", version_name="1"), "App", "app-id")
     phone = fake_device()
     install = AsyncMock(return_value=InstalledApp(AppIdentity("pkg", 1, "1"), "App"))
     info = replace(phone.info(), backend="cloud")
     monkeypatch.setattr(phone, "info", lambda: info)
     monkeypatch.setattr(phone, "install_app", install)
-    monkeypatch.setattr(Workspace, "get_app", AsyncMock(return_value=app))
+    workspace = Mock(return_value=SimpleNamespace(get_app=AsyncMock(return_value=app)))
+    monkeypatch.setattr(
+        import_module("mobilerun.cli.devices.app.install"), "Workspace", workspace
+    )
     core_owner.side_effect = None
     core_owner.return_value = phone
     result = CliRunner().invoke(
@@ -246,12 +288,15 @@ def test_workspace_id_forwards_cloud_install_options(monkeypatch, core_owner):
             "phone",
             "--app-id",
             "app-id",
+            "--billing",
+            "no_commerce",
             "--no-grant",
             "--reinstall",
             "--yes",
         ],
     )
     assert result.exit_code == 0, result.output
+    workspace.assert_called_once_with(billing="no_commerce")
     # This checks argument wiring only; a real cloud install rejects --no-grant.
     install.assert_awaited_once_with(
         AppIdentity("pkg", version_name="1"),
@@ -320,7 +365,17 @@ def test_partial_json_upload_reports_each_input(monkeypatch, tmp_path):
         ),
     )
     result = CliRunner().invoke(
-        cli, ["workspace", "files", "upload", "--json", *map(str, paths)]
+        cli,
+        [
+            "workspace",
+            "files",
+            "upload",
+            "--json",
+            "--billing",
+            "paid",
+            "--yes",
+            *map(str, paths),
+        ],
     )
     assert result.exit_code != 0
     first, failed, last = json.loads(result.stdout)

@@ -9,6 +9,7 @@ from .cloud_task import CloudCredentialReference, CloudTaskInputs
 from .credentials import Credential, CredentialMetadata
 from .files import WorkspaceFile
 from .results import ExecutionResult, ExpectationResult, ExpectationVerdict
+from .sms import SmsMessage
 from .webhooks import WebhookEndpoint
 
 if TYPE_CHECKING:
@@ -61,5 +62,6 @@ __all__ = [
     "ExecutionResult",
     "ExpectationResult",
     "ExpectationVerdict",
+    "SmsMessage",
     "WebhookEndpoint",
 ]

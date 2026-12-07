@@ -1,6 +1,7 @@
 # Cloud webhook endpoints
 
-Use `CloudWebhooks` to manage the current organization's webhook destinations.
+Import the `Webhooks` contract from `mobilerun.core.webhooks`. Use its
+`CloudWebhooks` implementation to manage the current organization's webhook destinations.
 All endpoint methods are async and use the configured cloud credentials.
 The service signs HTTP deliveries and returns the signing secret only on initial
 registration. Replaying a create with the same idempotency key does not return it again.
@@ -42,6 +43,7 @@ reading them in plaintext requires `.get_secret_value()`.
 | File | Purpose |
 | --- | --- |
 | `__init__.py` | Public API, including `DEFAULT_WEBHOOK_EVENT` |
+| `base.py` | Abstract webhook endpoint contract |
 | `cloud.py` | Endpoint operations and URL lookup |
 | `helpers/requests.py` | Value-safe translation of webhook SDK errors |
 

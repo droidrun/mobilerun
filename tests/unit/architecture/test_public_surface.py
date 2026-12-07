@@ -19,6 +19,13 @@ CORE_EXPORTS = {
 }
 
 
+def test_webhook_contract_is_exported_from_its_package():
+    from mobilerun.core import webhooks
+
+    assert "Webhooks" in webhooks.__all__
+    assert issubclass(webhooks.CloudWebhooks, webhooks.Webhooks)
+
+
 def test_exact_root_and_core_exports():
     import mobilerun
     import mobilerun.core
@@ -85,9 +92,16 @@ def test_workspace_operations_use_bound_connection_settings():
         "pull_file",
     }
     assert {name for name in vars(Workspace) if not name.startswith("_")} == expected
+    paid = {"upload_file", "pull_file", "upload_app"}
     for name in expected:
-        parameters = inspect.signature(getattr(Workspace(), name)).parameters
-        assert not {"api_key", "base_url", "billing", "client"}.intersection(parameters)
+        parameters = inspect.signature(getattr(Workspace, name)).parameters
+        assert not {"api_key", "base_url", "client"}.intersection(parameters), name
+        if name in paid:
+            assert "billing" in parameters, name
+            assert parameters["billing"].kind is inspect.Parameter.KEYWORD_ONLY, name
+            assert parameters["billing"].default is None, name
+        else:
+            assert "billing" not in parameters, name
 
 
 @pytest.mark.parametrize("suffix", ["telemetry", "credential_manager"])

@@ -14,7 +14,7 @@ from pydantic import BaseModel, ValidationError
 
 from mobilerun.clients.cloud.billing_policy import BillingPolicy
 from mobilerun.clients.cloud.client import AsyncMobilerun
-from mobilerun.clients.cloud.tasks import Credential, TaskRunOptions, Tasks
+from mobilerun.clients.cloud.tasks import Credential, TaskRunParams, Tasks
 from mobilerun.config.settings import get_settings
 from mobilerun.core.extensions import Extension
 from mobilerun.errors import CloudTaskTimeout, OperatorNotSupported
@@ -137,7 +137,7 @@ class CloudTaskOperator(Operator):
             {"package_name": package, "credential_names": sorted(names)}
             for package, names in references.items()
         ]
-        params: TaskRunOptions = {"device_id": device.device_id, "task": instruction}
+        params: TaskRunParams = {"device_id": device.device_id, "task": instruction}
         if output is not None:
             params["output_schema"] = output.model_json_schema()
         if max_steps is not None:

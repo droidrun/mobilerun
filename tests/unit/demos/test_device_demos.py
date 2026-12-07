@@ -71,6 +71,7 @@ def fake_run(monkeypatch, demo, *devices):
 
 
 def test_main_without_agent_opens_borrowed_devices(monkeypatch):
+    monkeypatch.setenv("MOBILERUN_BILLING", "no_commerce")
     device, cloud = fake_device(), fake_device()
     run = fake_run(monkeypatch, intro_demo, device, cloud)
     monkeypatch.setattr(intro_demo, "AGENT", False)
@@ -90,14 +91,17 @@ def test_main_without_agent_opens_borrowed_devices(monkeypatch):
         "cloud",
     ]
     intro_demo.local_demos.assert_awaited_once_with(device)
-    intro_demo.cloud_demos.assert_awaited_once_with(cloud, None)
+    intro_demo.cloud_demos.assert_awaited_once_with(
+        cloud, None, billing=Billing.NO_COMMERCE
+    )
     intro_demo.cloud_client.assert_not_called()
     assert run.closed
 
 
 def test_intro_passes_explicit_billing_to_provisioning_and_tasks(monkeypatch):
     monkeypatch.setenv("MOBILERUN_BILLING", "no_commerce")
-    run = fake_run(monkeypatch, intro_demo, fake_device(), fake_device())
+    cloud = fake_device()
+    run = fake_run(monkeypatch, intro_demo, fake_device(), cloud)
     sdk = object()
     operator = Mock()
     monkeypatch.setattr(intro_demo, "AGENT", True)
@@ -121,7 +125,9 @@ def test_intro_passes_explicit_billing_to_provisioning_and_tasks(monkeypatch):
         client=sdk, billing=Billing.PAID
     )
     intro_demo.new_cloud_device_demo.assert_awaited_once_with(run, billing=Billing.PAID)
-    assert intro_demo.cloud_demos.await_args.args[1] is operator
+    intro_demo.cloud_demos.assert_awaited_once_with(
+        cloud, operator, billing=Billing.PAID
+    )
 
 
 def test_intro_refuses_new_phone_before_setup_when_agent_disabled(monkeypatch):

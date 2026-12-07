@@ -371,7 +371,7 @@ def test_workspace_upload_acknowledgements(
         AsyncMock(return_value=App(AppIdentity("com.example"), "Example", "app-1")),
     )
     for group, label in [("files", "app.apk"), ("apps", "Example")]:
-        args = ["workspace", group, "upload", str(path)]
+        args = ["workspace", group, "upload", str(path), "--billing", "paid", "--yes"]
         human = CliRunner().invoke(cli, args)
         assert human.exit_code == 0, human.output
         assert f"✓ Uploaded {label}" in human.stdout

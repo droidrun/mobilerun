@@ -5,6 +5,16 @@
 ### Breaking / Removed
 
 - Each plugin entry-point module, bundled or external, must declare the exact integer `PLUGIN_API_VERSION` it targets. The loader rejects missing or incompatible declarations.
+- `CloudPhoneNumber.send()` returns `mobilerun.models.SmsMessage`: use `result.id` instead of `result.data.id`. `messages()` returns the same framework type for each message.
+- `id` and `device_id` are only on `CloudPhoneNumber`, not on the generic `PhoneNumber` base.
+- `mobilerun.interfaces` was removed. Use the same base class for annotations and implementations:
+  - `PhoneNumber` from `mobilerun.core.phone_number`
+  - `Mailbox` from `mobilerun.core.mailbox`
+  - `CredentialProvider` from `mobilerun.core.credentials` (previously `Credentials`)
+  - `Proxy` from `mobilerun.core.proxy`
+  - `Webhooks` from `mobilerun.core.webhooks`
+  - `Operator` from `mobilerun.core.operator` (previously `Tasks`)
+  - The unused `AI` Protocol has no replacement.
 
 The framework uses `mobilerun-core[local]>=2.0.0,<3`. Import native devices, values and errors from `mobilerun_core`; the framework no longer imports driver packages directly.
 
@@ -49,7 +59,6 @@ The framework uses `mobilerun-core[local]>=2.0.0,<3`. Import native devices, val
 
 ### Changed
 
-- `mobilerun.core.mailbox.Mailbox` and `mobilerun.core.phone_number.PhoneNumber` are implementation bases that conform to the matching `mobilerun.interfaces` Protocols. Subclass the core bases to implement extensions; use the Protocols to annotate callers.
 - An operator takes a device on every call: `await operator.do(device, instruction)` or `await operator.expect(device, condition)`. Choose the operator explicitly, including for hosted tasks.
 - Pass extensions to the operator with `extensions=[...]`. Only methods declared with `@function` become tools. `to_atomic` can replace a method with named, zero-argument async tools. Pass `device=` to credentials for typing, use `number.attach(device)` / `number.detach()`, and call mailboxes directly. Hosted tasks receive vault references, not secret values.
 - Vault provider provenance (`source`) is optional. Import `CredentialMetadata` from `mobilerun.models`.
@@ -61,6 +70,7 @@ The framework uses `mobilerun-core[local]>=2.0.0,<3`. Import native devices, val
 - Phones created by a run terminate on close unless `keep=True`. Automatic termination requires `plan="minute"`. Closing a phone connected by ID never terminates it.
 - `Workspace.push_file` needs a full destination filename, not a directory. `Workspace.pull_file` uploads bytes read from the device to the account library.
 - `Workspace.upload_app` delegates APK upload to `AsyncMobilerun.upload_app` without connecting a device and still returns a framework `App`.
+- Workspace file and APK uploads, device-to-workspace pulls, and CLI installs from a local APK onto a cloud phone require `paid` billing because storage is metered. Reads, removals, failed-upload cleanup, local installs, and installs by app ID are unchanged.
 - `mobilerun device screen ui` no longer repairs Portal automatically. A failed read does not restart Portal.
 - `mobilerun device input clipboard get` and `set` now work on any device that supports the requested clipboard action, including compatible local Portal devices.
 - Webhook registration uses structured `code` values for known errors rather than matching message text.
@@ -75,7 +85,6 @@ The framework uses `mobilerun-core[local]>=2.0.0,<3`. Import native devices, val
 
 ### Added
 
-- `mobilerun.interfaces` provides operation-only `Protocol`s for `Proxy`, `Webhooks`, `Mailbox`, `PhoneNumber`, `Credentials`, `AI`, `Tasks` and `CloudTasks`. They leave resource ownership and lifecycle to implementations. Local conformance tests check built-in implementations without installing Functions.
 - `Extension.requires`, `Extension.check_bind(device)` and `Operator.preflight(device)` let callers check what an extension needs before running it. Operators now reject extensions bound to another device.
 - `ScreenProvider` projects core observations into indexed, redacted prompt text with model-to-native coordinate mapping.
 - `ActionRecording` stores actions, timestamps and outcomes. `ScreenRecording` adds before/after observations and stores screenshots at their original size.

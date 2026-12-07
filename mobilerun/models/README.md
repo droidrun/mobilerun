@@ -16,6 +16,7 @@ Feature packages keep their own models. Get phone values such as `Element`,
 | `proxy.py` | Account proxy product metadata. |
 | `recording.py` | [Run metadata, actions and evidence](../core/runs/README.md) using schema 2. |
 | `screen/` | [Model-facing screen values](screen/README.md); core owns native observations. |
+| `sms.py` | Immutable SMS message data returned by phone-number services. |
 | `tool_call.py` | Extension call metadata. |
 | `webhooks.py` | Endpoint metadata with masked URLs and signing secrets. |
 

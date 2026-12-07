@@ -31,9 +31,11 @@ with `on_checkout`. The default, `checkout="error"`, does not print or open a br
 if payment times out or is interrupted they cancel the pending resource. A preparation
 timeout names the resource and asks you to check the dashboard.
 
-Use `mobilerun.interfaces.Mailbox` to annotate callers that only need the
-address and code waiting. Subclass `mobilerun.core.mailbox.Mailbox` to implement
-a mailbox extension with standard operator context and cleanup.
+Import `Mailbox` from `mobilerun.core.mailbox` to annotate callers that only
+need the address and code waiting. Subclass that same abstract base to
+implement a mailbox extension. The base supplies no mailbox-specific context or async
+context manager. A caller closes the extension explicitly unless the provider
+implements its own async context manager, as `CloudMailbox` does.
 
 Await `CloudMailbox(billing=...)` to
 create an owned mailbox, or pass an id to retrieve one. `keep=True` retains it.

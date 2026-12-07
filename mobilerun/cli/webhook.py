@@ -160,7 +160,7 @@ def register(url: str | None, event_types: tuple[str, ...], as_json: bool) -> No
     click.echo(f"Test it: mobilerun webhook ping {endpoint.id}", err=as_json)
     if receives_results:
         click.echo(
-            f'Use it with @cloud("my-function", webhook="{endpoint.id}") or as endpointId in a flow\'s webhooks.send step.',
+            "Use it as endpointId in a flow's webhooks.send step.",
             err=as_json,
         )
     if as_json:

@@ -1,8 +1,10 @@
 """Discover optional plugins without importing their implementations."""
 
+import ast
 import logging
 import re
 from importlib import import_module, metadata
+from importlib.util import find_spec
 from typing import Any
 
 import click
@@ -77,8 +79,28 @@ def distribution_name(entry: metadata.EntryPoint) -> str:
 
 def load_entry(entry: metadata.EntryPoint) -> Any:
     """Check the selected add-on module's API version before resolving its export."""
-    module = import_module(entry.module)
-    declared = vars(module).get("PLUGIN_API_VERSION", _UNDECLARED)
+    source = None
+    try:
+        spec = find_spec(entry.module)
+        get_source = getattr(spec.loader, "get_source", None) if spec else None
+        if get_source is not None:
+            source = get_source(entry.module)
+    except (ImportError, OSError, ValueError):
+        # A sourceless loader or an already-loaded module may have no source.
+        pass
+    if source is None:
+        declared = vars(import_module(entry.module)).get(
+            "PLUGIN_API_VERSION", _UNDECLARED
+        )
+    else:
+        declared = _UNDECLARED
+        for statement in ast.parse(source).body:
+            if isinstance(statement, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id == "PLUGIN_API_VERSION"
+                for target in statement.targets
+            ):
+                value = statement.value
+                declared = value.value if isinstance(value, ast.Constant) else value
     if type(declared) is int and declared == PLUGIN_API_VERSION:
         return entry.load()
     if declared is _UNDECLARED:

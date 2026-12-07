@@ -40,9 +40,10 @@ If yes, it belongs in an optional feature (`mcp/`, `macro/`, `skills/`);
 if not, put it in `core/` or a shared package.
 For example, `macro/` is removable; `core/webhooks/` is not, because the
 webhook CLI uses it. In `mobilerun/`, `core/` holds domain
-interfaces that use a device, plus account resources. Native phone behavior lives
-in `mobilerun-core`. Account resources live in their own core folders or on
-`Workspace`. See the [topic map](mobilerun/core/README.md#topic-map).
+contracts that use a device, plus account resources. A service's contract lives
+in its own core package's `base.py`, not in a separate interfaces package.
+Native phone behavior lives in `mobilerun-core`. Account resources live in their
+own core folders or on `Workspace`. See the [topic map](mobilerun/core/README.md#topic-map).
 
 Features keep their own CLI, errors, models, settings, and utilities in their
 folders. Shared packages (including `cli/`) do not import features. Features do

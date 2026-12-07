@@ -1,6 +1,7 @@
 """Ensure the framework SDK boundary does not retry with higher billing."""
 
 import asyncio
+from datetime import datetime, timezone
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
@@ -13,22 +14,8 @@ from mobilerun.clients.cloud.proxies import Proxies
 from mobilerun.core.phone_number import CloudPhoneNumber
 from mobilerun.errors import BillingError, BillingRequired
 from mobilerun.errors.base import is_value_safe
+from mobilerun.models import SmsMessage
 from mobilerun.models.billing import Billing
-
-
-@pytest.mark.parametrize("plan", [None, "auto", "minute", "subscription"])
-@pytest.mark.parametrize("default", list(Billing))
-def test_cloud_phone_creation_billing_minimum(monkeypatch, default, plan):
-    monkeypatch.setenv("MOBILERUN_BILLING", default.value)
-    allowed = default is Billing.PAID or (
-        default is Billing.INCLUDED and plan == "subscription"
-    )
-    if allowed:
-        assert BillingPolicy().require_cloud_creation(plan) is default
-    else:
-        with pytest.raises(BillingRequired):
-            BillingPolicy().require_cloud_creation(plan)
-    assert BillingPolicy("paid").require_cloud_creation(plan) is Billing.PAID
 
 
 @pytest.mark.parametrize("operation", ["proxy", "number", "mailbox", "sms", "core_sms"])
@@ -73,9 +60,22 @@ def test_purchase_respects_default_and_explicit_mode(
     elif operation == "sms":
         call = Numbers(client=sdk).send("number", "5550100", "hello", **kwargs)
     else:
+        response.data = NS(
+            id="m1",
+            direction="outbound",
+            status="queued",
+            occurred_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            body=None,
+            peer_number=None,
+            detected_sender=None,
+        )
         call = CloudPhoneNumber("number", client=sdk).send("5550100", "hello", **kwargs)
     if allowed:
-        assert asyncio.run(call) is response
+        result = asyncio.run(call)
+        if operation == "core_sms":
+            assert isinstance(result, SmsMessage) and result.id == "m1"
+        else:
+            assert result is response
         purchase.assert_awaited_once()
     else:
         with pytest.raises(BillingRequired, match="Pass --billing") as caught:

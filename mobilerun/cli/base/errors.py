@@ -156,9 +156,8 @@ def render_error(error: BaseException, debug: bool = False) -> None:
             return
         if isinstance(current, BaseExceptionGroup):
             pending.extend(reversed(current.exceptions))
-        for linked in (current.__context__, current.__cause__):
-            if linked is not None:
-                pending.append(linked)
+        if current.__cause__ is not None:
+            pending.append(current.__cause__)
     if debug:
         traceback.print_exception(error)
     elif isinstance(error, CloudAuthRequired) or isinstance(

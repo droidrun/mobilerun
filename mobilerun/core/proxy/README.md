@@ -4,14 +4,18 @@ The framework chooses and buys proxy products. `mobilerun_core` validates,
 applies, and verifies proxy bindings on one phone. Nothing is adopted or
 applied automatically when a phone connects.
 
+Use `mobilerun.core.proxy.Proxy` to type code that reads proxy status. Fixed,
+rotating, and SOCKS5 products inherit the same status implementation.
+
 ```python
 from mobilerun_core import ConnectProxyRef
 
 from mobilerun.clients.cloud.billing_policy import BillingPolicy
 from mobilerun.core.proxy import CloudFixedProxy
+from mobilerun.models import Billing
 
 # This can incur per-minute charges. `run` must also have an approval gate.
-BillingPolicy().require_cloud_creation("minute")
+BillingPolicy().require(Billing.PAID, "Create cloud phone")
 phone = await run.create_cloud(proxy=ConnectProxyRef("my-connect-id"), plan="minute")
 
 # Wrap only when you want the extension tools.

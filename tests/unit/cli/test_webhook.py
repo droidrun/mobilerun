@@ -18,7 +18,7 @@ URL = (
 DISPLAY_URL = "https://example.invalid:8443/path?token=•••&•••&other=•••"
 SECRET = "test-only-signature"
 ID = "0b177bf3-abda-4746-a7bc-559924eb9436"
-USAGE = f'Use it with @cloud("my-function", webhook="{ID}") or as endpointId in a flow\'s webhooks.send step.'
+USAGE = "Use it as endpointId in a flow's webhooks.send step."
 
 
 def invoke(*args, **kwargs):
@@ -253,7 +253,7 @@ def test_custom_filter_retry_reuses_covering_endpoint(hooks, flags, existing_eve
     hooks.find_by_url.return_value = replace(endpoint, event_types=existing_events)
     reused = invoke(*args)
     assert reused.exit_code == 0 and "already registered" in reused.output
-    assert ("@cloud" in reused.output) == (not existing_events)
+    assert (USAGE in reused.output) == (not existing_events)
     assert SECRET not in reused.output
     hooks.register.assert_awaited_once_with(URL, event_types=("sms.received",))
     if flags:

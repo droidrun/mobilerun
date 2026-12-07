@@ -18,7 +18,7 @@ from mobilerun_sdk import AsyncMobilerun
 from mobilerun import Workspace
 from mobilerun.clients.cloud import client as cloud_connection
 from mobilerun.clients.local.login_store import LoginStore
-from mobilerun.errors import CloudPermissionDenied
+from mobilerun.errors import BillingRequired, CloudPermissionDenied
 from mobilerun.models import App, Billing, WorkspaceFile
 from tests.support.devices import FakeDriver, fake_device
 
@@ -49,6 +49,7 @@ def test_workspace_operations_borrow_the_same_sdk_without_closing_it() -> None:
 
 
 def test_catalog_pagination_mapping_and_delete(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MOBILERUN_BILLING", "no_commerce")
     client = AsyncMock()
     client.__aenter__.return_value = client
     first = SimpleNamespace(
@@ -91,6 +92,7 @@ def test_catalog_pagination_mapping_and_delete(monkeypatch: pytest.MonkeyPatch) 
 def test_get_app_default_billing_and_client_cleanup_on_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setenv("MOBILERUN_BILLING", "no_commerce")
     client = AsyncMock()
     client.__aenter__.return_value = client
     client.apps.retrieve.return_value = SimpleNamespace(
@@ -190,9 +192,28 @@ def workspace_client(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     return client
 
 
+@pytest.mark.parametrize("billing", ["no_commerce", "included"])
+@pytest.mark.parametrize("pull", [False, True])
+def test_workspace_upload_refuses_before_device_or_sdk(
+    workspace_client, monkeypatch, billing, pull
+):
+    monkeypatch.setenv("MOBILERUN_BILLING", billing)
+    driver = FakeDriver(supported={"pull_file"})
+    workspace = Workspace()
+    with pytest.raises(BillingRequired, match="requires billing='paid'") as caught:
+        if pull:
+            asyncio.run(workspace.pull_file(fake_device(driver=driver), "/source.bin"))
+        else:
+            asyncio.run(workspace.upload_file("unread.bin"))
+    assert caught.value.given.value == billing
+    assert driver.calls == []
+    workspace_client.__aenter__.assert_not_awaited()
+
+
 def test_workspace_file_round_trip(
     workspace_client: AsyncMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("MOBILERUN_BILLING", "paid")
     now = datetime.now(timezone.utc)
     item = WorkspaceFile("source", "source.png", "image/png", 3, now)
     workspace_client.files.with_raw_response.download.return_value = SimpleNamespace(
@@ -202,7 +223,8 @@ def test_workspace_file_round_trip(
     device = fake_device(driver=driver)
     staged = []
 
-    async def upload(self: Workspace, path: Path) -> WorkspaceFile:
+    async def upload(self: Workspace, path: Path, *, billing: Billing) -> WorkspaceFile:
+        assert billing is Billing.PAID
         staged.append(path)
         assert path.name == "renamed.png"
         assert path.read_bytes() == b"\x00\xff!"
@@ -251,7 +273,7 @@ def test_pull_preserves_typed_core_error(workspace_client: AsyncMock) -> None:
     error = FileOperationError("file request failed")
     device = fake_device(driver=FakeDriver(failures={"pull_file": error}))
     with pytest.raises(FileOperationError) as caught:
-        asyncio.run(Workspace().pull_file(device, "/sdcard/source.png"))
+        asyncio.run(Workspace().pull_file(device, "/sdcard/source.png", billing="paid"))
     assert caught.value is error
     workspace_client.__aenter__.assert_not_awaited()
 
@@ -267,6 +289,7 @@ def test_pull_requires_a_filename(device_path: str) -> None:
 def test_upload_confirms_only_after_put_and_cancels_on_failure(
     workspace_client: AsyncMock, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    monkeypatch.setenv("MOBILERUN_BILLING", "paid")
 
     path = tmp_path / "photo.jpg"
     path.write_bytes(b"image")
@@ -306,7 +329,7 @@ def test_upload_confirms_only_after_put_and_cancels_on_failure(
     resource.cancel_pending.assert_not_awaited()
     http.put.side_effect = RuntimeError("failure")
     with pytest.raises(RuntimeError, match="failure"):
-        asyncio.run(Workspace().upload_file(path))
+        asyncio.run(Workspace().upload_file(path, billing="paid"))
     resource.cancel_pending.assert_awaited_once_with("f1")
     resource.confirm.assert_awaited_once_with("f1")
 

@@ -6,8 +6,8 @@ The framework adds operators, extensions, prompt-ready screens, recording, macro
 
 | Folder | Purpose |
 | --- | --- |
-| [core/](core/README.md) | Framework interfaces and account resources. |
-| [core/operator/](core/operator/) | Operator interface and hosted task operator. |
+| [core/](core/README.md) | Framework contracts and account resources; import each contract from its own core package. |
+| [core/operator/](core/operator/) | `Operator` contract and hosted task operator. |
 | [core/extensions/](core/extensions/) | Standalone extensions and typed tool declarations. |
 | [core/screen/](core/screen/) | Prompt view over native observations. |
 | [core/runs/](core/runs/) | Hook-based recording and run artifacts. |
@@ -26,7 +26,7 @@ The framework adds operators, extensions, prompt-ready screens, recording, macro
 Arrows point from an importer to its dependencies.
 
 ```text
-mobilerun-agents             → framework interfaces
+mobilerun-agents             → framework core contracts
 framework features and CLI   → core/, clients/, shared packages
 framework core/              → clients/, shared packages
 framework device access      → mobilerun_core public async API

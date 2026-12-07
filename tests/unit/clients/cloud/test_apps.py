@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import traceback
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
@@ -12,13 +12,28 @@ from mobilerun_core.errors import AppOperationError, CloudRequestError
 
 from mobilerun.clients.cloud import client as cloud_connection
 from mobilerun.core.workspace import Workspace
-from mobilerun.errors import CloudConnectionError
+from mobilerun.errors import BillingRequired, CloudConnectionError
 from mobilerun.models.billing import Billing
+
+
+@pytest.mark.parametrize("billing", ["no_commerce", "included"])
+def test_workspace_app_upload_refuses_before_sdk_or_core(monkeypatch, billing):
+    monkeypatch.setenv("MOBILERUN_BILLING", billing)
+    connect = Mock(side_effect=AssertionError("unexpected SDK client"))
+    upload = AsyncMock()
+    monkeypatch.setattr(cloud_connection, "cloud_client", connect)
+    monkeypatch.setattr(AsyncMobilerun, "upload_app", upload)
+    with pytest.raises(BillingRequired, match="requires billing='paid'") as caught:
+        asyncio.run(Workspace().upload_app("unread.apk"))
+    assert caught.value.given.value == billing
+    assert not connect.called
+    upload.assert_not_awaited()
 
 
 def test_workspace_delegates_app_upload_and_normalizes_empty_version(
     monkeypatch, tmp_path
 ):
+    monkeypatch.setenv("MOBILERUN_BILLING", "paid")
     apk = tmp_path / "sample.apk"
     sdk = AsyncMock()
     upload = AsyncMock(
@@ -40,7 +55,7 @@ def test_upload_maps_core_failure_and_closes_owned_sdk(monkeypatch, tmp_path, ca
         assert (api_key, base_url, billing) == (
             "test",
             "https://account.test",
-            Billing.INCLUDED,
+            Billing.PAID,
         )
         return client
 
@@ -60,7 +75,7 @@ def test_upload_maps_core_failure_and_closes_owned_sdk(monkeypatch, tmp_path, ca
                 billing=Billing.INCLUDED,
                 api_key="test",
                 base_url="https://account.test",
-            ).upload_app(apk)
+            ).upload_app(apk, billing="paid")
         )
     error = raised.value
     for rendered in (

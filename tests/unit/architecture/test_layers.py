@@ -25,8 +25,32 @@ SHARED = (
     "logs",
     "core",
     "clients",
-    "interfaces",
 )
+
+CONTRACT_PACKAGES = (
+    "credentials",
+    "mailbox",
+    "operator",
+    "phone_number",
+    "proxy",
+    "webhooks",
+)
+
+
+def test_no_interfaces_package():
+    assert not (ROOT / "interfaces").exists()
+    assert not (ROOT / "interfaces.py").exists()
+    violations = []
+    for folder in (ROOT, REPO_ROOT / "tests"):
+        for path in folder.rglob("*.py"):
+            tree = ast.parse(path.read_text(), filename=str(path))
+            for line, module, member in _import_references(path, tree):
+                target = f"{module}.{member}" if member else module
+                if target == "mobilerun.interfaces" or target.startswith(
+                    "mobilerun.interfaces."
+                ):
+                    violations.append(f"{path.relative_to(REPO_ROOT)}:{line}: {target}")
+    assert not violations, violations
 
 
 def test_base_contains_no_agent_module_references():
@@ -169,66 +193,51 @@ def test_sdk_imports_stay_at_cloud_boundaries():
             ROOT / "clients" / "cloud"
         ):
             continue
-        sms_type_import_lines = set()
-        if path in {
-            ROOT / "interfaces" / "phone_number.py",
-            ROOT / "core" / "phone_number" / "base.py",
-        }:
-            # The SMS Protocol and base may name public generated models, but
-            # only for type checking; runtime SDK imports stay banned.
-            for block in ast.parse(path.read_text()).body:
-                if isinstance(block, ast.If) and isinstance(block.test, ast.Name):
-                    if block.test.id != "TYPE_CHECKING":
-                        continue
-                    for stmt in block.body:
-                        if (
-                            isinstance(stmt, ast.ImportFrom)
-                            and not stmt.level
-                            and stmt.module
-                            in {
-                                "mobilerun_sdk.types.numbers",
-                                "mobilerun_sdk.types.numbers.message_list_response",
-                            }
-                            and all(
-                                alias.name in {"MessageSendResponse", "Item"}
-                                for alias in stmt.names
-                            )
-                        ):
-                            sms_type_import_lines.add(stmt.lineno)
         for line, target in _references(path):
             if target == "mobilerun_sdk" or target.startswith("mobilerun_sdk."):
-                if line in sms_type_import_lines:
-                    continue
                 if path == ROOT / "core" / "phone_number" / "cloud.py" and target in {
                     "mobilerun_sdk",
                     "mobilerun_sdk.APIError",
+                    "mobilerun_sdk.types.numbers.message_list_response",
+                    "mobilerun_sdk.types.numbers.message_list_response.Item",
+                    "mobilerun_sdk.types.numbers.message_send_response",
+                    "mobilerun_sdk.types.numbers.message_send_response.Data",
                 }:
-                    continue  # Attachment maps SDK errors where it coordinates binding.
+                    continue  # The cloud number maps SDK errors and message types.
                 violations.append(f"{path.relative_to(ROOT)}:{line}")
     assert not violations, violations
 
 
-def test_phone_interface_allows_only_public_type_only_sdk_imports(
+def test_sdk_boundary_rejects_type_only_imports_in_phone_contract(
     tmp_path, monkeypatch
 ):
     monkeypatch.setitem(globals(), "ROOT", tmp_path)
-    path = tmp_path / "interfaces" / "phone_number.py"
-    path.parent.mkdir()
+    path = tmp_path / "core" / "phone_number" / "base.py"
+    path.parent.mkdir(parents=True)
     declaration = "from mobilerun_sdk.types.numbers import MessageSendResponse"
     path.write_text(
         f"from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    {declaration}\n"
     )
-    test_sdk_imports_stay_at_cloud_boundaries()
-
-    path.write_text(declaration + "\n")
-    with pytest.raises(AssertionError, match="interfaces/phone_number.py"):
+    with pytest.raises(AssertionError, match="core/phone_number/base.py"):
         test_sdk_imports_stay_at_cloud_boundaries()
 
-    path.write_text(
-        "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from mobilerun_sdk._types import Body\n"
-    )
-    with pytest.raises(AssertionError, match="interfaces/phone_number.py"):
-        test_sdk_imports_stay_at_cloud_boundaries()
+
+def test_contract_bases_do_not_import_or_accept_billing():
+    violations = []
+    for package in CONTRACT_PACKAGES:
+        path = ROOT / "core" / package / "base.py"
+        tree = ast.parse(path.read_text(), filename=str(path))
+        for line, module, member in _import_references(path, tree):
+            if module == "mobilerun.models.billing" or (
+                module == "mobilerun.models" and member in {"Billing", "billing"}
+            ):
+                violations.append(f"{path.relative_to(ROOT)}:{line}: {module}")
+        for node in ast.walk(tree):
+            if isinstance(node, ast.arg) and node.arg == "billing":
+                violations.append(
+                    f"{path.relative_to(ROOT)}:{node.lineno}: billing parameter"
+                )
+    assert not violations, violations
 
 
 def test_clients_and_utils_do_not_import_core():
@@ -466,7 +475,6 @@ def _is_shared_cli_import(target: str) -> bool:
 
 def test_macro_dependencies_are_shared_or_internal():
     allowed = {
-        "interfaces",
         "models",
         "macro",
         "core",
@@ -581,17 +589,12 @@ def test_resource_folder_contracts():
     support = REPO_ROOT / "tests" / "support"
     for name in ("__init__", "devices", "extensions"):
         assert (support / f"{name}.py").is_file()
-    for name in ("phone_number", "mailbox", "proxy", "credentials"):
+    for name in CONTRACT_PACKAGES:
         folder = ROOT / "core" / name
         assert (folder / "README.md").is_file()
-    for name in ("phone_number", "mailbox"):
-        folder = ROOT / "core" / name
-        assert (ROOT / "interfaces" / f"{name}.py").is_file()
-        assert (folder / "cloud.py").is_file()
         assert (folder / "base.py").is_file()
-    for name in ("proxy", "credentials"):
-        assert (ROOT / "core" / name / "base.py").is_file()
-    assert (ROOT / "core" / "operator" / "cloud.py").is_file()
+    for name in ("phone_number", "mailbox", "operator", "webhooks"):
+        assert (ROOT / "core" / name / "cloud.py").is_file()
     assert not any((ROOT / "core" / "comms").glob("*.py"))
 
 

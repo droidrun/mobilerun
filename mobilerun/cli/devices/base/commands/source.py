@@ -16,6 +16,7 @@ class SourceCommand(click.Command):
                 "-d",
                 "--config",
                 "--base-url",
+                "--billing",
             }
             positions: list[int] = []
             skip = False

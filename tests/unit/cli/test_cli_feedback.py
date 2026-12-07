@@ -105,7 +105,7 @@ def test_http_validation_details_are_bounded_and_never_echo_values():
     assert "private-data" not in message
 
 
-@pytest.mark.parametrize("wrapper", ["group", "cause", "context", "cycle"])
+@pytest.mark.parametrize("wrapper", ["group", "cause", "cycle"])
 @pytest.mark.parametrize("debug", [False, True])
 def test_does_not_expose_wrapped_http_status_errors(wrapper, debug, capsys):
     secret = "synthetic-private-http-value"
@@ -119,11 +119,9 @@ def test_does_not_expose_wrapped_http_status_errors(wrapper, debug, capsys):
         )
     elif wrapper == "cause":
         error.__cause__ = http_error
-    elif wrapper == "context":
-        error.__context__ = http_error
     else:
+        error = ExceptionGroup("operations failed", [error, http_error])
         error.__cause__ = error
-        error.__context__ = http_error
 
     render_error(error, debug=debug)
 
@@ -131,6 +129,19 @@ def test_does_not_expose_wrapped_http_status_errors(wrapper, debug, capsys):
     assert secret not in stderr
     assert "HTTP 429" in stderr
     assert "Retry-After: 30" in stderr
+
+
+def test_render_error_ignores_unrelated_handled_http_context(capsys):
+    request = httpx.Request("GET", "https://example.invalid/")
+    response = httpx.Response(429, request=request)
+    try:
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError:
+            raise click.ClickException("Could not read the local file.") from None
+    except click.ClickException as error:
+        render_error(error)
+    assert capsys.readouterr().err == "Error: Could not read the local file.\n"
 
 
 def test_expected_error_is_one_line():

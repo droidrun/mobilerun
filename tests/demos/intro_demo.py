@@ -181,11 +181,11 @@ async def local_app_install_demo(device: AsyncDevice) -> None:
     print("── local app install demo: done ──")
 
 
-async def cloud_app_install_demo(cloud: AsyncDevice) -> None:
+async def cloud_app_install_demo(cloud: AsyncDevice, *, billing: Billing) -> None:
     print("── cloud app install demo: start ──")
     if Path(APK).is_file():
         # Step 1: upload or reuse the APK in the cloud app library.
-        app = await Workspace(billing=get_settings().MOBILERUN_BILLING).upload_app(APK)
+        app = await Workspace().upload_app(APK, billing=billing)
         print(
             "app package:", app.identity.app_id, "version:", app.identity.version_name
         )
@@ -208,7 +208,7 @@ async def new_cloud_device_demo(
     print("── new cloud device demo: start ──")
     if NEW_CLOUD_DEVICE:
         # Step 1: the phone is automatically terminated when the context ends.
-        BillingPolicy(billing).require_cloud_creation("minute")
+        BillingPolicy(billing).require(Billing.PAID, "Create cloud phone")
         settings = get_settings()
         proxy = await CloudRotatingProxy.select(settings.MOBILERUN_CLOUD_PROXY_COUNTRY)
         async with await run.create_cloud(
@@ -292,12 +292,14 @@ async def local_demos(device: AsyncDevice) -> None:
     await local_app_install_demo(device)
 
 
-async def cloud_demos(cloud: AsyncDevice, operator: "Operator | None") -> None:
+async def cloud_demos(
+    cloud: AsyncDevice, operator: "Operator | None", *, billing: Billing
+) -> None:
     await cloud_basics(cloud)
     if operator is not None:
         await agent_demo(cloud, operator)
     await vault_demo()
-    await cloud_app_install_demo(cloud)
+    await cloud_app_install_demo(cloud, billing=billing)
 
 
 async def offline() -> None:
@@ -314,7 +316,7 @@ async def main(
 ) -> None:
     mode = billing_value(billing)
     if NEW_CLOUD_DEVICE:
-        BillingPolicy(mode).require_cloud_creation("minute")
+        BillingPolicy(mode).require(Billing.PAID, "Create cloud phone")
     if AGENT:
         BillingPolicy(mode).require_task_run()
     async with AsyncExitStack() as stack:
@@ -341,7 +343,7 @@ async def main(
         # Run both devices at once, keeping each device's demos in order.
         async with asyncio.TaskGroup() as demos:
             demos.create_task(local_demos(device))
-            demos.create_task(cloud_demos(cloud, cloud_operator))
+            demos.create_task(cloud_demos(cloud, cloud_operator, billing=mode))
 
         await multiple_devices_demo(((device, local_operator), (cloud, cloud_operator)))
         await new_cloud_device_demo(run, billing=mode)

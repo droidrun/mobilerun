@@ -29,7 +29,7 @@ class Workspace(CloudResource):
         *,
         api_key: str | None = None,
         base_url: str | None = None,
-        billing: Billing | str = Billing.NO_COMMERCE,
+        billing: Billing | str | None = None,
         client: AsyncMobilerun | None = None,
     ) -> None:
         super().__init__(
@@ -59,17 +59,21 @@ class Workspace(CloudResource):
                 response = await client.files.with_raw_response.download(file_id)
                 return await response.read()
 
-    async def upload_file(self, path: str | Path) -> WorkspaceFile:
+    async def upload_file(
+        self, path: str | Path, *, billing: Billing | str | None = None
+    ) -> WorkspaceFile:
         """Upload a file through a signed URL and confirm successful storage."""
         import httpx
 
         from mobilerun.clients.cloud.signed_http import SignedHTTP
 
-        billing = self._billing.require(Billing.NO_COMMERCE, "Prepare file upload")
+        mode = self._billing_policy(billing).require(
+            Billing.PAID, "Prepare file upload"
+        )
         path = Path(path)
         content = path.read_bytes()
         mime_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-        async with self._client(billing) as client:
+        async with self._client(mode) as client:
             with self._errors("Prepare file upload"):
                 signed = await client.files.upload_url(
                     filename=path.name,
@@ -139,7 +143,13 @@ class Workspace(CloudResource):
         else:
             await device.push_file(data, device_path)
 
-    async def pull_file(self, device: AsyncDevice, device_path: str) -> WorkspaceFile:
+    async def pull_file(
+        self,
+        device: AsyncDevice,
+        device_path: str,
+        *,
+        billing: Billing | str | None = None,
+    ) -> WorkspaceFile:
         """Read a device file and upload it to the workspace using its basename."""
         name = PurePosixPath(device_path).name
         if (
@@ -149,14 +159,18 @@ class Workspace(CloudResource):
             or device_path.endswith(("/", "/."))
         ):
             raise ValueError("Pass a full device file path, including its filename")
-        self._billing.require(Billing.NO_COMMERCE, "Prepare file upload")
+        mode = self._billing_policy(billing).require(
+            Billing.PAID, "Prepare file upload"
+        )
         data = await device.pull_file(device_path)
         with TemporaryDirectory() as directory:
             path = Path(directory) / name
             path.write_bytes(data)
-            return await self.upload_file(path)
+            return await self.upload_file(path, billing=mode)
 
-    async def upload_app(self, path: str | Path) -> App:
+    async def upload_app(
+        self, path: str | Path, *, billing: Billing | str | None = None
+    ) -> App:
         """Upload an APK to the account app library without connecting a device."""
         from dataclasses import replace
 
@@ -166,9 +180,11 @@ class Workspace(CloudResource):
         from mobilerun.clients.cloud.errors import CloudErrorMapper
         from mobilerun.utils.network.quiet import quiet_transport_logs
 
-        billing = self._billing.require(Billing.NO_COMMERCE, "Prepare cloud app upload")
+        mode = self._billing_policy(billing).require(
+            Billing.PAID, "Prepare cloud app upload"
+        )
         try:
-            async with self._client(billing) as client, AsyncMobilerun() as core:
+            async with self._client(mode) as client, AsyncMobilerun() as core:
                 with quiet_transport_logs("mobilerun_sdk._base_client"):
                     uploaded = await core.upload_app(path, client=client)
         except CloudRequestError as exc:

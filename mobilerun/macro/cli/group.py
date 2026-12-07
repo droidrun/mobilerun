@@ -7,7 +7,8 @@ from mobilerun.macro.cli.list import list as list_command
 from mobilerun.macro.cli.replay import replay
 from mobilerun.macro.settings import get_macro_settings
 from mobilerun.utils.paths import local_store_path
-from mobilerun.version import PLUGIN_API_VERSION as PLUGIN_API_VERSION
+
+PLUGIN_API_VERSION = 1
 
 
 @click.group(cls=MenuGroup)

@@ -259,7 +259,12 @@ mobilerun workspace files list --json
 mobilerun workspace apps list --json
 ```
 
-Cloud storage and devices can incur charges.
+Workspace storage is metered. `workspace files upload` and `workspace apps upload`
+require `paid` billing and confirmation. Pass `--billing paid` to override a
+restricted default and `--yes` for non-interactive approval. `--yes` alone does
+not change billing. Installing from a local APK onto a cloud phone also requires
+`paid` because it uploads to the app library. Local-device installs and
+`--app-id` installs still work under `no_commerce`, as do list, download, and removal.
 
 File upload accepts multiple paths; with `--json` it returns an array of uploaded
 files. File download and removal, and app upload and removal, also accept `--json`.

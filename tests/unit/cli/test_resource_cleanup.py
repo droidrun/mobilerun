@@ -340,7 +340,7 @@ def test_release_json(monkeypatch):
 
 
 def test_workspace_json_operations_and_interactive_confirmation(monkeypatch, tmp_path):
-    from mobilerun.cli.base import menu
+    from mobilerun.cli.base import billing, menu
 
     path = tmp_path / "input.txt"
     path.write_text("hello")
@@ -356,6 +356,7 @@ def test_workspace_json_operations_and_interactive_confirmation(monkeypatch, tmp
     )
     monkeypatch.setattr(workspace.Workspace, "delete_file", AsyncMock())
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
+    monkeypatch.setattr(billing, "can_prompt", lambda _: True)
     from mobilerun.cli.base import safety
 
     async def confirm(message, **kwargs):
@@ -365,7 +366,7 @@ def test_workspace_json_operations_and_interactive_confirmation(monkeypatch, tmp
     monkeypatch.setattr(safety, "confirm_prompt_async", confirm)
     runner = CliRunner()
     for args, status in (
-        (["upload", str(path)], "uploaded"),
+        (["upload", str(path), "--billing", "paid"], "uploaded"),
         (["download", "f1"], "downloaded"),
         (["rm", "f1"], "deleted"),
     ):
@@ -377,6 +378,8 @@ def test_workspace_json_operations_and_interactive_confirmation(monkeypatch, tmp
         assert (payload[0] if status in {"uploaded", "deleted"} else payload)[
             "status"
         ] == status
+        if status == "uploaded":
+            assert "charges may apply" in result.stderr
         if status == "deleted":
             assert "Continue?" in result.stderr
 
@@ -466,7 +469,10 @@ def test_workspace_apps_mutation_json(monkeypatch, tmp_path):
 
     monkeypatch.setattr(safety, "confirm_prompt_async", confirm)
     runner = CliRunner()
-    result = runner.invoke(workspace.workspace, ["apps", "upload", str(apk), "--json"])
+    result = runner.invoke(
+        workspace.workspace,
+        ["apps", "upload", str(apk), "--json", "--billing", "paid", "--yes"],
+    )
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["id"] == "a1"
     assert "Uploading" in result.stderr

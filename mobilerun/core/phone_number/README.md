@@ -46,9 +46,10 @@ defines the states. `awaiting_payment` requires a checkout decision; it is not
 slow provisioning. Waiting never authorizes or completes payment. Device provisioning and waiting for an
 SMS are separate operations with different timeouts.
 
-Use `mobilerun.interfaces.PhoneNumber` to annotate callers that only need
-messaging and identity. Subclass `mobilerun.core.phone_number.PhoneNumber` to
-implement a number extension with standard operator context and cleanup.
+Import `PhoneNumber` from `mobilerun.core.phone_number` to annotate callers
+that only need messaging and the phone number string. Subclass that same
+abstract base to implement a number extension with your own resource context
+and cleanup. Only `CloudPhoneNumber` exposes the cloud `id` and `device_id`.
 
 `CloudPhoneNumber` creates an owned number
 when awaited, or retrieves an existing number by id. Creation accepts `billing`,
@@ -73,9 +74,12 @@ Pass `extensions=[number]` to a local operator to expose `sms.messages` and
 `sms.wait_for_code`. Neither read needs an attached phone. `messages()` and
 `wait_for_code()` register code candidates with recordings active in the current
 task context so later action arguments are masked. Don't print or store
-verification codes. `send(to, text)` is a typed Python/CLI operation, not an
+verification codes. `messages()` returns a list of immutable
+`mobilerun.models.SmsMessage` values. `send(to, text)` returns one `SmsMessage`;
+read its ID from `.id`, not `.data.id`. Sending is a typed Python/CLI operation, not an
 operator tool. It may incur charges and requires `paid` billing. An active tool
 dispatch guard can still deny a direct call, including one made by another tool.
+A sent body is masked literally in enclosing scopes, so a short body like `ok` also masks later identical text.
 
 ### Included quota and billing plan
 

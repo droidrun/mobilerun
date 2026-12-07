@@ -232,6 +232,25 @@ class Tasks:
             await asyncio.Event().wait()
 
 
+def test_task_submission_uses_sdk_payload_contract():
+    import inspect
+    from typing import Unpack, get_type_hints
+
+    from mobilerun_sdk.types import TaskRunParams
+
+    assert get_type_hints(TaskResource.run)["params"] == Unpack[TaskRunParams]
+    params = inspect.signature(TaskResource.run).parameters
+    for name in (
+        "billing",
+        "extra_headers",
+        "extra_query",
+        "extra_body",
+        "timeout",
+        "idempotency_key",
+    ):
+        assert params[name].kind is inspect.Parameter.KEYWORD_ONLY
+
+
 def test_stream_output_and_lazy_artifacts(caplog, monkeypatch, task_billing):
     monkeypatch.setattr(logging.getLogger("mobilerun"), "propagate", True)
 

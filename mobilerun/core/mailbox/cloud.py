@@ -6,6 +6,7 @@ import asyncio
 import builtins
 from collections.abc import Generator
 from datetime import datetime, timezone
+from types import TracebackType
 from typing import Any, Self
 
 from mobilerun.clients.cloud.billing_policy import BillingPolicy
@@ -25,6 +26,7 @@ from mobilerun.models.checkout import (
     CheckoutCallback,
     PaymentSnapshot,
 )
+from mobilerun.models.context import ContextItem
 from mobilerun.utils.checkout.presentation import CheckoutMode, checkout_callback
 from mobilerun.utils.codes import verification_read_codes, wait_for_code
 from mobilerun.utils.redaction import remember_scoped_secrets
@@ -177,6 +179,17 @@ class CloudMailbox(Mailbox):
 
     async def __aenter__(self) -> Self:
         return await self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        await self.close()
+
+    async def context(self) -> tuple[ContextItem, ...]:
+        return (ContextItem(self.name, "mailbox", {"address": self.address}),)
 
     @classmethod
     async def included_available(

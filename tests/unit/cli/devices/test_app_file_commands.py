@@ -169,7 +169,8 @@ def test_install_forwards_source_and_flags(
         args = [source, "serial", "--no-grant"]
     monkeypatch.setattr(approval, "is_interactive", lambda: False)
     result = CliRunner().invoke(
-        device, ["app", "install", *args, "--reinstall", "--yes"]
+        device,
+        ["app", "install", *args, "--reinstall", "--yes", "--billing", "no_commerce"],
     )
     assert result.exit_code == 0, result.output
     assert result.stdout == "✓ serial: Installed org.example 1.0\n"
@@ -180,6 +181,25 @@ def test_install_forwards_source_and_flags(
     assert options["grant_permissions"] is workspace
     if workspace:
         lookup.assert_awaited_once_with("asset")
+
+
+@pytest.mark.parametrize("mode", ["no_commerce", "included", "paid"])
+def test_install_cloud_apk_requires_paid(driver, monkeypatch, tmp_path, mode):
+    monkeypatch.setenv("MOBILERUN_BILLING", "no_commerce")
+    path = tmp_path / "app.apk"
+    path.touch()
+    result = CliRunner().invoke(
+        device,
+        ["app", "install", str(path), "serial", "--cloud", "--yes", "--billing", mode],
+    )
+    calls = [call for call in driver.calls if call[0] == "install_app"]
+    if mode == "paid":
+        assert result.exit_code == 0, result.output
+        assert len(calls) == 1 and calls[0][1] == (str(path),)
+        assert "Uploading this APK may incur storage charges." in result.stderr
+    else:
+        assert result.exit_code == 1 and "--billing paid" in result.output
+        assert not calls
 
 
 @pytest.mark.parametrize("machine", [False, True], ids=["plain", "json"])

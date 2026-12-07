@@ -8,7 +8,8 @@ from mobilerun.cli.base.prompts import SelectChoice, select_prompt
 from mobilerun.config.settings import get_settings
 from mobilerun.mcp import installer
 from mobilerun.mcp.settings import get_mcp_settings
-from mobilerun.version import PLUGIN_API_VERSION as PLUGIN_API_VERSION
+
+PLUGIN_API_VERSION = 1
 
 
 def _agent(agent: str | None) -> str | None:
