@@ -8,14 +8,18 @@ and skills commands use the same mechanism in the `mobilerun` distribution.
 
 Declare `mobilerun>=0.9.0,<0.10` as a dependency. Define the literal integer
 `PLUGIN_API_VERSION = 1` at module level in each module named before `:` in
-your entry points. Multiple entries in one module share that declaration.
+your entry points. Multiple entries in one module share that declaration. Do not
+assign it again, including from a function that declares it `global`. The static
+check detects explicit bindings, including augmented assignments and `del`, not
+runtime mutations through `exec`, `globals()[...]`, or star imports.
 The framework reads it from source before importing the entry module and requires an
 exact match with `mobilerun.PLUGIN_API_VERSION` (currently `1`). Use the version the add-on
 was tested against; do not copy it from the running framework. Missing or
 incompatible declarations raise `mobilerun.errors.PluginAPIVersionError`.
-Discovery does not check the version or import the plugin. If the loader cannot
-provide source, the framework checks the imported module before resolving the
-export. The same check applies to bundled plugins.
+Discovery does not check the version or import the plugin. The check resolves the
+source on the import path without running parent initializers. If source is
+unavailable, the framework checks the imported module before resolving the export.
+The same check applies to bundled plugins.
 
 Declare entry points in your add-on's `pyproject.toml`:
 

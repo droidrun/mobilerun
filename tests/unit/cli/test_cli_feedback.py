@@ -105,7 +105,7 @@ def test_http_validation_details_are_bounded_and_never_echo_values():
     assert "private-data" not in message
 
 
-@pytest.mark.parametrize("wrapper", ["group", "cause", "cycle"])
+@pytest.mark.parametrize("wrapper", ["group", "cause", "context", "cycle"])
 @pytest.mark.parametrize("debug", [False, True])
 def test_does_not_expose_wrapped_http_status_errors(wrapper, debug, capsys):
     secret = "synthetic-private-http-value"
@@ -119,6 +119,12 @@ def test_does_not_expose_wrapped_http_status_errors(wrapper, debug, capsys):
         )
     elif wrapper == "cause":
         error.__cause__ = http_error
+    elif wrapper == "context":
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError as context:
+            error = click.ClickException("Could not finish the request.")
+            error.__context__ = context
     else:
         error = ExceptionGroup("operations failed", [error, http_error])
         error.__cause__ = error
@@ -127,6 +133,9 @@ def test_does_not_expose_wrapped_http_status_errors(wrapper, debug, capsys):
 
     stderr = capsys.readouterr().err
     assert secret not in stderr
+    if wrapper == "context" and not debug:
+        assert stderr == "Error: Could not finish the request.\n"
+        return
     assert "HTTP 429" in stderr
     assert "Retry-After: 30" in stderr
 
