@@ -8,7 +8,7 @@ from rich.text import Text
 from mobilerun.cli.base import render
 from mobilerun.cli.base.billing import billing_option
 from mobilerun.cli.base.run import coro
-from mobilerun.clients.cloud.device_flow import DeviceAuthorization
+from mobilerun.clients.cloud.transport.device_flow import DeviceAuthorization
 from mobilerun.clients.local.login_store import LoginStore
 from mobilerun.config.env import get_secrets, secret_value
 from mobilerun.config.settings import get_settings

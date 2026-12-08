@@ -47,7 +47,7 @@ def files() -> None:
 @files.command("upload")
 @click.option("--json", "as_json", is_flag=True)
 @click.option("--yes", "-y", is_flag=True, help="Approve without prompting.")
-@billing_option(minimum=Billing.PAID, operation="Prepare file upload")
+@billing_option(operation="Workspace.upload_file")
 @click.argument(
     "paths", nargs=-1, required=True, type=click.Path(exists=True, dir_okay=False)
 )
@@ -203,7 +203,7 @@ async def list_apps(as_json: bool) -> None:
 @apps.command("upload")
 @click.option("--json", "as_json", is_flag=True)
 @click.option("--yes", "-y", is_flag=True, help="Approve without prompting.")
-@billing_option(minimum=Billing.PAID, operation="Prepare cloud app upload")
+@billing_option(operation="Workspace.upload_app")
 @click.argument(
     "apk", cls=PromptingArgument, type=click.Path(exists=True, dir_okay=False)
 )

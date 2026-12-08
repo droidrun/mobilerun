@@ -4,7 +4,7 @@ import httpx
 import pytest
 from mobilerun_sdk import AsyncMobilerun
 
-from mobilerun.clients.cloud.mailboxes import Mailboxes
+from mobilerun.clients.cloud.resources.mailboxes import Mailboxes
 from mobilerun.errors import PaymentRequired
 from mobilerun.models.billing import Billing
 from mobilerun.models.checkout import Checkout

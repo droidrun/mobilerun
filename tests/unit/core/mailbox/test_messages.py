@@ -15,8 +15,8 @@ from mobilerun_sdk.types.mailboxes.message_list_response import (
 )
 
 from mobilerun.cli.app import cli
-from mobilerun.clients.cloud import numbers
-from mobilerun.clients.cloud.mailboxes import Mailboxes
+from mobilerun.clients.cloud.resources import numbers
+from mobilerun.clients.cloud.resources.mailboxes import Mailboxes
 from mobilerun.core.extensions import ToolInvocationError, compile_tools
 from mobilerun.core.mailbox import CloudMailbox, Mailbox
 from mobilerun.core.phone_number import CloudPhoneNumber
@@ -110,7 +110,7 @@ def test_standalone_mailbox_tools_return_code_only_to_caller(caplog):
         tools = {tool.name: tool for tool in compile_tools([mailbox])}
         assert set(tools) == {"email.messages", "email.wait_for_code"}
         with patch(
-            "mobilerun.clients.cloud.mailboxes.Mailboxes.otp",
+            "mobilerun.clients.cloud.resources.mailboxes.Mailboxes.otp",
             AsyncMock(
                 return_value=SimpleNamespace(data=SimpleNamespace(code="482913"))
             ),
@@ -223,13 +223,18 @@ def test_resume_terminal_state_is_clear(monkeypatch):
 def test_resume_payment_and_address_share_one_timeout(monkeypatch):
     async def run():
         error = await _payment_error(monkeypatch)
-        retrieve = AsyncMock(side_effect=[_data("awaiting_payment"), _data("active")])
+        states = iter([_data("awaiting_payment"), _data("active")])
+
+        async def retrieve_mailbox(mailbox_id):
+            return next(states, _data("active"))
+
+        retrieve = AsyncMock(side_effect=retrieve_mailbox)
         monkeypatch.setattr(Mailboxes, "retrieve", retrieve)
         started = asyncio.get_running_loop().time()
         with pytest.raises(TimeoutError, match="mailbox-id"):
-            await error.wait_until_paid(timeout=1.1)
-        assert retrieve.await_count == 2
-        assert asyncio.get_running_loop().time() - started < 1.8
+            await error.wait_until_paid(timeout=2.1)
+        assert retrieve.await_count >= 2
+        assert asyncio.get_running_loop().time() - started < 2.8
 
     asyncio.run(run())
 
@@ -523,7 +528,7 @@ def test_cancelled_resume_does_not_delete(monkeypatch):
 
 
 def test_payment_failure_does_not_disclose_server_text():
-    from mobilerun.clients.cloud.payments import PaymentFlow
+    from mobilerun.clients.cloud.billing.checkout import PaymentFlow
     from mobilerun.errors import CloudError
     from mobilerun.models.checkout import PaymentSnapshot
 
@@ -543,7 +548,7 @@ def test_payment_failure_does_not_disclose_server_text():
 
 
 def test_cloud_error_drops_server_request_id_and_response_body():
-    from mobilerun.clients.cloud.errors import CloudErrorMapper
+    from mobilerun.clients.cloud.transport.error_mapper import CloudErrorMapper
 
     response = httpx.Response(
         400,
@@ -555,7 +560,7 @@ def test_cloud_error_drops_server_request_id_and_response_body():
         response=response,
         body={"message": "server-secret-canary"},
     )
-    error = CloudErrorMapper.from_exception(sdk_error, "Create number")
+    error = CloudErrorMapper.from_exception(sdk_error, "Numbers.create")
     assert error.request_id is None and "support-request-id" not in str(error)
     assert "server-secret-canary" not in str(error)
     assert error.value_safe

@@ -295,7 +295,7 @@ def test_400_returns_generic_validation_error(hooks, message):
         )
 
     async def register(*a, **kw):
-        return await request_webhook(rejected(), "Register webhook")
+        return await request_webhook(rejected(), "CloudWebhooks.register")
 
     hooks.register.side_effect = register
     result = invoke("register", URL, "--event-type", "test")

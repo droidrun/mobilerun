@@ -235,7 +235,7 @@ async def proxy_status(proxy_id: str, billing: str, as_json: bool) -> None:
     default="residential",
     help="Proxy network type. Use dedicated_residential for a fixed IP.",
 )
-@billing_option(minimum=Billing.PAID, operation="Buy Connect proxy")
+@billing_option(operation="Proxies.buy")
 @coro
 async def proxy_buy(
     country: str,

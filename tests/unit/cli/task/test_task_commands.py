@@ -10,7 +10,7 @@ from mobilerun_sdk import AuthenticationError, NotFoundError
 from mobilerun_sdk.types import TaskGetStatusResponse, TaskStopResponse
 
 from mobilerun.cli.base import menu, safety
-from mobilerun.clients.cloud import client as connection
+from mobilerun.clients.cloud.transport import client as connection
 from mobilerun.errors.cloud import CloudAuthRequired
 from mobilerun.models.billing import Billing
 

@@ -12,8 +12,8 @@ from uuid import uuid4
 import pytest
 from mobilerun_core import CloudLifecycleError, ConnectProxyRef
 
-from mobilerun.clients.cloud.api_keys import ApiKeys
-from mobilerun.clients.cloud.client import cloud_client
+from mobilerun.clients.cloud.resources.api_keys import ApiKeys
+from mobilerun.clients.cloud.transport.client import cloud_client
 from mobilerun.core.credentials import DictCredentials
 from mobilerun.core.operator.cloud import CloudTaskOperator
 from mobilerun.errors.cloud import CloudAuthenticationError

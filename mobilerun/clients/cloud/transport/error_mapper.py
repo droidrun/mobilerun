@@ -2,9 +2,10 @@
 
 from dataclasses import replace
 
-from mobilerun_core import CloudErrorFacts, cloud_error_facts
+from mobilerun_core import cloud_error_facts
 from mobilerun_sdk import APIStatusError
 
+from mobilerun.clients.cloud.billing import operations
 from mobilerun.errors import (
     CloudAPIError,
     CloudAuthenticationError,
@@ -46,49 +47,76 @@ class CloudErrorMapper:
     _operations: dict[
         tuple[str, int, str], tuple[type[CloudAPIError], CloudErrorCode]
     ] = {
-        ("Register webhook", 409, "idempotency_request_in_progress"): (
+        ("CloudWebhooks.register", 409, "idempotency_request_in_progress"): (
             CloudConflict,
             "webhook_registration_in_progress",
         ),
-        ("Run cloud task", 422, "credential_reference_invalid"): (
+        ("Tasks.run", 422, "credential_reference_invalid"): (
             CloudTaskCredentialInvalid,
             "request_failed",
         ),
-        ("Run cloud task", 503, "credential_service_unavailable"): (
+        ("Tasks.run", 503, "credential_service_unavailable"): (
             CloudTaskCredentialServiceUnavailable,
             "request_failed",
         ),
-        ("Release number", 409, "not_cancellable"): (
+        ("Numbers.delete", 409, "not_cancellable"): (
             NumberNotCancellable,
             "request_failed",
         ),
-        ("Create number", 409, "included_capacity_unavailable"): (
+        ("Numbers.create", 409, "included_capacity_unavailable"): (
             CloudConflict,
             "included_number_capacity",
         ),
-        ("Create mailbox", 409, "included_capacity_unavailable"): (
+        ("Mailboxes.create", 409, "included_capacity_unavailable"): (
             CloudConflict,
             "included_mailbox_capacity",
         ),
-        ("Create number", 409, "purchase_in_progress"): (
+        ("Numbers.create", 409, "purchase_in_progress"): (
             CloudConflict,
             "purchase_in_progress",
         ),
-        ("Create number", 422, "unsupported_country"): (
+        ("Numbers.create", 422, "unsupported_country"): (
             CloudValidationError,
             "unsupported_number_country",
         ),
-        ("Create cloud phone", 422, "DEVICE_TYPE_UNAVAILABLE"): (
+        ("AsyncMobilerun.create_cloud", 422, "DEVICE_TYPE_UNAVAILABLE"): (
             CloudValidationError,
             "device_type_unavailable",
         ),
     }
 
     @classmethod
-    def from_facts(
-        cls, facts: CloudErrorFacts, operation: str, *, device: bool = False
+    def from_exception(
+        cls,
+        exc: BaseException,
+        key: str | None = None,
+        *,
+        label: str = "Cloud request",
+        device: bool = False,
     ) -> CloudAPIError:
-        """Build an error without retaining payload or URL in its fields."""
+        """Classify by operation key without retaining transport payloads or URLs."""
+        if key is not None:
+            label = operations.OPERATIONS[key].label
+        facts = cloud_error_facts(exc)
+        if isinstance(exc, APIStatusError) and isinstance(exc.body, dict):
+            wire_code = exc.body.get("code")
+            if (
+                key == "CloudWebhooks.register"
+                and exc.status_code == 404
+                and wire_code == "not_found"
+                and exc.response.headers.get("Idempotent-Replayed") == "true"
+            ):
+                return CloudResourceNotFound(
+                    operation=label, status=404, code="webhook_replay_deleted"
+                )
+            # Core retains only its known codes. Keep framework codes only when
+            # the operation and status match an explicit mapping.
+            if (
+                key is not None
+                and type(wire_code) is str
+                and (key, exc.status_code, wire_code) in cls._operations
+            ):
+                facts = replace(facts, code=wire_code)
         status = facts.status_code
         code: CloudErrorCode
         kind, code = CloudAPIError, "request_failed"
@@ -100,8 +128,8 @@ class CloudErrorMapper:
                 kind = CloudDeviceNotFound
             elif status in {400, 422} and facts.invalid_device_id:
                 kind = InvalidCloudDeviceId
-            if facts.code is not None:
-                known = cls._operations.get((operation, status, facts.code))
+            if key is not None and facts.code is not None:
+                known = cls._operations.get((key, status, facts.code))
                 if known is not None:
                     if kind is not InvalidCloudDeviceId:
                         kind = known[0]
@@ -109,33 +137,5 @@ class CloudErrorMapper:
         if kind is CloudAPIError:
             kind = cls._transport.get(facts.kind, CloudAPIError)
         return kind(
-            operation=operation, status=status, request_id=facts.request_id, code=code
+            operation=label, status=status, request_id=facts.request_id, code=code
         )
-
-    @classmethod
-    def from_exception(
-        cls, exc: BaseException, operation: str, *, device: bool = False
-    ) -> CloudAPIError:
-        """Detach transport facts before building a safe framework error."""
-        facts = cloud_error_facts(exc)
-        if isinstance(exc, APIStatusError) and isinstance(exc.body, dict):
-            code = exc.body.get("code")
-            if (
-                operation == "Register webhook"
-                and exc.status_code == 404
-                and code == "not_found"
-                and exc.response.headers.get("Idempotent-Replayed") == "true"
-            ):
-                return CloudResourceNotFound(
-                    operation=operation,
-                    status=404,
-                    code="webhook_replay_deleted",
-                )
-            # Core retains only its known codes. Keep framework codes only when
-            # the operation and status match an explicit mapping.
-            if (
-                type(code) is str
-                and (operation, exc.status_code, code) in cls._operations
-            ):
-                facts = replace(facts, code=code)
-        return cls.from_facts(facts, operation, device=device)

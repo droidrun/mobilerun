@@ -27,87 +27,34 @@ CloudErrorCode = Literal[
     "device_type_unavailable",
 ]
 
-_OPERATIONS = frozenset(
+_NON_TABLE_LABELS = frozenset(
     {
-        "Cloud request",
-        "create",
         "Bind phone number",
-        "Buy Connect proxy",
         "Cloud phone request",
         "Connect phone proxy",
         "Contact authentication service",
-        "Create cloud phone",
-        "Create mailbox",
-        "Create number",
-        "Create vault field",
-        "Create vault package",
         "Delete device file",
-        "Delete file",
-        "Delete vault credential",
-        "Delete workspace app",
-        "Delete webhook",
-        "Get webhook",
-        "Ping webhook",
-        "List webhooks",
-        "Register webhook",
         "Disconnect phone proxy",
         "Download device file",
-        "Download file",
-        "Exchange device code",
-        "Install phone app",
-        "List SMS messages",
-        "List cloud apps",
         "List cloud phones",
-        "List files",
-        "List mailboxes",
-        "List number countries",
-        "List numbers",
         "List phone app installs",
-        "List proxies",
-        "List vault credentials",
-        "List vault package",
-        "Poll cloud task",
-        "Prepare cloud app upload",
-        "Prepare file upload",
         "Reboot cloud phone",
-        "Release mailbox",
-        "Release number",
-        "Release proxy",
         "Rename cloud phone",
-        "Request device code",
         "Reset cloud phone",
-        "Resume cloud phone",
-        "Retrieve authentication session",
-        "Retrieve cloud app",
         "Retrieve cloud phone",
         "Retrieve cloud phone capabilities",
         "Retrieve cloud phone location",
         "Retrieve cloud phone language",
         "Retrieve cloud phone timezone",
-        "Retrieve cloud task screenshots",
-        "Retrieve cloud task trajectory",
-        "Retrieve mailbox",
-        "Retrieve mailbox OTP",
-        "Retrieve mailbox capacity",
-        "Retrieve number",
-        "Retrieve number capacity",
         "Retrieve phone number binding",
         "Retrieve phone proxy status",
-        "Retrieve proxy",
-        "Run cloud task",
-        "Save vault credential",
-        "Send SMS",
         "Stop cloud phone",
-        "Stop cloud task",
-        "Stream cloud task progress",
         "Terminate cloud phone",
         "Unbind phone number",
         "Uninstall phone app",
-        "Update vault field",
         "Upload cloud app",
         "Upload device file",
         "Upload file",
-        "Validate cloud API key",
         "Wait for cloud phone",
     }
 )
@@ -115,14 +62,11 @@ _OPERATIONS = frozenset(
 _BILLING_OPERATIONS = frozenset(
     {
         "bind_number",
-        "buy_proxy",
         "cancel_proxy",
         "capabilities",
         "capacity",
-        "cloud_client",
         "connect_device",
         "countries",
-        "create",
         "create_field",
         "create_package",
         "delete",
@@ -194,14 +138,6 @@ def _reference(value: str | None) -> str | None:
     )
 
 
-def _billing_operation_label(operation: str) -> str:
-    if type(operation) is str and (
-        operation in _BILLING_OPERATIONS or operation in _OPERATIONS
-    ):
-        return operation
-    return "Cloud request"
-
-
 class MobilerunError(Exception):
     # Opt in only when all messages are value-safe, including subclass messages.
     value_safe: bool = False
@@ -266,7 +202,23 @@ class CloudError(MobilerunError):
             self.__safe_message = message
             super().__init__(message)
             return
-        label = operation if operation in _OPERATIONS else "Cloud request"
+        # The table is declarative; load it only when rendering a cloud error.
+        from mobilerun.clients.cloud.billing import operations
+
+        label = "Cloud request"
+        if type(operation) is str:
+            if code in {"billing_required", "invalid_billing"} and (
+                operation in _BILLING_OPERATIONS
+                or any(
+                    operation == row.invalid_operation
+                    for row in operations.OPERATIONS.values()
+                )
+            ):
+                label = operation
+            elif any(
+                operation == row.label for row in operations.OPERATIONS.values()
+            ) or (code != "invalid_billing" and operation in _NON_TABLE_LABELS):
+                label = operation
         http = (
             f"HTTP {status}"
             if type(status) is int and 100 <= status <= 599
@@ -302,7 +254,6 @@ class CloudError(MobilerunError):
             "device_type_unavailable": "The requested cloud phone type is unavailable.",
         }
         if code == "billing_required":
-            label = _billing_operation_label(operation)
             modes = ("no_commerce", "included", "paid")
             given = detail if type(detail) is str and detail in modes else "unknown"
             needed = (
@@ -317,7 +268,6 @@ class CloudError(MobilerunError):
                 f"MOBILERUN_BILLING={needed} changes the default only."
             )
         elif code == "invalid_billing":
-            label = operation if operation in _BILLING_OPERATIONS else "Cloud request"
             mode = (
                 required_billing
                 if required_billing in {"no_commerce", "included", "paid"}

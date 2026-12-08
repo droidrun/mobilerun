@@ -1,6 +1,6 @@
 """Cloud API key validation."""
 
-from mobilerun.clients.cloud.resource import CloudResource
+from mobilerun.clients.cloud.resources.base import CloudResource
 from mobilerun.config.settings import get_settings
 from mobilerun.errors import InvalidAPIKeyError
 from mobilerun.models.billing import Billing
@@ -15,12 +15,12 @@ class ApiKeys(CloudResource):
             base += "/v1"
         super().__init__(billing=billing, api_key=api_key, base_url=base)
 
-    async def validate(self) -> None:
+    async def validate(self, *, billing: Billing | str | None = None) -> None:
         """Validate access to the devices endpoint with the login timeout."""
+        mode = self._authorize("ApiKeys.validate", billing)
         if not self._api_key:
-            self._billing.require(Billing.NO_COMMERCE, "Validate cloud API key")
             raise InvalidAPIKeyError("Invalid API key")
-        async with self._request("Validate cloud API key", Billing.NO_COMMERCE) as sdk:
+        async with self._request("ApiKeys.validate", mode) as sdk:
             await sdk.devices.list(
                 page_size=1, timeout=get_settings().MOBILERUN_CLOUD_API_TIMEOUT
             )

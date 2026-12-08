@@ -24,9 +24,9 @@ from mobilerun.cli.base.prompts import (
     select_prompt_async as select_prompt,
 )
 from mobilerun.cli.base.run import coro
-from mobilerun.clients.cloud.billing_policy import BillingPolicy
-from mobilerun.clients.cloud.client import cloud_client
-from mobilerun.clients.cloud.numbers import Numbers
+from mobilerun.clients.cloud.billing.policy import require
+from mobilerun.clients.cloud.resources.numbers import Numbers
+from mobilerun.clients.cloud.transport.client import cloud_client
 from mobilerun.config.settings import get_settings
 from mobilerun.core.extensions import ToolInvocationError
 from mobilerun.core.phone_number import CloudPhoneNumber as PhoneNumber
@@ -142,7 +142,7 @@ async def number_countries(as_json: bool, billing: str) -> None:
 @click.option(
     "--yes", "-y", is_flag=True, help="Confirm SMS charges without prompting."
 )
-@billing_option(minimum=Billing.PAID, operation="Send SMS")
+@billing_option(operation="Numbers.send")
 @coro
 async def number_send(
     number_id: str, to: str, text: str, yes: bool, billing: Billing
@@ -241,7 +241,7 @@ async def number_create(
     plan: str,
     as_json: bool,
 ) -> None:
-    mode = BillingPolicy(billing).require(Billing.INCLUDED, "Create number", plan=plan)
+    mode = require("Numbers.create", billing, plan=plan)
     # With --json the picker draws on stderr, so stdout carries only the result.
     if not country and (can_prompt(sys.stderr) if as_json else is_interactive()):
         # Show countries and included quota first: they decide whether this costs.

@@ -9,14 +9,14 @@ from datetime import datetime, timezone
 from types import TracebackType
 from typing import Any, Self
 
-from mobilerun.clients.cloud.billing_policy import BillingPolicy
-from mobilerun.clients.cloud.mailboxes import (
+from mobilerun.clients.cloud.billing.checkout import PaymentFlow
+from mobilerun.clients.cloud.billing.policy import validate_billing
+from mobilerun.clients.cloud.resources.mailboxes import (
     MailboxCreateParams,
     MailboxDeleteResponse,
     Mailboxes,
     MessageItem,
 )
-from mobilerun.clients.cloud.payments import PaymentFlow
 from mobilerun.core.extensions import function
 from mobilerun.core.mailbox.base import Mailbox
 from mobilerun.errors import ExtensionClosed, PaymentRequired
@@ -59,9 +59,7 @@ class CloudMailbox(Mailbox):
             raise ValueError("Resource id must not be empty")
         self._id = mailbox_id
         self._mailboxes = Mailboxes(
-            billing=BillingPolicy(billing).require(
-                Billing.NO_COMMERCE, "Cloud request"
-            ),
+            billing=validate_billing(billing),
             **connection,
         )
         if plan is not None:
@@ -203,7 +201,7 @@ class CloudMailbox(Mailbox):
     async def list(
         cls, *, billing: Billing | str | None = None, **connection: Any
     ) -> builtins.list[Self]:
-        billing = BillingPolicy(billing).require(Billing.NO_COMMERCE, "Cloud request")
+        billing = validate_billing(billing)
         result = []
         for item in await Mailboxes(billing=billing, **connection).list():
             mailbox = cls(item.id, billing=billing, **connection)

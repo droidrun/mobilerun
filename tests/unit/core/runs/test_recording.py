@@ -19,7 +19,7 @@ from mobilerun_core import (
 )
 from pydantic import BaseModel
 
-from mobilerun.clients.cloud import mailboxes, numbers
+from mobilerun.clients.cloud.resources import mailboxes, numbers
 from mobilerun.core.extensions import Extension, compile_tools, function
 from mobilerun.core.mailbox import CloudMailbox
 from mobilerun.core.phone_number import CloudPhoneNumber

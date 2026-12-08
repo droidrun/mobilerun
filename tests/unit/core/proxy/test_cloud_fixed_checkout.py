@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock
 import pytest
 from mobilerun_core import ConnectProxyRef
 
-from mobilerun.clients.cloud import client as cloud_connection
-from mobilerun.clients.cloud.payments import PaymentFlow
+from mobilerun.clients.cloud.billing.checkout import PaymentFlow
+from mobilerun.clients.cloud.transport import client as cloud_connection
 from mobilerun.core.proxy import CloudFixedProxy, CloudRotatingProxy, account
 from mobilerun.errors.cloud import PaymentRequired
 from mobilerun.models.checkout import Checkout, PaymentSnapshot

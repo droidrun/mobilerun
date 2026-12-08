@@ -10,8 +10,8 @@ from mobilerun.cli.base import render
 from mobilerun.cli.base.menu import MenuGroup
 from mobilerun.cli.base.run import coro
 from mobilerun.cli.base.safety import confirm_action_async
-from mobilerun.clients.cloud import client as connection
-from mobilerun.clients.cloud.tasks import Tasks
+from mobilerun.clients.cloud.resources.tasks import Tasks
+from mobilerun.clients.cloud.transport import client as connection
 from mobilerun.errors.cloud import (
     CloudAPIError,
     CloudAuthRequired,

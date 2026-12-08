@@ -2,9 +2,11 @@
 
 import ast
 import asyncio
+import inspect
 import traceback
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
+from textwrap import dedent
 from types import SimpleNamespace as NS
 from typing import cast
 from unittest.mock import AsyncMock
@@ -18,15 +20,17 @@ from mobilerun_sdk import (
     AsyncMobilerun,
 )
 
-from mobilerun.clients.cloud import client as cloud_connection
-from mobilerun.clients.cloud import (
+from mobilerun.clients.cloud.billing import policy
+from mobilerun.clients.cloud.resources import (
     mailboxes,
     numbers,
     proxies,
     secrets,
     tasks,
 )
-from mobilerun.clients.cloud.billing_policy import BillingPolicy
+from mobilerun.clients.cloud.resources.api_keys import ApiKeys
+from mobilerun.clients.cloud.resources.base import CloudResource
+from mobilerun.clients.cloud.transport import client as cloud_connection
 from mobilerun.clients.local.login_store import LoginStore
 from mobilerun.config.settings import get_settings
 from mobilerun.core.workspace import Workspace
@@ -51,6 +55,16 @@ from mobilerun.errors.cloud import (
 )
 from mobilerun.models.billing import Billing
 from tests.support.paths import REPO_ROOT
+
+_RESOURCES = (
+    ApiKeys,
+    mailboxes.Mailboxes,
+    numbers.Numbers,
+    proxies.Proxies,
+    secrets.Vault,
+    tasks.Tasks,
+    Workspace,
+)
 
 
 def test_sdk_factory_requires_valid_explicit_billing_before_transport():
@@ -274,7 +288,7 @@ def test_extra_body_cannot_reach_transport(adapter, field):
 def test_policy_rejects_invalid_billing_without_exposing_value() -> None:
     canary = "invalid-billing-canary"
     with pytest.raises(BillingError) as error:
-        BillingPolicy(canary).require(Billing.PAID, "Create cloud phone")
+        policy.require("AsyncMobilerun.create_cloud", canary)
     assert error.value.code == "invalid_billing"
     assert canary not in str(error.value)
     assert canary not in "".join(traceback.format_exception(error.value))
@@ -369,8 +383,12 @@ def test_commerce_fields_in_extras_never_reach_real_transport(
 def test_cloud_helpers_do_not_import_sdk():
     """Checkout and error helpers are not independent transport boundaries."""
     # The error mapper recognizes SDK exceptions but does not make requests.
-    for name in ("payments", "device_flow", "signed_http"):
-        path = REPO_ROOT / "mobilerun/clients/cloud" / f"{name}.py"
+    for package, name in (
+        ("billing", "checkout"),
+        ("transport", "device_flow"),
+        ("transport", "presigned_transfer"),
+    ):
+        path = REPO_ROOT / "mobilerun/clients/cloud" / package / f"{name}.py"
         tree = ast.parse(path.read_text())
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -381,43 +399,123 @@ def test_cloud_helpers_do_not_import_sdk():
                 assert not (node.module or "").startswith("mobilerun_sdk")
 
 
-def test_sdk_cloud_boundaries_enforce_billing_minimum():
-    for path in (REPO_ROOT / "mobilerun/clients/cloud").glob("*.py"):
-        if path.stem in {
-            "billing_policy",
-            "errors",
-            "payments",
-            "resource",
-        }:
-            continue  # Helpers do not expose billable cloud operations.
-        tree = ast.parse(path.read_text())
-        for adapter in (
-            node
-            for node in tree.body
-            if isinstance(node, ast.ClassDef)
-            and any(ast.unparse(base) == "CloudResource" for base in node.bases)
-        ):
-            for method in adapter.body:
-                if isinstance(
-                    method, ast.AsyncFunctionDef
-                ) and not method.name.startswith("_"):
-                    assert any(
-                        isinstance(call, ast.Call)
-                        and (
-                            ast.unparse(call.func)
-                            == "self._billing_policy(billing).require_task_run"
-                            or (
-                                ast.unparse(call.func)
-                                in {"self._request", "policy.require"}
-                                and any(
-                                    ast.unparse(arg).startswith("Billing.")
-                                    for arg in call.args
-                                )
-                            )
-                        )
-                        for call in ast.walk(method)
-                    ), (path, method.name)
-        assert "mobilerun.core" not in path.read_text(), path
+def test_public_method_without_billing_entry_fails_at_class_definition():
+    with pytest.raises(TypeError) as raised:
+
+        class MissingEntry(CloudResource):
+            async def missing(self):
+                pass
+
+    assert str(raised.value) == (
+        "MissingEntry.missing has no billing entry. "
+        "Add it to mobilerun/clients/cloud/billing/operations.py"
+    )
+
+
+def test_billing_table_has_no_stale_entries():
+    from mobilerun_core import AsyncMobilerun as CoreMobilerun
+
+    from mobilerun.cli.devices.app.install import install
+    from mobilerun.cli.devices.cloud.resume import resume
+    from mobilerun.clients.cloud.billing.operations import OPERATIONS
+    from mobilerun.clients.cloud.transport.device_flow import DeviceAuthorization
+    from mobilerun.core.webhooks.cloud import CloudWebhooks
+
+    other_targets = {
+        "Numbers.resume_checkout": numbers.Numbers._resume_checkout,
+        "Mailboxes.resume_checkout": mailboxes.Mailboxes._resume_checkout,
+        "Proxies.resume_checkout": proxies.Proxies._resume_checkout,
+        "DeviceAuthorization.request_code": DeviceAuthorization.request_code,
+        "DeviceAuthorization.poll_token": DeviceAuthorization.poll_token,
+        "DeviceAuthorization.fetch_session": DeviceAuthorization.fetch_session,
+        "cloud_client": cloud_connection.cloud_client,
+        "CloudWebhooks.register": CloudWebhooks.register,
+        "CloudWebhooks.get": CloudWebhooks.get,
+        "CloudWebhooks.list": CloudWebhooks.list,
+        "CloudWebhooks.ping": CloudWebhooks.ping,
+        "CloudWebhooks.find_by_url": CloudWebhooks.find_by_url,
+        "CloudWebhooks.delete": CloudWebhooks.delete,
+        "cli.device_resume": resume.callback,
+        "cli.app_install": install.callback,
+        "AsyncMobilerun.create_cloud": CoreMobilerun.create_cloud,
+    }
+    resource_targets = {
+        f"{cls.__name__}.{name}": method
+        for cls in _RESOURCES
+        for name, method in vars(cls).items()
+        if not name.startswith("_") and inspect.isfunction(method)
+    }
+    targets = resource_targets | other_targets
+    assert OPERATIONS.keys() == targets.keys()
+    assert all(callable(target) for target in targets.values())
+
+
+def test_all_resource_operations_declare_keyword_only_billing_override():
+    operations = {
+        f"{cls.__name__}.{name}": method
+        for cls in _RESOURCES
+        for name, method in vars(cls).items()
+        if not name.startswith("_") and inspect.isfunction(method)
+    }
+    assert len(operations) == 44
+    for key, method in operations.items():
+        parameter = inspect.signature(method).parameters["billing"]
+        assert parameter.kind is inspect.Parameter.KEYWORD_ONLY, key
+        assert parameter.default is None, key
+
+
+@pytest.mark.parametrize("cls", _RESOURCES, ids=lambda cls: cls.__name__)
+def test_every_public_method_authorizes_its_own_key_first(cls):
+    for name, method in vars(cls).items():
+        if name.startswith("_") or not inspect.isfunction(method):
+            continue
+        key = f"{cls.__name__}.{name}"
+        definition = ast.parse(dedent(inspect.getsource(method))).body[0]
+        assert isinstance(definition, (ast.FunctionDef, ast.AsyncFunctionDef)), key
+        index = 1 if ast.get_docstring(definition) is not None else 0
+        first = definition.body[index]
+        assert isinstance(first, (ast.Assign, ast.AnnAssign, ast.Expr)), key
+        call = first.value
+        assert isinstance(call, ast.Call), key
+        assert (
+            isinstance(call.func, ast.Attribute) and call.func.attr == "_authorize"
+        ), key
+        assert (
+            isinstance(call.func.value, ast.Name) and call.func.value.id == "self"
+        ), key
+        assert call.args and isinstance(call.args[0], ast.Constant), key
+        assert call.args[0].value == key
+
+
+@pytest.mark.parametrize(
+    "billing,plan,code",
+    [
+        ("invalid-billing-canary", None, "invalid_billing"),
+        (Billing.NO_COMMERCE, None, "billing_required"),
+        (Billing.INCLUDED, "rent", "billing_required"),
+    ],
+)
+def test_mailbox_create_rejects_billing_before_opening_sdk(
+    monkeypatch, billing, plan, code
+):
+    def open_sdk(*args, **kwargs):
+        pytest.fail("blocked mailbox creation tried to open the SDK")
+
+    monkeypatch.setattr(cloud_connection, "cloud_client", open_sdk)
+    with pytest.raises(BillingError) as error:
+        asyncio.run(
+            mailboxes.Mailboxes(billing=Billing.PAID).create(billing=billing, plan=plan)
+        )
+    assert error.value.code == code
+    assert "invalid-billing-canary" not in str(error.value)
+    if plan == "rent":
+        assert "requires billing='paid'" in str(error.value)
+
+
+def test_authorize_prefers_per_call_billing_and_normalizes_it():
+    resource = CloudResource(billing=Billing.INCLUDED)
+    assert resource._authorize("Mailboxes.create") is Billing.INCLUDED
+    assert resource._authorize("Mailboxes.create", "paid", plan="rent") is Billing.PAID
 
 
 @pytest.mark.parametrize(

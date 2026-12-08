@@ -14,17 +14,63 @@ import pytest
 from mobilerun_core import AsyncDevice, Socks5Proxy
 from mobilerun_sdk import APIStatusError, AsyncMobilerun, BadRequestError, NotFoundError
 
-from mobilerun.clients.cloud import client as cloud_connection
-from mobilerun.clients.cloud.errors import CloudErrorMapper
-from mobilerun.clients.cloud.numbers import Numbers
-from mobilerun.clients.cloud.secrets import Vault
+from mobilerun.clients.cloud.resources.numbers import Numbers
+from mobilerun.clients.cloud.resources.secrets import Vault
+from mobilerun.clients.cloud.transport import client as cloud_connection
+from mobilerun.clients.cloud.transport.error_mapper import CloudErrorMapper
 from mobilerun.core.credentials.cloud import CloudCredentials
 from mobilerun.core.extensions import compile_tools
 from mobilerun.core.proxy import CloudSocks5Proxy
 from mobilerun.core.workspace import Workspace
-from mobilerun.errors import CloudAPIError, CloudPermissionDenied, CloudValidationError
+from mobilerun.errors import (
+    BillingError,
+    CloudAPIError,
+    CloudPermissionDenied,
+    CloudValidationError,
+)
 from mobilerun.models.billing import Billing
 from mobilerun.utils.redaction import redact, secret_scope
+
+
+def test_number_retrieve_accepts_per_call_billing_without_forwarding():
+    retrieve = AsyncMock(return_value=NS(data=NS()))
+    sdk = NS(numbers=NS(retrieve=retrieve))
+
+    async def run():
+        await Numbers(client=sdk, billing=Billing.PAID).retrieve(
+            "number-id", billing="no_commerce"
+        )
+
+    asyncio.run(run())
+    retrieve.assert_awaited_once_with("number-id")
+
+
+def test_number_retrieve_rejects_invalid_per_call_billing_before_sdk_call():
+    retrieve = AsyncMock()
+    sdk = NS(numbers=NS(retrieve=retrieve))
+
+    async def run():
+        with pytest.raises(BillingError):
+            await Numbers(client=sdk, billing=Billing.PAID).retrieve(
+                "number-id", billing="bogus"
+            )
+
+    asyncio.run(run())
+    retrieve.assert_not_awaited()
+
+
+def test_vault_rejects_invalid_per_call_billing_before_sdk_call():
+    list_package = AsyncMock()
+    sdk = NS(credentials=NS(packages=NS(list=list_package)))
+
+    async def run():
+        with pytest.raises(BillingError):
+            await Vault(client=sdk, billing=Billing.NO_COMMERCE).list_package(
+                "package", billing="invalid"
+            )
+
+    asyncio.run(run())
+    list_package.assert_not_awaited()
 
 
 @pytest.mark.parametrize("operation", ["save", "create_field", "update"])
@@ -154,8 +200,15 @@ def rejection(status, body):
     return APIStatusError(str(body), response=response, body=body)
 
 
-@pytest.mark.parametrize("action", ["save", "create_field", "update"])
-def test_vault_sdk_echo_not_in_traceback(action):
+@pytest.mark.parametrize(
+    ("action", "label"),
+    [
+        ("save", "Save vault credential"),
+        ("create_field", "Create vault field"),
+        ("update", "Update vault field"),
+    ],
+)
+def test_vault_write_preserves_label_without_sdk_echo(action, label):
     sdk = AsyncMock()
     credential = sdk.credentials.packages.credentials
     password = "vault-canary"
@@ -171,7 +224,10 @@ def test_vault_sdk_echo_not_in_traceback(action):
                 "pkg", "name", *args
             )
         )
+    assert err.value.operation == label
+    assert password not in str(err.value)
     assert password not in "".join(traceback.format_exception(err.value))
+    assert err.value.__context__ is None and err.value.__cause__ is None
 
 
 def test_resource_error_traceback_cannot_print_sdk_secret():
@@ -206,10 +262,7 @@ def test_credentials_update_preserves_safe_diagnostics(monkeypatch):
 
 def test_validation_with_null_location_is_still_a_cloud_error():
     exc = rejection(422, {"detail": [{"loc": None}]})
-    assert (
-        type(CloudErrorMapper.from_exception(exc, "Cloud request"))
-        is CloudValidationError
-    )
+    assert type(CloudErrorMapper.from_exception(exc)) is CloudValidationError
 
 
 def test_credentials_update_drops_unsafe_notes_and_causes(monkeypatch):
@@ -557,7 +610,7 @@ def test_account_error_uses_detached_core_facts_without_original_sdk_response():
     facts = cloud_error_facts(
         rejection(422, {"code": "unsupported_country", "message": "account-canary"})
     )
-    error = CloudErrorMapper.from_exception(CloudRequestError(facts), "Create number")
+    error = CloudErrorMapper.from_exception(CloudRequestError(facts), "Numbers.create")
     assert (error.status, error.request_id, error.code) == (
         422,
         None,

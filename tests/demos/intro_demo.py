@@ -17,8 +17,8 @@ from pydantic import BaseModel  # noqa: E402
 
 from mobilerun import Workspace  # noqa: E402
 from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
-from mobilerun.clients.cloud.billing_policy import BillingPolicy  # noqa: E402
-from mobilerun.clients.cloud.client import cloud_client  # noqa: E402
+from mobilerun.clients.cloud.billing.policy import require  # noqa: E402
+from mobilerun.clients.cloud.transport.client import cloud_client  # noqa: E402
 from mobilerun.clients.local.login_store import LoginStore  # noqa: E402
 from mobilerun.config.settings import get_settings  # noqa: E402
 from mobilerun.core.credentials import CloudCredentials, DictCredentials  # noqa: E402
@@ -208,7 +208,7 @@ async def new_cloud_device_demo(
     print("── new cloud device demo: start ──")
     if NEW_CLOUD_DEVICE:
         # Step 1: the phone is automatically terminated when the context ends.
-        BillingPolicy(billing).require(Billing.PAID, "Create cloud phone")
+        require("AsyncMobilerun.create_cloud", billing)
         settings = get_settings()
         proxy = await CloudRotatingProxy.select(settings.MOBILERUN_CLOUD_PROXY_COUNTRY)
         async with await run.create_cloud(
@@ -316,9 +316,9 @@ async def main(
 ) -> None:
     mode = billing_value(billing)
     if NEW_CLOUD_DEVICE:
-        BillingPolicy(mode).require(Billing.PAID, "Create cloud phone")
+        require("AsyncMobilerun.create_cloud", mode)
     if AGENT:
-        BillingPolicy(mode).require_task_run()
+        mode = require("Tasks.run", mode)
     async with AsyncExitStack() as stack:
         run = await stack.enter_async_context(
             AsyncMobilerun(

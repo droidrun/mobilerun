@@ -575,7 +575,7 @@ def test_status_commands_show_resource(monkeypatch):
             )
         ),
     )
-    from mobilerun.clients.cloud.mailboxes import Mailboxes
+    from mobilerun.clients.cloud.resources.mailboxes import Mailboxes
 
     monkeypatch.setattr(
         Mailboxes,

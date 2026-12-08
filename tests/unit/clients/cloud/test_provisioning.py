@@ -10,8 +10,8 @@ import httpx
 import pytest
 from mobilerun_sdk import APIStatusError
 
-from mobilerun.clients.cloud import numbers
-from mobilerun.clients.cloud.payments import PaymentFlow
+from mobilerun.clients.cloud.billing.checkout import PaymentFlow
+from mobilerun.clients.cloud.resources import numbers
 from mobilerun.core.mailbox import CloudMailbox
 from mobilerun.core.phone_number import CloudPhoneNumber
 from mobilerun.errors import (

@@ -24,7 +24,7 @@ from mobilerun.cli.devices import device
 from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.utils import approval
 from mobilerun.cli.devices.utils.prompts import pickers, source
-from mobilerun.clients.cloud import client as cloud_client
+from mobilerun.clients.cloud.transport import client as cloud_client
 from mobilerun.core.workspace import Workspace
 from mobilerun.models import App, WorkspaceFile
 from tests.support.devices import FakeDriver, fake_device

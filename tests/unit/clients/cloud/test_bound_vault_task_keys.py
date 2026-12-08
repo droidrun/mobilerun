@@ -4,14 +4,15 @@ import asyncio
 import traceback
 from contextlib import nullcontext
 from types import SimpleNamespace as NS
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
 from mobilerun_sdk import APIStatusError
 
-from mobilerun.clients.cloud import api_keys, client, secrets, tasks
-from mobilerun.errors import BillingRequired, CloudPermissionDenied
+from mobilerun.clients.cloud.resources import api_keys, secrets, tasks
+from mobilerun.clients.cloud.transport import client
+from mobilerun.errors import BillingError, BillingRequired, CloudPermissionDenied
 from mobilerun.models.billing import Billing
 
 
@@ -31,6 +32,15 @@ def test_api_key_validation_uses_the_explicit_key_v1_path_and_call_timeout(monke
     monkeypatch.setattr(client, "cloud_client", connect)
     asyncio.run(api_keys.ApiKeys(api_key="fake-key", billing="no_commerce").validate())
     endpoint.assert_awaited_once_with(page_size=1, timeout=1.25)
+
+
+def test_api_key_validation_rejects_invalid_billing_before_connection(monkeypatch):
+    connect = Mock()
+    monkeypatch.setattr(client, "cloud_client", connect)
+    resource = api_keys.ApiKeys(api_key="fake-key", billing="no_commerce")
+    with pytest.raises(BillingError):
+        asyncio.run(resource.validate(billing="invalid"))
+    connect.assert_not_called()
 
 
 def test_bound_task_can_poll_but_cannot_submit_under_no_commerce():

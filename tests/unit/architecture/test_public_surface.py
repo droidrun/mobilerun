@@ -101,7 +101,9 @@ def test_workspace_operations_use_bound_connection_settings():
             assert parameters["billing"].kind is inspect.Parameter.KEYWORD_ONLY, name
             assert parameters["billing"].default is None, name
         else:
-            assert "billing" not in parameters, name
+            assert "billing" in parameters, name
+            assert parameters["billing"].kind is inspect.Parameter.KEYWORD_ONLY, name
+            assert parameters["billing"].default is None, name
 
 
 @pytest.mark.parametrize("suffix", ["telemetry", "credential_manager"])
@@ -157,7 +159,7 @@ def test_simple_import_does_not_load_backends(statement: str) -> None:
 import sys
 {statement}
 for prefix in ('mobilerun_sdk', 'adbutils', 'async_adbutils', 'httpx', 'PIL',
-               'mobilerun_core_local', 'mobilerun.clients.cloud.client'):
+               'mobilerun_core_local', 'mobilerun.clients.cloud.transport.client'):
     loaded = [name for name in sys.modules if name == prefix or name.startswith(prefix + '.')]
     assert not loaded, (prefix, loaded)
 """)

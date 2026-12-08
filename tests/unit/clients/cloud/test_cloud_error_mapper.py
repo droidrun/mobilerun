@@ -4,7 +4,7 @@ import httpx
 import pytest
 from mobilerun_sdk import APIStatusError
 
-from mobilerun.clients.cloud.errors import CloudErrorMapper
+from mobilerun.clients.cloud.transport.error_mapper import CloudErrorMapper
 from mobilerun.errors import CloudConflict, CloudResourceNotFound
 
 
@@ -49,7 +49,8 @@ def test_webhook_registration_classifies_known_wire_errors(
         request=httpx.Request("POST", "https://sdk.test/v1/webhooks"),
     )
     error = CloudErrorMapper.from_exception(
-        APIStatusError(str(body), response=response, body=body), "Register webhook"
+        APIStatusError(str(body), response=response, body=body),
+        "CloudWebhooks.register",
     )
     assert type(error) is error_type
     assert error.code == code

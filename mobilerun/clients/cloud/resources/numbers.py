@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import builtins
 from datetime import datetime
+from functools import partial
 from typing import Literal, Unpack, cast
 
 from mobilerun_sdk import AsyncMobilerun
@@ -19,9 +20,14 @@ from mobilerun_sdk.types.number_list_response import Item as NumberItem
 from mobilerun_sdk.types.numbers import MessageSendResponse as MessageSendResponse
 from mobilerun_sdk.types.numbers.message_list_response import Item as MessageItem
 
-from mobilerun.clients.cloud.payments import PaymentFlow
-from mobilerun.clients.cloud.resource import CloudResource
-from mobilerun.clients.cloud.types import RequestOptions
+from mobilerun.clients.cloud.billing import operations
+from mobilerun.clients.cloud.billing.checkout import PaymentFlow
+from mobilerun.clients.cloud.billing.policy import (
+    resource_preference,
+    validate_create_params,
+)
+from mobilerun.clients.cloud.resources.base import CloudResource
+from mobilerun.clients.cloud.transport.request_options import RequestOptions
 from mobilerun.errors import (
     CloudAPIError,
     CloudConflict,
@@ -64,20 +70,17 @@ class Numbers(CloudResource):
         **params: Unpack[NumberCreateOptions],
     ) -> NumberCreateResponse:
         """Provision a number or expose checkout without buying a duplicate."""
-        policy = self._billing_policy(billing)
-        mode = policy.require(
-            Billing.INCLUDED, "Create number", plan=plan, invalid_operation="create"
-        )
+        mode = self._authorize("Numbers.create", billing, plan=plan)
         on_checkout = checkout_callback(checkout, on_checkout)
-        policy.validate_create_params(params)
+        validate_create_params(params)
         unknown = params.keys() - NumberCreateOptions.__annotations__.keys()
         if unknown:
             raise TypeError(f"Unexpected create options: {', '.join(sorted(unknown))}")
         purchase = cast(NumberCreateParams, params)
-        purchase["billing_preference"] = policy.resource_preference(plan)
-        async with self._client(mode) as sdk:
+        purchase["billing_preference"] = resource_preference(mode, plan)
+        async with self._request("Numbers.create", mode) as sdk:
             try:
-                with self._errors("Create number"):
+                with self._errors("Numbers.create"):
                     response = await sdk.numbers.create(**purchase)
                     await self._wait_for_purchase(
                         sdk, response, on_checkout, payment_timeout
@@ -112,7 +115,7 @@ class Numbers(CloudResource):
             )
         ):
             try:
-                with self._errors("List numbers"):
+                with self._errors("Numbers.list"):
                     pending = [
                         item
                         for item in await self._list_pages(sdk)
@@ -121,7 +124,7 @@ class Numbers(CloudResource):
             except CloudAPIError:
                 # If lookup fails, keep the original purchase conflict.
                 return CloudConflict(
-                    operation="Create number",
+                    operation=operations.OPERATIONS["Numbers.create"].label,
                     status=409,
                     request_id=conflict.request_id,
                 )
@@ -145,7 +148,9 @@ class Numbers(CloudResource):
                 )
                 return PurchaseInProgress(item.id, checkout)
         failure = CloudConflict(
-            operation="Create number", status=409, request_id=conflict.request_id
+            operation=operations.OPERATIONS["Numbers.create"].label,
+            status=409,
+            request_id=conflict.request_id,
         )
         failure.add_note(
             "Another number purchase is pending. Check it in the dashboard; checkout was not resumed."
@@ -161,26 +166,31 @@ class Numbers(CloudResource):
     ) -> None:
         number_id = response.data.number_id
 
-        async def fetch(client: AsyncMobilerun) -> PaymentSnapshot:
-            data = (await client.numbers.retrieve(number_id)).data
-            return PaymentSnapshot(data.state, data.checkout_url)
-
-        async def resume(timeout: float) -> NumberRetrieveResponse:
-            # The original create may have closed its client before the caller resumes.
-            async with self._request("Retrieve number", Billing.NO_COMMERCE) as client:
-                await PaymentFlow(
-                    "phone number", number_id, lambda: fetch(client)
-                ).wait_until_active(timeout=timeout)
-                return await client.numbers.retrieve(number_id)
-
         await PaymentFlow(
-            "phone number", number_id, lambda: fetch(sdk)
+            "phone number", number_id, partial(self._payment_snapshot, sdk, number_id)
         ).wait_for_payment(
             PaymentSnapshot(response.data.state, response.data.checkout_url),
-            resume=resume,
+            resume=partial(self._resume_checkout, number_id),
             on_checkout=on_checkout,
             timeout=timeout,
         )
+
+    @staticmethod
+    async def _payment_snapshot(sdk: AsyncMobilerun, number_id: str) -> PaymentSnapshot:
+        data = (await sdk.numbers.retrieve(number_id)).data
+        return PaymentSnapshot(data.state, data.checkout_url)
+
+    async def _resume_checkout(
+        self, number_id: str, timeout: float
+    ) -> NumberRetrieveResponse:
+        mode = self._authorize("Numbers.resume_checkout", Billing.NO_COMMERCE)
+        async with self._request("Numbers.resume_checkout", mode) as sdk:
+            await PaymentFlow(
+                "phone number",
+                number_id,
+                partial(self._payment_snapshot, sdk, number_id),
+            ).wait_until_active(timeout=timeout)
+            return await sdk.numbers.retrieve(number_id)
 
     @staticmethod
     async def _list_pages(sdk: AsyncMobilerun) -> builtins.list[NumberItem]:
@@ -192,46 +202,61 @@ class Numbers(CloudResource):
                 return items
             page += 1
 
-    async def list(self) -> builtins.list[NumberItem]:
+    async def list(
+        self, *, billing: Billing | str | None = None
+    ) -> builtins.list[NumberItem]:
         """List every number page."""
-        async with self._request("List numbers", Billing.NO_COMMERCE) as sdk:
+        mode = self._authorize("Numbers.list", billing)
+        async with self._request("Numbers.list", mode) as sdk:
             return await self._list_pages(sdk)
 
-    async def retrieve(self, number_id: str) -> NumberRetrieveResponse:
+    async def retrieve(
+        self, number_id: str, *, billing: Billing | str | None = None
+    ) -> NumberRetrieveResponse:
         """Retrieve a number."""
-        async with self._request("Retrieve number", Billing.NO_COMMERCE) as sdk:
+        mode = self._authorize("Numbers.retrieve", billing)
+        async with self._request("Numbers.retrieve", mode) as sdk:
             return await sdk.numbers.retrieve(number_id)
 
-    async def delete(self, number_id: str) -> NumberDeleteResponse:
+    async def delete(
+        self, number_id: str, *, billing: Billing | str | None = None
+    ) -> NumberDeleteResponse:
         """Release a number."""
-        async with self._request("Release number", Billing.NO_COMMERCE) as sdk:
+        mode = self._authorize("Numbers.delete", billing)
+        async with self._request("Numbers.delete", mode) as sdk:
             return await sdk.numbers.delete(number_id)
 
-    async def countries(self) -> NumberCountriesResponse:
+    async def countries(
+        self, *, billing: Billing | str | None = None
+    ) -> NumberCountriesResponse:
         """List number countries."""
-        async with self._request("List number countries", Billing.NO_COMMERCE) as sdk:
+        mode = self._authorize("Numbers.countries", billing)
+        async with self._request("Numbers.countries", mode) as sdk:
             return await sdk.numbers.countries()
 
-    async def capacity(self, country: str) -> NumberCapacityResponse:
+    async def capacity(
+        self, country: str, *, billing: Billing | str | None = None
+    ) -> NumberCapacityResponse:
         """Retrieve number capacity."""
-        async with self._request(
-            "Retrieve number capacity", Billing.NO_COMMERCE
-        ) as sdk:
+        mode = self._authorize("Numbers.capacity", billing)
+        async with self._request("Numbers.capacity", mode) as sdk:
             return await sdk.numbers.capacity(country=country)
 
     async def messages(
         self,
         number_id: str,
         *,
+        billing: Billing | str | None = None,
         after: str | datetime | None = None,
         **params: Unpack[MessageOptions],
     ) -> builtins.list[MessageItem]:
         """List every SMS message page."""
+        mode = self._authorize("Numbers.messages", billing)
         if after is not None:
             params["since"] = (
                 to_api_timestamp(after) if isinstance(after, datetime) else after
             )
-        async with self._request("List SMS messages", Billing.NO_COMMERCE) as sdk:
+        async with self._request("Numbers.messages", mode) as sdk:
             items, page = [], 1
             while True:
                 response = await sdk.numbers.messages.list(
@@ -251,5 +276,6 @@ class Numbers(CloudResource):
         billing: Billing | str | None = None,
     ) -> MessageSendResponse:
         """Send an SMS using an existing number."""
-        async with self._request("Send SMS", Billing.PAID, billing=billing) as sdk:
+        mode = self._authorize("Numbers.send", billing)
+        async with self._request("Numbers.send", mode) as sdk:
             return await sdk.numbers.messages.send(number_id, to=to, body=text)

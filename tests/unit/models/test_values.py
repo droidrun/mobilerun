@@ -41,7 +41,8 @@ def test_mailbox_wait_for_code_passes_api_timestamp_string():
 
     with (
         patch(
-            "mobilerun.clients.cloud.mailboxes.Mailboxes.otp", new_callable=AsyncMock
+            "mobilerun.clients.cloud.resources.mailboxes.Mailboxes.otp",
+            new_callable=AsyncMock,
         ) as otp,
         patch("mobilerun.core.mailbox.cloud.wait_for_code", side_effect=poll),
     ):

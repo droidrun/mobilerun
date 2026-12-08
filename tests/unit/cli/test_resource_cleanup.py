@@ -391,8 +391,8 @@ def test_proxy_cancel_wrapper_sdk_and_error_mapping(monkeypatch):
     import pytest
     from mobilerun_sdk import APIStatusError
 
-    from mobilerun.clients.cloud import client as connection
-    from mobilerun.clients.cloud.proxies import Proxies
+    from mobilerun.clients.cloud.resources.proxies import Proxies
+    from mobilerun.clients.cloud.transport import client as connection
     from mobilerun.errors.cloud import CloudResourceNotFound
     from mobilerun.models.billing import Billing
 

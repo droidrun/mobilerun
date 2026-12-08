@@ -1,17 +1,23 @@
 """Exercise the core API against the generated SDK with an offline HTTP transport."""
 
+import asyncio
 import json
+from dataclasses import replace
 from uuid import UUID
 
 import httpx
 import pytest
 from mobilerun_sdk import AsyncMobilerun
 
+from mobilerun.clients.cloud.billing import operations as operation_table
 from mobilerun.errors.cloud import (
+    BillingRequired,
     CloudConflict,
     CloudResourceNotFound,
+    CloudTimeout,
     CloudValidationError,
 )
+from mobilerun.models.billing import Billing
 
 ID = str(UUID(int=7))
 URL = "https://receiver.example/path?token=test-sentinel"
@@ -78,9 +84,11 @@ def service(monkeypatch, request):
         updatedAt="now",
     )
 
-    def handler(req):
+    async def handler(req):
         requests.append(req)
         if req.url.path.endswith("/test"):
+            if getattr(request, "param", None) == "ping-timeout":
+                await asyncio.Event().wait()
             return httpx.Response(
                 200,
                 json={
@@ -201,6 +209,54 @@ async def test_registration_classifies_http_errors_without_exposing_body(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("service", "error_type", "code"),
+    [
+        (
+            httpx.Response(409, json={"code": "idempotency_request_in_progress"}),
+            CloudConflict,
+            "webhook_registration_in_progress",
+        ),
+        (
+            httpx.Response(
+                404, json={"code": "not_found"}, headers={"Idempotent-Replayed": "true"}
+            ),
+            CloudResourceNotFound,
+            "webhook_replay_deleted",
+        ),
+    ],
+    indirect=["service"],
+)
+async def test_registration_error_uses_billing_table_label(
+    service, monkeypatch, error_type, code
+):
+    key = "CloudWebhooks.register"
+    operations = dict(operation_table.OPERATIONS)
+    operations[key] = replace(operations[key], label="Register endpoint fixture")
+    monkeypatch.setattr(operation_table, "OPERATIONS", operations)
+    manager, _, _ = service
+    with pytest.raises(error_type) as raised:
+        await manager.register(URL, event_types=[])
+    assert raised.value.code == code
+    assert raised.value.operation == "Register endpoint fixture"
+    assert str(raised.value).startswith("Register endpoint fixture failed")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("service", ["ping-timeout"], indirect=True)
+async def test_ping_timeout_uses_billing_table_label(service, monkeypatch):
+    key = "CloudWebhooks.ping"
+    operations = dict(operation_table.OPERATIONS)
+    operations[key] = replace(operations[key], label="Test webhook delivery fixture")
+    monkeypatch.setattr(operation_table, "OPERATIONS", operations)
+    monkeypatch.setenv("MOBILERUN_WEBHOOK_PING_TIMEOUT", "0.01")
+    manager, _, _ = service
+    with pytest.raises(CloudTimeout) as raised:
+        await manager.ping(ID)
+    assert raised.value.operation == "Test webhook delivery fixture"
+
+
+@pytest.mark.anyio
 async def test_register_lookup_delete(service, caplog):
     import logging
 
@@ -242,6 +298,22 @@ async def test_list_uses_configured_page_size_for_every_page(service, monkeypatc
 
     assert len(await manager.list()) == 2
     assert [request.url.params["pageSize"] for request in requests] == ["23", "23"]
+
+
+@pytest.mark.anyio
+async def test_webhook_operation_checks_billing_before_sdk(service, monkeypatch):
+    manager, requests, clients = service
+    operations = dict(operation_table.OPERATIONS)
+    operations["CloudWebhooks.get"] = replace(
+        operations["CloudWebhooks.get"], minimum=Billing.PAID
+    )
+    monkeypatch.setattr(operation_table, "OPERATIONS", operations)
+
+    with pytest.raises(BillingRequired):
+        await manager.get(ID)
+
+    assert not requests
+    assert not clients
 
 
 @pytest.mark.anyio

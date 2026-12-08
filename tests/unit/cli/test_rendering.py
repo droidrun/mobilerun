@@ -123,7 +123,7 @@ def test_proxy_list_and_status_show_metadata_without_credentials(
 ) -> None:
 
     import mobilerun.cli.proxy as module
-    from mobilerun.clients.cloud import proxies
+    from mobilerun.clients.cloud.resources import proxies
 
     proxy = NS(
         id="proxy-1",
@@ -157,7 +157,7 @@ def test_proxy_list_and_status_show_metadata_without_credentials(
 
 @pytest.fixture
 def fake_proxy_pages(monkeypatch):
-    from mobilerun.clients.cloud import client as connection
+    from mobilerun.clients.cloud.transport import client as connection
 
     def item(id, **fields):
         return {
@@ -603,7 +603,7 @@ def test_proxy_status_is_a_status_not_a_success(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import mobilerun.cli.proxy as module
-    from mobilerun.clients.cloud import proxies
+    from mobilerun.clients.cloud.resources import proxies
 
     monkeypatch.setattr(
         proxies.Proxies,

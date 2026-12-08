@@ -15,8 +15,8 @@ import pytest
 from mobilerun_core import AsyncMobilerun, ConnectProxyRef, HttpProxy, ProxyStatus
 from mobilerun_sdk import APIStatusError
 
-from mobilerun.clients.cloud import mailboxes, numbers
-from mobilerun.clients.cloud.client import cloud_client
+from mobilerun.clients.cloud.resources import mailboxes, numbers
+from mobilerun.clients.cloud.transport.client import cloud_client
 from mobilerun.clients.local.login_store import LoginStore
 from mobilerun.config.settings import get_settings
 from mobilerun.core.mailbox import CloudMailbox

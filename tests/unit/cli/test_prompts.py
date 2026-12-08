@@ -503,7 +503,7 @@ def test_async_safety_decline_exits_zero(monkeypatch):
 
 def test_paid_proxy_json_requires_yes_without_a_terminal(monkeypatch):
     import mobilerun.cli.proxy as group
-    from mobilerun.clients.cloud import client as connection
+    from mobilerun.clients.cloud.transport import client as connection
 
     client = AsyncMock(side_effect=AssertionError("must not construct a client"))
     monkeypatch.setattr(connection, "cloud_client", client)

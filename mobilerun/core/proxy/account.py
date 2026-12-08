@@ -5,7 +5,7 @@ from typing import Protocol, TypedDict, TypeVar
 
 from mobilerun_core import ConnectProxyRef
 
-from mobilerun.clients.cloud.proxies import BuyParams, Proxies
+from mobilerun.clients.cloud.resources.proxies import BuyParams, Proxies
 from mobilerun.errors.cloud import CloudAPIError, PaymentRequired
 from mobilerun.models.billing import Billing
 from mobilerun.models.checkout import CheckoutCallback

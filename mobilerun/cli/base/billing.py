@@ -7,7 +7,7 @@ from typing import Any, TypeVar, overload
 
 import click
 
-from mobilerun.clients.cloud.billing_policy import BillingPolicy
+from mobilerun.clients.cloud.billing.policy import require, validate_billing
 from mobilerun.config.settings import get_settings
 from mobilerun.errors.base import MobilerunError
 from mobilerun.errors.cloud import BillingError, BillingRequired
@@ -28,7 +28,7 @@ class _BillingChoice(click.Choice):
         self, value: Any, param: click.Parameter | None, ctx: click.Context | None
     ) -> Billing:
         try:
-            return BillingPolicy(value).require(Billing.NO_COMMERCE, "Cloud request")
+            return validate_billing(value)
         except BillingError:
             pass
         self.fail(f"Choose one of: {', '.join(self.choices)}.", param, ctx)
@@ -56,22 +56,21 @@ def billing_option(function: F) -> F: ...
 
 
 @overload
-def billing_option(*, minimum: Billing, operation: str) -> Callable[[F], F]: ...
+def billing_option(*, operation: str) -> Callable[[F], F]: ...
 
 
 def billing_option(
     function: F | None = None,
     *,
-    minimum: Billing | None = None,
-    operation: str = "Cloud request",
+    operation: str | None = None,
 ) -> F | Callable[[F], F]:
     def preflight(
         ctx: click.Context, param: click.Parameter, value: Billing
     ) -> Billing:
-        if ctx.resilient_parsing or minimum is None:
+        if ctx.resilient_parsing or operation is None:
             return value
         try:
-            return BillingPolicy(value).require(minimum, operation)
+            return require(operation, value)
         except BillingRequired as exc:
             raise click.ClickException(str(exc)) from None
 
@@ -80,7 +79,7 @@ def billing_option(
         type=_BillingChoice([mode.value for mode in Billing]),
         default=lambda: get_settings().MOBILERUN_BILLING.value,
         show_default="MOBILERUN_BILLING",
-        callback=preflight if minimum is not None else None,
+        callback=preflight if operation is not None else None,
         help=(
             "Billing mode: no_commerce blocks purchases; included allows included resources; "
             "paid allows paid resources. Default: MOBILERUN_BILLING (paid)."

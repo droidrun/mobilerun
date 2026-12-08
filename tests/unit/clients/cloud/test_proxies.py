@@ -7,8 +7,50 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from mobilerun.clients.cloud import client as connection
+from mobilerun.clients.cloud.resources.proxies import Proxies
+from mobilerun.clients.cloud.transport import client as connection
 from mobilerun.core.proxy import list_connect_proxies
+from mobilerun.models.billing import Billing
+
+
+@pytest.mark.parametrize(
+    "method,endpoint",
+    [("list", "list"), ("retrieve", "retrieve"), ("cancel", "cancel")],
+)
+def test_proxy_reads_and_cancel_use_explicit_billing(method, endpoint) -> None:
+    calls = []
+    operation = AsyncMock(
+        return_value=SimpleNamespace(items=[], model_copy=lambda **_: None)
+    )
+    client = SimpleNamespace(
+        connect=SimpleNamespace(proxies=SimpleNamespace(**{endpoint: operation}))
+    )
+    resource = Proxies(client=client, billing=Billing.INCLUDED)
+    authorize = resource._authorize
+
+    def record(key, billing=None, *, plan=None):
+        calls.append(("authorize", key, billing))
+        return authorize(key, billing, plan=plan)
+
+    resource._authorize = record
+
+    async def run():
+        if method == "list":
+            await resource.list(billing=Billing.NO_COMMERCE)
+        elif method == "retrieve":
+            await resource.retrieve("proxy", billing=Billing.INCLUDED)
+        else:
+            await resource.cancel("proxy", billing=Billing.INCLUDED)
+
+    asyncio.run(run())
+    assert calls == [
+        (
+            "authorize",
+            f"Proxies.{method}",
+            Billing.NO_COMMERCE if method == "list" else Billing.INCLUDED,
+        )
+    ]
+    operation.assert_awaited_once()
 
 
 def test_catalogue_forwards_filters_across_pages(

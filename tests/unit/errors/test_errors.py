@@ -10,7 +10,7 @@ import httpx
 import pytest
 from mobilerun_sdk import APIStatusError
 
-from mobilerun.clients.cloud import mailboxes, numbers
+from mobilerun.clients.cloud.resources import mailboxes, numbers
 from mobilerun.errors import (
     BillingError,
     CloudConflict,

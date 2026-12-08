@@ -10,10 +10,10 @@ import httpx
 import pytest
 from mobilerun_sdk import APIStatusError
 
-from mobilerun.clients.cloud import client as cloud_connection
-from mobilerun.clients.cloud import mailboxes, numbers, proxies
-from mobilerun.clients.cloud.client import AsyncMobilerun
-from mobilerun.clients.cloud.payments import PaymentFlow
+from mobilerun.clients.cloud.billing.checkout import PaymentFlow
+from mobilerun.clients.cloud.resources import mailboxes, numbers, proxies
+from mobilerun.clients.cloud.transport import client as cloud_connection
+from mobilerun.clients.cloud.transport.client import AsyncMobilerun
 from mobilerun.core.mailbox.cloud import CloudMailbox
 from mobilerun.core.phone_number.cloud import CloudPhoneNumber
 from mobilerun.errors import (

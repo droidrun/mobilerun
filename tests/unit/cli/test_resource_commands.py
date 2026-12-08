@@ -247,7 +247,7 @@ def test_commands_are_in_number_menu():
 
 
 def test_proxy_list_paginates_and_status_is_value_safe(monkeypatch):
-    from mobilerun.clients.cloud import proxies
+    from mobilerun.clients.cloud.resources import proxies
 
     listing = AsyncMock(
         side_effect=[
@@ -311,7 +311,7 @@ def test_proxy_list_paginates_and_status_is_value_safe(monkeypatch):
 
 
 def test_proxy_buy_passes_explicit_billing_and_redacts_credentials(monkeypatch):
-    from mobilerun.clients.cloud import proxies
+    from mobilerun.clients.cloud.resources import proxies
 
     buy = AsyncMock(
         return_value=NS(

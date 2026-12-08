@@ -6,9 +6,9 @@ import click
 from mobilerun_core import AsyncMobilerun
 
 from mobilerun.cli.base.prompts import SelectChoice
-from mobilerun.clients.cloud.mailboxes import Mailboxes
-from mobilerun.clients.cloud.numbers import Numbers
-from mobilerun.clients.cloud.proxies import Proxies
+from mobilerun.clients.cloud.resources.mailboxes import Mailboxes
+from mobilerun.clients.cloud.resources.numbers import Numbers
+from mobilerun.clients.cloud.resources.proxies import Proxies
 from mobilerun.models.billing import Billing
 
 

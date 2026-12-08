@@ -9,7 +9,7 @@ from mobilerun.models.billing import Billing
 
 
 @click.command()
-@billing_option(minimum=Billing.PAID, operation="Resume cloud phone")
+@billing_option(operation="cli.device_resume")
 @cloud_command
 async def resume(device: CloudDeviceHandle, billing: Billing) -> None:
     """Resume a stopped cloud phone (paid billing required)."""

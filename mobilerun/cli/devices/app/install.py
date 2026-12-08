@@ -10,7 +10,7 @@ from mobilerun.cli.devices.utils.prompts.source import (
     select_source_async,
     source_arguments,
 )
-from mobilerun.clients.cloud.billing_policy import BillingPolicy
+from mobilerun.clients.cloud.billing.policy import require
 from mobilerun.core.workspace import Workspace
 from mobilerun.models.billing import Billing
 
@@ -45,7 +45,7 @@ async def install(
         source = app.identity
     elif apk is not None:
         if device.info().backend == "cloud":
-            BillingPolicy(billing).require(Billing.PAID, "Install phone app")
+            require("cli.app_install", billing)
             click.echo("Uploading this APK may incur storage charges.", err=True)
         source = apk
     else:

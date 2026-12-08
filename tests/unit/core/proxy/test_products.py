@@ -116,7 +116,7 @@ def test_only_purchased_proxy_is_released_on_close(
 
 def test_no_commerce_blocks_before_sdk_access(monkeypatch: pytest.MonkeyPatch) -> None:
     async def scenario() -> None:
-        from mobilerun.clients.cloud import client as connection
+        from mobilerun.clients.cloud.transport import client as connection
 
         client = AsyncMock()
         monkeypatch.setattr(connection, "cloud_client", client)

@@ -12,9 +12,10 @@ from typing import TypeVar, cast
 from mobilerun_core import AsyncDevice
 from pydantic import BaseModel, ValidationError
 
-from mobilerun.clients.cloud.billing_policy import BillingPolicy
-from mobilerun.clients.cloud.client import AsyncMobilerun
-from mobilerun.clients.cloud.tasks import Credential, TaskRunParams, Tasks
+from mobilerun.clients.cloud.billing import operations
+from mobilerun.clients.cloud.billing.policy import require, validate_billing
+from mobilerun.clients.cloud.resources.tasks import Credential, TaskRunParams, Tasks
+from mobilerun.clients.cloud.transport.client import AsyncMobilerun
 from mobilerun.config.settings import get_settings
 from mobilerun.core.extensions import Extension
 from mobilerun.errors import CloudTaskTimeout, OperatorNotSupported
@@ -46,9 +47,7 @@ class CloudTaskOperator(Operator):
     ) -> None:
         super().__init__(extensions=extensions)
         self._on_task_started = on_task_started
-        self._billing = BillingPolicy(billing).require(
-            Billing.NO_COMMERCE, "Cloud request"
-        )
+        self._billing = validate_billing(billing)
         self._tasks = Tasks(client=client, billing=self._billing)
 
     def preflight(self, device: AsyncDevice) -> None:
@@ -125,9 +124,7 @@ class CloudTaskOperator(Operator):
         timeout: float | None = None,
         billing: Billing | str | None = None,
     ) -> ExecutionResult[T]:
-        mode = BillingPolicy(
-            self._billing if billing is None else billing
-        ).require_task_run()
+        mode = require("Tasks.run", self._billing if billing is None else billing)
         references: dict[str, set[str]] = {}
         for extension in self.extensions:
             inputs = await extension.cloud_task_inputs()
@@ -224,7 +221,7 @@ class CloudTaskOperator(Operator):
             if cancellation is not None:
                 raise cancellation from None
             raise CloudTaskTimeout(
-                operation="Run cloud task",
+                operation=operations.OPERATIONS["Tasks.run"].label,
                 code="task_timeout",
                 resource_id=task_id,
                 timeout=timeout,

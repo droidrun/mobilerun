@@ -15,8 +15,8 @@ from mobilerun_core import AsyncDevice, AsyncMobilerun  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
 from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
-from mobilerun.clients.cloud.billing_policy import BillingPolicy  # noqa: E402
-from mobilerun.clients.cloud.client import cloud_client  # noqa: E402
+from mobilerun.clients.cloud.billing.policy import require  # noqa: E402
+from mobilerun.clients.cloud.transport.client import cloud_client  # noqa: E402
 from mobilerun.clients.local.login_store import LoginStore  # noqa: E402
 from mobilerun.config.settings import get_settings  # noqa: E402
 from mobilerun.core.operator.base import Operator  # noqa: E402
@@ -63,7 +63,7 @@ async def main(
     cloud_device: str | None = None,
     billing: Billing | str | None = None,
 ) -> None:
-    mode = BillingPolicy(billing).require_task_run()
+    mode = require("Tasks.run", billing)
     if not yes:
         try:
             answer = input("This demo uses paid cloud services. Continue? [y/N] ")

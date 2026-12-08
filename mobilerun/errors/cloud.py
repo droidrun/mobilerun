@@ -115,16 +115,20 @@ class IncludedCapacityUnavailable(BillingError):
     def __init__(
         self, resource: Literal["number", "mailbox"], *, country: object = None
     ) -> None:
+        from mobilerun.clients.cloud.billing import operations
+
         if resource == "number":
             super().__init__(
-                operation="Create number",
+                operation=operations.OPERATIONS["Numbers.create"].label,
                 status=409,
                 code="included_number_capacity",
                 country=country,
             )
         elif resource == "mailbox":
             super().__init__(
-                operation="Create mailbox", status=409, code="included_mailbox_capacity"
+                operation=operations.OPERATIONS["Mailboxes.create"].label,
+                status=409,
+                code="included_mailbox_capacity",
             )
         else:
             raise ValueError("Expected a number or mailbox resource")

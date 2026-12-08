@@ -68,7 +68,7 @@ the module that uses them. Feature packages (`macro/`, `mcp/`, `skills/`,
 | Macro error | `mobilerun/macro/errors.py` |
 | Core tunable (e.g. webhook page size) | `mobilerun/config/settings.py` |
 | Framework core helper (e.g. redaction) | `mobilerun/utils/` |
-| Framework cloud account adapter | `mobilerun/clients/cloud/` |
+| Framework cloud account adapter | `mobilerun/clients/cloud/resources/` |
 | Proxy CLI command | `mobilerun/cli/proxy.py` |
 | Webhook CLI command | `mobilerun/cli/webhook.py` |
 | Skills CLI | `mobilerun/skills/cli/` |
@@ -164,7 +164,7 @@ security checks (`bandit -r mobilerun`, `safety scan`) and external docs updates
   in this run, not resources supplied by ID; preserve ownership on reuse.
 - Billing defaults to `paid`; `MOBILERUN_BILLING` changes the default and an
   explicit `billing=` argument overrides both.
-  Respect guards in `mobilerun/clients/cloud/billing_policy.py`; `no_commerce` blocks
+  Respect guards in `mobilerun/clients/cloud/billing/policy.py`; `no_commerce` blocks
   purchases.
 - Never expose secret values in logs, exceptions or representations. Cloud tasks
   use vault references from `CloudCredentials`, not local credential values.

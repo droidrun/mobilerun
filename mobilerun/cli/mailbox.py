@@ -14,8 +14,8 @@ from mobilerun.cli.base.choices import mailboxes
 from mobilerun.cli.base.cleanup import cleanup
 from mobilerun.cli.base.menu import MenuGroup, PromptingArgument
 from mobilerun.cli.base.run import coro
-from mobilerun.clients.cloud.billing_policy import BillingPolicy
-from mobilerun.clients.cloud.mailboxes import Mailboxes
+from mobilerun.clients.cloud.billing.policy import require
+from mobilerun.clients.cloud.resources.mailboxes import Mailboxes
 from mobilerun.core.extensions import ToolInvocationError
 from mobilerun.core.mailbox import CloudMailbox as Mailbox
 from mobilerun.errors.base import MobilerunError
@@ -130,7 +130,7 @@ async def mailbox_list(billing: str, as_json: bool) -> None:
 async def mailbox_create(
     billing: str, yes: bool, payment_timeout: float, plan: str, as_json: bool
 ) -> None:
-    mode = BillingPolicy(billing).require(Billing.INCLUDED, "Create mailbox", plan=plan)
+    mode = require("Mailboxes.create", billing, plan=plan)
     if mode is Billing.PAID and plan != "included":
         await confirm_paid_action("Create mailbox", yes=yes)
     item = await complete_checkout(

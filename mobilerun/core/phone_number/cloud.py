@@ -15,10 +15,11 @@ from mobilerun_sdk import APIError
 from mobilerun_sdk.types.numbers.message_list_response import Item as HistoryMessage
 from mobilerun_sdk.types.numbers.message_send_response import Data as SentMessage
 
-from mobilerun.clients.cloud.billing_policy import BillingPolicy
-from mobilerun.clients.cloud.errors import CloudErrorMapper
-from mobilerun.clients.cloud.numbers import Numbers
-from mobilerun.clients.cloud.payments import PaymentFlow
+from mobilerun.clients.cloud.billing.checkout import PaymentFlow
+from mobilerun.clients.cloud.billing.policy import validate_billing
+from mobilerun.clients.cloud.resources.numbers import Numbers
+from mobilerun.clients.cloud.transport.client import AsyncMobilerun, use_cloud_client
+from mobilerun.clients.cloud.transport.error_mapper import CloudErrorMapper
 from mobilerun.config.settings import get_settings
 from mobilerun.core.extensions import function
 from mobilerun.core.phone_number.base import PhoneNumber
@@ -73,12 +74,13 @@ class CloudPhoneNumber(PhoneNumber):
         if number_id == "":
             raise ValueError("Resource id must not be empty")
         self._id = number_id
-        self._billing = BillingPolicy(billing).require(
-            Billing.NO_COMMERCE, "Cloud request"
-        )
+        self._billing = validate_billing(billing)
         if plan is not None:
             ResourcePlan(plan)
         self._plan = plan
+        self._sdk: AsyncMobilerun | None = connection.get("client")
+        self._api_key: str | None = connection.get("api_key")
+        self._base_url: str | None = connection.get("base_url")
         self._numbers = Numbers(billing=self._billing, **connection)
         self._params: dict[str, Any] = {
             key: value
@@ -251,7 +253,7 @@ class CloudPhoneNumber(PhoneNumber):
     async def list(
         cls, *, billing: Billing | str | None = None, **connection: Any
     ) -> list[Self]:
-        billing = BillingPolicy(billing).require(Billing.NO_COMMERCE, "Cloud request")
+        billing = validate_billing(billing)
         result = []
         for item in await Numbers(billing=billing, **connection).list():
             number = cls(item.id, billing=billing, **connection)
@@ -356,7 +358,7 @@ class CloudPhoneNumber(PhoneNumber):
         try:
             return await request
         except APIError as exc:
-            failure = CloudErrorMapper.from_exception(exc, operation, device=True)
+            failure = CloudErrorMapper.from_exception(exc, label=operation, device=True)
         raise failure from None
 
     async def attach(self, device: AsyncDevice, *, replace: bool = False) -> None:
@@ -373,7 +375,9 @@ class CloudPhoneNumber(PhoneNumber):
         async with self._lock:
             self._ensure_open()
             number_id = self.id
-            async with self._numbers._client(Billing.NO_COMMERCE) as client:
+            async with use_cloud_client(
+                self._sdk, self._api_key, self._base_url, billing=Billing.NO_COMMERCE
+            ) as client:
                 info = await self._telephony_request(
                     client.devices.retrieve_capabilities(device_id),
                     "Retrieve cloud phone capabilities",
@@ -435,7 +439,9 @@ class CloudPhoneNumber(PhoneNumber):
             return await self._detach(self._attached_device_id, lookup=True)
 
     async def _detach(self, device_id: str | None, *, lookup: bool) -> bool:
-        async with self._numbers._client(Billing.NO_COMMERCE) as client:
+        async with use_cloud_client(
+            self._sdk, self._api_key, self._base_url, billing=Billing.NO_COMMERCE
+        ) as client:
             if device_id is None and lookup:
                 data = (
                     await Numbers(billing=self._billing, client=client).retrieve(

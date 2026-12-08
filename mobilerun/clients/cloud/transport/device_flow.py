@@ -9,8 +9,9 @@ from typing import Any
 
 import httpx
 
-from mobilerun.clients.cloud.billing_policy import BillingPolicy
-from mobilerun.clients.cloud.errors import CloudErrorMapper
+from mobilerun.clients.cloud.billing import operations
+from mobilerun.clients.cloud.billing.policy import require
+from mobilerun.clients.cloud.transport.error_mapper import CloudErrorMapper
 from mobilerun.config.settings import get_settings
 from mobilerun.errors import CloudAPIError, DeviceAuthError
 from mobilerun.models.billing import Billing
@@ -34,18 +35,19 @@ class DeviceAuthorization:
 
     def __init__(self, auth_url: str, *, billing: Billing | str) -> None:
         self._url = auth_url.rstrip("/")
-        self._billing = BillingPolicy(billing)
+        self._billing = billing
 
     async def _request(
         self,
         method: str,
         endpoint: str,
-        operation: str,
+        key: str,
         *,
         body: dict[str, str] | None = None,
         token: str | None = None,
         polling: bool = False,
     ) -> dict[str, Any] | None:
+        label = operations.OPERATIONS[key].label
         headers = {"Accept": "application/json"}
         if token is not None:
             headers["Authorization"] = f"Bearer {token}"
@@ -77,22 +79,22 @@ class DeviceAuthorization:
             payload = response.json()
             if payload is None or isinstance(payload, dict):
                 return payload
-            failure = CloudAPIError(operation=operation, code="auth_failed")
+            failure = CloudAPIError(operation=label, code="auth_failed")
         except (httpx.HTTPError, httpx.InvalidURL) as exc:
-            failure = CloudErrorMapper.from_exception(exc, operation)
+            failure = CloudErrorMapper.from_exception(exc, key)
         except ValueError:
-            failure = CloudAPIError(operation=operation, code="auth_failed")
+            failure = CloudAPIError(operation=label, code="auth_failed")
         # Do not attach the URL, response body, or authorization headers.
         raise failure from None
 
     async def request_code(self, client_id: str) -> CodeResponse:
         """Request OAuth device and user codes."""
-        operation = "Request device code"
-        self._billing.require(Billing.NO_COMMERCE, operation)
+        key = "DeviceAuthorization.request_code"
+        require(key, self._billing)
         data = await self._request(
             "POST",
             "/device/code",
-            operation,
+            key,
             body={"client_id": client_id, "scope": "openid profile email"},
         )
         try:
@@ -107,12 +109,14 @@ class DeviceAuthorization:
                 )
         except (KeyError, TypeError, ValueError, OverflowError):
             pass
-        raise CloudAPIError(operation=operation, code="auth_failed")
+        raise CloudAPIError(
+            operation=operations.OPERATIONS[key].label, code="auth_failed"
+        )
 
     async def poll_token(self, client_id: str, code: CodeResponse) -> str:
         """Poll for approval; raise on denial or expiration."""
-        operation = "Exchange device code"
-        self._billing.require(Billing.NO_COMMERCE, operation)
+        key = "DeviceAuthorization.poll_token"
+        require(key, self._billing)
         settings = get_settings()
         interval = max(
             float(code.interval), settings.MOBILERUN_DEVICE_AUTH_MIN_POLL_INTERVAL
@@ -124,7 +128,7 @@ class DeviceAuthorization:
                 data = await self._request(
                     "POST",
                     "/device/token",
-                    operation,
+                    key,
                     polling=True,
                     body={
                         "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
@@ -140,13 +144,15 @@ class DeviceAuthorization:
             else:
                 token = data.get("access_token") if data is not None else None
                 if not isinstance(token, str) or not token:
-                    raise CloudAPIError(operation=operation, code="missing_token")
+                    raise CloudAPIError(
+                        operation=operations.OPERATIONS[key].label, code="missing_token"
+                    )
                 return token
             if time.monotonic() > deadline:
                 raise DeviceAuthError("expired_token", "device code expired")
 
     async def fetch_session(self, token: str) -> dict[str, Any] | None:
         """Retrieve the session; None means no active session."""
-        operation = "Retrieve authentication session"
-        self._billing.require(Billing.NO_COMMERCE, operation)
-        return await self._request("GET", "/get-session", operation, token=token)
+        key = "DeviceAuthorization.fetch_session"
+        require(key, self._billing)
+        return await self._request("GET", "/get-session", key, token=token)

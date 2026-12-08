@@ -15,8 +15,8 @@ from click.testing import CliRunner
 from mobilerun_sdk import APIStatusError
 
 import mobilerun.cli.phone_number as group
-from mobilerun.clients.cloud import numbers
-from mobilerun.clients.cloud.errors import CloudErrorMapper
+from mobilerun.clients.cloud.resources import numbers
+from mobilerun.clients.cloud.transport.error_mapper import CloudErrorMapper
 from mobilerun.config.settings import get_settings
 from mobilerun.core.extensions import (
     Extension,
@@ -602,11 +602,11 @@ def test_sms_tools_read_without_exposing_send_or_recording_codes(caplog):
         assert set(tools) == {"sms.messages", "sms.wait_for_code"}
         with (
             patch(
-                "mobilerun.clients.cloud.numbers.Numbers.messages",
+                "mobilerun.clients.cloud.resources.numbers.Numbers.messages",
                 AsyncMock(return_value=[numbers.MessageItem.model_validate(item)]),
             ),
             patch(
-                "mobilerun.clients.cloud.numbers.Numbers.send",
+                "mobilerun.clients.cloud.resources.numbers.Numbers.send",
                 AsyncMock(
                     return_value=numbers.MessageSendResponse.model_validate(
                         {"data": item}
@@ -753,7 +753,7 @@ def sdk_status_error(body, *, status=409):
 def test_not_cancellable_number_release_has_specific_safe_message():
     error = CloudErrorMapper.from_exception(
         sdk_status_error({"code": "not_cancellable", "message": "server secret"}),
-        "Release number",
+        "Numbers.delete",
     )
     assert isinstance(error, CloudConflict)
     assert str(error) == (
@@ -765,7 +765,7 @@ def test_not_cancellable_number_release_has_specific_safe_message():
 
 @pytest.mark.parametrize("body", [None, "invalid json", [], {}, {"code": "other"}])
 def test_other_conflicts_keep_generic_message(body):
-    error = CloudErrorMapper.from_exception(sdk_status_error(body), "Release number")
+    error = CloudErrorMapper.from_exception(sdk_status_error(body), "Numbers.delete")
     assert type(error) is CloudConflict
     assert str(error) == (
         "Release number failed (HTTP 409). "
@@ -775,7 +775,7 @@ def test_other_conflicts_keep_generic_message(body):
 
 def test_not_cancellable_code_for_other_operation_stays_generic():
     error = CloudErrorMapper.from_exception(
-        sdk_status_error({"code": "not_cancellable"}), "Release mailbox"
+        sdk_status_error({"code": "not_cancellable"}), "Mailboxes.delete"
     )
     assert type(error) is CloudConflict
 
@@ -797,7 +797,7 @@ def test_known_validation_code_is_safe_and_actionable():
     exc = sdk_status_error(
         {"code": "unsupported_country", "message": "SECRET"}, status=422
     )
-    error = CloudErrorMapper.from_exception(exc, "Create number")
+    error = CloudErrorMapper.from_exception(exc, "Numbers.create")
     assert "mobilerun number countries" in str(error)
     assert "SECRET" not in str(error)
 
@@ -805,7 +805,7 @@ def test_known_validation_code_is_safe_and_actionable():
 def test_unknown_validation_code_does_not_leak():
 
     exc = sdk_status_error({"code": "SECRET", "message": "SECRET"}, status=422)
-    assert "SECRET" not in str(CloudErrorMapper.from_exception(exc, "Create number"))
+    assert "SECRET" not in str(CloudErrorMapper.from_exception(exc, "Numbers.create"))
 
 
 def test_known_device_validation_code_is_safe():
@@ -813,7 +813,7 @@ def test_known_device_validation_code_is_safe():
     exc = sdk_status_error(
         {"code": "DEVICE_TYPE_UNAVAILABLE", "message": "SECRET"}, status=422
     )
-    result = str(CloudErrorMapper.from_exception(exc, "Create cloud phone"))
+    result = str(CloudErrorMapper.from_exception(exc, "AsyncMobilerun.create_cloud"))
     assert "cloud phone type is unavailable" in result
     assert "SECRET" not in result
 

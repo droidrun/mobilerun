@@ -4,7 +4,7 @@ import argparse
 
 from mobilerun_core import CloudPlan
 
-from mobilerun.clients.cloud.billing_policy import BillingPolicy
+from mobilerun.clients.cloud.billing.policy import require, validate_billing
 from mobilerun.errors import BillingError
 from mobilerun.models import Billing
 
@@ -33,14 +33,14 @@ def add_billing(parser: argparse.ArgumentParser, *, plan: bool = False) -> None:
 
 
 def billing_value(value: str | None) -> Billing:
-    return BillingPolicy(value).require(Billing.NO_COMMERCE, "Cloud request")
+    return validate_billing(value)
 
 
 def temporary_phone_plan(billing: Billing, plan: str | None) -> CloudPlan:
     """Resolve a core phone plan that cannot overrun billing or skip cleanup."""
     if plan not in (None, "minute"):
         raise ValueError("A temporary cloud phone requires --plan minute.")
-    BillingPolicy(billing).require(Billing.PAID, "Create cloud phone")
+    require("AsyncMobilerun.create_cloud", billing)
     return "minute"
 
 

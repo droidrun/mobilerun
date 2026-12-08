@@ -7,10 +7,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from mobilerun.clients.cloud.billing_policy import BillingPolicy
-from mobilerun.clients.cloud.mailboxes import Mailboxes
-from mobilerun.clients.cloud.numbers import Numbers
-from mobilerun.clients.cloud.proxies import Proxies
+from mobilerun.clients.cloud.billing import policy
+from mobilerun.clients.cloud.resources.mailboxes import Mailboxes
+from mobilerun.clients.cloud.resources.numbers import Numbers
+from mobilerun.clients.cloud.resources.proxies import Proxies
 from mobilerun.core.phone_number import CloudPhoneNumber
 from mobilerun.errors import BillingError, BillingRequired
 from mobilerun.errors.base import is_value_safe
@@ -97,26 +97,22 @@ def test_guard_error_never_renders_unknown_operation_text():
 @pytest.mark.parametrize("plan", ["auto", "included", None])
 def test_included_policy_allows_non_rental_plans(plan):
     assert (
-        BillingPolicy(Billing.INCLUDED).require(
-            Billing.INCLUDED, "Create number", plan=plan
-        )
+        policy.require("Numbers.create", Billing.INCLUDED, plan=plan)
         is Billing.INCLUDED
     )
 
 
 def test_included_policy_rejects_rental():
     with pytest.raises(BillingRequired) as raised:
-        BillingPolicy(Billing.INCLUDED).require(
-            Billing.INCLUDED, "Create number", plan="rent"
-        )
+        policy.require("Numbers.create", Billing.INCLUDED, plan="rent")
     assert raised.value.needed is Billing.PAID
     assert raised.value.given is Billing.INCLUDED
+    assert raised.value.operation == "Create number"
 
 
 def test_invalid_plan_is_a_billing_error():
     with pytest.raises(BillingError) as raised:
-        BillingPolicy(Billing.PAID).require(
-            Billing.INCLUDED, "Create number", plan="weekly"
-        )
+        policy.require("Numbers.create", Billing.PAID, plan="weekly")
     assert raised.value.code == "invalid_billing"
+    assert raised.value.operation == "create"
     assert not isinstance(raised.value, BillingRequired)

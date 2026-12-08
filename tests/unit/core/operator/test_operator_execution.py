@@ -14,7 +14,7 @@ from mobilerun_core import ActionEvent, AsyncDevice
 from mobilerun_sdk import AsyncMobilerun, NotFoundError, UnprocessableEntityError
 from pydantic import BaseModel
 
-from mobilerun.clients.cloud.tasks import Tasks as TaskResource
+from mobilerun.clients.cloud.resources.tasks import Tasks as TaskResource
 from mobilerun.core.credentials import CloudCredentials, DictCredentials
 from mobilerun.core.extensions import Extension, function
 from mobilerun.core.operator import Operator

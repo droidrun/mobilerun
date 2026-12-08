@@ -9,7 +9,7 @@
 | Path | Purpose |
 | --- | --- |
 | `__init__.py` | Package marker. |
-| `cloud/` | Cloud authentication and account access. |
+| `cloud/` | Cloud authentication and account access; resource adapters are in `cloud/resources/`. |
 | `local/` | Private login persistence and APK metadata inspection. |
 
 **Examples:**
@@ -17,7 +17,7 @@
 Use `AsyncDevice` / `AsyncMobilerun` from `mobilerun_core` for the public device API, including Portal setup and transport.
 
 ```python
-from mobilerun.clients.cloud.api_keys import ApiKeys
+from mobilerun.clients.cloud.resources.api_keys import ApiKeys
 
 keys = ApiKeys(billing="no_commerce")
 ```

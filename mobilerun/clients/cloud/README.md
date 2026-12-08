@@ -7,24 +7,26 @@
 **Contents:**
 
 - `__init__.py` — Package marker.
-- `api_keys.py` — `ApiKeys` validates account API keys.
-- `billing_policy.py` — `BillingPolicy` authorizes operations and translates SDK billing options.
-- `client.py` — Shared factory for a caller-owned account SDK client.
-- `device_flow.py` — `DeviceAuthorization` requests codes, polls for tokens and reads sessions outside the account SDK.
-- `errors.py` — `CloudErrorMapper` translates core error facts into framework errors.
-- `mailboxes.py` — `Mailboxes` manages account mailboxes and messages.
-- `numbers.py` — `Numbers` manages phone numbers and SMS.
-- `payments.py` — `PaymentFlow` polls checkout and activation without presentation or automatic deletion.
-- `proxies.py` — `Proxies` manages account Connect proxies.
-- `resource.py` — `CloudResource` binds billing and connection settings and owns the SDK error boundary.
-- `secrets.py` — `Vault` manages credentials; core owns caching and package policy.
-- `signed_http.py` — `SignedHTTP` owns raw transfer clients and suppresses sensitive diagnostics.
-- `tasks.py` — `Tasks` submits jobs and retrieves progress, status and artifacts.
+- `resources/api_keys.py` — `ApiKeys` validates account API keys.
+- `billing/operations.py` — Authoritative operation billing minima and labels.
+- `billing/policy.py` — Validates billing modes and translates guarded SDK preferences.
+- `billing/checkout.py` — `PaymentFlow` polls checkout and activation without presentation or automatic deletion.
+- `transport/client.py` — Shared factory for a caller-owned account SDK client.
+- `transport/device_flow.py` — `DeviceAuthorization` requests codes, polls for tokens and reads sessions outside the account SDK.
+- `transport/error_mapper.py` — `CloudErrorMapper` translates core error facts into framework errors.
+- `resources/mailboxes.py` — `Mailboxes` manages account mailboxes and messages.
+- `resources/numbers.py` — `Numbers` manages phone numbers and SMS.
+- `resources/proxies.py` — `Proxies` manages account Connect proxies.
+- `resources/base.py` — `CloudResource` binds billing and connection settings and owns the SDK error boundary.
+- `resources/secrets.py` — `Vault` manages credentials; core owns caching and package policy.
+- `transport/presigned_transfer.py` — `SignedHTTP` owns raw transfer clients and suppresses sensitive diagnostics.
+- `resources/tasks.py` — `Tasks` submits jobs and retrieves progress, status and artifacts.
+- `transport/request_options.py` — Request option TypedDicts.
 
 **Examples:**
 
 ```python
-from mobilerun.clients.cloud.numbers import Numbers
+from mobilerun.clients.cloud.resources.numbers import Numbers
 from mobilerun.models import Billing
 
 numbers = Numbers(billing=Billing.NO_COMMERCE)
@@ -41,12 +43,11 @@ preselected `ConnectProxyRef`. The adapter never buys a proxy, changes `keep`,
 substitutes a minute plan, or bypasses core approval.
 
 ```python
-from mobilerun.clients.cloud.billing_policy import BillingPolicy
-from mobilerun.models import Billing
+from mobilerun.clients.cloud.billing.policy import require
 from mobilerun_core import ConnectProxyRef
 
 # Can incur per-minute charges. The factory's HITL gate must approve creation.
-BillingPolicy().require(Billing.PAID, "Create cloud phone")
+require("AsyncMobilerun.create_cloud", None)
 phone = await run.create_cloud(proxy=ConnectProxyRef(id=proxy_id), plan="minute")
 async with phone:
     await phone.observe()
@@ -86,40 +87,31 @@ and strings work. An invalid mode raises `BillingError`; a mode below the
 operation's minimum raises `BillingRequired` before transport. The order is
 `NO_COMMERCE < INCLUDED < PAID`. Import billing enums from `mobilerun.models`.
 
-Direct `mobilerun_core` callers bypass framework billing policy: core does not
-read `MOBILERUN_BILLING`. Before calling `run.create_cloud`, use
-`BillingPolicy(billing).require(minimum, "Create cloud phone")`, where `minimum`
-is `Billing.INCLUDED` for `plan == "subscription"` and `Billing.PAID` otherwise.
+The framework's phone-creation preflight uses
+`require("AsyncMobilerun.create_cloud", billing)` and requires `paid`. Direct
+`mobilerun_core` callers do not use the framework operation table, and core does
+not read `MOBILERUN_BILLING`; they must apply their own subscription-only
+`included` policy: `Billing.INCLUDED` for `plan == "subscription"` and
+`Billing.PAID` otherwise.
 Only `subscription` is allowed with `included`; `auto`, `minute`, and an omitted
 plan require `paid`. Before calling core's `resume()`, use
-`BillingPolicy(billing).require(Billing.PAID, "Resume cloud phone")` for any plan.
-The framework resume CLI already runs that check. Omit `billing` to use the
-configured mode. Core approval is separate from billing policy.
+`require("cli.device_resume", billing)` for any plan. The framework resume CLI
+already runs that check. Pass `None` as `billing` to use the configured mode. Core
+approval is separate from billing policy.
 
 Billing is never raised automatically. With `MOBILERUN_BILLING=no_commerce`,
 for example, `await Proxies().buy("US")` is refused; pass `billing="paid"` to
 explicitly allow the purchase (which may incur charges).
 
-| Function | Minimum mode |
-| --- | --- |
-| `client.cloud_client` | `NO_COMMERCE` |
-| `ApiKeys.validate` | `NO_COMMERCE` |
-| `DeviceAuthorization.request_code`, `poll_token`, `fetch_session` | `NO_COMMERCE` |
-| `Numbers.create`, `Mailboxes.create` | `INCLUDED`; `PAID` for `plan="rent"` |
-| `Numbers.list`, `retrieve`, `delete`, `countries`, `capacity`, `messages` | `NO_COMMERCE` |
-| `Numbers.send` | `PAID` |
-| `Mailboxes.list`, `retrieve`, `delete`, `capacity`, `messages`, `otp` | `NO_COMMERCE` |
-| `Proxies.buy` | `PAID` |
-| `Proxies.list`, `retrieve`, `cancel` | `NO_COMMERCE` |
-| `Vault.list`, `list_package`, `create_package`, `save`, `create_field`, `update`, `delete`, `delete_field` | `NO_COMMERCE` |
-| `Tasks.run`, `CloudTaskOperator.do`, `CloudTaskOperator.expect` | `PAID` (task credit overage can incur pay-as-you-go charges) |
-| `Tasks.progress`, `status`, `stop`, `trajectory`, `screenshots` | `NO_COMMERCE` |
+Any resource method accepts a per-call `billing=` override; the minimum comes
+from [`billing/operations.py`](billing/operations.py).
 
-| Mode | Phones | Numbers / mailboxes | Connect proxy |
-| --- | --- | --- | --- |
-| `no_commerce` | Blocked | Blocked | Blocked |
-| `included` | `subscription`, no fallback | `included_only` | Blocked: no SDK-enforced included-only mode |
-| `paid` (default) | Any plan; default `auto` | `included` (paid fallback) | Allowed |
+For phone creation, `paid` permits any plan and the SDK defaults to `auto`;
+`included` is only supported for `subscription` by direct core callers, with no
+fallback. Number and mailbox preferences use `included_only` in included mode;
+paid mode allows included inventory with paid fallback. The SDK has no
+included-only mode for Connect proxy purchases. Task credit overage can incur
+pay-as-you-go charges.
 
 An existing Connect proxy ID can be attached through core without buying a proxy.
 `Mailboxes` and `Proxies` take billing and optional connection settings at
@@ -130,3 +122,4 @@ inventory, so a filtered page can be empty even when more pages are available.
 Checkout presentation lives in [utils/checkout](../../utils/checkout/README.md).
 
 See [clients](../README.md).
+Every resource method accepts a per-call `billing=` override; the minimum comes from [`billing/operations.py`](billing/operations.py).

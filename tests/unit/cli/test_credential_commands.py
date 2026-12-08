@@ -17,8 +17,8 @@ from click.testing import CliRunner
 
 import mobilerun.cli.credentials as group
 from mobilerun.cli.app import cli
-from mobilerun.clients.cloud import api_keys
-from mobilerun.clients.cloud.device_flow import DeviceAuthorization
+from mobilerun.clients.cloud.resources import api_keys
+from mobilerun.clients.cloud.transport.device_flow import DeviceAuthorization
 from mobilerun.clients.local.login_store import LoginStore
 from mobilerun.core.credentials import file as credential_file
 from mobilerun.core.credentials.file import FileCredentials

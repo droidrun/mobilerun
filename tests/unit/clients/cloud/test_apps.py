@@ -10,7 +10,7 @@ import pytest
 from mobilerun_core import AppIdentity, AsyncMobilerun, UploadedApp, cloud_error_facts
 from mobilerun_core.errors import AppOperationError, CloudRequestError
 
-from mobilerun.clients.cloud import client as cloud_connection
+from mobilerun.clients.cloud.transport import client as cloud_connection
 from mobilerun.core.workspace import Workspace
 from mobilerun.errors import BillingRequired, CloudConnectionError
 from mobilerun.models.billing import Billing
@@ -78,6 +78,7 @@ def test_upload_maps_core_failure_and_closes_owned_sdk(monkeypatch, tmp_path, ca
             ).upload_app(apk, billing="paid")
         )
     error = raised.value
+    assert error.operation == "Upload cloud app"
     for rendered in (
         str(error),
         repr(error),
@@ -87,3 +88,15 @@ def test_upload_maps_core_failure_and_closes_owned_sdk(monkeypatch, tmp_path, ca
         assert "upload-signature-canary" not in rendered
     assert "upload-signature-canary" not in caplog.text
     client.__aexit__.assert_awaited_once()
+
+
+def test_upload_maps_raw_transport_failure_with_keyed_request(monkeypatch):
+    upload = AsyncMock(side_effect=httpx.ConnectError("private endpoint"))
+    monkeypatch.setattr(AsyncMobilerun, "upload_app", upload)
+    workspace = Workspace(client=AsyncMock(), billing="paid")
+
+    with pytest.raises(
+        CloudConnectionError, match="^Prepare cloud app upload failed"
+    ) as raised:
+        asyncio.run(workspace.upload_app("sample.apk"))
+    assert "private endpoint" not in str(raised.value)

@@ -10,8 +10,8 @@ from mobilerun_core import AsyncDevice, AsyncMobilerun
 from mobilerun_sdk import AsyncMobilerun as CloudSDK
 from pydantic import BaseModel
 
-from mobilerun.clients.cloud.client import cloud_client
-from mobilerun.clients.cloud.tasks import Tasks
+from mobilerun.clients.cloud.resources.tasks import Tasks
+from mobilerun.clients.cloud.transport.client import cloud_client
 from mobilerun.clients.local.login_store import LoginStore
 from mobilerun.config.settings import get_settings
 from mobilerun.core.operator.cloud import CloudTaskOperator

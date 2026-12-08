@@ -5,6 +5,7 @@ import json
 import os
 import stat
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -12,10 +13,11 @@ import httpx
 import pytest
 from mobilerun_sdk import APIConnectionError, APIStatusError
 
-from mobilerun.clients.cloud import client
-from mobilerun.clients.cloud import device_flow as deviceauth
-from mobilerun.clients.cloud.api_keys import ApiKeys
-from mobilerun.clients.cloud.device_flow import DeviceAuthorization
+from mobilerun.clients.cloud.billing import operations as operation_table
+from mobilerun.clients.cloud.resources.api_keys import ApiKeys
+from mobilerun.clients.cloud.transport import client
+from mobilerun.clients.cloud.transport import device_flow as deviceauth
+from mobilerun.clients.cloud.transport.device_flow import DeviceAuthorization
 from mobilerun.clients.local.login_store import LoginStore
 from mobilerun.core.operator.cloud import CloudTaskOperator
 from mobilerun.errors.cloud import (
@@ -206,9 +208,44 @@ def test_auth_refuses_invalid_billing_before_transport(monkeypatch, method, args
     monkeypatch.setattr(
         deviceauth.httpx, "AsyncClient", lambda: pytest.fail("auth transport opened")
     )
-    auth = DeviceAuthorization("https://auth.example", billing="invalid")
-    with pytest.raises(BillingError):
+    invalid_billing = "invalid-billing-canary"
+    auth = DeviceAuthorization("https://auth.example", billing=invalid_billing)
+    with pytest.raises(BillingError) as raised:
         asyncio.run(getattr(auth, method)(*args))
+    assert (
+        raised.value.operation
+        == {
+            "request_code": "Request device code",
+            "poll_token": "Exchange device code",
+            "fetch_session": "Retrieve authentication session",
+        }[method]
+    )
+    assert invalid_billing not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "method,args",
+    [
+        ("request_code", ("client",)),
+        ("poll_token", ("client", _device_code())),
+        ("fetch_session", ("token",)),
+    ],
+)
+def test_auth_transport_error_uses_billing_table_label(monkeypatch, method, args):
+    key = f"DeviceAuthorization.{method}"
+    operations = dict(operation_table.OPERATIONS)
+    operations[key] = replace(operations[key], label="Authenticate device fixture")
+    monkeypatch.setattr(operation_table, "OPERATIONS", operations)
+
+    def fail(request):
+        raise httpx.ConnectError("offline", request=request)
+
+    _mock_auth_http(monkeypatch, fail)
+    monkeypatch.setattr(deviceauth.asyncio, "sleep", AsyncMock())
+    auth = DeviceAuthorization("https://auth.example", billing="no_commerce")
+    with pytest.raises(CloudConnectionError) as raised:
+        asyncio.run(getattr(auth, method)(*args))
+    assert raised.value.operation == "Authenticate device fixture"
 
 
 @pytest.mark.parametrize(

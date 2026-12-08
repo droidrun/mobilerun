@@ -12,8 +12,8 @@ from mobilerun.cli.auth.status import mask_key
 from mobilerun.cli.base import render
 from mobilerun.cli.base.billing import billing_option
 from mobilerun.cli.base.run import coro
-from mobilerun.clients.cloud.api_keys import ApiKeys
-from mobilerun.clients.cloud.device_flow import DeviceAuthorization
+from mobilerun.clients.cloud.resources.api_keys import ApiKeys
+from mobilerun.clients.cloud.transport.device_flow import DeviceAuthorization
 from mobilerun.clients.local.login_store import LoginStore
 from mobilerun.config.settings import get_settings
 from mobilerun.errors import CloudAPIError, DeviceAuthError, InvalidAPIKeyError

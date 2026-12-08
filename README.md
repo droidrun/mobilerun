@@ -269,7 +269,7 @@ Save the one-time signing secret securely. Registration creates an endpoint but 
 from pydantic import BaseModel
 from mobilerun_core import AsyncMobilerun
 
-from mobilerun.clients.cloud.client import cloud_client
+from mobilerun.clients.cloud.transport.client import cloud_client
 from mobilerun.core.operator.cloud import CloudTaskOperator
 
 class AndroidVersion(BaseModel):

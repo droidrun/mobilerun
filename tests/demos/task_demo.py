@@ -16,7 +16,7 @@ from mobilerun_core import AsyncMobilerun  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
 from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
-from mobilerun.clients.cloud.client import cloud_client  # noqa: E402
+from mobilerun.clients.cloud.transport.client import cloud_client  # noqa: E402
 from mobilerun.clients.local.login_store import LoginStore  # noqa: E402
 from mobilerun.config.settings import get_settings  # noqa: E402
 from mobilerun.core.operator.cloud import CloudTaskOperator  # noqa: E402

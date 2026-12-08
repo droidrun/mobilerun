@@ -13,8 +13,8 @@ from mobilerun_sdk.types import TaskRunParams as TaskRunParams
 from mobilerun_sdk.types.task_run_params import Credential as Credential
 from mobilerun_sdk.types.tasks import ScreenshotListResponse
 
-from mobilerun.clients.cloud.resource import CloudResource
-from mobilerun.clients.cloud.types import RequestOptions
+from mobilerun.clients.cloud.resources.base import CloudResource
+from mobilerun.clients.cloud.transport.request_options import RequestOptions
 from mobilerun.models.billing import Billing
 
 
@@ -28,15 +28,16 @@ class Tasks(CloudResource):
         **params: Unpack[TaskRunParams],
     ) -> TaskRunResponse:
         """Run a task on an existing phone."""
-        mode = self._billing_policy(billing).require_task_run()
-        async with self._client(mode) as sdk:
-            with self._errors("Run cloud task"):
-                return await sdk.tasks.run(**params)
+        mode = self._authorize("Tasks.run", billing)
+        async with self._request("Tasks.run", mode) as sdk:
+            return await sdk.tasks.run(**params)
 
-    async def progress(self, task_id: str) -> AsyncGenerator[str, None]:
+    async def progress(
+        self, task_id: str, *, billing: Billing | str | None = None
+    ) -> AsyncGenerator[str, None]:
         """Yield SSE lines with transport failures mapped."""
-        operation = "Stream cloud task progress"
-        async with self._request(operation, Billing.NO_COMMERCE) as sdk:
+        mode = self._authorize("Tasks.progress", billing)
+        async with self._request("Tasks.progress", mode) as sdk:
             # SDK attach() parses to None; its streaming response exposes SSE lines.
             async with sdk.tasks.with_streaming_response.attach(
                 task_id, timeout=None
@@ -44,28 +45,38 @@ class Tasks(CloudResource):
                 async for line in stream.iter_lines():
                     yield line
 
-    async def status(self, task_id: str) -> TaskGetStatusResponse:
+    async def status(
+        self, task_id: str, *, billing: Billing | str | None = None
+    ) -> TaskGetStatusResponse:
         """Poll a cloud task's status."""
-        async with self._request("Poll cloud task", Billing.NO_COMMERCE) as sdk:
+        mode = self._authorize("Tasks.status", billing)
+        async with self._request("Tasks.status", mode) as sdk:
             return await sdk.tasks.get_status(task_id)
 
-    async def stop(self, task_id: str) -> TaskStopResponse:
+    async def stop(
+        self, task_id: str, *, billing: Billing | str | None = None
+    ) -> TaskStopResponse:
         """Cancel a running cloud task."""
-        async with self._request("Stop cloud task", Billing.NO_COMMERCE) as sdk:
+        mode = self._authorize("Tasks.stop", billing)
+        async with self._request("Tasks.stop", mode) as sdk:
             return await sdk.tasks.stop(task_id)
 
-    async def trajectory(self, task_id: str) -> TaskGetTrajectoryResponse:
+    async def trajectory(
+        self, task_id: str, *, billing: Billing | str | None = None
+    ) -> TaskGetTrajectoryResponse:
         """Retrieve a task trajectory."""
-        async with self._request(
-            "Retrieve cloud task trajectory", Billing.NO_COMMERCE
-        ) as sdk:
+        mode = self._authorize("Tasks.trajectory", billing)
+        async with self._request("Tasks.trajectory", mode) as sdk:
             return await sdk.tasks.get_trajectory(task_id)
 
     async def screenshots(
-        self, task_id: str, **params: Unpack[RequestOptions]
+        self,
+        task_id: str,
+        *,
+        billing: Billing | str | None = None,
+        **params: Unpack[RequestOptions],
     ) -> ScreenshotListResponse:
         """Retrieve task screenshots."""
-        async with self._request(
-            "Retrieve cloud task screenshots", Billing.NO_COMMERCE
-        ) as sdk:
+        mode = self._authorize("Tasks.screenshots", billing)
+        async with self._request("Tasks.screenshots", mode) as sdk:
             return await sdk.tasks.screenshots.list(task_id, **params)

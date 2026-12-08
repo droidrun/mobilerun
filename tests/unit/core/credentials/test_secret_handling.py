@@ -15,6 +15,7 @@ from mobilerun.core.credentials import (
     CredentialPolicy,
     DictCredentials,
 )
+from mobilerun.errors.cloud import BillingError
 from mobilerun.models.credentials import Credential
 from mobilerun.utils.credentials.masking import CredentialMasks
 
@@ -30,6 +31,12 @@ def test_credential_mapping_copies_nested_fields_and_keeps_scopes():
         Credential(None, "general", {"username": "fixture-user"}),
         Credential("pkg", "app", {"username": "fixture-user"}),
     ]
+
+
+def test_cloud_credentials_invalid_billing_names_client_operation():
+    with pytest.raises(BillingError) as raised:
+        CloudCredentials(api_key="offline", billing="invalid")
+    assert raised.value.operation == "cloud_client"
 
 
 def test_cloud_paginated_cached_and_login_key(monkeypatch):
@@ -77,7 +84,7 @@ def test_cloud_paginated_cached_and_login_key(monkeypatch):
         constructor.append(kwargs)
         return client
 
-    from mobilerun.clients.cloud import client as transport
+    from mobilerun.clients.cloud.transport import client as transport
 
     monkeypatch.setattr(transport, "AsyncMobilerun", make_client)
     monkeypatch.setattr(

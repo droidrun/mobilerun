@@ -4,6 +4,7 @@ import asyncio
 import json
 import sys
 from contextlib import asynccontextmanager, contextmanager
+from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
@@ -15,8 +16,9 @@ from click.testing import CliRunner
 import mobilerun.cli.phone_number as number_cli
 from mobilerun.cli.app import cli as app
 from mobilerun.cli.base import safety
-from mobilerun.clients.cloud import client as cloud_connection
-from mobilerun.clients.cloud import numbers
+from mobilerun.clients.cloud.billing import operations as operation_table
+from mobilerun.clients.cloud.resources import numbers
+from mobilerun.clients.cloud.transport import client as cloud_connection
 from mobilerun.models.billing import Billing
 
 
@@ -33,6 +35,35 @@ class TTYRunner(CliRunner):
             ):
                 stream.isatty = lambda tty=tty: tty
             yield streams
+
+
+def test_cli_billing_preflight_uses_operation_table(monkeypatch):
+    operations = dict(operation_table.OPERATIONS)
+    monkeypatch.setattr(
+        operation_table,
+        "OPERATIONS",
+        {
+            **operations,
+            "Numbers.send": replace(
+                operations["Numbers.send"],
+                label="Create number",
+                minimum=Billing.INCLUDED,
+            ),
+        },
+    )
+
+    def unexpected_dispatch(**kwargs):
+        pytest.fail("billing preflight must deny before dispatch")
+
+    monkeypatch.setattr(number_cli.number_send, "callback", unexpected_dispatch)
+    result = CliRunner().invoke(
+        app,
+        ["number", "send", "num", "+15550100", "hello", "--billing", "no_commerce"],
+    )
+
+    assert result.exit_code == 1, result.output
+    assert "Create number" in result.stderr
+    assert "--billing included" in result.stderr
 
 
 @pytest.mark.parametrize(
