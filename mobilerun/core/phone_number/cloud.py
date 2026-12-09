@@ -123,6 +123,7 @@ class CloudPhoneNumber(PhoneNumber):
                         plan=self._plan,
                         on_checkout=self._on_checkout,
                         payment_timeout=self._payment_timeout,
+                        _on_created=self._remember_created,
                         **self._params,
                     )
                 except PurchaseInProgress as exc:
@@ -167,6 +168,10 @@ class CloudPhoneNumber(PhoneNumber):
                 timeout=self._payment_timeout,
             )
         return self
+
+    def _remember_created(self, resource_id: str) -> None:
+        self._id = resource_id
+        self._owned = True
 
     async def _payment_state(self) -> PaymentSnapshot:
         self._ensure_open()

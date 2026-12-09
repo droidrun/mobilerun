@@ -460,22 +460,33 @@ def test_cli_interactive_paid_checkout(monkeypatch, resource, timeout):
         cancel = endpoint.delete
         success = "✓ Created number +123 (n1; active)"
     else:
+        from mobilerun_sdk.types.connect.proxy_buy_response import ProxyBuyResponse
+        from mobilerun_sdk.types.connect.proxy_retrieve_response import (
+            ProxyRetrieveResponse,
+        )
+
         product = dict(
             id="p1",
             name="Test proxy",
             country="US",
             type="residential",
-            billing_mode=None,
+            createdAt="2026-01-01T00:00:00Z",
+            host="example.test",
+            port=1234,
+            username="user",
+            password="password",
         )
         endpoint = NS(
             buy=AsyncMock(
-                return_value=NS(**product, status="pending_payment", payment_url=url)
+                return_value=ProxyBuyResponse(
+                    **product, status="pending_payment", paymentUrl=url
+                )
             ),
             retrieve=AsyncMock(
-                return_value=NS(
+                return_value=ProxyRetrieveResponse(
                     **product,
                     status="pending_payment" if timeout else "active",
-                    payment_url=None,
+                    paymentUrl=None,
                 )
             ),
             cancel=AsyncMock(),
@@ -503,6 +514,14 @@ def test_cli_interactive_paid_checkout(monkeypatch, resource, timeout):
         assert success in result.output
         endpoint.retrieve.assert_awaited()
         cancel.assert_not_awaited()
+        if resource == "proxy":
+            import json
+
+            result = CliRunner().invoke(
+                cli, [*args, "--type", "residential", "--yes", "--json"]
+            )
+            assert result.exit_code == 0, result.output
+            assert json.loads(result.stdout)["status"] == "active"
 
 
 def test_checkout_callback_is_typed_and_library_is_silent(monkeypatch, capsys):

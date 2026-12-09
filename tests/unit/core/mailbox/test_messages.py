@@ -24,6 +24,55 @@ from mobilerun.errors import PaymentRequired, PurchaseInProgress
 from mobilerun.models.checkout import Checkout
 
 
+@pytest.mark.parametrize("kind", ["mailbox", "number"])
+def test_checkout_timeout_preserves_created_resource_for_retry(kind):
+    async def timeout_checkout(_checkout):
+        raise TimeoutError("checkout timed out")
+
+    pending = SimpleNamespace(
+        id="resource-1",
+        number_id="resource-1",
+        status="pending_payment",
+        state="pending_payment",
+        checkout_url="https://example.test/pay",
+        checkout_expires_at=None,
+        address=None,
+    )
+    active = SimpleNamespace(
+        id="resource-1",
+        number_id="resource-1",
+        status="active",
+        state="active",
+        checkout_url=None,
+        checkout_expires_at=None,
+        address="a@example.test",
+        phone_number="+123",
+        device_binding=None,
+    )
+    create = AsyncMock(return_value=SimpleNamespace(data=pending))
+    retrieve = AsyncMock(return_value=SimpleNamespace(data=active))
+    client = SimpleNamespace(
+        **{
+            ("mailboxes" if kind == "mailbox" else "numbers"): SimpleNamespace(
+                create=create, retrieve=retrieve
+            )
+        }
+    )
+    handle = (CloudMailbox if kind == "mailbox" else CloudPhoneNumber)(
+        client=client, on_checkout=timeout_checkout
+    )
+
+    async def run():
+        with pytest.raises(TimeoutError):
+            await handle
+        assert handle.id == "resource-1"
+        assert await handle is handle
+
+    asyncio.run(run())
+    create.assert_awaited_once()
+    retrieve.assert_awaited()
+
+
 def message(id="msg-1"):
     return Item(
         id=id,

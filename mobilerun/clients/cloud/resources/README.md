@@ -14,7 +14,7 @@ countries = await Numbers().countries()
 
 | File | Purpose |
 | --- | --- |
-| `base.py` | `CloudResource` binds connection settings and common input checks. |
+| `base.py` | `CloudResource` binds connection settings and maps SDK errors. |
 | `api_keys.py` | Validates account API keys. |
 | `mailboxes.py` | Manages account mailboxes and messages. |
 | `numbers.py` | Manages phone numbers and SMS. |

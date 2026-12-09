@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import builtins
+from collections.abc import Callable
 from datetime import datetime
 from functools import partial
 from typing import Unpack
@@ -23,13 +24,7 @@ from mobilerun_sdk.types.mailbox_retrieve_response import MailboxRetrieveRespons
 from mobilerun_sdk.types.mailboxes.message_list_response import Item as MessageItem
 
 from mobilerun.clients.cloud.billing.checkout import PaymentFlow
-from mobilerun.clients.cloud.resources.base import (
-    CloudResource,
-    allocation_preference,
-    validate_id,
-    validate_positive_int,
-    validate_timeout,
-)
+from mobilerun.clients.cloud.resources.base import CloudResource
 from mobilerun.errors import (
     CloudConflict,
     CloudResourceNotFound,
@@ -43,6 +38,12 @@ from mobilerun.models.checkout import (
 )
 from mobilerun.models.resource_plan import ResourcePlan
 from mobilerun.utils.checkout.presentation import CheckoutMode, checkout_callback
+from mobilerun.utils.validation import (
+    allocation_preference,
+    validate_id,
+    validate_positive_int,
+    validate_timeout,
+)
 
 
 class Mailboxes(CloudResource):
@@ -55,16 +56,16 @@ class Mailboxes(CloudResource):
         on_checkout: CheckoutCallback | None = None,
         checkout: CheckoutMode = "error",
         payment_timeout: float = 600,
+        _on_created: Callable[[str], None] | None = None,
         **params: Unpack[MailboxCreateParams],
     ) -> MailboxCreateResponse:
         """Provision a mailbox or hand off checkout for the new mailbox."""
         validate_timeout(payment_timeout)
-        checkout_callback(checkout, on_checkout)
+        on_checkout = checkout_callback(checkout, on_checkout)
         preference = allocation_preference(plan, params)
         for key in ("domain_id", "label", "local_part"):
             if key in params and not isinstance(params[key], str):
                 raise InvalidParameter(key, "use a string")
-        on_checkout = checkout_callback(checkout, on_checkout)
         unknown = params.keys() - MailboxCreateParams.__annotations__.keys()
         if unknown:
             raise InvalidParameter("create options", "use supported mailbox options")
@@ -77,6 +78,8 @@ class Mailboxes(CloudResource):
             async with self._request("Mailboxes.create") as sdk:
                 response = await sdk.mailboxes.create(**params)
                 data = response.data
+                if _on_created is not None:
+                    _on_created(data.id)
                 if data.status not in AWAITING_PAYMENT_STATUSES:
                     return response
                 mailbox_id = data.id

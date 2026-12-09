@@ -34,9 +34,12 @@ async def push(
             backend=device.info().backend,
             reason="the connected device does not advertise file uploads",
         )
-    path, file_id = await select_source_async(path, file_id, apps=False)
+    base_url = click.get_current_context().params.get("base_url")
+    path, file_id = await select_source_async(
+        path, file_id, apps=False, base_url=base_url
+    )
     item = None
-    workspace = Workspace()
+    workspace = Workspace(base_url=base_url)
     if file_id:
         items = await workspace.list_files()
         item = next((item for item in items if item.id == file_id), None)

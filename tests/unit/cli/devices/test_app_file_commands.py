@@ -1,5 +1,6 @@
 """App and file CLI contracts with a fake core connection owner."""
 
+import importlib
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
@@ -32,6 +33,58 @@ from tests.support.devices import FakeDriver, fake_device
 
 _CORE_SCAN = "scan_media" in signature(AsyncDevice.push_file).parameters
 _WORKSPACE_SCAN = "scan_media" in signature(Workspace.push_file).parameters
+
+
+@pytest.mark.parametrize(
+    "group,verb,flag", [("app", "install", "--app-id"), ("file", "push", "--file-id")]
+)
+@pytest.mark.parametrize("interactive", [False, True])
+def test_transfer_workspace_uses_device_base_url(
+    driver, monkeypatch, group, verb, flag, interactive
+):
+    urls = []
+    app = App(AppIdentity("org.example", 10, "1.0"), "Example", "asset")
+    item = WorkspaceFile("asset", "image.png", "image/png", 3, datetime.now(UTC))
+
+    class FakeWorkspace:
+        def __init__(self, *, base_url=None):
+            urls.append(base_url)
+
+        async def list_apps(self):
+            return [app]
+
+        async def get_app(self, app_id):
+            assert app_id == "asset"
+            return app
+
+        async def list_files(self):
+            return [item]
+
+        async def push_file(self, item, device, path, *, scan_media):
+            assert item.id == "asset"
+
+    module = importlib.import_module(f"mobilerun.cli.devices.{group}.{verb}")
+    monkeypatch.setattr(module, "Workspace", FakeWorkspace)
+    monkeypatch.setattr(source, "Workspace", FakeWorkspace)
+    monkeypatch.setattr(source, "is_interactive", lambda: True)
+    monkeypatch.setattr(
+        source, "select_prompt_async", AsyncMock(side_effect=["workspace", "asset"])
+    )
+    args = [
+        group,
+        verb,
+        "--device",
+        "serial",
+        "--cloud",
+        "--yes",
+        "--base-url",
+        "https://staging.test",
+    ]
+    if not interactive:
+        args.extend([flag, "asset"])
+    result = CliRunner().invoke(device, args)
+    assert result.exit_code == 0, repr(result.exception)
+    assert urls == ["https://staging.test"] * (2 if interactive else 1)
 
 
 @pytest.fixture

@@ -21,6 +21,7 @@ Standalone helpers for images, verification codes, timestamps and terminal check
 | `screen/` | Typed observation projection and safe fingerprint generation and matching |
 | `checkout/`, `network/` | Checkout presentation and scoped transport log controls |
 | `tools/` | Task-local dispatch authorization |
+| [`validation/`](validation/README.md) | Shared resource input validation and allocation preferences |
 | `webhooks/urls.py` | Validate and canonicalize HTTPS webhook destinations |
 | `paths.py`, `prompts.py` | Resolve package paths and load prompts. Legacy `config/prompts` paths can read `mobilerun_agents/assets/prompts` without importing the add-on. |
 

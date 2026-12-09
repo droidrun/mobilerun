@@ -6,10 +6,40 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from mobilerun_sdk.types.connect.proxy_buy_response import ProxyBuyResponse
+from mobilerun_sdk.types.connect.proxy_retrieve_response import ProxyRetrieveResponse
 
 from mobilerun.clients.cloud.resources.proxies import Proxies
 from mobilerun.clients.cloud.transport import client as connection
 from mobilerun.core.proxy import list_connect_proxies
+
+
+def test_buy_returns_retrieved_active_proxy_after_payment():
+    fields = dict(
+        id="proxy",
+        country="us",
+        createdAt="2026-01-01T00:00:00Z",
+        host="host",
+        name="name",
+        password="password",
+        port=1,
+        type="residential",
+        username="user",
+    )
+    pending = ProxyBuyResponse(
+        **fields, status="pending_payment", paymentUrl="https://example.test/pay"
+    )
+    active = ProxyRetrieveResponse(**fields, status="active")
+    client = SimpleNamespace(
+        connect=SimpleNamespace(
+            proxies=SimpleNamespace(
+                buy=AsyncMock(return_value=pending),
+                retrieve=AsyncMock(side_effect=[active, ConnectionError("extra read")]),
+            )
+        )
+    )
+    result = asyncio.run(Proxies(client=client).buy("us", on_checkout=lambda _: None))
+    assert result.status == "active"
 
 
 @pytest.mark.parametrize(

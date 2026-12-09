@@ -13,9 +13,10 @@ from mobilerun_sdk.types import TaskRunParams as TaskRunParams
 from mobilerun_sdk.types.task_run_params import Credential as Credential
 from mobilerun_sdk.types.tasks import ScreenshotListResponse
 
-from mobilerun.clients.cloud.resources.base import CloudResource, validate_id
+from mobilerun.clients.cloud.resources.base import CloudResource
 from mobilerun.clients.cloud.transport.request_options import RequestOptions
 from mobilerun.errors.base import InvalidParameter
+from mobilerun.utils.validation import validate_id
 
 
 class Tasks(CloudResource):

@@ -268,6 +268,11 @@ def test_utils_import_only_utils_from_mobilerun():
         "utils/screen/fingerprint.py": ("mobilerun.models.recording", "Fingerprint"),
         "utils/tools/dispatch.py": ("mobilerun.models.tool_call", "ToolCallInfo"),
         "utils/webhooks/urls.py": ("mobilerun.errors.base", "InvalidParameter"),
+        "utils/validation/resources.py": ("mobilerun.errors.base", "InvalidParameter"),
+        "utils/validation/allocation.py": (
+            "mobilerun.models.resource_plan",
+            "ResourcePlan",
+        ),
         "utils/checkout/presentation.py": (
             "mobilerun.models.checkout",
             "Checkout",
@@ -278,13 +283,14 @@ def test_utils_import_only_utils_from_mobilerun():
     for path in (ROOT / "utils").rglob("*.py"):
         boundary = typed_boundaries.get(path.relative_to(ROOT).as_posix())
         for line, target in _references(path):
-            if path.relative_to(
-                ROOT
-            ).as_posix() == "utils/checkout/presentation.py" and target in {
+            if path.relative_to(ROOT).as_posix() in {
+                "utils/checkout/presentation.py",
+                "utils/validation/allocation.py",
+            } and target in {
                 "mobilerun.errors.base",
                 "mobilerun.errors.base.InvalidParameter",
             }:
-                continue  # Checkout validation exposes the shared input error.
+                continue  # Validation exposes the shared input error.
             if boundary and target in {
                 *boundary,
                 *(f"{boundary[0]}.{name}" for name in boundary[1:]),

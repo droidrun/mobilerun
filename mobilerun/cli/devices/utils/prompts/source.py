@@ -38,7 +38,11 @@ def source_arguments(
 
 
 async def select_source_async(
-    local: str | None, resource_id: str | None, *, apps: bool
+    local: str | None,
+    resource_id: str | None,
+    *,
+    apps: bool,
+    base_url: str | None = None,
 ) -> tuple[str | None, str | None]:
     """Prompt for a missing source after explicit arguments have been validated."""
     if not local and not resource_id:
@@ -63,12 +67,12 @@ async def select_source_async(
                         item.name or item.identity.app_id,
                         item.resource_id,
                     )
-                    for item in await Workspace().list_apps()
+                    for item in await Workspace(base_url=base_url).list_apps()
                 ]
             else:
                 choices = [
                     SelectChoice(item.id, item.name, item.id)
-                    for item in await Workspace().list_files()
+                    for item in await Workspace(base_url=base_url).list_files()
                 ]
             if not choices:
                 raise click.ClickException("No workspace items found.")

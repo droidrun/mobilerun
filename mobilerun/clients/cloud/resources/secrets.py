@@ -28,10 +28,11 @@ from mobilerun_sdk.types.credentials.packages.credentials.field_update_response 
 )
 from pydantic import SecretStr
 
-from mobilerun.clients.cloud.resources.base import CloudResource, validate_id
+from mobilerun.clients.cloud.resources.base import CloudResource
 from mobilerun.errors import CloudAPIError
 from mobilerun.errors.base import InvalidParameter
 from mobilerun.utils.network.quiet import quiet_transport_logs
+from mobilerun.utils.validation import validate_id
 
 FieldType = Literal[
     "email",

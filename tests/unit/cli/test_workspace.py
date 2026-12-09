@@ -332,7 +332,7 @@ def test_workspace_id_forwards_cloud_install_options(monkeypatch, core_owner):
         ],
     )
     assert result.exit_code == 0, result.output
-    workspace.assert_called_once_with()
+    workspace.assert_called_once_with(base_url=None)
     # This checks argument wiring only; a real cloud install rejects --no-grant.
     install.assert_awaited_once_with(
         AppIdentity("pkg", version_name="1"),

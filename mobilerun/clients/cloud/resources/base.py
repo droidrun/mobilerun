@@ -2,56 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Iterator, Mapping
+from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
-from typing import TYPE_CHECKING, Literal
-
-from mobilerun.errors.base import InvalidParameter
-from mobilerun.models.resource_plan import ResourcePlan
-
-
-def validate_id(value: object, parameter: str) -> None:
-    if not isinstance(value, str) or not value.strip():
-        raise InvalidParameter(parameter, "use a non-empty string")
-
-
-def validate_literal(
-    value: object, parameter: str, choices: tuple[object, ...]
-) -> None:
-    if not isinstance(value, str) or value not in choices:
-        raise InvalidParameter(parameter, "use a supported value")
-
-
-def validate_positive_int(value: object, parameter: str) -> None:
-    if type(value) is not int or value < 1:
-        raise InvalidParameter(parameter, "use a positive integer")
-
-
-def validate_timeout(value: object, parameter: str = "payment_timeout") -> None:
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, (int, float))
-        or not 0 < value < float("inf")
-    ):
-        raise InvalidParameter(parameter, "use a positive finite number")
-
-
-def allocation_preference(
-    plan: ResourcePlan | str | None, params: Mapping[str, object]
-) -> Literal["included", "included_only", "rent"]:
-    if plan is not None:
-        validate_literal(plan, "plan", tuple(p.value for p in ResourcePlan))
-    for key in ("extra_body", "extra_query"):
-        value = params.get(key)
-        if (
-            isinstance(value, Mapping)
-            and {"billing_preference", "billingPreference"} & value.keys()
-        ):
-            raise InvalidParameter(
-                "billing_preference", "use plan to select an allocation preference"
-            )
-    return (ResourcePlan.AUTO if plan is None else ResourcePlan(plan)).sdk_preference
-
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from mobilerun_sdk import AsyncMobilerun

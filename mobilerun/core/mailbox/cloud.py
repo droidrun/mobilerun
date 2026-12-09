@@ -92,6 +92,7 @@ class CloudMailbox(Mailbox):
                         plan=self._plan,
                         on_checkout=self._on_checkout,
                         payment_timeout=self._payment_timeout,
+                        _on_created=self._remember_created,
                         **params,
                     )
                 except PaymentRequired as exc:
@@ -127,6 +128,10 @@ class CloudMailbox(Mailbox):
         if not (response.data.status == "active" and self._address):
             await self._wait_ready()
         return self
+
+    def _remember_created(self, resource_id: str) -> None:
+        self._id = resource_id
+        self._owned = True
 
     async def _wait_ready(self, *, timeout: float | None = None) -> None:
         """Wait for a usable address; leave a timed-out paid mailbox intact."""

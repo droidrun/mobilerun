@@ -1,7 +1,8 @@
 """Cloud API key validation."""
 
-from mobilerun.clients.cloud.resources.base import CloudResource, validate_id
+from mobilerun.clients.cloud.resources.base import CloudResource
 from mobilerun.config.settings import get_settings
+from mobilerun.utils.validation import validate_id
 
 
 class ApiKeys(CloudResource):

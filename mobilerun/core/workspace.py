@@ -7,10 +7,10 @@ from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
-from mobilerun.clients.cloud.resources.base import validate_id
 from mobilerun.clients.cloud.resources.identity import Identity
 from mobilerun.errors.base import InvalidParameter
 from mobilerun.models import App, WorkspaceFile
+from mobilerun.utils.validation import validate_id
 
 if TYPE_CHECKING:
     from mobilerun_core import AsyncDevice

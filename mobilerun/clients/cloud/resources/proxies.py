@@ -1,5 +1,7 @@
 """SDK operations for Mobilerun Connect proxies."""
 
+from __future__ import annotations
+
 import re
 from functools import partial
 from typing import TypedDict, Unpack, get_args
@@ -12,17 +14,17 @@ from mobilerun_sdk.types.connect.proxy_list_response import ProxyListResponse
 from mobilerun_sdk.types.connect.proxy_retrieve_response import ProxyRetrieveResponse
 
 from mobilerun.clients.cloud.billing.checkout import PaymentFlow
-from mobilerun.clients.cloud.resources.base import (
-    CloudResource,
+from mobilerun.clients.cloud.resources.base import CloudResource
+from mobilerun.errors.base import InvalidParameter
+from mobilerun.models.checkout import CheckoutCallback, PaymentSnapshot
+from mobilerun.models.proxy import ProxyProductType
+from mobilerun.utils.checkout.presentation import CheckoutMode, checkout_callback
+from mobilerun.utils.validation import (
     validate_id,
     validate_literal,
     validate_positive_int,
     validate_timeout,
 )
-from mobilerun.errors.base import InvalidParameter
-from mobilerun.models.checkout import CheckoutCallback, PaymentSnapshot
-from mobilerun.models.proxy import ProxyProductType
-from mobilerun.utils.checkout.presentation import CheckoutMode, checkout_callback
 
 
 class BuyParams(TypedDict, total=False):
@@ -123,12 +125,19 @@ class Proxies(CloudResource):
             response = await sdk.connect.proxies.buy(
                 country=country, type=type, **params
             )
-            await self._payment_flow(sdk, response.id).wait_for_payment(
+            observed: list[ProxyRetrieveResponse] = []
+            state = await self._payment_flow(
+                sdk, response.id, observed
+            ).wait_for_payment(
                 PaymentSnapshot(response.status, response.payment_url),
                 resume=partial(self._resume_checkout, response.id),
                 on_checkout=on_checkout,
                 timeout=payment_timeout,
             )
+            if state.status != response.status:
+                return ProxyBuyResponse.model_validate(
+                    observed[-1].model_dump(by_alias=True)
+                )
             return response
 
     async def _resume_checkout(
@@ -144,9 +153,15 @@ class Proxies(CloudResource):
             raise InvalidParameter("country", "use a two-letter lowercase country code")
 
     @staticmethod
-    def _payment_flow(sdk: AsyncMobilerun, proxy_id: str) -> PaymentFlow:
+    def _payment_flow(
+        sdk: AsyncMobilerun,
+        proxy_id: str,
+        observed: list[ProxyRetrieveResponse] | None = None,
+    ) -> PaymentFlow:
         async def fetch() -> PaymentSnapshot:
             data = await sdk.connect.proxies.retrieve(proxy_id)
+            if observed is not None:
+                observed[:] = [data]
             return PaymentSnapshot(data.status, data.payment_url)
 
         return PaymentFlow(

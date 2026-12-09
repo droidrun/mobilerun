@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import builtins
 import re
+from collections.abc import Callable
 from datetime import datetime
 from functools import partial
 from typing import Literal, Unpack, cast, get_args
@@ -22,13 +23,7 @@ from mobilerun_sdk.types.numbers import MessageSendResponse as MessageSendRespon
 from mobilerun_sdk.types.numbers.message_list_response import Item as MessageItem
 
 from mobilerun.clients.cloud.billing.checkout import PaymentFlow
-from mobilerun.clients.cloud.resources.base import (
-    CloudResource,
-    allocation_preference,
-    validate_id,
-    validate_literal,
-    validate_timeout,
-)
+from mobilerun.clients.cloud.resources.base import CloudResource
 from mobilerun.clients.cloud.transport.request_options import RequestOptions
 from mobilerun.errors import (
     CloudAPIError,
@@ -47,6 +42,12 @@ from mobilerun.models.resource_plan import ResourcePlan
 from mobilerun.utils.checkout.presentation import CheckoutMode, checkout_callback
 from mobilerun.utils.network.quiet import quiet_transport_logs
 from mobilerun.utils.timestamps import to_api_timestamp
+from mobilerun.utils.validation import (
+    allocation_preference,
+    validate_id,
+    validate_literal,
+    validate_timeout,
+)
 
 
 class NumberCreateOptions(RequestOptions, total=False):
@@ -73,11 +74,12 @@ class Numbers(CloudResource):
         on_checkout: CheckoutCallback | None = None,
         checkout: CheckoutMode = "error",
         payment_timeout: float = 600,
+        _on_created: Callable[[str], None] | None = None,
         **params: Unpack[NumberCreateOptions],
     ) -> NumberCreateResponse:
         """Provision a number or expose checkout without buying a duplicate."""
         validate_timeout(payment_timeout)
-        checkout_callback(checkout, on_checkout)
+        on_checkout = checkout_callback(checkout, on_checkout)
         preference = allocation_preference(plan, params)
         if "country" in params:
             self._validate_country(params["country"])
@@ -88,7 +90,6 @@ class Numbers(CloudResource):
                 and not isinstance(params[key], str)
             ):
                 raise InvalidParameter(key, "use a string or None")
-        on_checkout = checkout_callback(checkout, on_checkout)
         unknown = params.keys() - NumberCreateOptions.__annotations__.keys()
         if unknown:
             raise InvalidParameter("create options", "use supported number options")
@@ -98,6 +99,8 @@ class Numbers(CloudResource):
             try:
                 with self._errors("Numbers.create"):
                     response = await sdk.numbers.create(**purchase)
+                    if _on_created is not None:
+                        _on_created(response.data.number_id)
                     await self._wait_for_purchase(
                         sdk, response, on_checkout, payment_timeout
                     )

@@ -28,7 +28,8 @@ async def install(
     device: AsyncDevice,
 ) -> None:
     """Install an app on a device."""
-    apk, app_id = await select_source_async(apk, app_id, apps=True)
+    base_url = click.get_current_context().params.get("base_url")
+    apk, app_id = await select_source_async(apk, app_id, apps=True, base_url=base_url)
     if app_id and device.info().backend != "cloud":
         raise click.UsageError(
             "Workspace app IDs require a cloud device. "
@@ -37,7 +38,7 @@ async def install(
     label = display_label(device.device_id)
     source: str | AppIdentity
     if app_id:
-        app = await Workspace().get_app(app_id)
+        app = await Workspace(base_url=base_url).get_app(app_id)
         source = app.identity
     elif apk is not None:
         if device.info().backend == "cloud":
