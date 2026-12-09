@@ -229,6 +229,9 @@ def test_unexpected_local_failures_do_not_print_values(
         from mobilerun.cli.devices import set_default
 
         monkeypatch.setattr(set_default, "discover_devices", AsyncMock(return_value=[]))
+    elif name == "setup":
+        setup = importlib.import_module("mobilerun.cli.devices.setup")
+        monkeypatch.setattr(setup, "adb_missing", lambda: False)
 
     result = CliRunner().invoke(cli, ["device", name, *args])
 

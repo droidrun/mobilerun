@@ -58,6 +58,8 @@ def test_setup_gate(
     monkeypatch: pytest.MonkeyPatch,
     interactive: bool,
 ) -> None:
+    setup = importlib.import_module("mobilerun.cli.devices.setup")
+    monkeypatch.setattr(setup, "adb_missing", lambda: False)
     selection = importlib.import_module("mobilerun.cli.devices.base.selection")
     monkeypatch.setattr(approval, "is_interactive", lambda: interactive)
     prompts: list[str] = []
@@ -139,6 +141,8 @@ def test_setup_gate(
 def test_setup_manual_accessibility_is_not_success(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    setup = importlib.import_module("mobilerun.cli.devices.setup")
+    monkeypatch.setattr(setup, "adb_missing", lambda: False)
     monkeypatch.setattr(
         LocalDevices,
         "setup_portal",

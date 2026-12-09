@@ -434,6 +434,8 @@ def test_cli_interactive_paid_checkout(monkeypatch, resource, timeout):
     url = "https://example.test/pay"
     opened = []
     monkeypatch.setattr("mobilerun.cli.base.safety.can_prompt", lambda _stream: True)
+    monkeypatch.setattr("sys.platform", "linux")
+    monkeypatch.setenv("DISPLAY", ":99")
 
     async def confirm(message, **kwargs):
         print(message)

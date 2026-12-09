@@ -1,6 +1,7 @@
 """Offline setup selection and guidance."""
 
 import importlib
+import shutil
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -15,6 +16,10 @@ from mobilerun.config.user_config import MobileConfig
 
 @pytest.fixture
 def setup_run(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    which = shutil.which
+    monkeypatch.setattr(
+        shutil, "which", lambda cmd: "/fake/adb" if cmd == "adb" else which(cmd)
+    )
     run = Mock()
     run.__aenter__ = AsyncMock(return_value=run)
     run.__aexit__ = AsyncMock(return_value=False)
