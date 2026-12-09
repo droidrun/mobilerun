@@ -95,10 +95,6 @@ mobilerun = "mobilerun.cli.app:cli"
 [tool.uv]
 override-dependencies = ["filelock>=4.2.1"]
 
-[tool.uv.sources]
-# Core 2.0 is not published yet; keep the wheel dependency on the release range.
-mobilerun-core = { git = "https://github.com/droidrun/mobilerun-core.git", rev = "c6803d2cd81cbfcfb66effdaa88fe9493fe9a131" }
-
 [tool.ruff]
 line-length = 100
 target-version = "py311"
