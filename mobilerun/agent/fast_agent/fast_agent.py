@@ -42,6 +42,7 @@ from mobilerun.agent.fast_agent.events import (
     FastAgentToolCallEvent,
 )
 from mobilerun.agent.fast_agent.native_tools import (
+    native_tool_api_for,
     tool_result_messages,
 )
 from mobilerun.agent.fast_agent.xml_parser import (
@@ -75,7 +76,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("mobilerun")
 
 _MALFORMED_TOOL_CALL_LIMIT = 3
-_TOOL_CALLING_MODES = ("auto", "xml")
+_TOOL_CALLING_MODES = ("auto", "native", "xml")
 _NATIVE_NO_TOOL_CALL = (
     "No tool was called. Call one of the provided tools to continue. To mark the "
     "task as complete (whether it failed or succeeded), call the `complete` tool."
@@ -204,9 +205,25 @@ class FastAgent(Workflow):
                 f"fast_agent.tool_calling must be one of {_TOOL_CALLING_MODES}, "
                 f"got {tool_calling!r}"
             )
-        self.native_tools = (
-            tool_calling == "auto" and self.action_selector.supports_native_tool_calls
-        )
+        if tool_calling == "native":
+            selector_llms = self.action_selector.llms
+            if not selector_llms:
+                raise ValueError(
+                    "fast_agent.tool_calling='native' requires an LLM-backed "
+                    f"action selector, got {type(self.action_selector).__name__}"
+                )
+            tool_apis = {native_tool_api_for(llm) for llm in selector_llms}
+            if len(tool_apis) > 1:
+                raise ValueError(
+                    "fast_agent.tool_calling='native' cannot mix LLMs with different "
+                    f"native_tool_api formats: {sorted(tool_apis)}"
+                )
+            self.native_tools = True
+        else:
+            self.native_tools = (
+                tool_calling == "auto"
+                and self.action_selector.supports_native_tool_calls
+            )
         if (
             tool_calling == "auto"
             and not self.native_tools
