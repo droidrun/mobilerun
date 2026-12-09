@@ -17,7 +17,6 @@ from mobilerun.errors.cloud import (
     CloudAuthRequired,
     CloudResourceNotFound,
 )
-from mobilerun.models.billing import Billing
 
 
 @click.group(cls=MenuGroup)
@@ -47,7 +46,7 @@ async def _task_errors(task_id: str) -> AsyncIterator[None]:
 async def status(task_id: str, as_json: bool) -> None:
     """Show the current state and available results for TASK_ID."""
     async with _task_errors(task_id):
-        result = await Tasks(billing=Billing.NO_COMMERCE).status(task_id)
+        result = await Tasks().status(task_id)
     data = result.model_dump(mode="json", exclude_none=True)
     if as_json:
         click.echo(json.dumps(data))
@@ -73,13 +72,13 @@ async def status(task_id: str, as_json: bool) -> None:
 async def stop(task_id: str, yes: bool, as_json: bool) -> None:
     """Stop TASK_ID if it is still running."""
     await confirm_action_async(
-        "stop the task", "no commerce", "This stops the task.", yes=yes, err=as_json
+        "stop the task", "This stops the task.", yes=yes, err=as_json
     )
     async with (
         _task_errors(task_id),
-        connection.cloud_client(billing=Billing.NO_COMMERCE) as client,
+        connection.cloud_client() as client,
     ):
-        tasks = Tasks(client=client, billing=Billing.NO_COMMERCE)
+        tasks = Tasks(client=client)
         state = await tasks.status(task_id)
         if state.status in {"completed", "failed", "cancelled"}:
             if as_json:

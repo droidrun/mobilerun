@@ -20,20 +20,15 @@ from mobilerun.cli.base.prompts import (
 from mobilerun.config.settings import get_settings
 from mobilerun.core.credentials.cloud import FIELD_ORDER, FIELD_TYPES, CloudCredentials
 from mobilerun.core.credentials.file import FileCredentials
-from mobilerun.models.billing import Billing
 from mobilerun.utils.paths import local_store_path
 
 
-def _run(operation, *, read=True, local=False):
+def _run(operation, *, local=False):
     async def invoke():
         vault = (
             FileCredentials(get_settings().local_credentials_path)
             if local
-            else (
-                CloudCredentials(billing=Billing.NO_COMMERCE)
-                if read
-                else CloudCredentials()
-            )
+            else CloudCredentials()
         )
         try:
             return await operation(vault)
@@ -146,7 +141,10 @@ def _save_package(local):
     return selected
 
 
-@click.group(cls=MenuGroup, help="Manage credentials for agent tasks.")
+@click.group(
+    cls=MenuGroup,
+    help="Manage saved credentials for agents and macros (cloud vault or local file).",
+)
 def credentials():
     pass
 
@@ -279,7 +277,7 @@ def save(package, name, fields, json_file, local):
                 f"Update existing credential {name}?", default=False
             ):
                 raise click.Abort()
-    _run(lambda store: store.save(package, name, values), read=False, local=local)
+    _run(lambda store: store.save(package, name, values), local=local)
     render.success("Credential saved.")
 
 
@@ -299,9 +297,7 @@ def update(package, name, field, from_stdin, local):
         if from_stdin
         else click.prompt(field, hide_input=True)
     )
-    _run(
-        lambda store: store.update(package, name, field, value), read=False, local=local
-    )
+    _run(lambda store: store.update(package, name, field, value), local=local)
     render.success("Credential updated.")
 
 
@@ -336,5 +332,5 @@ def delete(package, name, field, yes, local):
                 f"Delete {name}{' field ' + field if field else ''}?", default=False
             ):
                 raise click.Abort()
-    _run(lambda store: store.delete(package, name, field), read=False, local=local)
+    _run(lambda store: store.delete(package, name, field), local=local)
     render.success("Credential deleted.")

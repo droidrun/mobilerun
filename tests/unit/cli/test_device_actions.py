@@ -19,6 +19,7 @@ from mobilerun.cli.devices.group import device
 from mobilerun.cli.devices.utils.connection import device as connection
 from mobilerun.cli.devices.utils.connection import discovery
 from mobilerun.cli.devices.utils.prompts import pickers
+from mobilerun.clients.cloud.transport import client as cloud_transport
 from mobilerun.clients.local.login_store import LoginStore
 from mobilerun.config.loader import ConfigLoader
 from mobilerun.config.user_config import MobileConfig
@@ -52,6 +53,8 @@ def core(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
             return await connect(*args, **kwargs)
 
     monkeypatch.setattr(selection, "AsyncMobilerun", Factory)
+
+    monkeypatch.setattr(cloud_transport, "CoreMobilerun", Factory)
     return SimpleNamespace(
         connect=connect,
         close=close,
@@ -208,7 +211,7 @@ def test_unexpected_auth_failures_do_not_print_values(
 @pytest.mark.parametrize(
     "name,endpoint,args",
     [
-        ("connect", "connect_android", ["host:5555", "--yes"]),
+        ("set-default", "connect_android", ["host:5555", "--yes"]),
         ("ping", "ping_portal", ["serial"]),
         ("setup", "setup_portal", ["serial"]),
     ],
@@ -222,10 +225,10 @@ def test_unexpected_local_failures_do_not_print_values(
 ) -> None:
     fail = AsyncMock(side_effect=RuntimeError(SECRET))
     setattr(core.local, endpoint, fail)
-    if name == "connect":
-        from mobilerun.cli.devices import connect
+    if name == "set-default":
+        from mobilerun.cli.devices import set_default
 
-        monkeypatch.setattr(connect, "discover_devices", AsyncMock(return_value=[]))
+        monkeypatch.setattr(set_default, "discover_devices", AsyncMock(return_value=[]))
 
     result = CliRunner().invoke(cli, ["device", name, *args])
 
@@ -371,7 +374,7 @@ def test_workspace_upload_acknowledgements(
         AsyncMock(return_value=App(AppIdentity("com.example"), "Example", "app-1")),
     )
     for group, label in [("files", "app.apk"), ("apps", "Example")]:
-        args = ["workspace", group, "upload", str(path), "--billing", "paid", "--yes"]
+        args = ["workspace", group, "upload", str(path), "--yes"]
         human = CliRunner().invoke(cli, args)
         assert human.exit_code == 0, human.output
         assert f"✓ Uploaded {label}" in human.stdout

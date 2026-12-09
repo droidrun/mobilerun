@@ -1,76 +1,39 @@
-"""Secret redaction, signed transfer diagnostics, and cloud vault contracts."""
+"""Signed transfer diagnostics and cloud vault contracts."""
 
 import asyncio
 import logging
-import re
-import time
 import traceback
 from contextlib import nullcontext
 from types import SimpleNamespace as NS
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from mobilerun_core import AsyncDevice, Socks5Proxy
 from mobilerun_sdk import APIStatusError, AsyncMobilerun, BadRequestError, NotFoundError
+from pydantic import SecretStr
 
 from mobilerun.clients.cloud.resources.numbers import Numbers
 from mobilerun.clients.cloud.resources.secrets import Vault
 from mobilerun.clients.cloud.transport import client as cloud_connection
 from mobilerun.clients.cloud.transport.error_mapper import CloudErrorMapper
 from mobilerun.core.credentials.cloud import CloudCredentials
-from mobilerun.core.extensions import compile_tools
-from mobilerun.core.proxy import CloudSocks5Proxy
 from mobilerun.core.workspace import Workspace
 from mobilerun.errors import (
-    BillingError,
     CloudAPIError,
     CloudPermissionDenied,
     CloudValidationError,
 )
-from mobilerun.models.billing import Billing
-from mobilerun.utils.redaction import redact, secret_scope
 
 
-def test_number_retrieve_accepts_per_call_billing_without_forwarding():
+def test_number_retrieve_forwards_id():
     retrieve = AsyncMock(return_value=NS(data=NS()))
     sdk = NS(numbers=NS(retrieve=retrieve))
 
     async def run():
-        await Numbers(client=sdk, billing=Billing.PAID).retrieve(
-            "number-id", billing="no_commerce"
-        )
+        await Numbers(client=sdk).retrieve("number-id")
 
     asyncio.run(run())
     retrieve.assert_awaited_once_with("number-id")
-
-
-def test_number_retrieve_rejects_invalid_per_call_billing_before_sdk_call():
-    retrieve = AsyncMock()
-    sdk = NS(numbers=NS(retrieve=retrieve))
-
-    async def run():
-        with pytest.raises(BillingError):
-            await Numbers(client=sdk, billing=Billing.PAID).retrieve(
-                "number-id", billing="bogus"
-            )
-
-    asyncio.run(run())
-    retrieve.assert_not_awaited()
-
-
-def test_vault_rejects_invalid_per_call_billing_before_sdk_call():
-    list_package = AsyncMock()
-    sdk = NS(credentials=NS(packages=NS(list=list_package)))
-
-    async def run():
-        with pytest.raises(BillingError):
-            await Vault(client=sdk, billing=Billing.NO_COMMERCE).list_package(
-                "package", billing="invalid"
-            )
-
-    asyncio.run(run())
-    list_package.assert_not_awaited()
 
 
 @pytest.mark.parametrize("operation", ["save", "create_field", "update"])
@@ -83,15 +46,15 @@ def test_sdk_request_options_never_log_secrets(caplog, operation):
         max_retries=0,
         http_client=httpx.AsyncClient(
             transport=httpx.MockTransport(
-                lambda request: httpx.Response(400, json={"message": "rejected"})
+                lambda request: httpx.Response(400, json={"message": secret})
             )
         ),
     )
 
     async def run():
-        vault = Vault(client=sdk, billing=Billing.NO_COMMERCE)
+        vault = Vault(client=sdk)
         try:
-            with pytest.raises(CloudValidationError):
+            with pytest.raises(CloudValidationError) as err:
                 if operation == "save":
                     await vault.save(
                         "pkg",
@@ -112,39 +75,14 @@ def test_sdk_request_options_never_log_secrets(caplog, operation):
                         "password",
                         secret,
                     )
+            assert err.value.status == 400
+            assert secret not in "".join(traceback.format_exception(err.value))
         finally:
             await sdk.close()
 
     asyncio.run(run())
-    assert any("Request options" in r.getMessage() for r in caplog.records)
+    assert not any("Request options" in r.getMessage() for r in caplog.records)
     assert all(secret not in repr(r.__dict__) for r in caplog.records)
-
-
-def test_socks5_tool_masks_credentials_in_debug_log_records(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    username, password = "proxy-user-canary", "proxy-password-canary"
-    phone = AsyncMock(spec=AsyncDevice)
-    proxy = CloudSocks5Proxy.from_url(
-        f"socks5://{username}:{password}@example.test:1080", device=phone
-    )
-    logger = logging.getLogger("proxy-test.transport")
-
-    async def set_proxy(value: Socks5Proxy, *, replace: bool) -> None:
-        assert value.user is not None and value.password is not None
-        logger.debug("Proxy request %s", (value.user.reveal(), value.password.reveal()))
-
-    phone.set_proxy.side_effect = set_proxy
-    apply = next(tool for tool in compile_tools([proxy]) if tool.name == "proxy.apply")
-    with caplog.at_level(logging.DEBUG, logger=logger.name):
-        asyncio.run(apply.invoke({}))
-
-    assert "Proxy request" in caplog.text
-    assert all(
-        secret not in repr(record.__dict__)
-        for secret in (username, password)
-        for record in caplog.records
-    )
 
 
 @pytest.mark.parametrize("status", [200, 403])
@@ -177,7 +115,7 @@ def test_signed_file_upload_hides_query(status, monkeypatch, caplog, tmp_path):
         size_bytes=4,
         created_at=None,
     )
-    call = Workspace(billing="no_commerce").upload_file(path, billing="paid")
+    call = Workspace().upload_file(path)
 
     text = ""
     if status == 403:
@@ -219,11 +157,7 @@ def test_vault_write_preserves_label_without_sdk_echo(action, label):
     }[action]
     method.side_effect = rejection(403, {"echo": password})
     with pytest.raises(CloudPermissionDenied) as err:
-        asyncio.run(
-            getattr(Vault(client=sdk, billing="no_commerce"), action)(
-                "pkg", "name", *args
-            )
-        )
+        asyncio.run(getattr(Vault(client=sdk), action)("pkg", "name", *args))
     assert err.value.operation == label
     assert password not in str(err.value)
     assert password not in "".join(traceback.format_exception(err.value))
@@ -236,87 +170,40 @@ def test_resource_error_traceback_cannot_print_sdk_secret():
         numbers=NS(retrieve=AsyncMock(side_effect=rejection(403, {"echo": canary})))
     )
     with pytest.raises(CloudPermissionDenied) as err:
-        asyncio.run(Numbers(client=sdk, billing="included").retrieve("id"))
+        asyncio.run(Numbers(client=sdk).retrieve("id"))
     assert canary not in "".join(traceback.format_exception(err.value))
     assert err.value.__context__ is None and err.value.__cause__ is None
 
 
-def test_credentials_update_preserves_safe_diagnostics(monkeypatch):
+@pytest.mark.parametrize("action", ["save", "create_field", "update"])
+def test_credentials_writes_preserve_typed_status(monkeypatch, action):
     sdk = AsyncMock()
-    sdk.credentials.packages.credentials.fields.update.side_effect = rejection(
-        403, {"echo": "vault-canary"}
+    packages = sdk.credentials.packages
+    packages.list.return_value = NS(
+        data=[] if action == "save" else [NS(credential_name="name", fields=[])]
     )
+    method = {
+        "save": packages.credentials.create,
+        "create_field": packages.credentials.fields.create,
+        "update": packages.credentials.fields.update,
+    }[action]
+    method.side_effect = rejection(403, {"echo": "vault-canary"})
     monkeypatch.setattr(
         "mobilerun.core.credentials.cloud.cloud_client", lambda *a, **kw: sdk
     )
     vault = CloudCredentials()
     with pytest.raises(CloudPermissionDenied) as err:
-        asyncio.run(vault.update("pkg", "name", "password", "vault-canary"))
-    assert (err.value.status, err.value.request_id, err.value.value_safe) == (
-        403,
-        None,
-        True,
-    )
+        if action == "update":
+            asyncio.run(vault.update("pkg", "name", "password", "vault-canary"))
+        else:
+            asyncio.run(vault.save("pkg", "name", {"password": "vault-canary"}))
+    assert (err.value.status, err.value.request_id) == (403, None)
     assert err.value.__context__ is None and err.value.__cause__ is None
 
 
 def test_validation_with_null_location_is_still_a_cloud_error():
     exc = rejection(422, {"detail": [{"loc": None}]})
     assert type(CloudErrorMapper.from_exception(exc)) is CloudValidationError
-
-
-def test_credentials_update_drops_unsafe_notes_and_causes(monkeypatch):
-    error = CloudPermissionDenied(status=403, request_id="support-id")
-    password = "secret-note-canary"
-    error.add_note(password)
-    error.__cause__ = RuntimeError(password)
-    monkeypatch.setattr(Vault, "update", AsyncMock(side_effect=error))
-    monkeypatch.setattr(
-        "mobilerun.core.credentials.cloud.cloud_client", lambda *a, **kw: AsyncMock()
-    )
-    with pytest.raises(CloudPermissionDenied) as err:
-        asyncio.run(CloudCredentials().update("pkg", "name", "password", password))
-    assert err.value.request_id == "support-id"
-    assert password not in "".join(traceback.format_exception(err.value))
-
-
-def test_vault_write_debug_logs_do_not_disclose_values(caplog):
-    secret = "vault-write-secret-canary"
-    log = logging.getLogger("mobilerun_sdk._base_client")
-    caplog.set_level(logging.DEBUG, logger=log.name)
-
-    async def update(package, name, field, value):
-        log.debug("request %s", {"value": value})
-
-    async def run():
-        vault = CloudCredentials(api_key="dummy")
-        with patch(
-            "mobilerun.core.credentials.cloud.Vault.update",
-            AsyncMock(side_effect=update),
-        ):
-            await vault.update("app", "work", "password", secret)
-        await vault.close()
-
-    asyncio.run(run())
-    assert secret not in caplog.text
-
-
-def test_vault_write_failure_redacts_secret():
-    secret = "vault-error-secret-canary"
-
-    async def run():
-        vault = CloudCredentials(api_key="dummy")
-        with patch(
-            "mobilerun.core.credentials.cloud.Vault.update",
-            AsyncMock(side_effect=RuntimeError(secret)),
-        ):
-            with pytest.raises(RuntimeError) as error:
-                await vault.update("app", "work", "password", secret)
-            assert secret not in str(error.value)
-            assert error.value.__context__ is None
-        await vault.close()
-
-    asyncio.run(run())
 
 
 class FakeVault:
@@ -414,14 +301,19 @@ def test_writes_create_update_delete_and_invalidate_cache(caplog, monkeypatch):
         )
         vault = CloudCredentials(api_key="dummy", base_url="https://example.invalid")
         assert await vault.list() == []
-        await vault.save("app.test", "work", {"password": "hidden-value"})
+        await vault.save("app.test", "work", {"password": SecretStr("hidden-value")})
         assert (await vault.list())[0] == {
             "package": "app.test",
             "name": "work",
             "fields": ["password"],
         }
         await vault.save(
-            "app.test", "work", {"password": "changed-value", "email": "a@example.com"}
+            "app.test",
+            "work",
+            {
+                "password": SecretStr("changed-value"),
+                "email": SecretStr("a@example.com"),
+            },
         )
         await vault.update("app.test", "work", "password", "last-value")
         item = (await vault.list())[0]
@@ -504,103 +396,6 @@ def test_package_read_uses_package_endpoint_after_save(monkeypatch):
         assert [item["name"] for item in await vault.list("app.test")] == ["work"]
 
     asyncio.run(run())
-
-
-@pytest.mark.parametrize(
-    ("value", "display"),
-    [
-        ("4111111111111111", "4111 1111 1111 1111"),
-        ("12/27", "12 / 27"),
-        ("1227", "12 / 27"),
-        ("4826", "4 - 8.2 / 6"),
-        ("4111111111111111", "4111  1111 1111 1111"),
-        ("1227", "12  /  27"),
-    ],
-)
-def test_formatted_digits_redacted_in_log(caplog, value, display):
-    with secret_scope(value):
-        logging.getLogger("variant-test").warning("value: %s", display)
-    assert caplog.records[-1].getMessage() == "value: ***"
-
-
-@pytest.mark.parametrize("value", ["id:234567", "api234567"])
-def test_alphanumeric_secrets_are_literal_only(value):
-    with secret_scope(value):
-        assert redact(f"{value}; order 234-567") == "***; order 234-567"
-
-
-@pytest.mark.parametrize("reverse", [False, True])
-def test_overlapping_secret_variants_leave_no_suffix(reverse):
-    values = ("4111", "4111111111111111", "label", "label-private")
-    with secret_scope(*(values[::-1] if reverse else values)):
-        assert redact("4111 1111 1111 1111 label-private") == "*** ***"
-
-
-def test_short_numbers_and_longer_unrelated_digit_runs():
-    with secret_scope("1/2", "4826"):
-        message = "Order 12; transaction 948267; other 94-8267"
-        assert redact(message) == message
-        assert redact("literal 1/2") == "literal ***"
-
-
-def test_lone_surrogate_retains_literal_and_escaped_protection():
-    value = "test\ud800"
-    with secret_scope(value):
-        assert redact(value + " " + repr(value)[1:-1]) == "*** ***"
-
-
-def test_no_active_scope_returns_message_unchanged():
-    message = "Order 12; 4111 1111 1111 1111"
-    assert redact(message) is message
-
-
-@pytest.mark.parametrize(
-    ("value", "message", "expected"),
-    [
-        ("12/27", "dates 2026/12/27 and 12/27/99", "dates 2026/12/27 and 12/27/99"),
-        (
-            "1227",
-            "dates 2026 / 12 / 27 and 12.27-99",
-            "dates 2026 / 12 / 27 and 12.27-99",
-        ),
-        (
-            "123456",
-            "order 99-123-456 and 123.456.77",
-            "order 99-123-456 and 123.456.77",
-        ),
-        ("123456", "code 123456, ID 123-456.", "code ***, ID ***."),
-        ("12/27", "expires 12 / 27.", "expires ***."),
-        ("4826", "PIN 4826. 2 attempts remain", "PIN ***. 2 attempts remain"),
-        ("12/27", "12.27.99 and 12/27.", "12.27.99 and ***."),
-        ("4826", "items 2  4826  99", "items 2  ***  99"),
-        (
-            "4111111111111111",
-            "order 9 card 4111 1111 1111 1111 2 items",
-            "order 9 card *** 2 items",
-        ),
-    ],
-)
-def test_numeric_candidate_boundaries(value, message, expected):
-    with secret_scope(value):
-        assert redact(message) == expected
-
-
-def test_secret_patterns_do_not_enter_process_regex_cache():
-    marker = "regexcachecanary723819"
-    with secret_scope(marker):
-        assert redact(marker) == "***"
-    assert not any(marker in str(key) for key in re._cache)
-
-
-def test_large_active_scope_scan_budget():
-    text = ("trace message with id 19. " * 2600)[:65536]
-    with secret_scope(
-        *(str(200000 + i) if i % 2 else f"label-{200000+i}" for i in range(128))
-    ):
-        start = time.process_time()
-        for _ in range(4):
-            assert redact(text) is text
-        assert time.process_time() - start < 0.5
 
 
 def test_account_error_uses_detached_core_facts_without_original_sdk_response():

@@ -9,7 +9,7 @@ mobilerun completion --help
 | Files | Purpose |
 | --- | --- |
 | `menu.py`, `prompts.py`, `choices.py` | Menus and interactive selection. |
-| `billing.py`, `checkout.py`, `safety.py` | Billing, checkout and confirmation. |
+| `checkout.py`, `safety.py` | Checkout and explicit confirmation for chargeable or destructive actions. |
 | `errors.py`, `handling.py`, `render.py` | Safe errors, exit behavior and output. |
 | `cleanup.py`, `run.py` | Cleanup reporting and async entry points. |
 | `completion.py` | Shell completion. |

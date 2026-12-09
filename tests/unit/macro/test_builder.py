@@ -21,13 +21,13 @@ def macro_directory(tmp_path, monkeypatch):
     return path
 
 
-def test_selected_export_omits_failed_masked_and_run_only_data(tmp_path):
+def test_selected_export_omits_failed_and_run_only_data(tmp_path):
     path = write_steps(
         tmp_path,
         {"i": 1},
         {"i": 2, "ok": False, "error": "rejected"},
-        {"i": 3, "args": {"arguments": {"values": ["prefix ***"]}}},
-        {"i": 4, "args": {"arguments": {"value": "<redacted>"}}},
+        {"i": 3, "action": "type", "args": {"text": "***"}},
+        {"i": 4, "action": "type", "args": {"text": "<redacted>"}},
         {"i": 5},
         {
             "i": 6,
@@ -42,15 +42,16 @@ def test_selected_export_omits_failed_masked_and_run_only_data(tmp_path):
     output = builder.build_macro(path, "routine", step_ids={2, 3, 4, 6, 1})
 
     rows = builder.load_macro(output)
-    assert [row.i for row in rows] == [1, 6]
-    assert rows[1].action.name == "extension_call"
-    assert rows[1].action.scope == "extension"
-    assert rows[1].action.arguments == {
+    assert [row.i for row in rows] == [1, 3, 4, 6]
+    assert rows[1].action.arguments == {"text": "***"}
+    assert rows[-1].action.name == "extension_call"
+    assert rows[-1].action.scope == "extension"
+    assert rows[-1].action.arguments == {
         "name": "vault.type_secret",
         "arguments": {"name": "login"},
     }
-    assert json.loads(output.read_text().splitlines()[1]) == {
-        "schema_version": 2,
+    assert json.loads(output.read_text().splitlines()[-1]) == {
+        "schema_version": 3,
         "i": 6,
         "action": "extension_call",
         "args": {"name": "vault.type_secret", "arguments": {"name": "login"}},
@@ -58,11 +59,11 @@ def test_selected_export_omits_failed_masked_and_run_only_data(tmp_path):
         "note": "Type credential",
         "target": "login field",
     }
-    assert (rows[1].note, rows[1].target) == ("Type credential", "login field")
-    assert rows[1].action.started_at == datetime(2026, 11, 27, tzinfo=timezone.utc)
+    assert (rows[-1].note, rows[-1].target) == ("Type credential", "login field")
+    assert rows[-1].action.started_at == datetime(2026, 11, 27, tzinfo=timezone.utc)
     assert (
         not {"finished_at", "ok", "error", "by", "screens", "result"}
-        & rows[1].model_dump().keys()
+        & rows[-1].model_dump().keys()
     )
 
 
@@ -158,11 +159,12 @@ def test_v2_is_not_a_macro_or_run(tmp_path):
     old.write_text('{"macro_schema_version": "2.0", "actions": []}')
     for target in (old, tmp_path):
         with pytest.raises(
-            OlderMacroError, match="^recorded with an older Mobilerun; re-record it$"
+            OlderMacroError,
+            match="unsupported schema; record it again with this version",
         ):
             builder.load_macro(target)
     with pytest.raises(
-        OlderMacroError, match="^recorded with an older Mobilerun; re-record it$"
+        OlderMacroError, match="unsupported schema; record it again with this version"
     ):
         builder.build_macro(old, "routine")
 
@@ -172,40 +174,28 @@ def test_explicit_unsupported_schema_requires_rerecording(tmp_path):
     old.write_text('{"schema_version":1,"i":1,"action":"tap","args":{"x":10,"y":20}}\n')
     with pytest.raises(OlderMacroError) as caught:
         builder.load_macro(old)
-    assert str(caught.value) == "recorded with an older Mobilerun; re-record it"
-
-
-def test_head_run_and_macro_load_without_rewriting_legacy_files():
-    # Produced by RunWriter.append and build_macro from commit 7341bde.
-    fixtures = Path(__file__).parent / "fixtures" / "head-7341bde"
-    old_run, old_macro = fixtures / "steps.jsonl", fixtures / "v1.jsonl"
-    originals = [path.read_bytes() for path in (old_run, old_macro)]
-    exported = builder.build_macro(old_run, "from-head")
-    points = {"x1": 1, "y1": 2, "x2": 3, "y2": 4}
-    expected = [
-        ("tap", {"x": 10, "y": 20}),
-        ("key", {"name_or_code": "back"}),
-        ("key", {"name_or_code": 3}),
-        ("swipe", {**points, "ms": 500}),
-        ("drag", {**points, "ms": 1250}),
-        ("wait", {"seconds": 0.25}),
-        ("type", {"text": "hello", "clear": True}),
-        ("start_app", {"app_id": "org.example", "activity": None}),
-        ("stop_app", {"app_id": "org.example"}),
-        (
-            "extension_call",
-            {
-                "name": "vault.type_secret",
-                "arguments": {"package": None, "field": "password", "name": "fixture"},
-            },
-        ),
-    ]
-    for path in (old_macro, exported):
-        rows = builder.load_macro(path)
-        assert [(row.action.name, row.action.arguments) for row in rows] == expected
-        assert all(row.schema_version == 2 for row in rows)
-    assert all(
-        json.loads(line)["schema_version"] == 2
-        for line in exported.read_text().splitlines()
+    assert (
+        str(caught.value)
+        == "This recording uses an unsupported schema; record it again with this version."
     )
-    assert [path.read_bytes() for path in (old_run, old_macro)] == originals
+
+
+def test_old_run_and_macro_require_rerecording():
+    fixtures = Path(__file__).parent / "fixtures" / "head-7341bde"
+    with pytest.raises(OlderMacroError):
+        builder.build_macro(fixtures / "steps.jsonl", "from-head")
+    with pytest.raises(OlderMacroError):
+        builder.load_macro(fixtures / "v1.jsonl")
+
+
+def test_schema_2_rejected_for_run_and_macro(tmp_path):
+    old = tmp_path / "old.jsonl"
+    old.write_text('{"schema_version":2,"i":1,"action":"type","args":{"text":"***"}}\n')
+    message = "This recording uses schema 2 (masked values); record it again with this version."
+    for load in (
+        lambda: builder.load_macro(old),
+        lambda: builder.build_macro(old, "old"),
+    ):
+        with pytest.raises(OlderMacroError) as caught:
+            load()
+        assert str(caught.value) == message

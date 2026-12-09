@@ -10,7 +10,6 @@ from types import TracebackType
 from typing import Any, Self
 
 from mobilerun.clients.cloud.billing.checkout import PaymentFlow
-from mobilerun.clients.cloud.billing.policy import validate_billing
 from mobilerun.clients.cloud.resources.mailboxes import (
     MailboxCreateParams,
     MailboxDeleteResponse,
@@ -20,16 +19,15 @@ from mobilerun.clients.cloud.resources.mailboxes import (
 from mobilerun.core.extensions import function
 from mobilerun.core.mailbox.base import Mailbox
 from mobilerun.errors import ExtensionClosed, PaymentRequired
-from mobilerun.models.billing import Billing, ResourcePlan
 from mobilerun.models.checkout import (
     AWAITING_PAYMENT_STATUSES,
     CheckoutCallback,
     PaymentSnapshot,
 )
 from mobilerun.models.context import ContextItem
+from mobilerun.models.resource_plan import ResourcePlan
 from mobilerun.utils.checkout.presentation import CheckoutMode, checkout_callback
-from mobilerun.utils.codes import verification_read_codes, wait_for_code
-from mobilerun.utils.redaction import remember_scoped_secrets
+from mobilerun.utils.codes import wait_for_code
 from mobilerun.utils.timestamps import to_api_timestamp
 
 
@@ -38,7 +36,6 @@ class CloudMailbox(Mailbox):
         self,
         mailbox_id: str | None = None,
         *,
-        billing: Billing | str | None = None,
         plan: ResourcePlan | str | None = None,
         label: str | None = None,
         keep: bool = False,
@@ -58,12 +55,7 @@ class CloudMailbox(Mailbox):
         if mailbox_id == "":
             raise ValueError("Resource id must not be empty")
         self._id = mailbox_id
-        self._mailboxes = Mailboxes(
-            billing=validate_billing(billing),
-            **connection,
-        )
-        if plan is not None:
-            ResourcePlan(plan)
+        self._mailboxes = Mailboxes(**connection)
         self._plan = plan
         self._label = label
         self._keep = keep
@@ -190,21 +182,16 @@ class CloudMailbox(Mailbox):
         return (ContextItem(self.name, "mailbox", {"address": self.address}),)
 
     @classmethod
-    async def included_available(
-        cls, *, billing: Billing | str | None = None, **connection: Any
-    ) -> int | None:
+    async def included_available(cls, **connection: Any) -> int | None:
         """Return a capacity snapshot (None if unlimited), not a reservation."""
-        data = (await Mailboxes(billing=billing, **connection).capacity()).data
+        data = (await Mailboxes(**connection).capacity()).data
         return 0 if data.status == "not_included" else data.remaining
 
     @classmethod
-    async def list(
-        cls, *, billing: Billing | str | None = None, **connection: Any
-    ) -> builtins.list[Self]:
-        billing = validate_billing(billing)
+    async def list(cls, **connection: Any) -> builtins.list[Self]:
         result = []
-        for item in await Mailboxes(billing=billing, **connection).list():
-            mailbox = cls(item.id, billing=billing, **connection)
+        for item in await Mailboxes(**connection).list():
+            mailbox = cls(item.id, **connection)
             mailbox._address = item.address
             result.append(mailbox)
         return result
@@ -214,11 +201,7 @@ class CloudMailbox(Mailbox):
         """List email message history for this mailbox."""
         async with self._lock:
             self._ensure_open()
-            history = await self._mailboxes.messages(self.id)
-            remember_scoped_secrets(
-                *verification_read_codes("mailbox", "messages", history)
-            )
-            return history
+            return await self._mailboxes.messages(self.id)
 
     @function
     async def wait_for_code(
@@ -243,9 +226,7 @@ class CloudMailbox(Mailbox):
 
         async with self._lock:
             self._ensure_open()
-            code = await wait_for_code(fetch, timeout=timeout, sender=sender)
-            remember_scoped_secrets(code)
-            return code
+            return await wait_for_code(fetch, timeout=timeout, sender=sender)
 
     def _ensure_open(self) -> None:
         if self._resource_closed:

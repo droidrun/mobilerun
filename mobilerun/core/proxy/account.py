@@ -7,13 +7,15 @@ from mobilerun_core import ConnectProxyRef
 
 from mobilerun.clients.cloud.resources.proxies import BuyParams, Proxies
 from mobilerun.errors.cloud import CloudAPIError, PaymentRequired
-from mobilerun.models.billing import Billing
 from mobilerun.models.checkout import CheckoutCallback
 from mobilerun.models.proxy import ProxyProduct, ProxyProductType
 from mobilerun.utils.checkout.presentation import CheckoutMode
-from mobilerun.utils.redaction import mask_url
 
 T = TypeVar("T")
+
+
+def _country(value: str) -> str:
+    return value.strip().lower() if isinstance(value, str) else value
 
 
 class _CatalogueFilters(TypedDict, total=False):
@@ -39,7 +41,7 @@ class _AccountRow(Protocol):
 def _product(row: _AccountRow) -> ProxyProduct:
     # SDK retrieve/buy results contain credentials. Publish no endpoint, user,
     # password, or checkout URL in the account product.
-    label = mask_url(row.name) if "://" in row.name else row.name
+    label = row.id if "://" in row.name else row.name
     return ProxyProduct(
         ConnectProxyRef(row.id),
         label,
@@ -63,7 +65,6 @@ async def _account_call(operation: Awaitable[T]) -> T:
 
 async def list_connect_proxies(
     *,
-    billing: Billing | str = Billing.NO_COMMERCE,
     included_only: bool = False,
     country: str | None = None,
     proxy_type: ProxyProductType | None = None,
@@ -71,11 +72,11 @@ async def list_connect_proxies(
     """Stream credential-free account products across all catalogue pages."""
     filters: _CatalogueFilters = {}
     if country is not None:
-        filters["country"] = country
+        filters["country"] = _country(country)
     if proxy_type is not None:
         filters["type"] = [proxy_type]
 
-    proxies = Proxies(billing=billing)
+    proxies = Proxies()
     page = 1
     while True:
         result = await _account_call(
@@ -93,20 +94,16 @@ async def list_connect_proxies(
         page += 1
 
 
-async def get_connect_proxy(
-    id: str, *, billing: Billing | str = Billing.NO_COMMERCE
-) -> ProxyProduct:
+async def get_connect_proxy(id: str) -> ProxyProduct:
     """Read account product status, not the proxy status of a phone."""
     ref = ConnectProxyRef(id)
-    return _product(await _account_call(Proxies(billing=billing).retrieve(ref.id)))
+    return _product(await _account_call(Proxies().retrieve(ref.id)))
 
 
-async def release_connect_proxy(
-    id: str, *, billing: Billing | str = Billing.NO_COMMERCE
-) -> None:
+async def release_connect_proxy(id: str) -> None:
     """Explicitly release an account proxy, including a caller-supplied ID."""
     ref = ConnectProxyRef(id)
-    await _account_call(Proxies(billing=billing).cancel(ref.id))
+    await _account_call(Proxies().cancel(ref.id))
 
 
 async def purchase_connect_proxy(
@@ -114,7 +111,6 @@ async def purchase_connect_proxy(
     *,
     proxy_type: ProxyProductType = "residential",
     product_name: str | None = None,
-    billing: Billing | str | None = None,
     checkout: CheckoutMode = "error",
     payment_timeout: float = 600,
     on_checkout: CheckoutCallback | None = None,
@@ -127,8 +123,8 @@ async def purchase_connect_proxy(
         params["name"] = product_name
     try:
         result = await _account_call(
-            Proxies(billing=billing).buy(
-                country,
+            Proxies().buy(
+                _country(country),
                 type=proxy_type,
                 checkout=checkout,
                 payment_timeout=payment_timeout,

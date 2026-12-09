@@ -16,7 +16,6 @@ from mobilerun_sdk.types.numbers.message_list_response import Item as HistoryMes
 from mobilerun_sdk.types.numbers.message_send_response import Data as SentMessage
 
 from mobilerun.clients.cloud.billing.checkout import PaymentFlow
-from mobilerun.clients.cloud.billing.policy import validate_billing
 from mobilerun.clients.cloud.resources.numbers import Numbers
 from mobilerun.clients.cloud.transport.client import AsyncMobilerun, use_cloud_client
 from mobilerun.clients.cloud.transport.error_mapper import CloudErrorMapper
@@ -32,17 +31,16 @@ from mobilerun.errors import (
 )
 from mobilerun.errors.cloud import CloudAPIError, NumberAttachmentConflict
 from mobilerun.models import SmsMessage
-from mobilerun.models.billing import Billing, ResourcePlan
 from mobilerun.models.checkout import (
     AWAITING_PAYMENT,
     CheckoutCallback,
     PaymentSnapshot,
 )
 from mobilerun.models.context import ContextItem
+from mobilerun.models.resource_plan import ResourcePlan
 from mobilerun.models.tool_call import ToolCallInfo
 from mobilerun.utils.checkout.presentation import CheckoutMode, checkout_callback
-from mobilerun.utils.codes import extract_code, verification_read_codes, wait_for_code
-from mobilerun.utils.redaction import remember_scoped_secrets, secret_scope
+from mobilerun.utils.codes import extract_code, wait_for_code
 from mobilerun.utils.tools.dispatch import authorize_tool
 
 logger = logging.getLogger(__name__)
@@ -55,7 +53,6 @@ class CloudPhoneNumber(PhoneNumber):
         number_id: str | None = None,
         *,
         country: str | None = None,
-        billing: Billing | str | None = None,
         plan: ResourcePlan | str | None = None,
         label: str | None = None,
         keep: bool = False,
@@ -74,17 +71,19 @@ class CloudPhoneNumber(PhoneNumber):
         if number_id == "":
             raise ValueError("Resource id must not be empty")
         self._id = number_id
-        self._billing = validate_billing(billing)
-        if plan is not None:
-            ResourcePlan(plan)
         self._plan = plan
         self._sdk: AsyncMobilerun | None = connection.get("client")
         self._api_key: str | None = connection.get("api_key")
         self._base_url: str | None = connection.get("base_url")
-        self._numbers = Numbers(billing=self._billing, **connection)
+        self._numbers = Numbers(**connection)
         self._params: dict[str, Any] = {
             key: value
-            for key, value in {"country": country, "label": label}.items()
+            for key, value in {
+                "country": (
+                    country.strip().upper() if isinstance(country, str) else country
+                ),
+                "label": label,
+            }.items()
             if value is not None
         }
         self._keep = keep
@@ -242,21 +241,20 @@ class CloudPhoneNumber(PhoneNumber):
             ) from exc
 
     @classmethod
-    async def included_available(
-        cls, country: str, *, billing: Billing | str | None = None, **connection: Any
-    ) -> int:
+    async def included_available(cls, country: str, **connection: Any) -> int:
         """Return a capacity snapshot, not a reservation."""
-        data = (await Numbers(billing=billing, **connection).capacity(country)).data
+        data = (
+            await Numbers(**connection).capacity(
+                country.strip().upper() if isinstance(country, str) else country
+            )
+        ).data
         return 0 if data.status == "not_included" else data.remaining
 
     @classmethod
-    async def list(
-        cls, *, billing: Billing | str | None = None, **connection: Any
-    ) -> list[Self]:
-        billing = validate_billing(billing)
+    async def list(cls, **connection: Any) -> list[Self]:
         result = []
-        for item in await Numbers(billing=billing, **connection).list():
-            number = cls(item.id, billing=billing, **connection)
+        for item in await Numbers(**connection).list():
+            number = cls(item.id, **connection)
             number._phone_number = item.phone_number
             binding = item.device_binding
             number._device_id = binding.device_id if binding else None
@@ -268,11 +266,7 @@ class CloudPhoneNumber(PhoneNumber):
         """List inbound messages received by this number."""
         async with self._lock:
             self._ensure_open()
-            history = await self._incoming_messages(after)
-            remember_scoped_secrets(
-                *verification_read_codes("phone_number", "messages", history)
-            )
-            return history
+            return await self._incoming_messages(after)
 
     async def _incoming_messages(self, after: datetime | None) -> list[SmsMessage]:
         items = await self._numbers.messages(
@@ -294,29 +288,20 @@ class CloudPhoneNumber(PhoneNumber):
             detected_sender=item.detected_sender,
         )
 
-    async def send(
-        self, to: str, text: str, *, billing: Billing | str | None = None
-    ) -> SmsMessage:
+    async def send(self, to: str, text: str) -> SmsMessage:
         """Send an SMS message to a phone number."""
         label = f"{self.name}.send"
-        authorize_tool(ToolCallInfo(label, label, frozenset({"to", "text"})))
+        authorize_tool(ToolCallInfo(label, label))
         async with self._lock:
             self._ensure_open()
             try:
-                with secret_scope(to, text):
-                    response = await self._numbers.send(
-                        self.id, to, text, billing=billing
-                    )
-                    message = self._to_sms(response.data)
+                response = await self._numbers.send(self.id, to, text)
+                message = self._to_sms(response.data)
             except CloudAPIError as exc:
                 failure = exc
             else:
-                remember_scoped_secrets(
-                    *(value for value in (message.body, message.peer_number) if value),
-                    include_enclosing=True,
-                )
                 return message
-        # Preserve billing and cloud error types, without the SDK error body.
+        # Preserve cloud error types, without the SDK error body.
         failure.__context__ = None
         raise failure.with_traceback(None) from None
 
@@ -345,9 +330,7 @@ class CloudPhoneNumber(PhoneNumber):
 
         async with self._lock:
             self._ensure_open()
-            code = await wait_for_code(fetch, timeout=timeout, sender=sender)
-            remember_scoped_secrets(code)
-            return code
+            return await wait_for_code(fetch, timeout=timeout, sender=sender)
 
     def _ensure_open(self) -> None:
         if self._resource_closed:
@@ -376,7 +359,7 @@ class CloudPhoneNumber(PhoneNumber):
             self._ensure_open()
             number_id = self.id
             async with use_cloud_client(
-                self._sdk, self._api_key, self._base_url, billing=Billing.NO_COMMERCE
+                self._sdk, self._api_key, self._base_url
             ) as client:
                 info = await self._telephony_request(
                     client.devices.retrieve_capabilities(device_id),
@@ -439,15 +422,9 @@ class CloudPhoneNumber(PhoneNumber):
             return await self._detach(self._attached_device_id, lookup=True)
 
     async def _detach(self, device_id: str | None, *, lookup: bool) -> bool:
-        async with use_cloud_client(
-            self._sdk, self._api_key, self._base_url, billing=Billing.NO_COMMERCE
-        ) as client:
+        async with use_cloud_client(self._sdk, self._api_key, self._base_url) as client:
             if device_id is None and lookup:
-                data = (
-                    await Numbers(billing=self._billing, client=client).retrieve(
-                        self.id
-                    )
-                ).data
+                data = (await Numbers(client=client).retrieve(self.id)).data
                 if data.device_binding is not None:
                     device_id = data.device_binding.device_id
             if device_id is not None:

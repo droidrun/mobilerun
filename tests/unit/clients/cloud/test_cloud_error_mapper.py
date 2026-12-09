@@ -1,11 +1,150 @@
 """Cloud error mapper wire contracts."""
 
+import asyncio
+
 import httpx
 import pytest
 from mobilerun_sdk import APIStatusError
 
 from mobilerun.clients.cloud.transport.error_mapper import CloudErrorMapper
 from mobilerun.errors import CloudConflict, CloudResourceNotFound
+from mobilerun.errors.base import InvalidParameter
+
+
+def test_proxy_country_is_checked_before_transport() -> None:
+    from mobilerun.clients.cloud.resources.proxies import Proxies
+
+    with pytest.raises(InvalidParameter):
+        asyncio.run(Proxies().buy("DE"))
+
+
+def test_task_timeout_is_checked_before_transport() -> None:
+    from mobilerun.clients.cloud.resources.tasks import Tasks
+
+    with pytest.raises(InvalidParameter):
+        asyncio.run(
+            Tasks().run(device_id="device", task="task", execution_timeout=2701)
+        )
+
+
+def test_vault_rejects_bad_field_without_leaking_it() -> None:
+    from mobilerun.clients.cloud.resources.secrets import Vault
+
+    with pytest.raises(InvalidParameter) as error:
+        asyncio.run(Vault().save("package", "name", {"SECRET": "SECRET"}))
+    assert "SECRET" not in str(error.value)
+
+
+def test_validation_reason_formats_structured_fields() -> None:
+    body = {
+        "detail": "validation failed",
+        "errors": [
+            {"loc": ["body", "country"], "msg": "invalid country", "input": "SECRET"}
+        ],
+    }
+    response = httpx.Response(422, request=httpx.Request("POST", "https://sdk.test"))
+    error = CloudErrorMapper.from_exception(
+        APIStatusError("ignored", response=response, body=body), "Proxies.buy"
+    )
+    assert "validation failed" in str(error)
+    assert "body.country" in str(error)
+    assert error.server_reason == "validation failed; body.country: invalid country"
+    assert "SECRET" not in str(error)
+    assert "validation failed" not in repr(error)
+
+
+def test_validation_reason_strips_terminal_control_characters() -> None:
+    response = httpx.Response(422, request=httpx.Request("POST", "https://sdk.test"))
+    body = {
+        "detail": "bad\x1b[31m input\nretry",
+        "errors": [{"loc": ["body", "name"], "msg": "invalid\x00value"}],
+    }
+    error = CloudErrorMapper.from_exception(
+        APIStatusError("ignored", response=response, body=body), "Proxies.buy"
+    )
+    assert error.server_reason == "bad input retry; body.name: invalid value"
+
+
+def test_validation_reason_omits_malformed_location() -> None:
+    response = httpx.Response(422, request=httpx.Request("POST", "https://sdk.test"))
+    body = {"errors": [{"loc": ["body", {"value": "SECRET"}], "msg": "invalid"}]}
+    error = CloudErrorMapper.from_exception(
+        APIStatusError("ignored", response=response, body=body), "Proxies.buy"
+    )
+    assert error.server_reason == "invalid"
+    assert "SECRET" not in str(error)
+
+
+def test_number_capacity_top_level_message_is_sanitized() -> None:
+    body = {
+        "code": "unsupported_country",
+        "message": "The requested country is not available",
+        "traceId": "trace",
+    }
+    response = httpx.Response(422, request=httpx.Request("GET", "https://sdk.test"))
+    error = CloudErrorMapper.from_exception(
+        APIStatusError("ignored", response=response, body=body), "Numbers.capacity"
+    )
+    assert error.server_reason == "The requested country is not available"
+
+
+def test_stop_task_uses_fixed_label() -> None:
+    response = httpx.Response(500, request=httpx.Request("POST", "https://sdk.test"))
+    error = CloudErrorMapper.from_exception(
+        APIStatusError("ignored", response=response, body=None), "Tasks.stop"
+    )
+    assert "Stop cloud task" in str(error)
+
+
+@pytest.mark.parametrize(
+    "body", [{"detail": 1}, {"errors": "bad"}, {"errors": [{"loc": {}, "msg": None}]}]
+)
+def test_malformed_validation_reason_uses_generic_message(body) -> None:
+    response = httpx.Response(400, request=httpx.Request("POST", "https://sdk.test"))
+    error = CloudErrorMapper.from_exception(
+        APIStatusError("ignored", response=response, body=body), "Proxies.buy"
+    )
+    assert (
+        "Check the supplied parameters" in str(error)
+        or error.server_reason == "invalid value"
+    )
+
+
+def test_long_validation_reason_is_bounded() -> None:
+    response = httpx.Response(400, request=httpx.Request("POST", "https://sdk.test"))
+    error = CloudErrorMapper.from_exception(
+        APIStatusError("ignored", response=response, body={"detail": "x" * 500}),
+        "Proxies.buy",
+    )
+    assert error.server_reason is not None and len(error.server_reason) <= 300
+
+
+def test_number_messages_failure_retains_operation_label() -> None:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from mobilerun.clients.cloud.resources.numbers import Numbers
+
+    response = httpx.Response(500, request=httpx.Request("GET", "https://sdk.test"))
+    endpoint = AsyncMock(
+        side_effect=APIStatusError("ignored", response=response, body=None)
+    )
+    sdk = SimpleNamespace(
+        numbers=SimpleNamespace(messages=SimpleNamespace(list=endpoint))
+    )
+    with pytest.raises(Exception) as caught:
+        asyncio.run(Numbers(client=sdk).messages("number-id"))
+    assert "List SMS messages failed (HTTP 500)" in str(caught.value)
+
+
+def test_server_error_does_not_render_reason() -> None:
+    response = httpx.Response(500, request=httpx.Request("POST", "https://sdk.test"))
+    error = CloudErrorMapper.from_exception(
+        APIStatusError("ignored", response=response, body={"detail": "secret payload"}),
+        "Numbers.messages",
+    )
+    assert "secret payload" not in str(error)
+    assert "List SMS messages" in str(error)
 
 
 @pytest.mark.parametrize(

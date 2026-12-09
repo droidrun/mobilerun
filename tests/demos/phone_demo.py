@@ -20,12 +20,6 @@ from mobilerun.config.settings import get_settings  # noqa: E402
 from mobilerun.core.phone_number import CloudPhoneNumber  # noqa: E402
 from mobilerun.core.proxy import CloudRotatingProxy  # noqa: E402
 from mobilerun.errors import PaymentRequired, PurchaseInProgress  # noqa: E402
-from tests.demos.demo_billing import (  # noqa: E402
-    add_billing,
-    billing_value,
-    confirmation,
-    temporary_phone_plan,
-)
 from tests.support.demo_cli import add_mode, run_live  # noqa: E402
 
 
@@ -43,19 +37,20 @@ async def receive_code(number: CloudPhoneNumber, timeout: float) -> None:
 
 
 async def main(args: argparse.Namespace) -> None:
-    billing = billing_value(getattr(args, "billing", None))
     plan = getattr(args, "phone_plan", getattr(args, "plan", None))
     number_plan = getattr(args, "number_plan", None)
     number_id = args.number_id
     if number_id == "":
         raise ValueError("--number-id must not be empty")
-    phone_plan = temporary_phone_plan(billing, plan) if args.bind else None
+    if args.bind and plan not in (None, "minute"):
+        raise ValueError("A temporary cloud phone requires --phone-plan minute.")
+    phone_plan = "minute" if args.bind else None
     number_choice = "existing" if number_id else number_plan or "auto"
     phone_choice = f"; phone plan: {phone_plan}" if phone_plan else ""
-    print(f"Billing: {billing.value}; number plan: {number_choice}{phone_choice}")
+    print(f"Number plan: {number_choice}{phone_choice}")
     if (phone_plan or not number_id) and not args.yes:
         try:
-            answer = input(confirmation(billing))
+            answer = input("This may incur charges. Continue? [y/N] ")
         except EOFError:
             answer = ""
         if answer.strip().lower() not in {"y", "yes"}:
@@ -65,11 +60,10 @@ async def main(args: argparse.Namespace) -> None:
     proxy = await select_phone_proxy() if phone_plan else None
     try:
         if number_id:
-            number = await CloudPhoneNumber(number_id=number_id, billing=billing)
+            number = await CloudPhoneNumber(number_id=number_id)
         else:
             number = await CloudPhoneNumber(
                 country=args.country or "US",
-                billing=billing,
                 **({"plan": number_plan} if number_plan is not None else {}),
                 checkout="print",
                 keep=args.keep,
@@ -132,7 +126,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--timeout", type=float, default=180, help="Code wait timeout in seconds"
     )
-    add_billing(parser)
     parser.add_argument(
         "--phone-plan",
         "--plan",
@@ -149,7 +142,8 @@ def parse_args() -> argparse.Namespace:
         if args.number_id and args.number_plan:
             parser.error("--number-plan is only for renting a new number")
         if args.bind:
-            temporary_phone_plan(billing_value(args.billing), args.phone_plan)
+            if args.phone_plan not in (None, "minute"):
+                parser.error("A temporary cloud phone requires --phone-plan minute")
         elif args.phone_plan:
             parser.error("--phone-plan requires --bind")
     except ValueError as exc:

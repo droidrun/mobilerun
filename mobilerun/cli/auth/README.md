@@ -10,6 +10,9 @@ mobilerun account status
 
 `mobilerun account login --api-key` validates the supplied key through the
 bound cloud adapter before saving it locally.
+`account status` shows the key's source (`environment` or `saved`) and, for keys
+of at least eight characters, a hint such as `…a1b2`. In JSON this hint is
+`api_key_hint`. Device-flow session output is unchanged.
 
 | File | Purpose |
 | --- | --- |

@@ -4,9 +4,8 @@ from typing import ClassVar, Self
 
 from mobilerun_core import AsyncDevice
 
-from mobilerun.core.proxy.account import list_connect_proxies
+from mobilerun.core.proxy.account import _country, list_connect_proxies
 from mobilerun.core.proxy.cloud_fixed import CloudFixedProxy
-from mobilerun.models.billing import Billing
 from mobilerun.models.proxy import ProxyProductType
 
 
@@ -22,14 +21,11 @@ class CloudRotatingProxy(CloudFixedProxy):
         *,
         device: AsyncDevice | None = None,
         name: str | None = None,
-        billing: Billing | str = Billing.NO_COMMERCE,
     ) -> Self:
         """Select the first active residential proxy in this country."""
-        country = country.strip().lower()
-        if len(country) != 2 or not country.isascii() or not country.isalpha():
-            raise ValueError("Expected a two-letter proxy country code")
+        country = _country(country)
         async for item in list_connect_proxies(
-            country=country, proxy_type="residential", billing=billing
+            country=country, proxy_type="residential"
         ):
             if (
                 item.status == "active"

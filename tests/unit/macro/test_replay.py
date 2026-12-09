@@ -23,7 +23,7 @@ DONE = Fingerprint(app="example.done", activity=None, elements=())
 def _step(**fields):
     return MacroStep(
         **{
-            "schema_version": 2,
+            "schema_version": 3,
             "i": 7,
             "action": "tap",
             "args": {"x": 60, "y": 40},

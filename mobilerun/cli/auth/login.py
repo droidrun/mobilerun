@@ -8,9 +8,7 @@ import click
 from click.core import ParameterSource
 from rich.console import Console
 
-from mobilerun.cli.auth.status import mask_key
 from mobilerun.cli.base import render
-from mobilerun.cli.base.billing import billing_option
 from mobilerun.cli.base.run import coro
 from mobilerun.clients.cloud.resources.api_keys import ApiKeys
 from mobilerun.clients.cloud.transport.device_flow import DeviceAuthorization
@@ -18,7 +16,6 @@ from mobilerun.clients.local.login_store import LoginStore
 from mobilerun.config.settings import get_settings
 from mobilerun.errors import CloudAPIError, DeviceAuthError, InvalidAPIKeyError
 from mobilerun.errors.base import MobilerunError
-from mobilerun.models.billing import Billing
 
 console = Console()
 logger = logging.getLogger(__name__)
@@ -43,11 +40,8 @@ DEFAULT_DEVICE_CLIENT_ID = "mobilerun-cli"
     show_default=True,
     help="OAuth device client id",
 )
-@billing_option
 @coro
-async def login(
-    auth_url: str | None, client_id: str, api_key: str | None, billing: str
-) -> None:
+async def login(auth_url: str | None, client_id: str, api_key: str | None) -> None:
     """Authenticate via OAuth 2.0 device authorization and save the session token."""
     if api_key is not None:
         ctx = click.get_current_context()
@@ -59,7 +53,7 @@ async def login(
                 "--api-key cannot be combined with --client-id or --auth-url"
             )
         try:
-            await ApiKeys(api_key=api_key, billing=Billing(billing)).validate()
+            await ApiKeys(api_key=api_key).validate()
         except (CloudAPIError, InvalidAPIKeyError) as exc:
             raise click.ClickException(str(exc)) from exc
         path = LoginStore.from_settings().save(
@@ -69,12 +63,12 @@ async def login(
                 "saved_at": datetime.now(timezone.utc).isoformat(),
             }
         )
-        render.success(f"Logged in with API key {mask_key(api_key)}.")
+        render.success("Logged in with API key.")
         render.kv([("Credentials saved to", render.secondary(path))])
         return
 
     auth_url = auth_url or get_settings().MOBILERUN_AUTH_URL
-    auth = DeviceAuthorization(auth_url, billing=Billing(billing))
+    auth = DeviceAuthorization(auth_url)
 
     try:
         code = await auth.request_code(client_id)

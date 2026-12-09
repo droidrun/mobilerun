@@ -25,7 +25,7 @@ This replaces handlers on the `mobilerun` logger and sets its level to DEBUG.
 See [configuration](../config/README.md) and [CLI commands](../cli/README.md).
 
 A core `AsyncDevice` does not log its actions by default. Use the formatter
-with a hook, or with a schema-2 recording's `step.action` and `step.args`:
+with a hook, or with a schema-3 recording's `step.action` and `step.args`:
 
 ```python
 import logging
@@ -44,7 +44,7 @@ async def tap_with_logging(phone: AsyncDevice) -> None:
         await phone.tap(10, 20)  # tap (10, 20)
 ```
 
-Both `type` and `type_secret` render as `type <redacted>`. The formatter
+Both `type` and `type_secret` render as `type`, without input values. The formatter
 never prints hook results, exceptions, element contents or extension arguments.
 Core allows one hook pair per phone; use a single hook scope, not a second
 installer alongside an active [recording](../core/runs/README.md).

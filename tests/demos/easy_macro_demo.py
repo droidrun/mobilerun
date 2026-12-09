@@ -1,7 +1,7 @@
 """Easy macro demo: record a macro, reset the phone, replay the macro.
 
 Run `python tests/demos/easy_macro_demo.py [DEVICE]`.
-Without DEVICE it uses the device saved by `mobilerun device connect`.
+Without DEVICE it uses the device saved by `mobilerun device set-default`.
 """
 
 import click

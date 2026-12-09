@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable, Iterable
 from re import fullmatch
 from typing import cast
 
-from mobilerun_core import AsyncDevice, Secret
+from mobilerun_core import AsyncDevice
 
 from mobilerun.core.extensions import Extension, bind_atomic, function
 from mobilerun.errors import CredentialError
@@ -21,10 +21,8 @@ from mobilerun.models.context import ContextItem, JSONValue
 from mobilerun.models.credentials import (
     Credential,
     CredentialMetadata,
-    CredentialPolicy,
 )
-from mobilerun.utils.credentials.masking import CredentialMasks
-from mobilerun.utils.redaction import remember_scoped_secrets, secret_scope
+from mobilerun.utils.recording.policy import recording_scope
 
 
 def _secret_tools(
@@ -79,8 +77,7 @@ def _secret_tools(
 
 class CredentialProvider(Extension):
     default_name = "vault"
-    requires = frozenset({"type_secret"})
-    policies: tuple[CredentialPolicy, ...] = ()
+    requires = frozenset({"type"})
 
     def __init__(
         self, *, device: AsyncDevice | None = None, name: str | None = None
@@ -91,11 +88,11 @@ class CredentialProvider(Extension):
 
     @property
     def device(self) -> AsyncDevice | None:
-        """The device bound to this vault for protected typing, if any."""
+        """The device bound to this vault for ordinary typing, if any."""
         return self._target
 
     def check_bind(self, device: AsyncDevice, *, native: bool = True) -> None:
-        """Require protected typing only when the vault has a typing target."""
+        """Require ordinary typing only when the vault has a typing target."""
         target = self.device
         super().check_bind(device, native=native and target is not None)
         if target is not None and target is not device:
@@ -106,33 +103,6 @@ class CredentialProvider(Extension):
     def _known_entries(self) -> Iterable[tuple[str, str | None]]:
         """Return public (name, package) pairs already available without I/O."""
         return ((item.name, item.package) for item in self._credentials)
-
-    def requires_approval(
-        self, package: str | None, field: str, name: str | None
-    ) -> bool:
-        """Return whether typing may select a host-protected field."""
-        return any(
-            policy.requires_approval and policy.matches(package, field, name)
-            for policy in self.policies
-        )
-
-    async def prepare_masks(self, masks: CredentialMasks) -> None:
-        """Resolve only explicitly pre-masked fields, before the first observation."""
-        for policy in self.policies:
-            masks.mask_card_numbers |= policy.mask_card_numbers
-            if policy.mask_from_start:
-                matches = [
-                    credential
-                    for credential in await self._list_credentials(policy.package)
-                    if credential.name == policy.name
-                    and policy.field in credential.fields
-                ]
-                if not matches:
-                    raise CredentialFieldNotFound(
-                        "Credential field for masking not found"
-                    )
-                for credential in matches:
-                    masks.register(credential.name, credential.fields[policy.field])
 
     async def _list_credentials(self, package: str | None = None) -> list[Credential]:
         """Read credentials internally."""
@@ -199,7 +169,7 @@ class CredentialProvider(Extension):
                 and (field is None or field in item.fields)
             ]
         except Exception:
-            # Resolver errors may contain values before they could be registered.
+            # Resolver errors may contain credential values.
             matches = None
         if matches is None:
             raise CredentialReadError("Credential lookup failed") from None
@@ -215,15 +185,15 @@ class CredentialProvider(Extension):
                 field = next(iter(credential.fields))
             else:
                 raise CredentialFieldNotFound("Specify the credential field to type")
-        if self.requires_approval(package, field, credential.name):
-            raise CredentialError("Credential input requires host approval")
-        value = credential.fields[field]
-        masks = CredentialMasks.current.get()
-        if masks is not None:
-            masks.register(credential.name, value)
-        remember_scoped_secrets(value)
-        with secret_scope(value):
-            await device.type_secret(Secret(value))
+        try:
+            with recording_scope(enabled=False):
+                succeeded = await device.type(
+                    credential.fields[field].get_secret_value()
+                )
+        except Exception:
+            succeeded = False
+        if not succeeded:
+            raise CredentialError("Credential input failed")
 
     async def context(self) -> tuple[ContextItem, ...]:
         return (

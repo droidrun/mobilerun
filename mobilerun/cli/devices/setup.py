@@ -5,13 +5,20 @@ from mobilerun_core import AsyncMobilerun, HitlDenied
 
 from mobilerun.cli.base import render
 from mobilerun.cli.base.errors import render_error
+from mobilerun.cli.base.menu import is_interactive
+from mobilerun.cli.base.prompts import SelectChoice, select_prompt_async
 from mobilerun.cli.devices.base.device import run_command
+from mobilerun.cli.devices.utils.connection.adb import adb_missing, adb_missing_message
+from mobilerun.cli.devices.utils.connection.discovery import discover_devices
+from mobilerun.cli.devices.utils.labels import display_label
 from mobilerun.cli.devices.utils.targets import classify_target, serial_or_option
 from mobilerun.config.loader import ConfigLoader
 from mobilerun.version import __version__
 
 
-@click.command()
+@click.command(
+    short_help="Install Portal on a local Android phone; cloud phones don't need it."
+)
 @click.argument("serial", metavar="[DEVICE]", required=False, envvar="ANDROID_SERIAL")
 @click.option("--device", "-d", "device_option")
 @click.option("--config", type=click.Path(exists=True, dir_okay=False))
@@ -34,7 +41,7 @@ async def setup(
     latest: bool,
     debug: bool,
 ) -> None:
-    """Install and enable the Mobilerun Portal on an Android device over ADB."""
+    """Install the Mobilerun Portal app on a local Android phone (once per phone; cloud phones don't need it)."""
     if sum((path is not None, portal_version is not None, latest)) > 1:
         raise click.UsageError(
             "Choose at most one of --path, --portal-version, or --latest."
@@ -43,8 +50,51 @@ async def setup(
         serial_or_option(serial, device_option)
         or ConfigLoader.load(config).device.serial
     )
-    if not serial or classify_target(serial) != "android":
-        raise click.ClickException("device setup requires an Android ADB serial.")
+    if serial and classify_target(serial) != "android":
+        raise click.ClickException(
+            "Cloud phones/iOS devices don't need `mobilerun device setup`."
+        )
+    if adb_missing():
+        raise click.ClickException(adb_missing_message())
+    if not serial:
+        inventory = await discover_devices(run=run, cloud=False)
+        devices = [
+            item
+            for item in inventory
+            if item.backend == "local-android-adb" and item.ready
+        ]
+        if not devices and any(
+            item.backend == "local-android-adb"
+            and item.state in {"unauthorized", "offline"}
+            for item in inventory
+        ):
+            raise click.ClickException(
+                "Phone found but not authorized: accept the USB debugging prompt on the phone."
+            )
+        if is_interactive() and len(devices) == 1:
+            serial = devices[0].device_id
+            click.echo(f"Using {display_label(serial)}", err=True)
+        elif is_interactive() and devices:
+            serial = await select_prompt_async(
+                "Select a device",
+                [
+                    SelectChoice(item.device_id, display_label(item.device_id))
+                    for item in devices
+                ],
+            )
+            if serial is None:
+                raise click.exceptions.Exit(0)
+        elif devices:
+            raise click.ClickException(
+                f"Found {len(devices)} Android device(s); pass DEVICE "
+                "(e.g. mobilerun device setup emulator-5554)."
+            )
+    if not serial:
+        raise click.ClickException(
+            "No Android device found over ADB. Plug in a phone with USB debugging enabled "
+            "(or run `adb connect IP:PORT`), then run `mobilerun device setup`. "
+            "Cloud phones don't need setup."
+        )
     try:
         result = await run.local.setup_portal(
             serial,

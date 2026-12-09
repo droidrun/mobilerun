@@ -18,6 +18,7 @@ from pydantic import (
 )
 
 RunKind = Literal["recording", "macro_replay", "agent"]
+RECORDING_SCHEMA_VERSION: Literal[3] = 3
 RunStatus = Literal["running", "succeeded", "failed", "cancelled"]
 Actor = Literal["human", "script", "macro", "agent"]
 
@@ -45,7 +46,7 @@ _ACTION_STARTED_AT: TypeAdapter[datetime | None] = TypeAdapter(_UtcDatetime | No
 
 
 class RecordedAction(_RunValue):
-    """Shared schema-2 action encoding for run and macro rows.
+    """Shared schema-3 action encoding for run and macro rows.
 
     The action's timestamp is the row's ``started_at``; rows without one load as None.
     """
@@ -66,11 +67,11 @@ class RecordedAction(_RunValue):
         elif isinstance(raw, str) and "args" in fields:
             name, arguments = raw, fields.pop("args")
         else:
-            raise ValueError("Expected an Action or flat schema-2 action and args")
+            raise ValueError("Expected an Action or flat schema-3 action and args")
         name = _ACTION_NAME.validate_python(name)
         scope = "extension" if name == "extension_call" else "device"
         if isinstance(raw, Action) and raw.scope != scope:
-            raise ValueError("Action scope cannot be represented in schema 2")
+            raise ValueError("Action scope cannot be represented in schema 3")
         fields["action"] = Action(
             name,
             _ACTION_ARGUMENTS.validate_python(arguments),
@@ -113,7 +114,7 @@ class Fingerprint(_RunValue):
 class RunRecord(_RunValue):
     """Metadata and lifecycle status for one recording directory."""
 
-    schema_version: Literal[2]
+    schema_version: Literal[3]
     run_id: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]*$")
     kind: RunKind
     source_macro: str | None = None
@@ -127,7 +128,7 @@ class RunRecord(_RunValue):
 class RunStep(RecordedAction):
     """One dispatched action, including unsuccessful outcomes."""
 
-    schema_version: Literal[2]
+    schema_version: Literal[3]
     i: _StepIndex
     started_at: _UtcDatetime
     finished_at: _UtcDatetime

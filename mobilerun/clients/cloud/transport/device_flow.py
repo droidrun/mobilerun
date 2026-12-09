@@ -8,13 +8,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
+from pydantic import SecretStr
 
-from mobilerun.clients.cloud.billing import operations
-from mobilerun.clients.cloud.billing.policy import require
 from mobilerun.clients.cloud.transport.error_mapper import CloudErrorMapper
 from mobilerun.config.settings import get_settings
 from mobilerun.errors import CloudAPIError, DeviceAuthError
-from mobilerun.models.billing import Billing
 from mobilerun.utils.network.quiet import quiet_transport_logs
 
 
@@ -33,9 +31,8 @@ class CodeResponse:
 class DeviceAuthorization:
     """Bind an auth server and use a short-lived, unaffiliated HTTP client."""
 
-    def __init__(self, auth_url: str, *, billing: Billing | str) -> None:
+    def __init__(self, auth_url: str) -> None:
         self._url = auth_url.rstrip("/")
-        self._billing = billing
 
     async def _request(
         self,
@@ -44,13 +41,18 @@ class DeviceAuthorization:
         key: str,
         *,
         body: dict[str, str] | None = None,
-        token: str | None = None,
+        token: str | SecretStr | None = None,
         polling: bool = False,
     ) -> dict[str, Any] | None:
-        label = operations.OPERATIONS[key].label
+        label = {
+            "DeviceAuthorization.request_code": "Request device code",
+            "DeviceAuthorization.poll_token": "Exchange device code",
+            "DeviceAuthorization.fetch_session": "Retrieve authentication session",
+        }[key]
         headers = {"Accept": "application/json"}
         if token is not None:
-            headers["Authorization"] = f"Bearer {token}"
+            value = token.get_secret_value() if isinstance(token, SecretStr) else token
+            headers["Authorization"] = f"Bearer {value}"
         failure: CloudAPIError
         try:
             with quiet_transport_logs():
@@ -90,7 +92,6 @@ class DeviceAuthorization:
     async def request_code(self, client_id: str) -> CodeResponse:
         """Request OAuth device and user codes."""
         key = "DeviceAuthorization.request_code"
-        require(key, self._billing)
         data = await self._request(
             "POST",
             "/device/code",
@@ -109,14 +110,11 @@ class DeviceAuthorization:
                 )
         except (KeyError, TypeError, ValueError, OverflowError):
             pass
-        raise CloudAPIError(
-            operation=operations.OPERATIONS[key].label, code="auth_failed"
-        )
+        raise CloudAPIError(operation="Request device code", code="auth_failed")
 
     async def poll_token(self, client_id: str, code: CodeResponse) -> str:
         """Poll for approval; raise on denial or expiration."""
         key = "DeviceAuthorization.poll_token"
-        require(key, self._billing)
         settings = get_settings()
         interval = max(
             float(code.interval), settings.MOBILERUN_DEVICE_AUTH_MIN_POLL_INTERVAL
@@ -145,14 +143,13 @@ class DeviceAuthorization:
                 token = data.get("access_token") if data is not None else None
                 if not isinstance(token, str) or not token:
                     raise CloudAPIError(
-                        operation=operations.OPERATIONS[key].label, code="missing_token"
+                        operation="Exchange device code", code="missing_token"
                     )
                 return token
             if time.monotonic() > deadline:
                 raise DeviceAuthError("expired_token", "device code expired")
 
-    async def fetch_session(self, token: str) -> dict[str, Any] | None:
+    async def fetch_session(self, token: str | SecretStr) -> dict[str, Any] | None:
         """Retrieve the session; None means no active session."""
         key = "DeviceAuthorization.fetch_session"
-        require(key, self._billing)
         return await self._request("GET", "/get-session", key, token=token)

@@ -3,14 +3,15 @@
 from typing import TYPE_CHECKING
 
 from .apps import App
-from .billing import Billing, ResourcePlan
 from .checkout import Checkout, PaymentSnapshot
 from .cloud_task import CloudCredentialReference, CloudTaskInputs
 from .credentials import Credential, CredentialMetadata
 from .files import WorkspaceFile
+from .resource_plan import ResourcePlan
 from .results import ExecutionResult, ExpectationResult, ExpectationVerdict
 from .sms import SmsMessage
 from .webhooks import WebhookEndpoint
+from .workspace_info import WorkspaceInfo
 
 if TYPE_CHECKING:
     from .recording import (
@@ -43,13 +44,13 @@ def __getattr__(name: str) -> object:
 
 __all__ = [
     "App",
-    "Billing",
     "ResourcePlan",
     "Credential",
     "Checkout",
     "CloudCredentialReference",
     "CloudTaskInputs",
     "WorkspaceFile",
+    "WorkspaceInfo",
     "Actor",
     "DeviceInfo",
     "Fingerprint",

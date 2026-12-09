@@ -7,15 +7,16 @@ from dataclasses import asdict
 
 import click
 
+from mobilerun.cli.auth.status import workspace_rows
 from mobilerun.cli.base import render
-from mobilerun.cli.base.billing import billing_option, confirm_paid_action
 from mobilerun.cli.base.cleanup import cleanup
 from mobilerun.cli.base.errors import safe_error_message
 from mobilerun.cli.base.menu import MenuGroup, PromptingArgument
 from mobilerun.cli.base.prompts import SelectChoice
 from mobilerun.cli.base.run import coro
+from mobilerun.cli.base.safety import confirm_paid_action
 from mobilerun.core.workspace import Workspace
-from mobilerun.models.billing import Billing
+from mobilerun.errors.cloud import CloudAuthRequired
 
 
 def file_choices(ctx: click.Context) -> list[SelectChoice]:
@@ -39,6 +40,23 @@ def workspace() -> None:
     """Manage workspace files and apps."""
 
 
+@workspace.command("current")
+@click.option("--json", "as_json", is_flag=True, help="Output JSON.")
+@coro
+async def current(as_json: bool) -> None:
+    """Show which workspace (account) the current login uses."""
+    try:
+        info = await Workspace().info()
+    except CloudAuthRequired:
+        raise click.ClickException(
+            "Not logged in (run `mobilerun account login`)."
+        ) from None
+    if as_json:
+        click.echo(json.dumps(asdict(info)))
+    else:
+        render.kv(workspace_rows(info))
+
+
 @workspace.group(cls=MenuGroup)
 def files() -> None:
     """Manage workspace files."""
@@ -47,21 +65,18 @@ def files() -> None:
 @files.command("upload")
 @click.option("--json", "as_json", is_flag=True)
 @click.option("--yes", "-y", is_flag=True, help="Approve without prompting.")
-@billing_option(operation="Workspace.upload_file")
 @click.argument(
     "paths", nargs=-1, required=True, type=click.Path(exists=True, dir_okay=False)
 )
 @coro
-async def upload_files(
-    paths: tuple[str, ...], as_json: bool, yes: bool, billing: Billing
-) -> None:
+async def upload_files(paths: tuple[str, ...], as_json: bool, yes: bool) -> None:
     """Upload local files to the workspace."""
     await confirm_paid_action("Upload workspace files", yes=yes)
     entries = []
     for path in paths:
         click.echo(f"Uploading {path}…", err=True)
         try:
-            item = await Workspace().upload_file(path, billing=billing)
+            item = await Workspace().upload_file(path)
         except (click.Abort, click.exceptions.Exit):
             raise
         except Exception as exc:
@@ -136,7 +151,6 @@ async def delete_file(file_id: tuple[str, ...], yes: bool, as_json: bool) -> Non
         file_id,
         action="Delete",
         noun="workspace file",
-        billing="no_commerce",
         yes=yes,
         as_json=as_json,
         operation=remove,
@@ -203,16 +217,15 @@ async def list_apps(as_json: bool) -> None:
 @apps.command("upload")
 @click.option("--json", "as_json", is_flag=True)
 @click.option("--yes", "-y", is_flag=True, help="Approve without prompting.")
-@billing_option(operation="Workspace.upload_app")
 @click.argument(
     "apk", cls=PromptingArgument, type=click.Path(exists=True, dir_okay=False)
 )
 @coro
-async def upload_app(apk: str, as_json: bool, yes: bool, billing: Billing) -> None:
+async def upload_app(apk: str, as_json: bool, yes: bool) -> None:
     """Upload an APK to the workspace."""
     await confirm_paid_action("Upload a workspace APK", yes=yes)
     click.echo(f"Uploading {apk}…", err=True)
-    item = await Workspace().upload_app(apk, billing=billing)
+    item = await Workspace().upload_app(apk)
     if as_json:
         click.echo(
             json.dumps(
@@ -252,7 +265,6 @@ async def delete_app(app_id: tuple[str, ...], yes: bool, as_json: bool) -> None:
         app_id,
         action="Delete",
         noun="workspace app",
-        billing="no_commerce",
         yes=yes,
         as_json=as_json,
         operation=remove,

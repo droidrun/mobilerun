@@ -7,4 +7,3 @@ from dataclasses import dataclass
 class ToolCallInfo:
     name: str
     canonical_name: str
-    sensitive_parameters: frozenset[str]

@@ -15,12 +15,10 @@ from mobilerun.clients.cloud.resources import numbers
 from mobilerun.core.mailbox import CloudMailbox
 from mobilerun.core.phone_number import CloudPhoneNumber
 from mobilerun.errors import (
-    BillingError,
     CloudConflict,
     CloudError,
     PurchaseInProgress,
 )
-from mobilerun.models import Billing
 from mobilerun.models.checkout import PaymentSnapshot
 from mobilerun.models.tool_call import ToolCallInfo
 from mobilerun.utils.tools.dispatch import tool_dispatch_guard
@@ -30,7 +28,7 @@ from mobilerun.utils.tools.dispatch import tool_dispatch_guard
 def test_direct_sms_send_honors_tool_dispatch_guard(guard):
     send = AsyncMock()
     sdk = NS(numbers=NS(messages=NS(send=send)))
-    number = CloudPhoneNumber("existing", client=sdk, billing="paid", name="office")
+    number = CloudPhoneNumber("existing", client=sdk, name="office")
     seen = []
 
     def authorize(info):
@@ -46,11 +44,7 @@ def test_direct_sms_send_honors_tool_dispatch_guard(guard):
         else:
             asyncio.run(number.send("+123", "test"))
             send.assert_awaited_once_with("existing", to="+123", body="test")
-    assert seen == (
-        [ToolCallInfo("office.send", "office.send", frozenset({"to", "text"}))]
-        if guard
-        else []
-    )
+    assert seen == ([ToolCallInfo("office.send", "office.send")] if guard else [])
 
 
 def test_number_waits_for_active_with_configured_timeout(monkeypatch, caplog):
@@ -64,7 +58,7 @@ def test_number_waits_for_active_with_configured_timeout(monkeypatch, caplog):
     )
     monkeypatch.setattr(numbers.Numbers, "retrieve", retrieve)
     monkeypatch.setattr("mobilerun.core.phone_number.cloud.asyncio.sleep", AsyncMock())
-    number = CloudPhoneNumber("id", billing="no_commerce")
+    number = CloudPhoneNumber("id")
     with caplog.at_level("DEBUG", logger="mobilerun.core.phone_number.cloud"):
         assert asyncio.run(number.wait_ready()) is number
     assert number.phone_number == "example"
@@ -171,12 +165,45 @@ def test_pending_purchase_requires_verifiable_identity(options):
         )
     )
     with pytest.raises(CloudConflict) as caught:
+        asyncio.run(numbers.Numbers(client=sdk).create(country="US", **options))
+    assert not isinstance(caught.value, PurchaseInProgress)
+
+
+@pytest.mark.parametrize("plan", ["auto", "included"])
+def test_pending_purchase_only_resumes_verified_rental(plan):
+    response = httpx.Response(
+        409, request=httpx.Request("POST", "https://example.test")
+    )
+    conflict = APIStatusError(
+        "conflict", response=response, body={"code": "purchase_in_progress"}
+    )
+    pending = NS(
+        id="pending",
+        state="awaiting_payment",
+        country_code="US",
+        label="work",
+        checkout_url="https://checkout.test",
+    )
+    endpoint = NS(
+        create=AsyncMock(side_effect=conflict),
+        list=AsyncMock(return_value=NS(items=[pending], pagination=NS(has_next=False))),
+        delete=AsyncMock(),
+    )
+    with pytest.raises(CloudConflict) as caught:
         asyncio.run(
-            numbers.Numbers(client=sdk, billing=Billing.PAID).create(
-                country="US", **options
+            numbers.Numbers(client=NS(numbers=endpoint)).create(
+                country="US", label="work", plan=plan
             )
         )
-    assert not isinstance(caught.value, PurchaseInProgress)
+    if plan == "auto":
+        assert isinstance(caught.value, PurchaseInProgress)
+        assert caught.value.checkout.resource_id == "pending"
+        endpoint.list.assert_awaited_once()
+    else:
+        assert not isinstance(caught.value, PurchaseInProgress)
+        endpoint.list.assert_not_awaited()
+    endpoint.create.assert_awaited_once()
+    endpoint.delete.assert_not_awaited()
 
 
 @pytest.mark.parametrize("intermediate", [[], ["provisioning"]])
@@ -200,10 +227,10 @@ def test_number_wait_ready_uses_activation_seen_during_checkout_poll(
 
 
 @pytest.mark.parametrize(
-    "billing,plan,country",
-    [("included", "auto", "US"), ("paid", "included", "US"), ("paid", "rent", "GB")],
+    "plan,country",
+    [("included", "US"), ("rent", "GB")],
 )
-def test_incompatible_pending_purchase_does_not_open_checkout(billing, plan, country):
+def test_incompatible_pending_purchase_does_not_open_checkout(plan, country):
     response = httpx.Response(
         409, request=httpx.Request("POST", "https://example.test")
     )
@@ -232,7 +259,6 @@ def test_incompatible_pending_purchase_does_not_open_checkout(billing, plan, cou
             await CloudPhoneNumber(
                 client=sdk,
                 country=country,
-                billing=billing,
                 plan=plan,
                 on_checkout=callback,
             )
@@ -243,19 +269,6 @@ def test_incompatible_pending_purchase_does_not_open_checkout(billing, plan, cou
         callback.assert_not_awaited()
 
     asyncio.run(run())
-
-
-@pytest.mark.parametrize("billing", [Billing.NO_COMMERCE, Billing.INCLUDED])
-def test_sms_requires_paid_before_transport(billing):
-    send = AsyncMock()
-    sdk = NS(numbers=NS(messages=NS(send=send)))
-    with pytest.raises(BillingError):
-        asyncio.run(
-            numbers.Numbers(billing=billing, client=sdk).send(
-                "existing", "+123", "test"
-            )
-        )
-    send.assert_not_awaited()
 
 
 def test_checking_proxy_returns_at_provisioning_without_checkout_or_cancel(monkeypatch):
@@ -327,7 +340,7 @@ def test_create_without_checkout_url_returns_usable_resource(monkeypatch, resour
     monkeypatch.setattr(asyncio, "sleep", AsyncMock())
 
     async def run():
-        async with resource(client=sdk, billing=Billing.PAID) as handle:
+        async with resource(client=sdk) as handle:
             if resource is CloudPhoneNumber:
                 assert (await handle.wait_ready()).phone_number == "+123"
             else:

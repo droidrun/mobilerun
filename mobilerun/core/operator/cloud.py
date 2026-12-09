@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from collections.abc import Callable, Sequence
 from contextlib import aclosing
 from functools import partial
@@ -12,16 +13,14 @@ from typing import TypeVar, cast
 from mobilerun_core import AsyncDevice
 from pydantic import BaseModel, ValidationError
 
-from mobilerun.clients.cloud.billing import operations
-from mobilerun.clients.cloud.billing.policy import require, validate_billing
 from mobilerun.clients.cloud.resources.tasks import Credential, TaskRunParams, Tasks
 from mobilerun.clients.cloud.transport.client import AsyncMobilerun
 from mobilerun.config.settings import get_settings
 from mobilerun.core.extensions import Extension
 from mobilerun.errors import CloudTaskTimeout, OperatorNotSupported
+from mobilerun.errors.base import InvalidParameter
 from mobilerun.logs.actions import action_line, cloud_progress
 from mobilerun.logs.actions import logger as action_logger
-from mobilerun.models.billing import Billing
 from mobilerun.models.results import (
     ExecutionResult,
     ExpectationResult,
@@ -41,14 +40,12 @@ class CloudTaskOperator(Operator):
         self,
         *,
         client: AsyncMobilerun,
-        billing: Billing | str | None = None,
         extensions: Sequence[Extension] = (),
         on_task_started: Callable[[str], None] | None = None,
     ) -> None:
         super().__init__(extensions=extensions)
         self._on_task_started = on_task_started
-        self._billing = validate_billing(billing)
-        self._tasks = Tasks(client=client, billing=self._billing)
+        self._tasks = Tasks(client=client)
 
     def preflight(self, device: AsyncDevice) -> None:
         """Check the pairing without requiring native verbs for the remote agent."""
@@ -81,9 +78,15 @@ class CloudTaskOperator(Operator):
         output: type[T] | None = None,
         max_steps: int | None = None,
         timeout: float | None = None,
-        billing: Billing | str | None = None,
     ) -> ExecutionResult[T]:
-        """Validate the device and submit a task with optional per-call billing."""
+        """Validate the device and submit a task."""
+        if timeout is not None and (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(timeout)
+            or timeout < 0
+        ):
+            raise InvalidParameter("timeout", "use a non-negative finite number")
         self.preflight(device)
         return await self._execute(
             device,
@@ -91,7 +94,6 @@ class CloudTaskOperator(Operator):
             output=output,
             max_steps=max_steps,
             timeout=timeout,
-            billing=billing,
         )
 
     async def expect(
@@ -100,9 +102,8 @@ class CloudTaskOperator(Operator):
         condition: str,
         *,
         timeout: float | None = None,
-        billing: Billing | str | None = None,
     ) -> ExpectationResult:
-        """Verify a condition using the specified billing mode for this task."""
+        """Verify a condition using a cloud task."""
         return await self._expect(
             condition,
             partial(
@@ -110,7 +111,6 @@ class CloudTaskOperator(Operator):
                 device,
                 output=ExpectationVerdict,
                 timeout=timeout,
-                billing=billing,
             ),
         )
 
@@ -122,9 +122,7 @@ class CloudTaskOperator(Operator):
         output: type[T] | None = None,
         max_steps: int | None = None,
         timeout: float | None = None,
-        billing: Billing | str | None = None,
     ) -> ExecutionResult[T]:
-        mode = require("Tasks.run", self._billing if billing is None else billing)
         references: dict[str, set[str]] = {}
         for extension in self.extensions:
             inputs = await extension.cloud_task_inputs()
@@ -152,7 +150,7 @@ class CloudTaskOperator(Operator):
         deadline = asyncio.timeout(timeout)
         try:
             async with deadline:
-                response = await self._tasks.run(billing=mode, **params)
+                response = await self._tasks.run(**params)
                 task_id = response.id
                 if self._on_task_started is not None:
                     self._on_task_started(task_id)
@@ -221,7 +219,7 @@ class CloudTaskOperator(Operator):
             if cancellation is not None:
                 raise cancellation from None
             raise CloudTaskTimeout(
-                operation=operations.OPERATIONS["Tasks.run"].label,
+                operation="Run cloud task",
                 code="task_timeout",
                 resource_id=task_id,
                 timeout=timeout,

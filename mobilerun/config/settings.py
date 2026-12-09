@@ -4,11 +4,8 @@ from pathlib import Path
 from typing import Literal
 
 import platformdirs
-from pydantic import BaseModel, Field, ValidationError, field_validator
-from pydantic_core import PydanticCustomError
+from pydantic import BaseModel, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
-from mobilerun.models.billing import Billing
 
 _APP_NAME = "droidrun"  # Preserve the existing user configuration directory.
 
@@ -104,8 +101,8 @@ class Settings(BaseSettings):
 
     # ── Cloud API and tasks
 
-    MOBILERUN_BILLING: Billing = Billing.PAID
-    """Charge ceiling: no_commerce, included or paid."""
+    MOBILERUN_API_KEY: SecretStr | None = None
+    """Cloud API key, taking precedence over the saved login."""
 
     MOBILERUN_CLOUD_PROXY_COUNTRY: str = Field("us", min_length=1)
     """Cloud proxy country."""
@@ -163,25 +160,6 @@ class Settings(BaseSettings):
 
     MOBILERUN_SCREEN_DETAILED_MIN_VISIBILITY: float = 0.1
     """Minimum visible fraction for elements included in detailed screen output."""
-
-    @field_validator("MOBILERUN_BILLING", mode="before")
-    @classmethod
-    def _validate_billing(cls, value: object) -> Billing:
-        mode = Billing.try_parse(value)
-        if mode is not None:
-            return mode
-        # A plain ValueError would make Pydantic retain the original input.
-        raise ValidationError.from_exception_data(
-            cls.__name__,
-            [
-                {
-                    "type": PydanticCustomError(
-                        "invalid_billing", f"Choose one of: {', '.join(Billing)}."
-                    ),
-                    "input": None,
-                }
-            ],
-        )
 
     @field_validator("MOBILERUN_AUTH_URL", "MOBILERUN_CLOUD_BASE_URL", mode="before")
     @classmethod

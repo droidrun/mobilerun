@@ -4,6 +4,9 @@
 
 ### Breaking / Removed
 
+- Credential masking and redaction temporarily removed. Diagnostic output (errors, logs, SDK debug payloads for vault writes and SMS, and account status) omits secrets; recordings, screenshots, and UI trees may contain typed values.
+- Client-side billing modes and policy tables were removed: `--billing`, `billing=`, `MOBILERUN_BILLING`, `Billing`, and `BillingRequired` are no longer available. Access comes from the API key scope chosen at key creation. Invalid parameters raise `InvalidParameter`; HTTP 400/422 errors can include a server-provided reason, truncated to 300 characters.
+
 - Each plugin entry-point module, bundled or external, must declare the exact integer `PLUGIN_API_VERSION` it targets. The loader rejects missing or incompatible declarations.
 - `CloudPhoneNumber.send()` returns `mobilerun.models.SmsMessage`: use `result.id` instead of `result.data.id`. `messages()` returns the same framework type for each message.
 - `id` and `device_id` are only on `CloudPhoneNumber`, not on the generic `PhoneNumber` base.
@@ -43,7 +46,7 @@ The framework uses `mobilerun-core[local]>=2.0.0,<3`. Import native devices, val
 | `ProxyTarget`, `CloudProxyTarget`, `AndroidProxyTarget` in `mobilerun.core.proxy.target` | Use `Proxy.status()` on a framework proxy configured with `device=`, or call the native `device.proxy_status()` directly. |
 | `CloudProxy`, `ExistingCloudProxy`, `LocalProxy` | Removed. Pass a core `ConnectProxyRef` for an existing Connect proxy or `HttpProxy` for an HTTP proxy to `device.set_proxy(...)` on a supported backend. |
 | `mobilerun.clients.cloud.apps`, `mobilerun.clients.cloud.files`, `mobilerun.clients.cloud.webhooks` | Use `Workspace` for account apps and files, and `CloudWebhooks` for organization webhooks. Use core device methods for on-device operations. |
-| New `CloudDevice(...)` or `mobilerun.clients.cloud.devices.create(...)` | Use `await run.create_cloud(...)` with an explicit `ConnectProxyRef`, plan and core approval gate. Check billing with `billing.policy.require("AsyncMobilerun.create_cloud", billing)` before provisioning. |
+| New `CloudDevice(...)` or `mobilerun.clients.cloud.devices.create(...)` | Use `await run.create_cloud(...)` with an explicit `ConnectProxyRef`, plan and core approval gate. |
 | `MOBILERUN_CLOUD_DEVICE_TYPE` | Pass `device_type=` explicitly when provisioning. |
 | `devices.list_devices`, `devices.retrieve`, `devices.set_name` and old cloud lifecycle calls | `await run.list_cloud_devices()` for records; use `run.cloud_device(id)` to `refresh`, `wait_ready`, `rename`, `stop`, `resume`, `reboot`, `reset` or `terminate` without a UI connection. |
 | Framework Portal ping, release lookup, setup and Android diagnostic adapters | Use `run.local` for `ping_portal()`, `latest_portal_release()`, setup and `diagnose_android()`. Portal recovery is explicit. |
@@ -54,39 +57,40 @@ The framework uses `mobilerun-core[local]>=2.0.0,<3`. Import native devices, val
 | `device.do(...)`, `device.expect(...)`, `Tasks.execute(...)`; `Credentials.type_field(...)` | Call `operator.do(device, ...)` or `operator.expect(device, ...)`. For credentials, pass `device=` to the provider and call `type_secret(name, package=..., field=...)`. |
 | `mobilerun.utils.geometry`: `Bounds`, `rects_overlap`, `find_uncovered_point`, `find_clear_point` | Read native element bounds from `Element.bounds`; use core `device.tap_element(element)` for native targeting. No drop-in geometry helpers. |
 | `mobilerun device action list`, `mobilerun device action call`, `mobilerun device action extensions` | Use explicit CLI commands such as `mobilerun device input tap` for native actions. Declare extension tools in Python; there is no generic CLI dispatcher. |
+| `mobilerun device connect` | `mobilerun device set-default` |
+| `mobilerun device disconnect` | `mobilerun device unset-default` |
 | Device CLI `DeviceTarget` and `base.options` | Use `@device_command`, `@cloud_command` or `@run_command` from `mobilerun.cli.devices.base.device` to inject a core handle. |
-| Free functions in cloud account adapters | Bind `Proxies`, `Numbers`, `Mailboxes`, `Secrets`, `Tasks` and `ApiKeys` instances to the account and billing policy. For credential-free Connect results, use the helpers in `mobilerun.core.proxy`. |
+| Free functions in cloud account adapters | Bind `Proxies`, `Numbers`, `Mailboxes`, `Secrets`, `Tasks` and `ApiKeys` instances to the account. For credential-free Connect results, use the helpers in `mobilerun.core.proxy`. |
 
 ### Changed
 
+- Credential values and API keys are wrapped in SecretStr; type_secret does not record typed values.
 - An operator takes a device on every call: `await operator.do(device, instruction)` or `await operator.expect(device, condition)`. Choose the operator explicitly, including for hosted tasks.
 - Pass extensions to the operator with `extensions=[...]`. Only methods declared with `@function` become tools. `to_atomic` can replace a method with named, zero-argument async tools. Pass `device=` to credentials for typing, use `number.attach(device)` / `number.detach()`, and call mailboxes directly. Hosted tasks receive vault references, not secret values.
 - Vault provider provenance (`source`) is optional. Import `CredentialMetadata` from `mobilerun.models`.
 - Record native calls on the original device through action hooks. Use `rec.extension_call(name, arguments)` for one explicit tool row instead of its nested device actions. The screen recorder settles on a host timer, not a replayable wait.
 - Drive a recorded device from one task at a time and never call device actions from hooks. Concurrent actions can interleave, cancelled actions may not produce rows, and closing the device does not wait for in-flight actions.
-- Recordings mask all plausible grouped codes from mailbox and SMS history, as written or compacted, and may also mask unrelated numbers. Polling behavior is unchanged.
-- New run and macro rows use schema 2: `key(name_or_code)`, `wait(seconds)` and explicit `extension_call` rows. Existing unstamped JSONL runs and macros still load; portable actions are translated in memory without modifying the files. The older `macro.json` format still requires re-recording.
+- New run and macro rows use schema 3: `key(name_or_code)`, `wait(seconds)` and explicit `extension_call` rows. Re-record older runs and macros before replaying them.
 - Sensitive macro mismatches raise `MacroHandoffRefused` with a step index and phase but no screen or action data.
 - Phones created by a run terminate on close unless `keep=True`. Automatic termination requires `plan="minute"`. Closing a phone connected by ID never terminates it.
 - `Workspace.push_file` needs a full destination filename, not a directory. `Workspace.pull_file` uploads bytes read from the device to the account library.
 - `Workspace.upload_app` delegates APK upload to `AsyncMobilerun.upload_app` without connecting a device and still returns a framework `App`.
-- Workspace file and APK uploads, device-to-workspace pulls, and CLI installs from a local APK onto a cloud phone require `paid` billing because storage is metered. Reads, removals, failed-upload cleanup, local installs, and installs by app ID are unchanged.
 - `mobilerun device screen ui` no longer repairs Portal automatically. A failed read does not restart Portal.
 - `mobilerun device input clipboard get` and `set` now work on any device that supports the requested clipboard action, including compatible local Portal devices.
 - Webhook registration uses structured `code` values for known errors rather than matching message text.
 - Task HTTP 404 responses now raise `CloudResourceNotFound` based on status alone, instead of guessing that a device is missing.
 - Device CLI handlers now receive core device handles directly. `device app install`, `device file rm`, and `device settings location set` now require confirmation unless you pass `--yes`. Core also gates app uninstall and cloud lifecycle operations such as stop, reboot, and terminate.
-- `mobilerun device cloud resume` requires `paid` billing for all phones. Core still requires approval; `--yes` does not bypass billing policy.
-- Cloud task submission requires `paid` billing because credit overage can incur pay-as-you-go charges. `Tasks.run`, `CloudTaskOperator.do`, and `CloudTaskOperator.expect` accept a per-call `billing=` override.
-- Framework demos check billing before provisioning cloud phones. `included` permits only subscription phones; minute or auto provisioning and all resumes require `paid`. Direct core calls do not apply framework billing policy.
 - `CloudPhoneNumber.send()` honors the tool dispatch guard even when called directly from another tool.
-- `mobilerun proxy bind` requires core approval even for the first bind and refuses non-interactive use without `--yes`. Replacing an active proxy additionally requires `--force` or interactive confirmation. `proxy buy` does not retry with higher billing. Under `MOBILERUN_BILLING=no_commerce`, pass `--billing paid` to allow a purchase; `--yes` only skips confirmation.
+- `mobilerun proxy bind` requires core approval even for the first bind and refuses non-interactive use without `--yes`. Replacing an active proxy additionally requires `--force` or interactive confirmation.
 - Device discovery and CLI selection use core `DeviceDescriptor` values. CLI JSON and the run file's `{platform, identifier}` shape are unchanged.
 
 ### Added
 
+- `mobilerun device cloud create --proxy PROXY_ID` creates a cloud phone. A Connect proxy is required; charges may apply.
+- `mobilerun proxy countries` lists Connect proxy countries.
+- `mobilerun workspace current` shows the current workspace.
 - `Extension.requires`, `Extension.check_bind(device)` and `Operator.preflight(device)` let callers check what an extension needs before running it. Operators now reject extensions bound to another device.
-- `ScreenProvider` projects core observations into indexed, redacted prompt text with model-to-native coordinate mapping.
+- `ScreenProvider` projects core observations into indexed prompt text with model-to-native coordinate mapping.
 - `ActionRecording` stores actions, timestamps and outcomes. `ScreenRecording` adds before/after observations and stores screenshots at their original size.
 
 ### Fixed

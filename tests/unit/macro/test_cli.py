@@ -18,6 +18,7 @@ from mobilerun.cli.app import cli
 from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.utils import approval
 from mobilerun.cli.devices.utils.connection import discovery
+from mobilerun.clients.cloud.transport import client as cloud_transport
 from mobilerun.config.user_config import MobileConfig
 from mobilerun.macro.cli import macro
 from mobilerun.macro.utils import configure_macro_logging
@@ -54,6 +55,8 @@ def test_replay_requests_portal_setup_before_connecting(monkeypatch, tmp_path):
             return fake_device()
 
     monkeypatch.setattr(selection, "AsyncMobilerun", Core)
+
+    monkeypatch.setattr(cloud_transport, "CoreMobilerun", Core)
     monkeypatch.setattr(approval, "is_interactive", lambda: False)
     args = ["replay", str(write_macro(tmp_path)), "serial"]
     result = CliRunner().invoke(macro, args)
@@ -151,8 +154,8 @@ def test_versioned_targets_list_and_replay(tmp_path, monkeypatch):
     pin = write_macro(folder)
     current = folder / "v10.jsonl"
     current.write_text(
-        '{"schema_version":2,"i":3,"action":"tap","args":{"x":11,"y":20}}\n'
-        '{"schema_version":2,"i":8,"action":"wait","args":{"seconds":0}}\n'
+        '{"schema_version":3,"i":3,"action":"tap","args":{"x":11,"y":20}}\n'
+        '{"schema_version":3,"i":8,"action":"wait","args":{"seconds":0}}\n'
     )
     (folder / "v2.jsonl").write_text(pin.read_text())
     (tmp_path / "other").mkdir()
@@ -326,8 +329,8 @@ def test_preview_shows_coordinates_without_snapshot_or_payload(tmp_path):
     assert result.exit_code == 0, result.exception
     assert "PRIVATE-UI-TEXT" not in result.output
     assert "1: tap x=10 y=20" in result.output
-    assert "type [redacted]" in result.output
-    assert "extension_call [redacted]" in result.output
+    assert "type" in result.output
+    assert "extension_call" in result.output
     assert len(result.output) < 200
 
 

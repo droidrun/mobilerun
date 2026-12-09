@@ -3,21 +3,18 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Iterable
-from typing import cast, get_args
+from collections.abc import Iterable, Mapping
+from typing import get_args
 
 from mobilerun_core import AsyncDevice
+from pydantic import SecretStr
 
-from mobilerun.clients.cloud.billing.policy import require
 from mobilerun.clients.cloud.resources.secrets import FieldType, Vault
 from mobilerun.clients.cloud.transport.client import cloud_client
 from mobilerun.core.credentials.dict import DictCredentials
-from mobilerun.errors.base import is_value_safe
 from mobilerun.errors.cloud import CloudConflict, CloudResourceNotFound
-from mobilerun.models.billing import Billing
 from mobilerun.models.cloud_task import CloudCredentialReference, CloudTaskInputs
 from mobilerun.models.credentials import Credential, CredentialMetadata
-from mobilerun.utils.redaction import redact, secret_scope
 
 FIELD_ORDER = get_args(FieldType)
 FIELD_TYPES = frozenset(FIELD_ORDER)
@@ -46,48 +43,16 @@ class CloudCredentials(DictCredentials):
         base_url: str | None = None,
         *,
         device: AsyncDevice | None = None,
-        billing: Billing | str | None = None,
         name: str | None = None,
     ) -> None:
         super().__init__({}, device=device, name=name)
-        self._billing = require("cloud_client", billing)
-        self._client = cloud_client(api_key, base_url, billing=self._billing)
-        self._vault = Vault(client=self._client, billing=self._billing)
+        self._client = cloud_client(api_key, base_url)
+        self._vault = Vault(client=self._client)
         self._loaded = False
         self._package_cache = {}
         self._package_names: dict[str, str] = {}
         self._sources: dict[tuple[str, str], str] = {}
         self._lock = asyncio.Lock()
-
-    @staticmethod
-    async def _write_secret_values(
-        operation: Awaitable[object], values: Iterable[str]
-    ) -> None:
-        with secret_scope(*values):
-            try:
-                await operation
-                return
-            except Exception as exc:
-                message = redact(str(exc))
-                if is_value_safe(exc) and message == str(exc):
-                    sanitized = exc
-                    sanitized.__cause__ = sanitized.__context__ = None
-                    sanitized.__notes__ = []
-                else:
-                    try:
-                        sanitized = type(exc)(message)
-                    except Exception:
-                        sanitized = RuntimeError(message)
-            raise sanitized from None
-
-    @staticmethod
-    def _validate_field(field: str) -> FieldType:
-        if field not in FIELD_TYPES:
-            raise ValueError(
-                f"Invalid credential field type {field!r}; expected one of: {', '.join(sorted(FIELD_TYPES))}"
-            )
-        # Membership validates the external string against the SDK union.
-        return cast(FieldType, field)
 
     def _invalidate_cache(self) -> None:
         self._loaded = False
@@ -167,12 +132,12 @@ class CloudCredentials(DictCredentials):
             result.append(entry)
         return result
 
-    async def save(self, package: str, name: str, fields: dict[str, str]) -> None:
+    async def save(
+        self, package: str, name: str, fields: Mapping[str, str | SecretStr]
+    ) -> None:
+        self._vault.validate_fields(package, name, fields)
         if "." in package:
             self._package_names[package.replace(".", "-")] = package
-        validated_fields: dict[FieldType, str] = {
-            self._validate_field(field): value for field, value in fields.items()
-        }
         async with self._lock:
             try:
                 try:
@@ -187,44 +152,36 @@ class CloudCredentials(DictCredentials):
                     (item for item in items if item.credential_name == name), None
                 )
                 if existing is None:
-                    await self._write_secret_values(
-                        self._vault.save(package, name, validated_fields),
-                        validated_fields.values(),
-                    )
+                    await self._vault.save(package, name, fields)
                 else:
                     existing_fields = {item.field_type for item in existing.fields}
-                    for field, value in validated_fields.items():
+                    for field, value in fields.items():
                         operation = (
                             self._vault.update
                             if field in existing_fields
                             else self._vault.create_field
                         )
-                        await self._write_secret_values(
-                            operation(package, name, field, value),
-                            (value,),
-                        )
+                        await operation(package, name, field, value)
             finally:
                 self._invalidate_cache()
 
-    async def update(self, package: str, name: str, field: str, value: str) -> None:
-        validated_field = self._validate_field(field)
+    async def update(
+        self, package: str, name: str, field: str, value: str | SecretStr
+    ) -> None:
+        self._vault.validate_field(package, name, field, value)
         async with self._lock:
             try:
-                await self._write_secret_values(
-                    self._vault.update(package, name, validated_field, value),
-                    (value,),
-                )
+                await self._vault.update(package, name, field, value)
             finally:
                 self._invalidate_cache()
 
     async def delete(self, package: str, name: str, field: str | None = None) -> None:
-        validated_field = self._validate_field(field) if field is not None else None
         async with self._lock:
             try:
-                if validated_field is None:
+                if field is None:
                     await self._vault.delete(package, name)
                 else:
-                    await self._vault.delete_field(package, name, validated_field)
+                    await self._vault.delete_field(package, name, field)
             finally:
                 self._invalidate_cache()
 

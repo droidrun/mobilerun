@@ -13,6 +13,7 @@ from mobilerun_core import AsyncDevice, DeviceDisconnectedError
 from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.group import device
 from mobilerun.cli.devices.utils.prompts import pickers
+from mobilerun.clients.cloud.transport import client as cloud_transport
 from tests.support.devices import FakeDriver, fake_device
 
 CLOUD_ID = "11111111-1111-1111-1111-111111111111"
@@ -54,6 +55,8 @@ def factory(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         list_devices = inventory
 
     monkeypatch.setattr(selection, "AsyncMobilerun", Factory)
+
+    monkeypatch.setattr(cloud_transport, "CoreMobilerun", Factory)
     return SimpleNamespace(driver=driver, connected=connected, inventory=inventory)
 
 
@@ -145,7 +148,7 @@ def test_clipboard_trace_and_output(
     factory: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, verb: str, target: str
 ) -> None:
     monkeypatch.setattr(
-        selection.LoginStore, "resolve_api_key", lambda self: "test-key"
+        cloud_transport.LoginStore, "resolve_api_key", lambda self: "test-key"
     )
     factory.driver.supported.update({"get_clipboard", "set_clipboard"})
     factory.driver.clipboard = "clipboard content"

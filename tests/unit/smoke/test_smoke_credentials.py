@@ -9,11 +9,6 @@ from uuid import uuid4
 import pytest
 from mobilerun_core import AsyncDevice, AsyncMobilerun
 
-from mobilerun.core.runs import ActionRecording
-from mobilerun.macro import MacroStep, build_macro
-from mobilerun.macro.errors import MacroError
-from mobilerun.macro.player import MacroPlayer
-from tests.support.macro import read_run_steps
 from tests.support.smoke_settings import CLOUD_ID, SERIAL
 
 VALUE = "demo-user"
@@ -103,67 +98,12 @@ def test_credentials_type_real_field(local_ready, tmp_path, monkeypatch, caplog,
     assert VALUE not in caplog.text
 
 
-@pytest.mark.smoke_device
-def test_record_secret_and_replay_wait(local_ready, tmp_path, caplog, monkeypatch):
-    from mobilerun.core.credentials import DictCredentials
-    from mobilerun.macro.operator import MacroOperator
-    from mobilerun.utils.credentials.masking import CredentialMasks
-
-    caplog.set_level("DEBUG")
-    monkeypatch.setenv("MOBILERUN_MACRO_DIRECTORY", str(tmp_path / "macros"))
-
-    async def run():
-        async with AsyncMobilerun(hitl_gate=approve_smoke_tap) as core:
-            device = await core.connect(
-                SERIAL,
-                backend="local-android-adb",
-                use_tcp=True,
-                portal_mode="required",
-            )
-            async with device:
-                vault = DictCredentials({"TEST": VALUE}, device=device)
-                try:
-                    await settings_search(device)
-                    recorder = ActionRecording(device, runs_dir=tmp_path)
-                    async with recorder:
-                        with CredentialMasks.scope(redactor=recorder.redactor):
-                            async with recorder.extension_call(
-                                "vault.type_secret", {"name": "TEST"}
-                            ):
-                                await vault.type_secret("TEST")
-                        await device.wait(0.4)
-                        recorder.finish("succeeded")
-                    assert [row.action for row in read_run_steps(recorder.run_dir)] == [
-                        "extension_call",
-                        "wait",
-                    ]
-                    steps = recorder.run_dir / "steps.jsonl"
-                    assert VALUE not in steps.read_text()
-                    assert VALUE not in build_macro(steps, "credential").read_text()
-                    path = build_macro(steps, "wait", step_ids={2})
-                    started = time.monotonic()
-                    result = await MacroOperator(path, delay_between_actions=0).do(
-                        device, ""
-                    )
-                    assert result.success and time.monotonic() - started >= 0.4
-                finally:
-                    await vault.close()
-                    await device.key("home")
-
-    asyncio.run(run())
-    assert VALUE not in caplog.text
-
-
 @pytest.mark.smoke_cloud
 def test_cloud_wait(cloud_ready):
-    from mobilerun.clients.local.login_store import LoginStore
-    from mobilerun.config.settings import get_settings
+    from mobilerun.clients.cloud.transport.client import core_session
 
     async def run():
-        async with AsyncMobilerun(
-            bearer=LoginStore.from_settings().resolve_api_key(),
-            base_url=get_settings().MOBILERUN_CLOUD_BASE_URL,
-        ) as core:
+        async with core_session() as core:
             async with await core.connect(CLOUD_ID, backend="cloud") as device:
                 try:
                     started = time.monotonic()
@@ -196,45 +136,6 @@ def test_cloud_credentials_list(cloud_ready):
     asyncio.run(run())
 
 
-@pytest.mark.smoke_device
-def test_protected_step_prevents_navigation(local_ready, tmp_path):
-    from mobilerun.core.credentials import CredentialPolicy, DictCredentials
-
-    async def run():
-        async with AsyncMobilerun() as core:
-            async with await core.connect(
-                SERIAL, backend="local-android-adb"
-            ) as device:
-                await assert_preflight(device)
-
-    async def assert_preflight(device: AsyncDevice) -> None:
-        vault = DictCredentials({"example": VALUE}, device=device)
-        vault.policies = (CredentialPolicy("example", requires_approval=True),)
-        try:
-            macro = [
-                MacroStep(
-                    schema_version=2, i=1, action="key", args={"name_or_code": "home"}
-                ),
-                MacroStep(
-                    schema_version=2,
-                    i=2,
-                    action="extension_call",
-                    args={
-                        "name": "vault.type_secret",
-                        "arguments": {"name": "example"},
-                    },
-                ),
-            ]
-            async with ActionRecording(device, runs_dir=tmp_path) as recorder:
-                with pytest.raises(MacroError, match="approval"):
-                    await MacroPlayer(device, extensions=[vault]).replay_macro(macro)
-                assert not (recorder.run_dir / "steps.jsonl").exists()
-        finally:
-            await vault.close()
-
-    asyncio.run(run())
-
-
 @pytest.mark.smoke_cloud
 def test_missing_vault_field_preserves_http_status(request):
     request.getfixturevalue("real_env")
@@ -242,14 +143,14 @@ def test_missing_vault_field_preserves_http_status(request):
     from mobilerun.errors import CloudResourceNotFound
 
     async def run():
-        vault = CloudCredentials(billing="no_commerce")
+        vault = CloudCredentials()
         value = uuid4().hex
         try:
             with pytest.raises(CloudResourceNotFound) as caught:
                 await vault.update(
                     "ai.mobilerun.smoke.test", uuid4().hex, "password", value
                 )
-            assert caught.value.status == 404 and caught.value.value_safe
+            assert caught.value.status == 404
             assert value not in "".join(traceback.format_exception(caught.value))
         finally:
             await vault.close()

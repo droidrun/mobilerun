@@ -15,7 +15,7 @@ from mobilerun_sdk import APIStatusError
 import mobilerun.cli.phone_number as group
 from mobilerun.core.phone_number import CloudPhoneNumber
 from mobilerun.errors import CloudConflict, CloudDeviceNotFound, ExtensionNotSupported
-from mobilerun.errors.cloud import BillingRequired, NumberAttachmentConflict
+from mobilerun.errors.cloud import NumberAttachmentConflict
 from tests.support.devices import FakeDriver, fake_device
 
 
@@ -93,7 +93,7 @@ def phone(monkeypatch):
 def test_attach_and_detach_update_the_server(phone):
     async def run():
         sdk = PhoneNumbers()
-        number = CloudPhoneNumber("new", billing="no_commerce", client=sdk.client)
+        number = CloudPhoneNumber("new", client=sdk.client)
         await number.attach(phone)
         assert number.device_id == "phone" and sdk.current == "new"
         assert await number.detach() is True
@@ -158,18 +158,6 @@ def test_detach_does_not_clear_someone_elses_number(phone):
         assert await number.detach() is False
         assert number.device_id is None and sdk.current == "other"
         assert sdk.writes == [("attach", "new")]
-
-    asyncio.run(run())
-
-
-def test_no_commerce_blocks_paid_number_purchase():
-    async def run():
-        sdk = PhoneNumbers()
-        with pytest.raises(BillingRequired):
-            await CloudPhoneNumber(
-                billing="no_commerce", plan="rent", client=sdk.client
-            )
-        assert sdk.writes == []
 
     asyncio.run(run())
 

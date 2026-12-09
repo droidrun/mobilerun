@@ -1,12 +1,23 @@
 """Value-safe credential data and host-owned policies."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Self
 
+from pydantic import SecretStr
 from typing_extensions import NotRequired, TypedDict
 
 from mobilerun.errors.credentials import CredentialFormatError
+
+
+class SavedLogin(TypedDict, total=False):
+    """Saved cloud login with wrapped authentication values."""
+
+    api_key: SecretStr
+    access_token: SecretStr
+    auth_url: str
+    auth_type: str
+    saved_at: str
 
 
 class CredentialMetadata(TypedDict):
@@ -18,11 +29,21 @@ class CredentialMetadata(TypedDict):
     source: NotRequired[str]
 
 
-@dataclass
+@dataclass(init=False)
 class Credential:
     package: str | None
     name: str
-    fields: dict[str, str] = field(repr=False)
+    fields: dict[str, SecretStr]
+
+    def __init__(
+        self, package: str | None, name: str, fields: Mapping[str, str | SecretStr]
+    ) -> None:
+        self.package = package
+        self.name = name
+        self.fields = {
+            key: value if isinstance(value, SecretStr) else SecretStr(value)
+            for key, value in fields.items()
+        }
 
     @classmethod
     def from_mapping(
@@ -31,44 +52,23 @@ class Credential:
         """Convert flat names or package → name → fields into records."""
         result: list[Self] = []
         for key, value in mapping.items():
-            if isinstance(value, str) and isinstance(key, str):
+            if isinstance(value, (str, SecretStr)) and isinstance(key, str):
                 result.append(cls(None, key, {"password": value}))
             elif isinstance(value, dict):
                 for name, fields in value.items():
                     if (
                         not isinstance(name, str)
                         or not isinstance(fields, dict)
-                        or not all(isinstance(v, str) for v in fields.values())
+                        or not all(
+                            isinstance(v, (str, SecretStr)) for v in fields.values()
+                        )
                     ):
                         raise CredentialFormatError(
                             "Credential fields must map field types to strings"
                         )
-                    result.append(cls(key, name, fields.copy()))
+                    result.append(cls(key, name, fields))
             else:
                 raise CredentialFormatError(
                     "Credentials must be strings or package mappings"
                 )
         return result
-
-    def __repr__(self) -> str:
-        return f"Credential(package={self.package!r}, name={self.name!r}, fields={list(self.fields)!r})"
-
-
-@dataclass(frozen=True)
-class CredentialPolicy:
-    """Host-owned policy for a named field, optionally limited to one package."""
-
-    name: str
-    field: str = "password"
-    package: str | None = None
-    requires_approval: bool = False
-    mask_from_start: bool = False
-    mask_card_numbers: bool = False
-
-    def matches(self, package: str | None, field: str, name: str | None) -> bool:
-        # A partial selector must not bypass a protected field it could match.
-        return (
-            (name is None or self.name == name)
-            and self.field == field
-            and (package is None or self.package is None or self.package == package)
-        )

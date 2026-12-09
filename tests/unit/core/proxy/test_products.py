@@ -14,8 +14,6 @@ from mobilerun.core.proxy import (
     CloudRotatingProxy,
     CloudSocks5Proxy,
 )
-from mobilerun.errors.cloud import BillingRequired
-from mobilerun.models.billing import Billing
 
 
 def test_products_convert_without_phone_or_purchase() -> None:
@@ -72,7 +70,7 @@ def test_rotating_selects_active_matching_capacity(
             ]
         )
         monkeypatch.setattr(account.Proxies, "list", catalog)
-        selected = await CloudRotatingProxy.select("DE", billing=Billing.NO_COMMERCE)
+        selected = await CloudRotatingProxy.select("DE")
         assert selected.as_device_proxy() == ConnectProxyRef("active-de")
         assert [call.kwargs["page"] for call in catalog.await_args_list] == [1, 2]
 
@@ -110,18 +108,5 @@ def test_only_purchased_proxy_is_released_on_close(
         assert purchase.await_args.kwargs["type"] == "dedicated_residential"
         product = await account.purchase_connect_proxy("de")
         assert product.ref == ConnectProxyRef("bought")
-
-    asyncio.run(scenario())
-
-
-def test_no_commerce_blocks_before_sdk_access(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def scenario() -> None:
-        from mobilerun.clients.cloud.transport import client as connection
-
-        client = AsyncMock()
-        monkeypatch.setattr(connection, "cloud_client", client)
-        with pytest.raises(BillingRequired):
-            await CloudFixedProxy.purchase("de", billing=Billing.NO_COMMERCE)
-        client.assert_not_called()
 
     asyncio.run(scenario())

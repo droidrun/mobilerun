@@ -13,70 +13,22 @@ from uuid import uuid4
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from mobilerun_core import AsyncDevice, AsyncMobilerun, Element  # noqa: E402
-
 from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
+from mobilerun.clients.cloud.transport.client import core_session  # noqa: E402
 from mobilerun.core.credentials import (
     CloudCredentials,  # noqa: E402
     DictCredentials,  # noqa: E402
 )
 from tests.support.demo_cli import add_mode, run_live  # noqa: E402
 from tests.support.devices import FakeDriver, fake_device  # noqa: E402
+from tests.support.settings_search import focus_settings_search  # noqa: E402
 
 PACKAGE = "com.example.demo"
 
 
-def search_input(elements: tuple[Element, ...]) -> Element | None:
-    """Find the native Settings search input when it is already open."""
-    return next(
-        (
-            item
-            for item in elements
-            if (item.class_name or "").split(".")[-1] == "EditText"
-        ),
-        None,
-    )
-
-
-async def focus_settings_search(device: AsyncDevice) -> None:
-    """Open Settings search if needed, then clear it and focus its input."""
-    elements = (await device.observe()).elements or ()
-    edit = search_input(elements)
-    if edit is None:
-        search = next(
-            (
-                item
-                for item in elements
-                if any(
-                    "search" in (value or "").lower()
-                    for value in (item.text, item.content_description, item.resource_id)
-                )
-            ),
-            None,
-        )
-        if search is None:
-            raise RuntimeError("Settings search entry not found")
-        await device.tap_element(search)
-        await device.wait(1)
-        elements = (await device.observe()).elements or ()
-        edit = search_input(elements)
-    if edit is None:
-        raise RuntimeError("Settings search input not found")
-    clear = next(
-        (item for item in elements if "clear" in (item.resource_id or "").lower()),
-        None,
-    )
-    if clear is not None:
-        await device.tap_element(clear)
-        edit = search_input((await device.observe()).elements or ())
-    if edit is None:
-        raise RuntimeError("Settings search input not found")
-    await device.tap_element(edit)
-
-
 async def main(serial: str | None = None) -> None:
     async with (
-        AsyncMobilerun(hitl_gate=cli_hitl_gate()) as run,
+        core_session(hitl_gate=cli_hitl_gate()) as run,
         AsyncExitStack() as cleanup,
     ):
         serial = await run.local.select_android(serial)

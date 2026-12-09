@@ -20,10 +20,11 @@ import mobilerun.cli.mailbox as mailbox
 import mobilerun.cli.phone_number as number
 import mobilerun.cli.proxy as proxy
 from mobilerun.cli.app import cli
-from mobilerun.cli.base import billing, choices, menu, safety
+from mobilerun.cli.base import choices, menu, safety
 from mobilerun.cli.devices.base import device, selection
 from mobilerun.cli.devices.utils import approval
 from mobilerun.cli.devices.utils.prompts import pickers
+from mobilerun.clients.cloud.transport import client as cloud_transport
 from mobilerun.errors import CloudAuthenticationError, CloudPermissionDenied
 from tests.support.devices import fake_device
 
@@ -59,9 +60,7 @@ def test_create_forwards_plan(monkeypatch, group, module, name, fake_number_clie
     client = module.Numbers if group == "number" else module.Mailboxes
     data = NS(phone_number=None, address=None, state="active", status="active")
     monkeypatch.setattr(client, "retrieve", AsyncMock(return_value=NS(data=data)))
-    result = CliRunner().invoke(
-        cli, [group, "create", "--yes", "--billing", "paid", "--plan", "rent"]
-    )
+    result = CliRunner().invoke(cli, [group, "create", "--yes", "--plan", "rent"])
     assert result.exit_code == 0, result.output
     assert create.call_args.kwargs["plan"] == "rent"
 
@@ -85,8 +84,6 @@ def test_included_command(
             group,
             "included",
             *args,
-            "--billing",
-            "no_commerce",
             *(["--json"] if as_json else []),
         ],
     )
@@ -95,9 +92,7 @@ def test_included_command(
         assert json.loads(result.output)["remaining"] == 2
     else:
         assert "Included " in result.output and "2 remaining" in result.output
-    available.assert_awaited_once_with(
-        *(["US"] if group == "number" else []), billing="no_commerce"
-    )
+    available.assert_awaited_once_with(*(["US"] if group == "number" else []))
 
 
 @pytest.mark.parametrize(
@@ -140,8 +135,6 @@ def test_number_included_without_country_lists_all_counts(
         [
             "number",
             "included",
-            "--billing",
-            "no_commerce",
             *(["--json"] if as_json else []),
         ],
     )
@@ -185,6 +178,24 @@ def test_number_create_picker_shows_included_counts_and_hides_out_of_stock(
     assert [choice.value for choice in choices] == ["us", "gb"]
     assert "United States" in choices[0].label and "3 included left" in choices[0].label
     assert "United Kingdom" in choices[1].label and "0 included" in choices[1].label
+
+
+def test_number_picker_resolves_missing_country_name(monkeypatch, fake_number_client):
+    monkeypatch.setattr(number, "is_interactive", lambda: True)
+    monkeypatch.setattr(
+        number.Numbers,
+        "countries",
+        AsyncMock(
+            return_value=NS(data=NS(items=[NS(country="nl", name="NL", in_stock=True)]))
+        ),
+    )
+    monkeypatch.setattr(
+        number.PhoneNumber, "included_available", AsyncMock(return_value=0)
+    )
+    picker = AsyncMock(return_value=None)
+    monkeypatch.setattr(number, "select_prompt", picker)
+    CliRunner().invoke(cli, ["number", "create", "--yes"])
+    assert picker.await_args.args[1][0].label == "Netherlands (nl) · 0 included"
 
 
 @pytest.mark.parametrize("command", ["included", "create"])
@@ -311,7 +322,7 @@ def test_country_capacity_concurrency_is_bounded_and_client_reused(
     peak = 0
     clients = []
 
-    async def capacity(country, *, billing, client):
+    async def capacity(country, *, client):
         nonlocal active, peak
         clients.append(client)
         active += 1
@@ -429,8 +440,9 @@ def proxy_phone(monkeypatch):
         core_prompt=AsyncMock(return_value=True),
     )
     monkeypatch.setattr(selection, "AsyncMobilerun", owner)
+    monkeypatch.setattr(cloud_transport, "CoreMobilerun", owner)
     monkeypatch.setattr(
-        selection.LoginStore, "resolve_api_key", lambda self: "fake-key"
+        cloud_transport.LoginStore, "resolve_api_key", lambda self: "fake-key"
     )
     monkeypatch.setattr(phone, "device_id", PHONE_ID)
     monkeypatch.setattr(proxy, "confirm_prompt_async", prompt)
@@ -634,7 +646,17 @@ def test_number_messages_countries_and_send(monkeypatch):
         body: str
 
     messages = AsyncMock(return_value=[Message(body="hello")])
-    countries = AsyncMock(return_value=NS(data=NS(items=[Message(body="US")])))
+
+    class Country(BaseModel):
+        country: str
+        name: str
+        in_stock: bool
+
+    countries = AsyncMock(
+        return_value=NS(
+            data=NS(items=[Country(country="nl", name="NL", in_stock=True)])
+        )
+    )
     send = AsyncMock()
     monkeypatch.setattr(number.Numbers, "messages", messages)
     monkeypatch.setattr(number.Numbers, "countries", countries)
@@ -645,12 +667,12 @@ def test_number_messages_countries_and_send(monkeypatch):
     assert json.loads(result.stdout) == [{"body": "hello"}]
     result = runner.invoke(number.number, ["countries", "--json"])
     assert result.exit_code == 0, result.output
-    assert json.loads(result.stdout) == [{"body": "US"}]
-    result = runner.invoke(
-        number.number, ["send", "n1", "+123", "Hi", "--billing", "paid", "--yes"]
-    )
+    assert json.loads(result.stdout) == [
+        {"country": "nl", "name": "Netherlands", "in_stock": True}
+    ]
+    result = runner.invoke(number.number, ["send", "n1", "+123", "Hi", "--yes"])
     assert result.exit_code == 0, result.output
-    send.assert_awaited_once_with("n1", "+123", "Hi", billing=None)
+    send.assert_awaited_once_with("n1", "+123", "Hi")
 
 
 def test_create_reports_address_and_state(monkeypatch):
@@ -687,7 +709,7 @@ def test_create_reports_address_and_state(monkeypatch):
 
 
 def test_proxy_json_buy_bind(monkeypatch, proxy_phone):
-    monkeypatch.setattr(billing, "can_prompt", lambda _stream: True)
+    monkeypatch.setattr(safety, "can_prompt", lambda _stream: True)
 
     async def confirm(message, **kwargs):
         print(message)
@@ -703,11 +725,11 @@ def test_proxy_json_buy_bind(monkeypatch, proxy_phone):
     runner = CliRunner()
     result = runner.invoke(
         proxy.proxy,
-        ["buy", "--country", "US", "--billing", "paid", "--json"],
+        ["buy", "--country", "US", "--json"],
     )
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["id"] == "p1"
-    assert "Buy Connect proxy with paid billing (charges may apply)?" in result.stderr
+    assert "Buy Connect proxy (charges may apply)?" in result.stderr
     assert "Complete payment" in result.stderr
     result = runner.invoke(proxy.proxy, ["bind", "p1", PHONE_ID, "--json", "--yes"])
     assert result.exit_code == 0, result.output
@@ -794,7 +816,7 @@ def test_create_warning_does_not_expose_unexpected_exception_text(monkeypatch):
 
 
 def test_confirmed_number_mailbox_create_json_and_checkout_stderr(monkeypatch):
-    monkeypatch.setattr(billing, "can_prompt", lambda _stream: True)
+    monkeypatch.setattr(safety, "can_prompt", lambda _stream: True)
 
     async def confirm(message, **kwargs):
         print(message)
@@ -826,10 +848,8 @@ def test_confirmed_number_mailbox_create_json_and_checkout_stderr(monkeypatch):
                 )
             ),
         )
-        result = CliRunner().invoke(group, ["create", "--billing", "paid", "--json"])
+        result = CliRunner().invoke(group, ["create", "--json"])
         assert result.exit_code == 0, result.output
         assert json.loads(result.stdout)["id"] == "r1"
-        assert f"Create {group.name} with paid billing (charges may apply)?" in (
-            result.stderr
-        )
+        assert f"Create {group.name} (charges may apply)?" in (result.stderr)
         assert "Complete payment" in result.stderr

@@ -129,7 +129,7 @@ they do not configure shared authenticated clients.
 | --- | --- |
 | Paths | `MOBILERUN_USER_CONFIG_DIR`, `MOBILERUN_CONFIG`, `MOBILERUN_CREDENTIALS_FILE`, `MOBILERUN_MACRO_DIRECTORY` (macro list; defaults to `<MOBILERUN_USER_CONFIG_DIR>/macros`), `MOBILERUN_LOG_LEVEL` |
 | Run recording | `MOBILERUN_RUNS_DIR` (unset or empty: `<MOBILERUN_USER_CONFIG_DIR>/runs`, resolved by `get_settings().runs_dir`), `MOBILERUN_RUN_SETTLE_SECONDS` (default `0.25`, full capture only) |
-| Cloud | `MOBILERUN_BILLING` (`paid` by default; `included` / `no_commerce` restrict charges), `MOBILERUN_CLOUD_PROXY_COUNTRY` (default `us`), `MOBILERUN_CLOUD_PROXY_SMART_IP`, `MOBILERUN_CLOUD_BASE_URL`, `MOBILERUN_CLOUD_API_TIMEOUT`, `MOBILERUN_CLOUD_NUMBER_READY_TIMEOUT_SECONDS`, `MOBILERUN_CLOUD_TASK_TIMEOUT_SECONDS`, `MOBILERUN_CLOUD_TASK_POLL_INTERVAL_SECONDS` |
+| Cloud | `MOBILERUN_CLOUD_PROXY_COUNTRY` (default `us`), `MOBILERUN_CLOUD_PROXY_SMART_IP`, `MOBILERUN_CLOUD_BASE_URL`, `MOBILERUN_CLOUD_API_TIMEOUT`, `MOBILERUN_CLOUD_NUMBER_READY_TIMEOUT_SECONDS`, `MOBILERUN_CLOUD_TASK_TIMEOUT_SECONDS`, `MOBILERUN_CLOUD_TASK_POLL_INTERVAL_SECONDS` |
 | Cloud webhooks | `MOBILERUN_WEBHOOK_PAGE_SIZE` (default `100`, from `1` to `100`), `MOBILERUN_WEBHOOK_PING_TIMEOUT` (default `15` seconds, greater than `0` and at most `60`) |
 | Account login (OAuth device flow) | `MOBILERUN_AUTH_URL`, `MOBILERUN_DEVICE_AUTH_REQUEST_TIMEOUT`, `MOBILERUN_DEVICE_AUTH_MIN_POLL_INTERVAL`, `MOBILERUN_DEVICE_AUTH_SLOW_DOWN_BUMP` |
 | Screen presentation | `MOBILERUN_MODEL_SCREENSHOT_MAX_SIDE`, `MOBILERUN_SCREEN_CONCISE_MIN_ELEMENT_SIZE`, `MOBILERUN_SCREEN_DETAILED_MIN_VISIBILITY` |
@@ -145,10 +145,9 @@ Phoenix tracing settings are owned by the optional `mobilerun-agents` package.
 
 ## Secrets
 
-`get_secrets()` returns a fresh `Secrets` snapshot. Field names match environment
-names exactly. Both fields default to `None` and are masked in representations:
+These case-sensitive environment variables are read on demand:
 
-- `MOBILERUN_API_KEY` — Cloud API credential.
+- `MOBILERUN_API_KEY` — Cloud API credential, read as Pydantic `SecretStr` in settings. Takes precedence over a saved login.
 - `MOBILERUN_DEVICE_TOKEN` — Portal HTTP authentication token override.
 
 Provider and tracing credentials live in `AgentSecrets` under

@@ -15,7 +15,7 @@ The framework adds operators, extensions, prompt-ready screens, recording, macro
 | [models/](models/) · [config/](config/) · [utils/](utils/) · [errors/](errors/) · [logs/](logs/) | Shared values, settings, helpers, errors and logging. |
 | [diagnostics/](diagnostics/) · [assets/](assets/) | Doctor output and bundled assets. |
 | [cli/](cli/) | Framework commands and shared CLI helpers. |
-| [macro/](macro/) | Build and replay schema-2 macros. |
+| [macro/](macro/) | Build and replay schema-3 macros. |
 | [mcp/](mcp/) · [skills/](skills/) | MCP setup and coding-agent skills. |
 | [addons/](addons/) | Discover installed add-ons. |
 | `__main__.py`, `version.py` | Module CLI entry point and package/plugin version. |

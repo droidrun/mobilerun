@@ -17,22 +17,17 @@ from pydantic import BaseModel  # noqa: E402
 
 from mobilerun import Workspace  # noqa: E402
 from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
-from mobilerun.clients.cloud.billing.policy import require  # noqa: E402
-from mobilerun.clients.cloud.transport.client import cloud_client  # noqa: E402
-from mobilerun.clients.local.login_store import LoginStore  # noqa: E402
+from mobilerun.clients.cloud.transport.client import (
+    cloud_client,
+    core_session,
+)  # noqa: E402
 from mobilerun.config.settings import get_settings  # noqa: E402
 from mobilerun.core.credentials import CloudCredentials, DictCredentials  # noqa: E402
 from mobilerun.core.operator.cloud import CloudTaskOperator  # noqa: E402
 from mobilerun.core.proxy import CloudRotatingProxy  # noqa: E402
 from mobilerun.core.runs import ActionRecording  # noqa: E402
 from mobilerun.macro import MacroOperator, build_macro  # noqa: E402
-from mobilerun.models import Billing  # noqa: E402
 from mobilerun.skills import list_skills  # noqa: E402
-from tests.demos.demo_billing import (
-    add_billing,
-    billing_value,
-    confirmation,
-)  # noqa: E402
 from tests.support.demo_cli import add_mode, choose_cloud, run_live  # noqa: E402
 from tests.support.devices import fake_device  # noqa: E402
 
@@ -181,11 +176,11 @@ async def local_app_install_demo(device: AsyncDevice) -> None:
     print("── local app install demo: done ──")
 
 
-async def cloud_app_install_demo(cloud: AsyncDevice, *, billing: Billing) -> None:
+async def cloud_app_install_demo(cloud: AsyncDevice) -> None:
     print("── cloud app install demo: start ──")
     if Path(APK).is_file():
         # Step 1: upload or reuse the APK in the cloud app library.
-        app = await Workspace().upload_app(APK, billing=billing)
+        app = await Workspace().upload_app(APK)
         print(
             "app package:", app.identity.app_id, "version:", app.identity.version_name
         )
@@ -202,13 +197,10 @@ async def cloud_app_install_demo(cloud: AsyncDevice, *, billing: Billing) -> Non
 # ════════════════════════════════════════════════════════════════════════════
 
 
-async def new_cloud_device_demo(
-    run: AsyncMobilerun, *, billing: Billing | str | None = None
-) -> None:
+async def new_cloud_device_demo(run: AsyncMobilerun) -> None:
     print("── new cloud device demo: start ──")
     if NEW_CLOUD_DEVICE:
         # Step 1: the phone is automatically terminated when the context ends.
-        require("AsyncMobilerun.create_cloud", billing)
         settings = get_settings()
         proxy = await CloudRotatingProxy.select(settings.MOBILERUN_CLOUD_PROXY_COUNTRY)
         async with await run.create_cloud(
@@ -292,14 +284,12 @@ async def local_demos(device: AsyncDevice) -> None:
     await local_app_install_demo(device)
 
 
-async def cloud_demos(
-    cloud: AsyncDevice, operator: "Operator | None", *, billing: Billing
-) -> None:
+async def cloud_demos(cloud: AsyncDevice, operator: "Operator | None") -> None:
     await cloud_basics(cloud)
     if operator is not None:
         await agent_demo(cloud, operator)
     await vault_demo()
-    await cloud_app_install_demo(cloud, billing=billing)
+    await cloud_app_install_demo(cloud)
 
 
 async def offline() -> None:
@@ -308,22 +298,10 @@ async def offline() -> None:
         await credentials_demo(device)
 
 
-async def main(
-    *,
-    serial: str | None = None,
-    cloud_device: str | None = None,
-    billing: Billing | str | None = None,
-) -> None:
-    mode = billing_value(billing)
-    if NEW_CLOUD_DEVICE:
-        require("AsyncMobilerun.create_cloud", mode)
-    if AGENT:
-        mode = require("Tasks.run", mode)
+async def main(*, serial: str | None = None, cloud_device: str | None = None) -> None:
     async with AsyncExitStack() as stack:
         run = await stack.enter_async_context(
-            AsyncMobilerun(
-                bearer=LoginStore.from_settings().resolve_api_key(),
-                base_url=get_settings().MOBILERUN_CLOUD_BASE_URL,
+            core_session(
                 hitl_gate=cli_hitl_gate(yes=True),  # The demo prompt already approved.
             )
         )
@@ -335,25 +313,24 @@ async def main(
         )
         local_operator = cloud_operator = None
         if AGENT:
-            sdk = await stack.enter_async_context(cloud_client(billing=mode))
+            sdk = await stack.enter_async_context(cloud_client())
             local_operator = AgentOperator()
-            cloud_operator = CloudTaskOperator(client=sdk, billing=mode)
+            cloud_operator = CloudTaskOperator(client=sdk)
         print_skills()
 
         # Run both devices at once, keeping each device's demos in order.
         async with asyncio.TaskGroup() as demos:
             demos.create_task(local_demos(device))
-            demos.create_task(cloud_demos(cloud, cloud_operator, billing=mode))
+            demos.create_task(cloud_demos(cloud, cloud_operator))
 
         await multiple_devices_demo(((device, local_operator), (cloud, cloud_operator)))
-        await new_cloud_device_demo(run, billing=mode)
+        await new_cloud_device_demo(run)
         await emulator_demo(run)
 
 
 def cli(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     add_mode(parser)
-    add_billing(parser)
     parser.add_argument("--serial", help="Local Android serial")
     parser.add_argument("--cloud-device", help="Existing cloud device ID")
     parser.add_argument("--yes", action="store_true", help="Approve paid usage")
@@ -365,7 +342,7 @@ def cli(argv: list[str] | None = None) -> int:
         if NEW_CLOUD_DEVICE:
             costs += "; a new cloud phone can also cost money"
         try:
-            answer = input(f"{costs}. {confirmation(Billing.PAID)}")
+            answer = input(f"{costs}. Continue? [y/N] ")
         except EOFError:
             answer = ""
         if answer.strip().lower() not in {"y", "yes"}:
@@ -373,13 +350,7 @@ def cli(argv: list[str] | None = None) -> int:
             return 0
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
     logging.getLogger("mobilerun.actions").setLevel(logging.INFO)
-    return run_live(
-        main(
-            serial=args.serial,
-            cloud_device=args.cloud_device,
-            billing=billing_value(args.billing),
-        )
-    )
+    return run_live(main(serial=args.serial, cloud_device=args.cloud_device))
 
 
 if __name__ == "__main__":

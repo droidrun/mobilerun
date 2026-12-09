@@ -18,10 +18,59 @@ from mobilerun.cli.devices import device
 from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.utils import approval
 from mobilerun.cli.devices.utils.prompts import source
+from mobilerun.clients.cloud.transport import client as cloud_transport
 from mobilerun.clients.local.login_store import LoginStore
 from mobilerun.core.workspace import Workspace
 from mobilerun.models import App, WorkspaceFile
 from tests.support.devices import FakeDriver, fake_device
+
+
+def test_workspace_current_table_and_json(monkeypatch):
+    from mobilerun.models import WorkspaceInfo
+
+    info = WorkspaceInfo(
+        owner_id="owner-1", user_id="user-1", auth_method="api_key", api_key_id="key-1"
+    )
+    monkeypatch.setattr(Workspace, "info", AsyncMock(return_value=info))
+    runner = CliRunner()
+    result = runner.invoke(cli, ["workspace", "current"])
+    assert result.exit_code == 0, result.output
+    assert "owner-1" in result.output and "user-1" in result.output
+    result = runner.invoke(cli, ["workspace", "current", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["owner_id"] == "owner-1"
+
+
+def test_account_status_shows_workspace_for_api_key(monkeypatch):
+    from mobilerun.models import WorkspaceInfo
+
+    monkeypatch.setenv("MOBILERUN_API_KEY", "fake-api-key-9876")
+    monkeypatch.setattr(
+        Workspace,
+        "info",
+        AsyncMock(
+            return_value=WorkspaceInfo(
+                owner_id="owner-1",
+                user_id="user-1",
+                auth_method="api_key",
+                api_key_id="key-1",
+            )
+        ),
+    )
+    result = CliRunner().invoke(cli, ["account", "status"])
+    assert result.exit_code == 0, result.output
+    assert "owner-1" in result.output and "environment" in result.output
+    assert "fake-api-key-9876" not in result.output
+    assert "fak…9876" not in result.output
+    assert "fake-api-key-9876" not in result.output
+
+
+def test_workspace_current_requires_login(monkeypatch):
+    monkeypatch.delenv("MOBILERUN_API_KEY", raising=False)
+    monkeypatch.setattr(LoginStore, "load", lambda self: None)
+    result = CliRunner().invoke(cli, ["workspace", "current"])
+    assert result.exit_code != 0
+    assert "Not logged in (run `mobilerun account login`)" in result.output
 
 
 @pytest.fixture
@@ -44,17 +93,16 @@ def core_owner(monkeypatch):
                 await phone.aclose()
 
     monkeypatch.setattr(selection, "AsyncMobilerun", owner)
-    monkeypatch.setattr(selection.LoginStore, "resolve_api_key", lambda self: "test")
+
+    monkeypatch.setattr(cloud_transport, "CoreMobilerun", owner)
+    monkeypatch.setattr(
+        cloud_transport.LoginStore, "resolve_api_key", lambda self: "test"
+    )
     return connect
 
 
 @pytest.mark.parametrize("subgroup", ["files", "apps"])
-@pytest.mark.parametrize("mode", ["no_commerce", "included", "paid"])
-@pytest.mark.parametrize("explicit", [False, True])
-def test_workspace_cli_upload_requires_paid(
-    monkeypatch, tmp_path, subgroup, mode, explicit
-):
-    monkeypatch.setenv("MOBILERUN_BILLING", "no_commerce" if explicit else mode)
+def test_workspace_cli_upload(monkeypatch, tmp_path, subgroup):
     method = "upload_file" if subgroup == "files" else "upload_app"
     upload = AsyncMock(
         return_value=SimpleNamespace(
@@ -68,20 +116,12 @@ def test_workspace_cli_upload_requires_paid(
     path = tmp_path / "app.apk"
     path.touch()
     args = ["workspace", subgroup, "upload", str(path), "--yes"]
-    if explicit:
-        args.extend(["--billing", mode])
     result = CliRunner().invoke(cli, args)
-    if mode == "paid":
-        assert result.exit_code == 0, result.output
-        upload.assert_awaited_once_with(str(path), billing="paid")
-    else:
-        assert result.exit_code == 1 and "--billing paid" in result.output
-        assert f"given billing={mode!r}" in result.output
-        upload.assert_not_awaited()
+    assert result.exit_code == 0, result.output
+    upload.assert_awaited_once_with(str(path))
 
 
 def test_workspace_cli_upload_list_and_delete_safety(monkeypatch, tmp_path):
-    monkeypatch.setenv("MOBILERUN_BILLING", "no_commerce")
     item = WorkspaceFile("f1", "a.png", "image/png", 3, datetime.now(timezone.utc))
     monkeypatch.setattr(group.Workspace, "upload_file", AsyncMock(return_value=item))
     monkeypatch.setattr(group.Workspace, "list_files", AsyncMock(return_value=[item]))
@@ -89,9 +129,7 @@ def test_workspace_cli_upload_list_and_delete_safety(monkeypatch, tmp_path):
     path = tmp_path / "a.png"
     path.write_bytes(b"png")
     runner = CliRunner()
-    result = runner.invoke(
-        cli, ["workspace", "files", "upload", str(path), "--billing", "paid", "--yes"]
-    )
+    result = runner.invoke(cli, ["workspace", "files", "upload", str(path), "--yes"])
     assert result.exit_code == 0, result.output
     assert "f1" in result.output
     result = runner.invoke(cli, ["workspace", "files", "list", "--json"])
@@ -128,7 +166,7 @@ def test_workspace_app_operations_and_removed_commands(monkeypatch, tmp_path):
     runner = CliRunner()
     for args in (
         ["list", "--json"],
-        ["upload", str(path), "--billing", "paid", "--yes"],
+        ["upload", str(path), "--yes"],
     ):
         result = runner.invoke(cli, ["workspace", "apps", *args])
         assert result.exit_code == 0, result.output
@@ -288,15 +326,13 @@ def test_workspace_id_forwards_cloud_install_options(monkeypatch, core_owner):
             "phone",
             "--app-id",
             "app-id",
-            "--billing",
-            "no_commerce",
             "--no-grant",
             "--reinstall",
             "--yes",
         ],
     )
     assert result.exit_code == 0, result.output
-    workspace.assert_called_once_with(billing="no_commerce")
+    workspace.assert_called_once_with()
     # This checks argument wiring only; a real cloud install rejects --no-grant.
     install.assert_awaited_once_with(
         AppIdentity("pkg", version_name="1"),
@@ -337,6 +373,17 @@ def test_ios_cli_distinguishes_timeout_from_empty_tree(core_owner):
 
 @pytest.mark.usefixtures("default_config")
 def test_env_status_ignores_broken_credentials(monkeypatch, tmp_path):
+    from mobilerun.models import WorkspaceInfo
+
+    monkeypatch.setattr(
+        Workspace,
+        "info",
+        AsyncMock(
+            return_value=WorkspaceInfo(
+                owner_id="owner", user_id="user", auth_method="api_key"
+            )
+        ),
+    )
     path = tmp_path / "broken"
     path.write_text("{")
     monkeypatch.setattr(LoginStore, "from_settings", lambda: LoginStore(path))
@@ -371,8 +418,6 @@ def test_partial_json_upload_reports_each_input(monkeypatch, tmp_path):
             "files",
             "upload",
             "--json",
-            "--billing",
-            "paid",
             "--yes",
             *map(str, paths),
         ],

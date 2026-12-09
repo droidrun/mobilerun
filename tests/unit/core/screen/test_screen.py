@@ -8,7 +8,6 @@ from mobilerun_core import HitlDenied, StaleElement
 from PIL import Image
 
 from mobilerun.core.screen import ScreenOptions, ScreenProvider
-from mobilerun.utils.redaction import Redactor
 from tests.support.devices import FakeDriver, fake_device
 
 pytestmark = pytest.mark.anyio
@@ -133,34 +132,29 @@ async def test_projection_keeps_native_flags_and_exact_focus(
     assert state.ui.geometry.project_bounds(focused_row.bounds) == (204, 212, 555, 233)
 
 
-async def test_opaque_screen_geometry_is_available_but_not_serialized(
+async def test_screen_geometry_is_available_and_serialized(
     settings_tree: dict,
 ) -> None:
     settings_tree["a11y_tree"]["children"][0]["text"] = "opaque fixture value"
-    redactor = Redactor()
-    redactor.mark_sensitive()
     async with fake_device(driver=FakeDriver(ui_tree=settings_tree)) as device:
-        state = await ScreenProvider(device, redactor=redactor).observe()
+        state = await ScreenProvider(device).observe()
     assert state.ui.element(2).bounds == (221, 409, 600, 460)
     assert state.ui.geometry.to_device(220, 409) == (220, 409)
-    assert "opaque fixture value" not in state.ui.formatted_text
-    assert state.ui.model_dump()["elements"] == ()
-    assert state.ui.model_dump()["geometry"]["input_size"] is None
+    assert "opaque fixture value" in state.ui.formatted_text
+    assert state.ui.model_dump()["elements"]
+    assert state.ui.model_dump()["geometry"]["input_size"] == (1080, 2400)
 
 
-async def test_numeric_secret_does_not_round_trip_through_typed_bounds(
+async def test_numeric_bounds_round_trip_through_projection(
     settings_tree: dict,
 ) -> None:
     settings_tree["a11y_tree"]["children"][0]["boundsInScreen"] = bounds(
         221, 1234, 600, 1400
     )
-    redactor = Redactor()
-    redactor.remember_codes("1234")
     async with fake_device(driver=FakeDriver(ui_tree=settings_tree)) as device:
-        state = await ScreenProvider(device, redactor=redactor).observe()
+        state = await ScreenProvider(device).observe()
     assert state.element(2).bounds == (221, 1234, 600, 1400)
-    assert state.ui.element(2).bounds is None
-    assert "1234" not in state.ui.model_dump_json()
+    assert state.ui.element(2).bounds == (221, 1234, 600, 1400)
 
 
 async def test_legacy_ios_formats_core_nodes_in_actionable_order() -> None:
@@ -297,28 +291,23 @@ async def test_screenshot_size_matches_model_coordinate_space(
     assert [name for name, *_ in driver.calls].count("screenshot") == 1
 
 
-async def test_known_code_is_redacted_without_changing_target(
+async def test_screen_text_does_not_change_target(
     settings_tree: dict,
 ) -> None:
     settings_tree["a11y_tree"]["children"][0]["text"] = "Enter 482 913"
     settings_tree["phone_state"]["focusedElement"] = {"text": "482913"}
-    redactor = Redactor()
-    redactor.remember_codes("482913")
     async with fake_device(driver=FakeDriver(ui_tree=settings_tree)) as device:
-        state = await ScreenProvider(device, redactor=redactor).observe()
-    assert '"Enter ***"' in state.ui.formatted_text
-    assert state.ui.focused_text == "***"
+        state = await ScreenProvider(device).observe()
+    assert '"Enter 482 913"' in state.ui.formatted_text
+    assert state.ui.focused_text == "482913"
     assert state.element(2).text == "Enter 482 913"
-    assert "482" not in str(state.to_json_data())
+    assert "482" in str(state.to_json_data())
     assert "482913" not in repr(state) and "482 913" not in repr(state)
     assert state.fingerprint is not None
     assert state.fingerprint.app == "com.android.settings"
-    redactor.mark_sensitive()
-    assert state.fingerprint is None
-    assert state.to_json_data()["ui"] == "***"
 
 
-async def test_filtered_secure_node_does_not_expose_duplicates(
+async def test_filtered_node_does_not_change_other_rows(
     settings_tree: dict,
 ) -> None:
     children = settings_tree["a11y_tree"]["children"]
@@ -335,10 +324,10 @@ async def test_filtered_secure_node_does_not_expose_duplicates(
     async with fake_device(driver=FakeDriver(ui_tree=settings_tree)) as device:
         view = ScreenProvider(device, options=ScreenOptions(detail="concise"))
         state = await view.observe()
-    assert "sample password" not in state.ui.formatted_text
-    assert "sample password" not in str(state.to_json_data())
-    assert state.ui.focused_text == "***"
-    assert state.fingerprint is None
+    assert "sample password" in state.ui.formatted_text
+    assert "sample password" in str(state.to_json_data())
+    assert state.ui.focused_text == "sample password"
+    assert state.fingerprint is not None
 
 
 @pytest.mark.parametrize(

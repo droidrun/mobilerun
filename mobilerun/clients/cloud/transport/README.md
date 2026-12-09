@@ -7,7 +7,7 @@
 ```python
 from mobilerun.clients.cloud.transport.client import cloud_client
 
-async with cloud_client(billing="no_commerce") as client:
+async with cloud_client() as client:
     ...
 ```
 
@@ -15,7 +15,7 @@ async with cloud_client(billing="no_commerce") as client:
 
 | File | Purpose |
 | --- | --- |
-| `client.py` | Creates caller-owned account SDK clients. |
+| `client.py` | Creates caller-owned account SDK clients and authenticated core sessions. |
 | `device_flow.py` | Device authorization and session access. |
 | `presigned_transfer.py` | Raw transfer clients for signed URLs. |
 | `error_mapper.py` | Maps cloud errors into framework errors. |

@@ -3,7 +3,6 @@ import json
 import click
 
 from mobilerun.cli.base import render
-from mobilerun.cli.base.billing import billing_option
 from mobilerun.cli.base.run import coro
 from mobilerun.cli.devices.utils.connection.discovery import discover_devices
 from mobilerun.config.loader import ConfigLoader
@@ -20,13 +19,9 @@ from mobilerun.config.settings import get_settings
     default=None,
     help=f"Cloud API base URL (default {get_settings().MOBILERUN_CLOUD_BASE_URL})",
 )
-@billing_option
 @coro
-async def devices(
-    cloud: bool, base_url: str | None, billing: str, as_json: bool
-) -> None:
+async def devices(cloud: bool, base_url: str | None, as_json: bool) -> None:
     """List local Android inventory and authenticated cloud devices."""
-    # Keep the CLI option; core listings are read-only in either billing mode.
     items = await discover_devices(local=not cloud, base_url=base_url, strict=cloud)
     default = ConfigLoader.load(None).device.serial
     if as_json:

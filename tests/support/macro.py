@@ -5,6 +5,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from mobilerun.models import RunStep
+from mobilerun.models.recording import RECORDING_SCHEMA_VERSION
 
 
 def write_macro(
@@ -20,7 +21,8 @@ def write_macro(
             row["before"] = {"app": "expected", "activity": None, "elements": []}
         rows = [row]
     return _write_jsonl(
-        tmp_path / "v1.jsonl", ({"schema_version": 2, **row} for row in rows)
+        tmp_path / "v1.jsonl",
+        ({"schema_version": RECORDING_SCHEMA_VERSION, **row} for row in rows),
     )
 
 
@@ -30,7 +32,7 @@ def write_steps(tmp_path: Path, *rows: Mapping[str, object]) -> Path:
         tmp_path / "steps.jsonl",
         (
             {
-                "schema_version": 2,
+                "schema_version": RECORDING_SCHEMA_VERSION,
                 "i": i,
                 "started_at": "2026-11-27T00:00:00Z",
                 "finished_at": "2026-11-27T00:00:01Z",

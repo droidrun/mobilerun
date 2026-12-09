@@ -7,7 +7,6 @@ from collections.abc import AsyncIterator, Mapping
 from contextlib import (
     AbstractAsyncContextManager,
     AbstractContextManager,
-    ExitStack,
     asynccontextmanager,
 )
 from contextvars import ContextVar
@@ -31,21 +30,12 @@ from mobilerun.models import (
     RunStatus,
     RunStep,
 )
-from mobilerun.utils.json.redaction import safe_json
+from mobilerun.models.recording import RECORDING_SCHEMA_VERSION
 from mobilerun.utils.recording.policy import recording_policy
-from mobilerun.utils.redaction import Redactor, redact, secret_scope
 
 from .evidence import Phase, ScreenFiles, ScreenSample
 from .outcome import ExtensionOutcome
 from .writer import RunWriter
-
-_OPAQUE_ARGS: Mapping[str, frozenset[str]] = {
-    "install_app": frozenset({"source"}),
-    "push_file": frozenset({"source", "device_path"}),
-    "delete_file": frozenset({"device_path"}),
-    "tap_element": frozenset({"element"}),
-    "open_deep_link": frozenset({"deep_link"}),
-}
 
 
 @dataclass
@@ -64,16 +54,13 @@ class ActionRecording:
         kind: RunKind = "recording",
         source_macro: str | None = None,
         by: Actor = "script",
-        redactor: Redactor | None = None,
     ) -> None:
         self.device = device
-        self.redactor = redactor if redactor is not None else Redactor()
         self._by = by
         self._start: datetime | None = None
         self._run_id = uuid4().hex
         self._runs_dir = runs_dir if runs_dir is not None else get_settings().runs_dir
         self._hooks: AbstractAsyncContextManager[None] | None = None
-        self._secrets = ExitStack()
         self._finished = False
         self._faulted = False
         self._extension: ContextVar[_ExtensionScope | None] = ContextVar(
@@ -83,7 +70,7 @@ class ActionRecording:
         def record() -> RunRecord:
             info = device.info()
             return RunRecord(
-                schema_version=2,
+                schema_version=RECORDING_SCHEMA_VERSION,
                 run_id=self._run_id,
                 kind=kind,
                 source_macro=(
@@ -99,9 +86,7 @@ class ActionRecording:
         self._writer = RunWriter(record, self._runs_dir)
 
     def _safe_text(self, value: object) -> str:
-        return (
-            redact(self.redactor.redact(value)) if isinstance(value, str) else "unknown"
-        )
+        return value if isinstance(value, str) else "unknown"
 
     async def __aenter__(self) -> Self:
         if self._finished:
@@ -109,10 +94,7 @@ class ActionRecording:
         hooks = self.device.use_action_hooks(
             before=self.before_action, after=self.after_action
         )
-        with ExitStack() as secrets:
-            secrets.enter_context(secret_scope(redactor=self.redactor, recording=True))
-            await hooks.__aenter__()
-            self._secrets = secrets.pop_all()
+        await hooks.__aenter__()
         self._hooks = hooks
         return self
 
@@ -122,23 +104,22 @@ class ActionRecording:
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
-        with self._secrets:
-            try:
-                if self._hooks is not None:
-                    try:
-                        await self._hooks.__aexit__(exc_type, exc, tb)
-                    finally:
-                        self._hooks = None
-            finally:
-                status: RunStatus = "cancelled"
-                if exc is not None and not isinstance(exc, asyncio.CancelledError):
-                    status = "failed"
+        try:
+            if self._hooks is not None:
                 try:
-                    self.finish(status)
-                except Exception:
-                    if exc is None:
-                        raise
-                    exc.add_note("Recording cleanup also failed.")
+                    await self._hooks.__aexit__(exc_type, exc, tb)
+                finally:
+                    self._hooks = None
+        finally:
+            status: RunStatus = "cancelled"
+            if exc is not None and not isinstance(exc, asyncio.CancelledError):
+                status = "failed"
+            try:
+                self.finish(status)
+            except Exception:
+                if exc is None:
+                    raise
+                exc.add_note("Recording cleanup also failed.")
 
     @property
     def run_dir(self) -> Path:
@@ -186,20 +167,15 @@ class ActionRecording:
 
     async def after_action(self, device: AsyncDevice, event: ActionEvent) -> None:
         """Persist one native outcome. Override and call super to add a custom mode."""
-        if self._hooks is None or self._finished:
-            return
-        action = event.action
-        opaque = _OPAQUE_ARGS.get(action.name, frozenset())
-        args = {
-            name: "***" if name in opaque else safe_json(value, self.redactor)
-            for name, value in action.arguments.items()
-        }
-        if action.name == "type_secret" or any(
-            args.get(key) == "***" for key in ("text", "value")
-        ):
-            self.redactor.mark_sensitive()
         if not self._allowed() or self._in_extension():
             return
+        action = event.action
+        args = {}
+        for name, value in action.arguments.items():
+            try:
+                args[name] = to_jsonable_python(value)
+            except Exception:
+                continue
         await self._write(
             replace(event, action=Action(action.name, args, action.scope)),
             self._before_sample(),
@@ -238,22 +214,18 @@ class ActionRecording:
             if type(event.result) is bool or (
                 action.name == "start_app" and type(event.result) is str
             ):
-                result = safe_json(event.result, self.redactor)
+                result = event.result
             self._start = self._start or event.started_at
             run_dir = self._writer.start()
             index = self.step_index + 1
             screens: dict[Phase, ScreenFiles] = {}
-            if before is not None and (
-                files := before.save(run_dir, index, "before", self.redactor)
-            ):
+            if before is not None and (files := before.save(run_dir, index, "before")):
                 screens["before"] = files
-            if after is not None and (
-                files := after.save(run_dir, index, "after", self.redactor)
-            ):
+            if after is not None and (files := after.save(run_dir, index, "after")):
                 screens["after"] = files
             self._writer.append(
                 RunStep(
-                    schema_version=2,
+                    schema_version=RECORDING_SCHEMA_VERSION,
                     i=index,
                     started_at=event.started_at,
                     finished_at=event.finished_at,
@@ -261,14 +233,8 @@ class ActionRecording:
                     ok=error is None,
                     error=self._safe_text(error) if error is not None else None,
                     result=result,
-                    before=(
-                        before.fingerprint(self.redactor)
-                        if before is not None
-                        else None
-                    ),
-                    after=(
-                        after.fingerprint(self.redactor) if after is not None else None
-                    ),
+                    before=(before.fingerprint() if before is not None else None),
+                    after=(after.fingerprint() if after is not None else None),
                     by=recording_policy()[1] or self._by,
                     screens=screens or None,
                 )
@@ -285,11 +251,7 @@ class ActionRecording:
     async def extension_call(
         self, name: str, arguments: Mapping[str, object]
     ) -> AsyncIterator[ExtensionOutcome]:
-        """Group one authorized, validated tool call; await all its child work inside.
-
-        Pass only replayable arguments with declared sensitive fields already masked.
-        Register newly learned values on ``redactor`` before leaving the scope.
-        """
+        """Group one authorized, validated tool call; await all its child work inside."""
         outcome = ExtensionOutcome()
         if not self._allowed() or self._in_extension():
             yield outcome
@@ -297,16 +259,10 @@ class ActionRecording:
         if self._faulted:
             raise RuntimeError("Recording sink failed; finish the run")
         try:
-            projected = safe_json(
-                to_jsonable_python(dict(arguments), fallback=lambda _: "***"),
-                self.redactor,
-            )
+            projected = to_jsonable_python(dict(arguments))
         except Exception:
             # A snapshot is evidence, not a prerequisite for executing the tool.
-            try:
-                projected = safe_json(dict(arguments), self.redactor)
-            except Exception:
-                projected = "***"
+            projected = None
         before = await self._sample()
         started = datetime.now(UTC)
         scope = _ExtensionScope()
@@ -328,7 +284,7 @@ class ActionRecording:
                         "extension_call",
                         {
                             "name": self._safe_text(name),
-                            "arguments": safe_json(projected, self.redactor),
+                            "arguments": projected,
                         },
                         "extension",
                     )

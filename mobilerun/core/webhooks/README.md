@@ -9,7 +9,7 @@ registration. Replaying a create with the same idempotency key does not return i
 ```python
 from mobilerun.core.webhooks import DEFAULT_WEBHOOK_EVENT, CloudWebhooks
 
-hooks = CloudWebhooks(billing="no_commerce")
+hooks = CloudWebhooks()
 endpoint = await hooks.register(
     "https://receiver.example/results",
     event_types=[DEFAULT_WEBHOOK_EVENT],
@@ -35,8 +35,8 @@ explicitly to send one.
 URL without sending it as a search query. Finding an endpoint does not grant
 ownership: inspect its `state`, `health`, and `event_types` before deciding to
 reuse it. `register` does not adopt
-an existing endpoint on conflict. URLs and signing secrets are `SecretStr` values;
-reading them in plaintext requires `.get_secret_value()`.
+an existing endpoint on conflict. URLs and signing secrets are strings and are
+omitted from endpoint representations.
 
 `validate_webhook_url(url)` performs the same validation and canonicalization as registration, without a network request. Registration distinguishes a duplicate URL, an in-progress idempotent request, and a deleted registration on replay through the typed cloud error's `code`.
 

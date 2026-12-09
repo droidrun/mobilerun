@@ -14,9 +14,8 @@ from mobilerun.cli.base import choices
 from mobilerun.cli.devices.base import device, selection
 from mobilerun.cli.devices.utils import approval
 from mobilerun.cli.devices.utils.prompts import pickers
+from mobilerun.clients.cloud.transport import client as cloud_transport
 from mobilerun.config.user_config import MobileConfig
-from mobilerun.errors.cloud import BillingRequired
-from mobilerun.models.billing import Billing
 
 CLOUD = "11111111-1111-1111-1111-111111111111"
 
@@ -97,8 +96,9 @@ class FakeRun:
 def run(monkeypatch: pytest.MonkeyPatch) -> FakeRun:
     fake = FakeRun()
     monkeypatch.setattr(selection, "AsyncMobilerun", fake.open)
+    monkeypatch.setattr(cloud_transport, "CoreMobilerun", fake.open)
     monkeypatch.setattr(
-        selection.LoginStore, "resolve_api_key", lambda self: "test-bearer"
+        cloud_transport.LoginStore, "resolve_api_key", lambda self: "test-bearer"
     )
     monkeypatch.setattr(device.ConfigLoader, "load", lambda _: MobileConfig())
     monkeypatch.setenv("MOBILERUN_BILLING", "paid")
@@ -202,13 +202,10 @@ def test_destructive_mutation_uses_one_core_confirmation(
         run.dispatch.assert_not_awaited()
 
 
-@pytest.mark.parametrize("mode", ["no_commerce", "included"])
-def test_restricted_billing_blocks_resume_even_with_yes(
-    run: FakeRun, mode: str
-) -> None:
+def test_removed_billing_option_is_rejected(run: FakeRun) -> None:
     run.metadata = record(billing_strategy="subscription")
-    result = invoke("resume", CLOUD, "--billing", mode, "--yes")
-    assert result.exit_code == 1 and "--billing paid" in result.stderr
+    result = invoke("resume", CLOUD, "--billing", "included", "--yes")
+    assert result.exit_code == 2 and "No such option" in result.stderr
     run.open.assert_not_called()
     run.dispatch.assert_not_awaited()
 
@@ -218,7 +215,7 @@ def test_paid_resume_warns_about_charges(
 ) -> None:
     run.metadata = record(billing_strategy="subscription")
     prompt = interactive(monkeypatch, accepted=True)
-    result = invoke("resume", CLOUD, "--billing", "paid")
+    result = invoke("resume", CLOUD)
     assert result.exit_code == 0, result.output
     assert f"Resumed {CLOUD}" in result.stdout
     run.cloud_device.assert_called_once_with(CLOUD)
@@ -231,19 +228,9 @@ def test_paid_resume_warns_about_charges(
 
 def test_paid_resume_still_requires_approval_noninteractively(run: FakeRun) -> None:
     run.metadata = record(billing_strategy="subscription")
-    result = invoke("resume", CLOUD, "--billing", "paid")
+    result = invoke("resume", CLOUD)
     assert result.exit_code == 1 and "--yes" in result.stderr, result.output
     run.dispatch.assert_not_awaited()
-
-
-def test_no_commerce_blocks_even_interactive_device_discovery(
-    run: FakeRun, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(device, "is_interactive", lambda: True)
-    monkeypatch.setattr(pickers, "is_interactive", lambda: True)
-    result = invoke("resume", "--billing", "no_commerce", "--yes")
-    assert result.exit_code == 1 and "no_commerce" in result.stderr
-    run.open.assert_not_called()
 
 
 def test_resume_declined_paid_consent_does_not_dispatch(
@@ -251,7 +238,7 @@ def test_resume_declined_paid_consent_does_not_dispatch(
 ) -> None:
     run.metadata = record()
     prompt = interactive(monkeypatch, accepted=False)
-    result = invoke("resume", CLOUD, "--billing", "paid")
+    result = invoke("resume", CLOUD)
     assert result.exit_code == 1 and "not approved" in result.stderr, result.output
     prompt.assert_awaited_once()
     run.dispatch.assert_not_awaited()
@@ -262,7 +249,7 @@ def test_resume_yes_supplies_explicit_consent_without_prompt(
 ) -> None:
     run.metadata = record()
     prompt = interactive(monkeypatch, accepted=False)
-    result = invoke("resume", CLOUD, "--billing", "paid", "-y")
+    result = invoke("resume", CLOUD, "-y")
     assert result.exit_code == 0, result.output
     prompt.assert_not_awaited()
     run.dispatch.assert_awaited_once_with("resume")
@@ -271,10 +258,8 @@ def test_resume_yes_supplies_explicit_consent_without_prompt(
 @pytest.mark.parametrize("strategy", ["subscription", "minute"])
 def test_resume_does_not_retry_after_dispatch(run: FakeRun, strategy: str) -> None:
     run.metadata = record(billing_strategy=strategy)
-    run.dispatch.side_effect = BillingRequired(
-        needed=Billing.PAID, given=Billing.INCLUDED, operation="Resume cloud phone"
-    )
-    result = invoke("resume", CLOUD, "--billing", "paid", "--yes")
+    run.dispatch.side_effect = RuntimeError("request failed")
+    result = invoke("resume", CLOUD, "--yes")
     assert result.exit_code == 1, result.output
     run.dispatch.assert_awaited_once_with("resume")
 

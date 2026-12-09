@@ -16,8 +16,126 @@ from mobilerun_core import (
 import mobilerun.cli.proxy as group
 from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.utils import approval
+from mobilerun.clients.cloud.transport import client as cloud_transport
 from mobilerun.core.proxy import account
 from tests.support.devices import FakeDriver
+
+
+def test_proxy_countries_json_and_filter(monkeypatch):
+    catalogue = AsyncMock(
+        return_value=[
+            SimpleNamespace(code="de", name="Germany", proxy_types=["residential"])
+        ]
+    )
+    monkeypatch.setattr(group.Proxies, "countries", catalogue)
+    result = CliRunner().invoke(
+        group.proxy, ["countries", "--type", "residential", "--json"]
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == [
+        {"country": "de", "name": "Germany", "types": ["residential"]}
+    ]
+    catalogue.assert_awaited_once_with("residential")
+
+
+def test_proxy_countries_table(monkeypatch):
+    monkeypatch.setattr(
+        group.Proxies,
+        "countries",
+        AsyncMock(
+            return_value=[
+                SimpleNamespace(
+                    code="de",
+                    name="Germany",
+                    proxy_types=["residential", "dedicated_residential"],
+                )
+            ]
+        ),
+    )
+    result = CliRunner().invoke(group.proxy, ["countries"])
+    assert result.exit_code == 0, result.output
+    assert "Germany (de)" in result.output
+    assert "residential, dedicated_residential" in result.output
+
+
+def test_proxy_countries_catalogue_reads_all_pages():
+    listing = AsyncMock(
+        side_effect=[
+            SimpleNamespace(
+                items=[SimpleNamespace(code="de")],
+                pagination=SimpleNamespace(has_next=True),
+            ),
+            SimpleNamespace(
+                items=[SimpleNamespace(code="nl")],
+                pagination=SimpleNamespace(has_next=False),
+            ),
+        ]
+    )
+
+    client = SimpleNamespace(
+        connect=SimpleNamespace(countries=SimpleNamespace(list=listing))
+    )
+    import asyncio
+
+    items = asyncio.run(group.Proxies(client=client).countries("residential"))
+    assert [item.code for item in items] == ["de", "nl"]
+    assert listing.await_args_list[1].kwargs == {
+        "page": 2,
+        "page_size": 100,
+        "type": "residential",
+    }
+
+
+@pytest.mark.parametrize("name", ["proxies", "numbers", "mailboxes"])
+def test_resource_picker_uses_command_base_url(monkeypatch, name):
+    import click
+
+    from mobilerun.cli.base import choices
+
+    seen = []
+
+    class Resource:
+        def __init__(self, *, base_url):
+            seen.append(base_url)
+
+        async def list(self, **kwargs):
+            if name == "proxies":
+                return SimpleNamespace(
+                    items=[], pagination=SimpleNamespace(has_next=False)
+                )
+            return []
+
+    monkeypatch.setattr(
+        choices,
+        {"proxies": "Proxies", "numbers": "Numbers", "mailboxes": "Mailboxes"}[name],
+        Resource,
+    )
+    ctx = click.Context(click.Command("test"))
+    ctx.params["base_url"] = "https://example.test"
+    assert getattr(choices, name)(ctx) == []
+    assert seen == ["https://example.test"]
+
+
+def test_proxy_buy_interactive_selects_type_then_country_before_confirmation(
+    monkeypatch,
+):
+    monkeypatch.setattr(group.menu, "is_interactive", lambda: True)
+    catalogue = AsyncMock(
+        return_value=[
+            SimpleNamespace(code="de", name="Germany", proxy_types=["residential"])
+        ]
+    )
+    monkeypatch.setattr(group.Proxies, "countries", catalogue)
+    picker = AsyncMock(side_effect=["residential", "de"])
+    monkeypatch.setattr(group, "select_prompt_async", picker, raising=False)
+    confirm = AsyncMock(side_effect=__import__("click").Abort())
+    monkeypatch.setattr(group, "confirm_paid_action", confirm)
+    result = CliRunner().invoke(group.proxy, ["buy"])
+    assert result.exit_code != 0
+    assert picker.await_count == 2
+    assert picker.await_args_list[1].args[1][0].label == "Germany (de)"
+    catalogue.assert_awaited_once_with("residential")
+    confirm.assert_awaited_once()
 
 
 def test_cli_lists_and_reads_only_safe_account_fields(
@@ -100,14 +218,16 @@ def test_cli_bind_uses_core_approval_and_separate_replacement_consent(
             closed.append(phone_id)
 
     monkeypatch.setattr(selection, "AsyncMobilerun", owner)
+
+    monkeypatch.setattr(cloud_transport, "CoreMobilerun", owner)
     monkeypatch.setattr(
-        selection.LoginStore, "resolve_api_key", lambda self: "test-bearer"
+        cloud_transport.LoginStore, "resolve_api_key", lambda self: "test-bearer"
     )
     monkeypatch.setattr(group.menu, "is_interactive", lambda: case == "approve")
     monkeypatch.setattr(approval, "is_interactive", lambda: False)
     prompt = AsyncMock(return_value=True)
     monkeypatch.setattr(group, "confirm_prompt_async", prompt)
-    args = ["bind", "id-1", phone_id, "--billing", "no_commerce", "--json"]
+    args = ["bind", "id-1", phone_id, "--json"]
     if case != "first_without_yes":
         args.append("--yes")
     if case == "force":

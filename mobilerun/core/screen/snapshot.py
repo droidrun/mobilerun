@@ -10,8 +10,6 @@ from pydantic import JsonValue
 from mobilerun.models.recording import Fingerprint
 from mobilerun.models.screen import ScreenView
 from mobilerun.utils.images import resize_image_to_dimensions_with_grid
-from mobilerun.utils.redaction import Redactor
-from mobilerun.utils.screen.fingerprint import unmasked_fingerprint
 
 
 @dataclass(frozen=True, repr=False)
@@ -24,11 +22,10 @@ class ScreenSnapshot:
     _targets: tuple[Element, ...] = field(repr=False)
     _first_index: int = field(repr=False)
     _fingerprint: Fingerprint | None = field(repr=False)
-    _redactor: Redactor = field(repr=False)
 
     @property
     def screenshot(self) -> bytes | None:
-        """Return the default model image, never unredacted evidence."""
+        """Return the default model image, not the native screenshot."""
         return self.render_screenshot()
 
     def render_screenshot(
@@ -36,7 +33,7 @@ class ScreenSnapshot:
     ) -> bytes | None:
         """Resize original pixels and draw the grid only in the final coordinate space."""
         size = size or self.ui.geometry.model_size
-        if self._pixels is None or size is None or self.ui.opaque:
+        if self._pixels is None or size is None:
             return None
         if normalized is None:
             normalized = self.ui.geometry.normalized
@@ -55,15 +52,10 @@ class ScreenSnapshot:
 
     @property
     def fingerprint(self) -> Fingerprint | None:
-        """Return the native observation fingerprint unless it has protected keys."""
-        if self.ui.opaque or self._fingerprint is None:
-            return None
-        return unmasked_fingerprint(
-            self._fingerprint,
-            lambda value: "***" in value or self._redactor.redact(value) != value,
-        )
+        """Return the native observation fingerprint."""
+        return self._fingerprint
 
     def to_json_data(self) -> dict[str, JsonValue]:
-        """Export redacted model data, never native targets or screenshot bytes."""
-        ui = "***" if self.ui.opaque else self.ui.model_dump(mode="json")
+        """Export model data, never native targets or screenshot bytes."""
+        ui = self.ui.model_dump(mode="json")
         return {"at": self.at.astimezone(UTC).isoformat(), "ui": cast(JsonValue, ui)}

@@ -19,7 +19,7 @@ Use `AsyncDevice` / `AsyncMobilerun` from `mobilerun_core` for the public device
 ```python
 from mobilerun.clients.cloud.resources.api_keys import ApiKeys
 
-keys = ApiKeys(billing="no_commerce")
+keys = ApiKeys(api_key="your-api-key")
 ```
 
 **Depends on / used by:** Uses shared configuration, errors, and external clients; used by core, CLI, and features.

@@ -12,14 +12,13 @@ from mobilerun_sdk import APIStatusError
 
 from mobilerun.clients.cloud.resources import mailboxes, numbers
 from mobilerun.errors import (
-    BillingError,
     CloudConflict,
     CloudServiceUnavailable,
-    CredentialFieldNotFound,
     ExpectationInconclusive,
+    IncludedCapacityUnavailable,
+    InvalidParameter,
 )
-from mobilerun.errors.base import CloudError, DeviceError, MobilerunError, is_value_safe
-from mobilerun.models.billing import Billing
+from mobilerun.errors.base import CloudError, DeviceError, MobilerunError
 from tests.support.paths import REPO_ROOT
 
 
@@ -82,15 +81,6 @@ def test_inconclusive_verdict_keeps_sensitive_details_out_of_message():
     assert isinstance(error, DeviceError)
 
 
-def test_free_text_cloud_error_is_not_value_safe():
-    assert not is_value_safe(CloudServiceUnavailable("PRIVATE-CANARY"))
-
-
-def test_value_safety_requires_a_framework_error_contract():
-    assert is_value_safe(CredentialFieldNotFound("Credential field not found"))
-    assert not is_value_safe(RuntimeError("PRIVATE-CANARY"))
-
-
 def test_number_messages_renders_only_safe_sdk_diagnostics():
     canary = "SDK-PRIVATE-CANARY"
     request = httpx.Request("GET", "https://example.invalid/numbers")
@@ -105,13 +95,8 @@ def test_number_messages_renders_only_safe_sdk_diagnostics():
     )
 
     with pytest.raises(CloudServiceUnavailable) as caught:
-        asyncio.run(
-            numbers.Numbers(billing=Billing.NO_COMMERCE, client=sdk).messages(
-                "number-id"
-            )
-        )
+        asyncio.run(numbers.Numbers(client=sdk).messages("number-id"))
     error = caught.value
-    assert is_value_safe(error)
     assert error.status == 503
     assert error.operation == "List SMS messages"
     assert error.request_id is None and "support-id" not in str(error)
@@ -124,11 +109,9 @@ def test_typed_cloud_fields_do_not_render_arbitrary_labels_or_status():
     error = CloudError(
         operation=canary, status=canary, detail=canary, request_id="invalid/value"
     )
-    assert error.value_safe
     assert error.status == error.detail == error.operation == canary
     assert canary not in str(error)
     assert "invalid/value" not in str(error)
-    assert not CloudError(canary).value_safe
 
 
 def test_unknown_cloud_error_code_is_rejected():
@@ -151,43 +134,6 @@ def test_new_cloud_operation_labels_are_retained(operation):
     )
 
 
-@pytest.mark.parametrize("bypass", ["str", "repr", "init", "args", "opted_str"])
-def test_cloud_rendering_bypasses_are_not_value_safe(bypass):
-    canary = "RENDER-PRIVATE-CANARY"
-
-    class CustomString(CloudServiceUnavailable):
-        def __str__(self):
-            return self.detail
-
-    class CustomRepr(CloudServiceUnavailable):
-        def __repr__(self):
-            return self.detail
-
-    class CustomInit(CloudServiceUnavailable):
-        def __init__(self, **kwargs):
-            super().__init__(**kwargs)
-
-    class OptedString(CustomString):
-        safe_rendering = True
-
-        def __str__(self):
-            return self.detail
-
-    error_type = {
-        "str": CustomString,
-        "repr": CustomRepr,
-        "init": CustomInit,
-        "args": CloudServiceUnavailable,
-        "opted_str": OptedString,
-    }[bypass]
-    original = error_type(status=503, detail=canary)
-
-    if bypass == "args":
-        original.args = (canary,)
-        assert canary not in str(original)
-    assert not is_value_safe(original)
-
-
 def test_private_cloud_message_is_write_once():
     original = CloudServiceUnavailable(status=503)
     message = str(original)
@@ -199,123 +145,6 @@ def test_private_cloud_message_is_write_once():
         del original._CloudError__safe_message
 
 
-@pytest.mark.parametrize(
-    "contract", ["stock", "inherited", "explicit", "payment", "purchase"]
-)
-def test_audited_or_explicit_safe_rendering_is_value_safe(contract):
-    from mobilerun.errors import PaymentRequired, PurchaseInProgress
-    from mobilerun.models.checkout import Checkout
-
-    class Inherited(CloudServiceUnavailable):
-        pass
-
-    class Explicit(CloudServiceUnavailable):
-        safe_rendering = True
-
-        def __init__(self):
-            super().__init__(status=503)
-
-        def __str__(self):
-            return super().__str__()
-
-    async def resume(timeout):
-        return None
-
-    checkout = Checkout("https://example.invalid/checkout", None, "number", "id")
-    original = {
-        "stock": lambda: CloudServiceUnavailable(status=503),
-        "inherited": lambda: Inherited(status=503),
-        "explicit": Explicit,
-        "payment": lambda: PaymentRequired(checkout, resume),
-        "purchase": lambda: PurchaseInProgress("id", checkout),
-    }[contract]()
-
-    assert is_value_safe(original)
-
-
-def test_computed_hint_is_never_trusted():
-    canary = "HINT-PRIVATE-CANARY"
-
-    class ComputedHint(CloudServiceUnavailable):
-        @property
-        def _hint(self):
-            return str(self.detail)
-
-    assert not is_value_safe(ComputedHint(status=503, detail=canary))
-
-
-@pytest.mark.parametrize(
-    "addition",
-    [
-        "method",
-        "property",
-        "classmethod",
-        "staticmethod",
-        "descriptor",
-        "getattribute",
-        "getattr",
-        "args",
-        "mutable_data",
-        "nested_behavior",
-    ],
-)
-def test_extra_subclass_behavior_is_untrusted(addition):
-    def extra(self):
-        return "not-rendering-related"
-
-    class Descriptor:
-        def __get__(self, instance, owner):
-            return "not-rendering-related"
-
-    attrs = {
-        "method": {"extra": extra},
-        "property": {"extra": property(extra)},
-        "classmethod": {"extra": classmethod(extra)},
-        "staticmethod": {"extra": staticmethod(extra)},
-        "descriptor": {"extra": Descriptor()},
-        "mutable_data": {"extra": ["not-a-constant"]},
-        "nested_behavior": {"extra": ("constant", (extra,))},
-        "getattribute": {
-            "__getattribute__": lambda self, name: object.__getattribute__(self, name)
-        },
-        "getattr": {"__getattr__": lambda self, name: None},
-        "args": {"args": property(lambda self: (CloudError.__str__(self),))},
-    }[addition]
-    custom = type("ExtraBehavior", (CloudServiceUnavailable,), attrs)
-    assert not is_value_safe(custom(status=503))
-
-
-@pytest.mark.parametrize(
-    "attrs",
-    [
-        {"retryable": True},
-        {"extra": "static-constant"},
-        {"metadata": ("retry", (1, 2.5, False, None), frozenset({"safe"}))},
-        {"__slots__": ()},
-        {"__annotations__": {"retryable": bool}, "retryable": True},
-    ],
-)
-def test_plain_constant_subclasses_are_value_safe(attrs):
-    custom = type("ConstantData", (CloudServiceUnavailable,), attrs)
-    assert is_value_safe(custom(status=503))
-
-
-@pytest.mark.parametrize("parent_behavior", [False, True])
-def test_explicit_opt_in_only_vouches_for_its_own_class(parent_behavior):
-    attrs = {"retryable": True}
-    if parent_behavior:
-        attrs["retry"] = lambda self: None
-    parent = type("Parent", (CloudServiceUnavailable,), attrs)
-
-    class OptedIn(parent):
-        safe_rendering = True
-
-        def retry(self):
-            return None
-
-    assert is_value_safe(OptedIn(status=503)) is (not parent_behavior)
-
-
 def test_static_classvar_hint_is_allowed_and_not_read_from_instance():
     from typing import ClassVar
 
@@ -324,19 +153,6 @@ def test_static_classvar_hint_is_allowed_and_not_read_from_instance():
 
     original = StaticHint(status=503)
     assert "Wait for the service to recover." in str(original)
-
-    assert is_value_safe(original)
-
-
-def test_mro_does_not_hide_behavior_after_the_cloud_base():
-    class Behavior:
-        def unrelated(self):
-            return None
-
-    class Mixed(CloudServiceUnavailable, Behavior):
-        pass
-
-    assert not is_value_safe(Mixed(status=503))
 
 
 @pytest.mark.parametrize(
@@ -352,22 +168,21 @@ def test_create_capacity_conflict(module, resource, plural, code):
         **{resource: SimpleNamespace(create=AsyncMock(side_effect=error))}
     )
     with pytest.raises(
-        BillingError if code == "included_capacity_unavailable" else CloudConflict
+        IncludedCapacityUnavailable
+        if code == "included_capacity_unavailable"
+        else CloudConflict
     ) as caught:
         if module is numbers:
-            asyncio.run(
-                numbers.Numbers(billing=Billing.PAID, client=sdk).create(country="US")
-            )
+            asyncio.run(numbers.Numbers(client=sdk).create(country="US"))
         else:
-            asyncio.run(module.Mailboxes(billing=Billing.PAID, client=sdk).create())
-    assert is_value_safe(caught.value)
+            asyncio.run(module.Mailboxes(client=sdk).create())
     if code == "included_capacity_unavailable":
         assert f"No included {plural} left" in str(caught.value)
         if resource == "numbers":
             assert "No included phone numbers left for US." in str(caught.value)
         assert 'plan="auto"' in str(caught.value)
         assert 'plan="rent"' in str(caught.value)
-        assert 'billing="paid"' in str(caught.value)
+        assert "billing" not in str(caught.value)
     else:
         assert "Wait for the current operation" in str(caught.value)
 
@@ -390,7 +205,6 @@ def test_capacity_country_is_validated_before_rendering(country, expected):
     from mobilerun.errors import IncludedCapacityUnavailable
 
     error = IncludedCapacityUnavailable("number", country=country)
-    assert is_value_safe(error)
     assert error.country == expected
     assert (f"for {expected}." if expected else "for the requested country.") in str(
         error
@@ -399,20 +213,11 @@ def test_capacity_country_is_validated_before_rendering(country, expected):
 
 
 def test_capacity_country_from_client_never_renders_arbitrary_text():
-    request = httpx.Request("POST", "https://example.test")
-    error = APIStatusError(
-        "PRIVATE-BACKEND",
-        response=httpx.Response(409, request=request),
-        body={"code": "included_capacity_unavailable"},
-    )
-    sdk = SimpleNamespace(numbers=SimpleNamespace(create=AsyncMock(side_effect=error)))
-    with pytest.raises(BillingError) as caught:
-        asyncio.run(
-            numbers.Numbers(billing=Billing.INCLUDED, client=sdk).create(
-                country="PRIVATE-COUNTRY"
-            )
-        )
-    assert is_value_safe(caught.value)
+    create = AsyncMock()
+    sdk = SimpleNamespace(numbers=SimpleNamespace(create=create))
+    with pytest.raises(InvalidParameter) as caught:
+        asyncio.run(numbers.Numbers(client=sdk).create(country="PRIVATE-COUNTRY"))
+    create.assert_not_awaited()
     assert "PRIVATE" not in str(caught.value)
 
 

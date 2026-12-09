@@ -1,7 +1,6 @@
 """CLI contracts for mailbox, phone number and proxy resources."""
 
 import json
-import traceback
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, Mock
 
@@ -14,7 +13,6 @@ import mobilerun.cli.phone_number as number_commands
 from mobilerun.cli.app import cli
 from mobilerun.cli.mailbox import Mailbox
 from mobilerun.cli.phone_number import PhoneNumber
-from mobilerun.models.billing import Billing
 
 
 @pytest.fixture
@@ -44,21 +42,16 @@ def fake_resource_retrieval(monkeypatch):
     ],
     ids=["number", "mailbox"],
 )
-@pytest.mark.parametrize(
-    "billing", [None, "paid", "included"], ids=["default", "paid", "included"]
-)
-def test_cli_create_billing(
-    monkeypatch, fake_resource_retrieval, group, module, constructor, billing
+def test_cli_create_without_billing(
+    monkeypatch, fake_resource_retrieval, group, module, constructor
 ):
     create = AsyncMock(return_value=NS(id="resource-id"))
     monkeypatch.setattr(module, constructor, create)
     args = [group, "create", "--yes"]
-    if billing:
-        args += ["--billing", billing]
     result = CliRunner().invoke(cli, args)
     assert result.exit_code == 0, result.output
     assert f"Created {group} resource-id" in result.stdout
-    assert create.await_args.kwargs["billing"] == (billing or "paid")
+    assert "billing" not in create.await_args.kwargs
     assert create.await_args.kwargs["keep"] is True
 
 
@@ -107,16 +100,11 @@ def test_codes_are_only_explicit_cli_output(monkeypatch, group, command, resourc
 
 
 @pytest.mark.parametrize("group", ["number", "mailbox"])
-def test_create_invalid_billing_is_usage_error(group):
-    canary = "invalid-billing-canary"
-    args = [group, "create", "--yes", "--billing", canary]
+def test_create_rejects_removed_billing_option(group):
+    args = [group, "create", "--yes", "--billing", "paid"]
     result = CliRunner().invoke(cli, args)
     assert result.exit_code == 2
-    assert canary not in result.output
-    assert all(mode in result.output for mode in ("no_commerce", "included", "paid"))
-    with pytest.raises(click.BadParameter) as caught:
-        CliRunner().invoke(cli, args, standalone_mode=False, catch_exceptions=False)
-    assert canary not in "".join(traceback.format_exception(caught.value))
+    assert "No such option" in result.output
 
 
 @pytest.mark.parametrize(
@@ -137,12 +125,10 @@ def test_included_creation_does_not_prompt(
     prompt = AsyncMock(side_effect=AssertionError("included plan never prompts"))
     monkeypatch.setattr(safety, "confirm_prompt_async", prompt)
     args = ["--country", "US"] if group == "number" else []
-    result = CliRunner().invoke(
-        cli, [group, "create", "--billing", "included", "--plan", "included", *args]
-    )
+    result = CliRunner().invoke(cli, [group, "create", "--plan", "included", *args])
     assert result.exit_code == 0
     prompt.assert_not_awaited()
-    assert create.await_args.kwargs["billing"] is Billing.INCLUDED
+    assert create.await_args.kwargs["plan"] == "included"
 
 
 @pytest.fixture
@@ -177,10 +163,8 @@ def cloud(monkeypatch):
     )
 
 
-def test_bind_passes_ids_billing_and_outputs_json(cloud):
-    result = CliRunner().invoke(
-        cli, ["number", "bind", "num-1", "dev-1", "--billing", "included", "--json"]
-    )
+def test_bind_passes_ids_and_outputs_json(cloud):
+    result = CliRunner().invoke(cli, ["number", "bind", "num-1", "dev-1", "--json"])
     assert result.exit_code == 0, result.output
     assert json.loads(result.output) == {
         "id": "num-1",
@@ -188,7 +172,7 @@ def test_bind_passes_ids_billing_and_outputs_json(cloud):
         "number_id": "num-1",
         "device_id": "dev-1",
     }
-    cloud.owner.assert_called_once_with(billing=Billing.INCLUDED)
+    cloud.owner.assert_called_once_with()
     cloud.capabilities.assert_awaited_once_with("dev-1")
     cloud.bind.assert_awaited_once_with("dev-1", number_id="num-1")
     cloud.unbind.assert_not_awaited()
@@ -215,12 +199,12 @@ def test_unbind_resolves_number_and_outputs_json(cloud):
     cloud.current.return_value.binding = NS(number_id="num-1")
     result = CliRunner().invoke(
         cli,
-        ["number", "unbind", "num-1", "--billing", "no_commerce", "--json", "--yes"],
+        ["number", "unbind", "num-1", "--json", "--yes"],
     )
     assert result.exit_code == 0, result.output
     assert json.loads(result.output) == [{"id": "num-1", "status": "unbound"}]
     cloud.retrieve.assert_awaited_once_with("num-1")
-    cloud.owner.assert_called_once_with(billing=Billing.NO_COMMERCE)
+    cloud.owner.assert_called_once_with()
     cloud.unbind.assert_awaited_once_with("dev-1")
     cloud.current.assert_awaited_once_with("dev-1")
 
@@ -246,7 +230,7 @@ def test_commands_are_in_number_menu():
     assert {"bind", "unbind"} <= names
 
 
-def test_proxy_list_paginates_and_status_is_value_safe(monkeypatch):
+def test_proxy_list_paginates_and_status_omits_password(monkeypatch):
     from mobilerun.clients.cloud.resources import proxies
 
     listing = AsyncMock(
@@ -310,7 +294,7 @@ def test_proxy_list_paginates_and_status_is_value_safe(monkeypatch):
     assert "never-print" not in result.output
 
 
-def test_proxy_buy_passes_explicit_billing_and_redacts_credentials(monkeypatch):
+def test_proxy_buy_omits_credentials(monkeypatch):
     from mobilerun.clients.cloud.resources import proxies
 
     buy = AsyncMock(
@@ -325,13 +309,11 @@ def test_proxy_buy_passes_explicit_billing_and_redacts_credentials(monkeypatch):
         )
     )
     monkeypatch.setattr(proxies.Proxies, "buy", buy)
-    result = CliRunner().invoke(
-        cli, ["proxy", "buy", "--country", "DE", "--billing", "paid", "--yes"]
-    )
+    result = CliRunner().invoke(cli, ["proxy", "buy", "--country", "DE", "--yes"])
     assert result.exit_code == 0
     assert result.output == "✓ Bought proxy new (DE)\n"
     buy.assert_awaited_once_with(
-        "DE",
+        "de",
         type="residential",
         checkout="browser",
         payment_timeout=600,

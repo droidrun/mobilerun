@@ -7,8 +7,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from pydantic import ValidationError
 
-from mobilerun.config.settings import Settings
-from mobilerun.models import Billing
+from mobilerun.models.recording import RECORDING_SCHEMA_VERSION
 from mobilerun.utils.timestamps import to_api_timestamp
 
 
@@ -94,14 +93,14 @@ def test_run_schema_serializes_utc_and_round_trips_json_values() -> None:
 
     t = datetime(2026, 1, 1, 2, tzinfo=timezone(timedelta(hours=2)))
     record = RunRecord(
-        schema_version=2,
+        schema_version=RECORDING_SCHEMA_VERSION,
         run_id="a1",
         kind="recording",
         device=DeviceInfo(platform="android", identifier="local"),
         started_at=t,
     )
     step = RunStep(
-        schema_version=2,
+        schema_version=RECORDING_SCHEMA_VERSION,
         i=1,
         started_at=t,
         finished_at=t + timedelta(seconds=1),
@@ -128,7 +127,7 @@ def test_run_step_rejects_invalid_input(override) -> None:
 
     now = datetime.now(timezone.utc)
     values = dict(
-        schema_version=2,
+        schema_version=RECORDING_SCHEMA_VERSION,
         i=1,
         started_at=now,
         finished_at=now,
@@ -139,8 +138,3 @@ def test_run_step_rejects_invalid_input(override) -> None:
     )
     with pytest.raises(ValidationError):
         RunStep.model_validate(values | override)
-
-
-def test_billing_setting_is_enum(monkeypatch):
-    monkeypatch.setenv("MOBILERUN_BILLING", "paid")
-    assert Settings().MOBILERUN_BILLING is Billing.PAID

@@ -43,7 +43,7 @@ def _command(handler: Handler, *, mode: Literal["device", "cloud", "run"]) -> Co
         identifier, kind = device_target(arg or flag, config, kind)
         if not identifier and not is_interactive():
             raise click.UsageError(
-                "Pass DEVICE or --device, or set a default with `mobilerun device connect`."
+                "Pass DEVICE or --device, or set a default with `mobilerun device set-default`."
             )
 
         async with open_client(

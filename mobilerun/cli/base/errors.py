@@ -26,6 +26,7 @@ from mobilerun_core import (
 from mobilerun_core.errors import CloudRequestError
 
 from mobilerun.cli.base import render
+from mobilerun.clients.cloud.transport.error_mapper import CloudErrorMapper
 from mobilerun.errors.base import MobilerunError
 from mobilerun.errors.cloud import CloudAuthRequired
 
@@ -56,13 +57,6 @@ _STATUS_HINTS = {
     409: "Check the resource state and resolve the conflict before retrying.",
     422: "Check the input fields and validation details.",
     429: "Wait before retrying; follow Retry-After when provided.",
-}
-_VALIDATION_REASONS = {
-    "missing": "A required field is missing",
-    "uuid_parsing": "An ID is not a valid UUID",
-    "string_type": "A field must be text",
-    "int_parsing": "A field must be an integer",
-    "bool_parsing": "A field must be a boolean",
 }
 _RETRY_AFTER = re.compile(
     r"[0-9]{1,10}|(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), [0-9]{2} "
@@ -99,30 +93,9 @@ def safe_error_message(error: BaseException) -> str:
             retry_after = response.headers.get("Retry-After", "").strip()
             if _RETRY_AFTER.fullmatch(retry_after):
                 parts.append(f"Retry-After: {retry_after}.")
-            if status in {400, 422} and response.is_stream_consumed:
-                # Never echo server messages, field names, or submitted values.
-                try:
-                    body = response.json() if len(response.content) <= 65536 else None
-                except (ValueError, RecursionError, httpx.ResponseNotRead):
-                    body = None
-                details = (
-                    body.get("details", body.get("detail"))
-                    if isinstance(body, dict)
-                    else None
-                )
-                if isinstance(details, list) and details:
-                    reasons = []
-                    for entry in details[:5]:
-                        code = entry.get("type") if isinstance(entry, dict) else None
-                        reason = (
-                            _VALIDATION_REASONS.get(code)
-                            if isinstance(code, str)
-                            else None
-                        )
-                        reasons.append(reason or "A field failed validation")
-                    if len(details) > 5:
-                        reasons.append(f"{len(details) - 5} more")
-                    parts.append(f"Validation: {'; '.join(reasons)}.")
+            if reason := CloudErrorMapper.validation_reason(error):
+                parts.append(reason)
+
         else:
             parts.append(_line(error))
             status = error.status_code

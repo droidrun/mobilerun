@@ -1,19 +1,27 @@
 """SDK operations for Mobilerun Connect proxies."""
 
+import re
 from functools import partial
-from typing import Literal, TypedDict, Unpack
+from typing import TypedDict, Unpack, get_args
 
 from mobilerun_sdk import AsyncMobilerun
+from mobilerun_sdk.types.connect.country_list_response import Item as Country
 from mobilerun_sdk.types.connect.proxy_buy_response import ProxyBuyResponse
 from mobilerun_sdk.types.connect.proxy_list_params import ProxyListParams
 from mobilerun_sdk.types.connect.proxy_list_response import ProxyListResponse
 from mobilerun_sdk.types.connect.proxy_retrieve_response import ProxyRetrieveResponse
 
 from mobilerun.clients.cloud.billing.checkout import PaymentFlow
-from mobilerun.clients.cloud.billing.policy import validate_create_params
-from mobilerun.clients.cloud.resources.base import CloudResource
-from mobilerun.models.billing import Billing
+from mobilerun.clients.cloud.resources.base import (
+    CloudResource,
+    validate_id,
+    validate_literal,
+    validate_positive_int,
+    validate_timeout,
+)
+from mobilerun.errors.base import InvalidParameter
 from mobilerun.models.checkout import CheckoutCallback, PaymentSnapshot
+from mobilerun.models.proxy import ProxyProductType
 from mobilerun.utils.checkout.presentation import CheckoutMode, checkout_callback
 
 
@@ -24,16 +32,48 @@ class BuyParams(TypedDict, total=False):
 class Proxies(CloudResource):
     """Operate on the Connect proxies of one cloud account."""
 
+    async def countries(self, type: ProxyProductType | None = None) -> list[Country]:
+        """Read all pages of the Connect coverage catalogue."""
+        if type is not None:
+            validate_literal(type, "type", get_args(ProxyProductType))
+        items: list[Country] = []
+        async with self._request("Proxies.countries") as sdk:
+            page = 1
+            while True:
+                if type is None:
+                    result = await sdk.connect.countries.list(page=page, page_size=100)
+                else:
+                    result = await sdk.connect.countries.list(
+                        page=page, page_size=100, type=type
+                    )
+                items.extend(result.items)
+                if not result.pagination.has_next:
+                    return items
+                page += 1
+
     async def list(
         self,
         *,
-        billing: Billing | str | None = None,
         included_only: bool = False,
         **params: Unpack[ProxyListParams],
     ) -> ProxyListResponse:
         """List one proxy page, optionally filtering items without changing pagination."""
-        mode = self._authorize("Proxies.list", billing)
-        async with self._request("Proxies.list", mode) as sdk:
+        if "country" in params:
+            self._country(params["country"])
+        if not isinstance(included_only, bool):
+            raise InvalidParameter("included_only", "use a boolean")
+        for key in ("page", "page_size"):
+            if key in params:
+                validate_positive_int(params[key], key)
+        if "type" in params and (
+            not isinstance(params["type"], list)
+            or any(
+                not isinstance(item, str) or item not in get_args(ProxyProductType)
+                for item in params["type"]
+            )
+        ):
+            raise InvalidParameter("type", "use a list of supported proxy types")
+        async with self._request("Proxies.list") as sdk:
             response = await sdk.connect.proxies.list(**params)
         if included_only:
             return response.model_copy(
@@ -47,41 +87,39 @@ class Proxies(CloudResource):
             )
         return response
 
-    async def retrieve(
-        self, id: str, *, billing: Billing | str | None = None
-    ) -> ProxyRetrieveResponse:
+    async def retrieve(self, id: str) -> ProxyRetrieveResponse:
         """Retrieve a proxy."""
-        mode = self._authorize("Proxies.retrieve", billing)
-        async with self._request("Proxies.retrieve", mode) as sdk:
+        validate_id(id, "id")
+        async with self._request("Proxies.retrieve") as sdk:
             return await sdk.connect.proxies.retrieve(id)
 
-    async def cancel(self, id: str, *, billing: Billing | str | None = None) -> None:
+    async def cancel(self, id: str) -> None:
         """Cancel a Connect proxy and release its provisioning."""
-        mode = self._authorize("Proxies.cancel", billing)
-        async with self._request("Proxies.cancel", mode) as sdk:
+        validate_id(id, "id")
+        async with self._request("Proxies.cancel") as sdk:
             await sdk.connect.proxies.cancel(id)
 
     async def buy(
         self,
         country: str,
         *,
-        billing: Billing | str | None = None,
-        type: Literal["dedicated_residential", "residential", "mobile"] = "residential",
+        type: ProxyProductType = "residential",
         on_checkout: CheckoutCallback | None = None,
         checkout: CheckoutMode = "error",
         payment_timeout: float = 600,
         **params: Unpack[BuyParams],
     ) -> ProxyBuyResponse:
         """Purchase Connect proxy capacity or hand off checkout for the new proxy."""
-        mode = self._authorize("Proxies.buy", billing)
+        self._country(country)
+        validate_literal(type, "type", get_args(ProxyProductType))
         on_checkout = checkout_callback(checkout, on_checkout)
-        validate_create_params(params)
+        validate_timeout(payment_timeout)
+        if "name" in params and not isinstance(params["name"], str):
+            raise InvalidParameter("name", "use a string")
         unknown = params.keys() - BuyParams.__annotations__.keys()
         if unknown:
-            raise TypeError(
-                f"Unexpected purchase options: {', '.join(sorted(unknown))}"
-            )
-        async with self._request("Proxies.buy", mode) as sdk:
+            raise InvalidParameter("purchase options", "only name is supported")
+        async with self._request("Proxies.buy") as sdk:
             response = await sdk.connect.proxies.buy(
                 country=country, type=type, **params
             )
@@ -96,10 +134,14 @@ class Proxies(CloudResource):
     async def _resume_checkout(
         self, proxy_id: str, timeout: float
     ) -> ProxyRetrieveResponse:
-        mode = self._authorize("Proxies.resume_checkout", Billing.NO_COMMERCE)
-        async with self._request("Proxies.resume_checkout", mode) as sdk:
+        async with self._request("Proxies.resume_checkout") as sdk:
             await self._payment_flow(sdk, proxy_id).wait_until_active(timeout=timeout)
             return await sdk.connect.proxies.retrieve(proxy_id)
+
+    @staticmethod
+    def _country(value: object) -> None:
+        if not isinstance(value, str) or not re.fullmatch(r"[a-z]{2}", value):
+            raise InvalidParameter("country", "use a two-letter lowercase country code")
 
     @staticmethod
     def _payment_flow(sdk: AsyncMobilerun, proxy_id: str) -> PaymentFlow:

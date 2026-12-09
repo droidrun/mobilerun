@@ -12,7 +12,9 @@ from mobilerun.cli.devices.utils.targets import adb_tcp_address
 from mobilerun.config.loader import ConfigLoader
 
 
-@click.command()
+@click.command(
+    name="unset-default", short_help="Clear the default or disconnect a network device."
+)
 @click.argument("target", required=False)
 @click.option("--config", "config_path", type=click.Path(exists=True, dir_okay=False))
 @run_command

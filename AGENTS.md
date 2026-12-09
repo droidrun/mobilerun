@@ -67,7 +67,7 @@ the module that uses them. Feature packages (`macro/`, `mcp/`, `skills/`,
 | Action or screen recording | `mobilerun/core/runs/` |
 | Macro error | `mobilerun/macro/errors.py` |
 | Core tunable (e.g. webhook page size) | `mobilerun/config/settings.py` |
-| Framework core helper (e.g. redaction) | `mobilerun/utils/` |
+| Framework core helper (e.g. verification-code extraction) | `mobilerun/utils/` |
 | Framework cloud account adapter | `mobilerun/clients/cloud/resources/` |
 | Proxy CLI command | `mobilerun/cli/proxy.py` |
 | Webhook CLI command | `mobilerun/cli/webhook.py` |
@@ -162,11 +162,8 @@ security checks (`bandit -r mobilerun`, `safety scan`) and external docs updates
 - Use `async with` for core handles or `aclose()` when managing them manually.
   Close framework resources through their own APIs. Release resources created
   in this run, not resources supplied by ID; preserve ownership on reuse.
-- Billing defaults to `paid`; `MOBILERUN_BILLING` changes the default and an
-  explicit `billing=` argument overrides both.
-  Respect guards in `mobilerun/clients/cloud/billing/policy.py`; `no_commerce` blocks
-  purchases.
-- Never expose secret values in logs, exceptions or representations. Cloud tasks
+- Masking and redaction are temporarily removed. Omit secrets from diagnostic
+  output rather than masking them. Cloud tasks
   use vault references from `CloudCredentials`, not local credential values.
 - CLI commands should prompt for missing values when interactive, confirm paid
   or destructive actions, and support `--yes` and non-interactive operation.

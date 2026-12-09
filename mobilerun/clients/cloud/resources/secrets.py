@@ -1,15 +1,16 @@
 """Bound vault SDK operations; package and cache policy belongs to core."""
 
 import builtins
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from typing import Literal
+from typing import Literal, cast, get_args, get_type_hints
 
 from mobilerun_sdk.types.credential_list_response import Item
 from mobilerun_sdk.types.credentials.package_create_response import (
     PackageCreateResponse,
 )
 from mobilerun_sdk.types.credentials.package_list_response import Data
+from mobilerun_sdk.types.credentials.packages.credential_create_params import Field
 from mobilerun_sdk.types.credentials.packages.credential_create_response import (
     CredentialCreateResponse,
 )
@@ -25,11 +26,12 @@ from mobilerun_sdk.types.credentials.packages.credentials.field_delete_response 
 from mobilerun_sdk.types.credentials.packages.credentials.field_update_response import (
     FieldUpdateResponse,
 )
+from pydantic import SecretStr
 
-from mobilerun.clients.cloud.resources.base import CloudResource
+from mobilerun.clients.cloud.resources.base import CloudResource, validate_id
 from mobilerun.errors import CloudAPIError
-from mobilerun.models.billing import Billing
-from mobilerun.utils.redaction import secret_scope
+from mobilerun.errors.base import InvalidParameter
+from mobilerun.utils.network.quiet import quiet_transport_logs
 
 FieldType = Literal[
     "email",
@@ -39,7 +41,12 @@ FieldType = Literal[
     "phone_number",
     "two_factor_secret",
     "backup_codes",
+    "cc_number",
+    "cc_exp",
+    "cc_csc",
+    "cc_name",
 ]
+FIELD_TYPES = frozenset(get_args(get_type_hints(Field)["field_type"]))
 
 
 class Vault(CloudResource):
@@ -47,8 +54,8 @@ class Vault(CloudResource):
 
     @staticmethod
     @contextmanager
-    def _secret_write(*values: str) -> Iterator[None]:
-        with secret_scope(*values):
+    def _secret_write() -> Iterator[None]:
+        with quiet_transport_logs("mobilerun_sdk._base_client"):
             try:
                 yield
             except CloudAPIError as error:
@@ -56,10 +63,9 @@ class Vault(CloudResource):
                 error.__cause__ = error.__context__ = None
                 raise
 
-    async def list(self, *, billing: Billing | str | None = None) -> list[Item]:
+    async def list(self) -> list[Item]:
         """List all credential pages."""
-        mode = self._authorize("Vault.list", billing)
-        async with self._request("Vault.list", mode) as sdk:
+        async with self._request("Vault.list") as sdk:
             items, page = [], 1
             while True:
                 response = await sdk.credentials.list(page=page)
@@ -68,83 +74,102 @@ class Vault(CloudResource):
                     return items
                 page += 1
 
-    async def list_package(
-        self, package: str, *, billing: Billing | str | None = None
-    ) -> builtins.list[Data]:
+    async def list_package(self, package: str) -> builtins.list[Data]:
         """List credentials in one package."""
-        mode = self._authorize("Vault.list_package", billing)
-        async with self._request("Vault.list_package", mode) as sdk:
+        validate_id(package, "package")
+        async with self._request("Vault.list_package") as sdk:
             return (await sdk.credentials.packages.list(package)).data
 
-    async def create_package(
-        self, package: str, *, billing: Billing | str | None = None
-    ) -> PackageCreateResponse:
+    async def create_package(self, package: str) -> PackageCreateResponse:
         """Create a vault package."""
-        mode = self._authorize("Vault.create_package", billing)
-        async with self._request("Vault.create_package", mode) as sdk:
+        validate_id(package, "package")
+        async with self._request("Vault.create_package") as sdk:
             return await sdk.credentials.packages.create(package_name=package)
 
     async def save(
         self,
         package: str,
         name: str,
-        fields: dict[FieldType, str],
-        *,
-        billing: Billing | str | None = None,
+        fields: Mapping[str, str | SecretStr],
     ) -> CredentialCreateResponse:
         """Save a credential in an existing package."""
-        mode = self._authorize("Vault.save", billing)
-        with self._secret_write(*fields.values()):
-            async with self._request("Vault.save", mode) as sdk:
+        self.validate_fields(package, name, fields)
+        with self._secret_write():
+            async with self._request("Vault.save") as sdk:
                 return await sdk.credentials.packages.credentials.create(
                     package,
                     credential_name=name,
                     fields=[
-                        {"field_type": key, "value": value}
+                        {
+                            "field_type": cast(FieldType, key),
+                            "value": self._wire_value(value),
+                        }
                         for key, value in fields.items()
                     ],
                 )
+
+    @staticmethod
+    def _wire_value(value: str | SecretStr) -> str:
+        return value.get_secret_value() if isinstance(value, SecretStr) else value
+
+    @staticmethod
+    def validate_fields(
+        package: str, name: str, fields: Mapping[str, str | SecretStr]
+    ) -> None:
+        """Check a complete credential before starting a multi-request write."""
+        validate_id(package, "package")
+        validate_id(name, "name")
+        if not isinstance(fields, Mapping) or any(
+            not isinstance(key, str)
+            or key not in FIELD_TYPES
+            or not isinstance(value, (str, SecretStr))
+            for key, value in fields.items()
+        ):
+            raise InvalidParameter(
+                "fields", "use supported field types and string values"
+            )
 
     async def create_field(
         self,
         package: str,
         name: str,
-        field: FieldType,
-        value: str,
-        *,
-        billing: Billing | str | None = None,
+        field: str,
+        value: str | SecretStr,
     ) -> FieldCreateResponse:
         """Add a credential field."""
-        mode = self._authorize("Vault.create_field", billing)
-        with self._secret_write(value):
-            async with self._request("Vault.create_field", mode) as sdk:
+        self.validate_field(package, name, field, value)
+        with self._secret_write():
+            async with self._request("Vault.create_field") as sdk:
                 return await sdk.credentials.packages.credentials.fields.create(
-                    name, package_name=package, field_type=field, value=value
+                    name,
+                    package_name=package,
+                    field_type=cast(FieldType, field),
+                    value=self._wire_value(value),
                 )
 
     async def update(
         self,
         package: str,
         name: str,
-        field: FieldType,
-        value: str,
-        *,
-        billing: Billing | str | None = None,
+        field: str,
+        value: str | SecretStr,
     ) -> FieldUpdateResponse:
         """Update a credential field."""
-        mode = self._authorize("Vault.update", billing)
-        with self._secret_write(value):
-            async with self._request("Vault.update", mode) as sdk:
+        self.validate_field(package, name, field, value)
+        with self._secret_write():
+            async with self._request("Vault.update") as sdk:
                 return await sdk.credentials.packages.credentials.fields.update(
-                    field, package_name=package, credential_name=name, value=value
+                    cast(FieldType, field),
+                    package_name=package,
+                    credential_name=name,
+                    value=self._wire_value(value),
                 )
 
-    async def delete(
-        self, package: str, name: str, *, billing: Billing | str | None = None
-    ) -> CredentialDeleteResponse:
+    async def delete(self, package: str, name: str) -> CredentialDeleteResponse:
         """Delete a credential."""
-        mode = self._authorize("Vault.delete", billing)
-        async with self._request("Vault.delete", mode) as sdk:
+        validate_id(package, "package")
+        validate_id(name, "name")
+        async with self._request("Vault.delete") as sdk:
             return await sdk.credentials.packages.credentials.delete(
                 name, package_name=package
             )
@@ -153,13 +178,23 @@ class Vault(CloudResource):
         self,
         package: str,
         name: str,
-        field: FieldType,
-        *,
-        billing: Billing | str | None = None,
+        field: str,
     ) -> FieldDeleteResponse:
         """Delete one credential field."""
-        mode = self._authorize("Vault.delete_field", billing)
-        async with self._request("Vault.delete_field", mode) as sdk:
+        self.validate_field(package, name, field, "")
+        async with self._request("Vault.delete_field") as sdk:
             return await sdk.credentials.packages.credentials.fields.delete(
-                field, package_name=package, credential_name=name
+                cast(FieldType, field), package_name=package, credential_name=name
             )
+
+    @staticmethod
+    def validate_field(
+        package: str, name: str, field: str, value: str | SecretStr
+    ) -> None:
+        """Check a single field before opening a request."""
+        validate_id(package, "package")
+        validate_id(name, "name")
+        if not isinstance(field, str) or field not in FIELD_TYPES:
+            raise InvalidParameter("field", "use a supported field type")
+        if not isinstance(value, (str, SecretStr)):
+            raise InvalidParameter("value", "use a string")

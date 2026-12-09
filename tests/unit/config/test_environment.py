@@ -1,31 +1,19 @@
-"""Environment settings are read on demand; secret snapshots mask their values."""
+"""Environment settings are read on demand."""
 
-import traceback
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
-from mobilerun.config import env, settings
+from mobilerun.clients.local.login_store import LoginStore
+from mobilerun.config import settings
 from mobilerun.config.user_config import MobileConfig
 
 
 @pytest.mark.parametrize("value", ["invalid-billing-canary", ""])
-def test_billing_setting_rejects_invalid_values_without_echoing_input(
-    monkeypatch, value
-):
+def test_obsolete_billing_environment_does_not_prevent_startup(monkeypatch, value):
     monkeypatch.setenv("MOBILERUN_BILLING", value)
-    with pytest.raises(ValidationError) as caught:
-        settings.get_settings()
-    error = caught.value
-    for rendered in (str(error), "".join(traceback.format_exception(error))):
-        assert "MOBILERUN_BILLING" in rendered
-        assert "input_value" not in rendered
-        assert not value or value not in rendered
-    assert not value or value not in error.json()
-    [issue] = error.errors()
-    assert issue["loc"] == ("MOBILERUN_BILLING",)
-    assert issue.get("input") != value
+    assert settings.get_settings().MOBILERUN_WEBHOOK_PAGE_SIZE > 0
 
 
 @pytest.mark.parametrize(
@@ -164,19 +152,21 @@ def test_configurable_defaults_are_typed_fields_and_read_fresh(monkeypatch):
     assert current.MOBILERUN_AGENTS["custom"].skills == ("global", "project")
 
 
-def test_base_secrets_cover_cloud_environment(monkeypatch):
+def test_cloud_environment_is_read_fresh(monkeypatch, tmp_path):
+    store = LoginStore(tmp_path / "login.json")
+    store.save({"api_key": "saved-placeholder"})
     monkeypatch.setenv("MOBILERUN_API_KEY", "secret-placeholder-one")
     monkeypatch.setenv("MOBILERUN_DEVICE_TOKEN", "two")
-    snapshot = env.get_secrets()
-    assert snapshot.MOBILERUN_API_KEY.get_secret_value() == "secret-placeholder-one"
-    assert env.secret_value(snapshot.MOBILERUN_API_KEY) == "secret-placeholder-one"
-    assert snapshot.MOBILERUN_DEVICE_TOKEN.get_secret_value() == "two"
-    assert "secret-placeholder-one" not in repr(snapshot)
+    current = settings.get_settings()
+    assert current.MOBILERUN_API_KEY == SecretStr("secret-placeholder-one")
+    assert "secret-placeholder-one" not in repr(current)
+    assert store.resolve_api_key() == SecretStr("secret-placeholder-one")
     monkeypatch.setenv("MOBILERUN_API_KEY", "secret-placeholder-changed")
-    assert (
-        env.get_secrets().MOBILERUN_API_KEY.get_secret_value()
-        == "secret-placeholder-changed"
-    )
+    assert store.resolve_api_key() == SecretStr("secret-placeholder-changed")
+    monkeypatch.delenv("MOBILERUN_API_KEY")
+    assert store.resolve_api_key() == SecretStr("saved-placeholder")
+    monkeypatch.setenv("MOBILERUN_API_KEY", "")
+    assert store.resolve_api_key() == SecretStr("saved-placeholder")
 
 
 def test_saved_portal_token_is_platform_scoped_until_environment_override(monkeypatch):
@@ -191,15 +181,3 @@ def test_saved_portal_token_is_platform_scoped_until_environment_override(monkey
     monkeypatch.setenv("MOBILERUN_DEVICE_TOKEN", "override-placeholder")
     assert device.resolve_auth_token("android") == "override-placeholder"
     assert device.resolve_auth_token("ios") == "override-placeholder"
-
-
-@pytest.mark.parametrize("name", env.Secrets.model_fields)
-def test_secrets_are_aliased_and_masked(monkeypatch, name):
-    monkeypatch.setenv(name, "sensitive-placeholder")
-    snapshot = env.get_secrets()
-    field = getattr(snapshot, name)
-    assert field.get_secret_value() == "sensitive-placeholder"
-    assert "sensitive-placeholder" not in str(field)
-    assert "sensitive-placeholder" not in repr(field)
-    assert "sensitive-placeholder" not in repr(snapshot)
-    assert "sensitive-placeholder" not in str(snapshot)

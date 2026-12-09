@@ -22,7 +22,7 @@ _COMMANDS = {
     "credentials": (
         "mobilerun.cli.credentials",
         "credentials",
-        "Manage vault credentials for agent tasks.",
+        "Manage saved credentials for agents and macros.",
     ),
     "workspace": (
         "mobilerun.cli.workspace",

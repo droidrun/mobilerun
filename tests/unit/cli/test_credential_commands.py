@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from click.testing import CliRunner
+from pydantic import SecretStr
 
 import mobilerun.cli.credentials as group
 from mobilerun.cli.app import cli
@@ -78,7 +79,7 @@ def test_login_flow(monkeypatch, tmp_path):
         "fetch_session",
         AsyncMock(return_value={"user": {"email": "tester@example.test"}}),
     )
-    result = CliRunner().invoke(cli, ["account", "login", "--billing", "included"])
+    result = CliRunner().invoke(cli, ["account", "login"])
     assert result.exit_code == 0, result.output
     assert "Logged in as tester@example.test." in result.output
 
@@ -96,6 +97,18 @@ def test_logout_states(monkeypatch, state, expected):
 
 
 def test_status_states(monkeypatch):
+    from mobilerun.core.workspace import Workspace
+    from mobilerun.models import WorkspaceInfo
+
+    monkeypatch.setattr(
+        Workspace,
+        "info",
+        AsyncMock(
+            return_value=WorkspaceInfo(
+                owner_id="owner", user_id="123", auth_method="session"
+            )
+        ),
+    )
     monkeypatch.setattr(LoginStore, "load", lambda self: None)
     result = CliRunner().invoke(cli, ["account", "status"])
     assert result.exit_code != 0
@@ -119,9 +132,9 @@ def test_login_auth_url_option_and_environment(monkeypatch, tmp_path):
 
     login_module = importlib.import_module("mobilerun.cli.auth.login")
 
-    def make_auth(url, *, billing):
+    def make_auth(url):
         calls.append(url)
-        return DeviceAuthorization(url, billing=billing)
+        return DeviceAuthorization(url)
 
     monkeypatch.setattr(login_module, "DeviceAuthorization", make_auth)
     code = SimpleNamespace(
@@ -175,7 +188,7 @@ def test_api_key_login_validates_and_saves_privately(monkeypatch, tmp_path):
     result = CliRunner().invoke(cli, ["account", "login", "--api-key", key])
     assert result.exit_code == 0, result.output
     assert key not in result.output
-    assert "fak…9876" in result.output
+    assert "Logged in with API key" in result.output
     assert json.loads(path.read_text())["api_key"] == key
     assert path.stat().st_mode & 0o777 == 0o600
 
@@ -202,6 +215,18 @@ def test_api_key_rejected_or_network_error_does_not_save(monkeypatch, tmp_path):
 
 def test_api_key_status_logout_and_switching(monkeypatch, tmp_path):
     from mobilerun.clients.local.login_store import LoginStore
+    from mobilerun.core.workspace import Workspace
+    from mobilerun.models import WorkspaceInfo
+
+    monkeypatch.setattr(
+        Workspace,
+        "info",
+        AsyncMock(
+            return_value=WorkspaceInfo(
+                owner_id="owner", user_id="user", auth_method="api_key"
+            )
+        ),
+    )
 
     path = tmp_path / "credentials" / "mobilerun-cloud.json"
     monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path))
@@ -217,13 +242,18 @@ def test_api_key_status_logout_and_switching(monkeypatch, tmp_path):
     saved = json.loads(path.read_text())
     assert saved["api_key"] == key and saved["auth_type"] == "api_key"
     assert saved["saved_at"] and "access_token" not in saved and "auth_url" not in saved
-    assert LoginStore.from_settings().resolve_api_key() == key
+    assert LoginStore.from_settings().resolve_api_key() == SecretStr(key)
     result = runner.invoke(cli, ["account", "status"])
-    assert "API key login" in result.output and "fak…9876" in result.output
+    assert "API key login (saved) …9876" in result.output
+    assert key not in result.output
+    result = runner.invoke(cli, ["account", "status", "--json"])
+    output = json.loads(result.output)
+    assert output["source"] == "saved"
+    assert output["api_key_hint"] == "…9876"
     assert key not in result.output
     monkeypatch.setenv("MOBILERUN_API_KEY", "env-key-1234")
     result = runner.invoke(cli, ["account", "status"])
-    assert "overrides saved credentials" in result.output
+    assert "API key login (environment) …1234" in result.output
     assert "env-key-1234" not in result.output
     result = runner.invoke(cli, ["account", "logout"])
     assert "still set" in result.output and not path.exists()
@@ -237,6 +267,32 @@ def test_api_key_status_logout_and_switching(monkeypatch, tmp_path):
         "access_token": "new-token",
         "auth_url": "https://example.test",
     }
+
+
+@pytest.mark.parametrize(("key", "hint"), [("1234a1b2", "…a1b2"), ("123a1b2", None)])
+def test_account_status_environment_hint_in_json(monkeypatch, key, hint):
+    from mobilerun.core.workspace import Workspace
+    from mobilerun.models import WorkspaceInfo
+
+    monkeypatch.setenv("MOBILERUN_API_KEY", key)
+    monkeypatch.setattr(
+        Workspace,
+        "info",
+        AsyncMock(
+            return_value=WorkspaceInfo(
+                owner_id="owner", user_id="user", auth_method="api_key"
+            )
+        ),
+    )
+    result = CliRunner().invoke(cli, ["account", "status", "--json"])
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output)
+    assert payload["source"] == "environment"
+    if hint is None:
+        assert "api_key_hint" not in payload
+    else:
+        assert payload["api_key_hint"] == hint
+    assert key not in result.output
 
 
 @pytest.mark.parametrize("option", ["--client-id", "--auth-url"])

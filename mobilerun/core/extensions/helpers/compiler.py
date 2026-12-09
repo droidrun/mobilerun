@@ -6,11 +6,10 @@ import inspect
 import json
 import re
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence, Set
-from contextlib import ExitStack
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, get_type_hints
 
-from pydantic import ConfigDict, Field, TypeAdapter, create_model
+from pydantic import ConfigDict, TypeAdapter, create_model
 
 from mobilerun.core.extensions.functions import (
     FunctionDeclaration,
@@ -20,35 +19,9 @@ from mobilerun.core.extensions.functions import (
 )
 from mobilerun.core.extensions.tool import Tool
 from mobilerun.errors.tools import ToolCompilationError
-from mobilerun.utils.redaction import mask_step_args
 
 if TYPE_CHECKING:
     from mobilerun.core.extensions.base import Extension
-
-
-def _sanitize_sensitive_schema(schema: dict[str, Any], names: frozenset[str]) -> None:
-    """Remove sensitive examples, defaults and constraints from exposed schemas."""
-    definitions = schema.get("$defs", {})
-    visited: set[str] = set()
-
-    def scrub(node: Any) -> None:
-        if isinstance(node, dict):
-            for key in ("default", "examples", "example", "const", "enum", "pattern"):
-                node.pop(key, None)
-            reference = node.get("$ref")
-            if isinstance(reference, str) and reference.startswith("#/$defs/"):
-                name = reference.removeprefix("#/$defs/")
-                if name not in visited and name in definitions:
-                    visited.add(name)
-                    scrub(definitions[name])
-            for child in node.values():
-                scrub(child)
-        elif isinstance(node, list):
-            for child in node:
-                scrub(child)
-
-    for name in names:
-        scrub(schema.get("properties", {}).get(name, {}))
 
 
 def _build_tool(
@@ -56,7 +29,6 @@ def _build_tool(
     declaration: FunctionDeclaration,
     name: str,
     canonical_name: str,
-    sensitive_parameters: frozenset[str],
     *,
     atomic: bool = False,
 ) -> Tool:
@@ -71,10 +43,7 @@ def _build_tool(
         default = (
             ... if parameter.default is inspect.Parameter.empty else parameter.default
         )
-        fields[key] = (
-            annotations[key],
-            Field(default, repr=False) if key in sensitive_parameters else default,
-        )
+        fields[key] = (annotations[key], default)
     arguments = create_model(
         name,
         __config__=ConfigDict(
@@ -82,26 +51,14 @@ def _build_tool(
         ),
         **fields,
     )
-    for key, model_field in arguments.model_fields.items():
-        if key in sensitive_parameters and any(
-            alias is not None
-            for alias in (
-                model_field.alias,
-                model_field.validation_alias,
-                model_field.serialization_alias,
-            )
-        ):
-            raise TypeError("Sensitive tool parameters cannot use aliases")
     returns = TypeAdapter(annotations["return"])
     input_schema = arguments.model_json_schema()
-    _sanitize_sensitive_schema(input_schema, sensitive_parameters)
     return Tool(
         name,
         canonical_name,
         declaration.description,
         input_schema,
         returns.json_schema(mode="serialization"),
-        sensitive_parameters,
         arguments,
         returns,
         call,
@@ -124,7 +81,6 @@ def _tools_for_function(
             declaration,
             canonical_name,
             canonical_name,
-            declaration.sensitive_parameters,
         )
         if factory is None:
             return (parent,)
@@ -146,7 +102,7 @@ def _tools_for_function(
             metadata = get_function_declaration(alias)
             if metadata is None:
                 metadata = FunctionDeclaration(
-                    function_name(alias), function_description(alias), None, frozenset()
+                    function_name(alias), function_description(alias), None
                 )
             if metadata.to_atomic is not None:
                 raise TypeError("An atomic tool cannot expand recursively")
@@ -157,18 +113,12 @@ def _tools_for_function(
                 metadata,
                 name,
                 canonical_name,
-                declaration.sensitive_parameters,
                 atomic=True,
             )
             if binding is not None:
                 arguments = binding[1]
-                with ExitStack() as scope:
-                    parent.validate_arguments(arguments, scope=scope)
-                    values = {
-                        key: "***" if key in parent.sensitive_parameters else value
-                        for key, value in arguments.items()
-                    }
-                    bound_json = json.dumps(mask_step_args(values), allow_nan=False)
+                parent.validate_arguments(arguments)
+                bound_json = json.dumps(arguments, allow_nan=False)
                 tool = replace(tool, _bound_json=bound_json)
             tools.append(tool)
         return tools

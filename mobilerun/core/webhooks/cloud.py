@@ -7,16 +7,13 @@ from uuid import UUID
 from mobilerun_sdk.types.webhook_create_response import Data as Created
 from mobilerun_sdk.types.webhook_list_response import Item
 from mobilerun_sdk.types.webhook_retrieve_response import Data as Retrieved
-from pydantic import SecretStr
 
-from mobilerun.clients.cloud.billing import operations
-from mobilerun.clients.cloud.billing.policy import require, validate_billing
 from mobilerun.clients.cloud.transport.client import cloud_client
 from mobilerun.config.settings import get_settings
-from mobilerun.errors.cloud import CloudTimeout, CloudValidationError
-from mobilerun.models.billing import Billing
+from mobilerun.errors.base import InvalidParameter
+from mobilerun.errors.cloud import CloudTimeout
 from mobilerun.models.webhooks import WebhookEndpoint
-from mobilerun.utils.redaction import secret_scope
+from mobilerun.utils.network.quiet import quiet_transport_logs
 from mobilerun.utils.webhooks.urls import validate_webhook_url
 
 from .base import Webhooks
@@ -28,9 +25,6 @@ DEFAULT_WEBHOOK_EVENT = "workflow.step.emit"
 class CloudWebhooks(Webhooks):
     """Each operation closes its own client. Finding an endpoint does not transfer ownership."""
 
-    def __init__(self, *, billing: Billing | str | None = None) -> None:
-        self._billing = validate_billing(billing)
-
     async def register(
         self,
         url: str,
@@ -38,14 +32,19 @@ class CloudWebhooks(Webhooks):
         event_types: Sequence[str],
         idempotency_key: str | None = None,
     ) -> WebhookEndpoint:
-        """Register a new HTTPS destination. An explicit empty filter subscribes to all events."""
+        """Register a destination. An empty filter subscribes to all events."""
         key = "CloudWebhooks.register"
-        mode = require(key, self._billing)
-        if isinstance(event_types, (str, bytes)):
-            raise CloudValidationError("Expected a sequence of webhook event types")
+        if (
+            not isinstance(event_types, Sequence)
+            or isinstance(event_types, (str, bytes))
+            or any(not isinstance(event, str) for event in event_types)
+        ):
+            raise InvalidParameter("event_types", "use a sequence of strings")
+        if idempotency_key is not None and not isinstance(idempotency_key, str):
+            raise InvalidParameter("idempotency_key", "use a string")
         url = validate_webhook_url(url)
-        with secret_scope(url):
-            async with cloud_client(billing=mode) as client:
+        with quiet_transport_logs("mobilerun_sdk._base_client"):
+            async with cloud_client() as client:
                 response = await request_webhook(
                     client.webhooks.create(
                         url=url,
@@ -59,9 +58,8 @@ class CloudWebhooks(Webhooks):
     async def get(self, endpoint_id: str) -> WebhookEndpoint:
         """Get endpoint metadata by UUID."""
         key = "CloudWebhooks.get"
-        mode = require(key, self._billing)
         endpoint_id = self._endpoint_id(endpoint_id)
-        async with cloud_client(billing=mode) as client:
+        async with cloud_client() as client:
             response = await request_webhook(
                 client.webhooks.retrieve(endpoint_id),
                 key,
@@ -71,10 +69,9 @@ class CloudWebhooks(Webhooks):
     async def list(self) -> list[WebhookEndpoint]:
         """List all endpoint kinds and states visible to the account."""
         key = "CloudWebhooks.list"
-        mode = require(key, self._billing)
         page_size = get_settings().MOBILERUN_WEBHOOK_PAGE_SIZE
         endpoints: list[WebhookEndpoint] = []
-        async with cloud_client(billing=mode) as client:
+        async with cloud_client() as client:
             page = 1
             while True:
                 response = await request_webhook(
@@ -89,10 +86,9 @@ class CloudWebhooks(Webhooks):
     async def ping(self, endpoint_id: str) -> tuple[bool, int | None]:
         """Send one service-signed test. Return success and receiver HTTP status."""
         key = "CloudWebhooks.ping"
-        mode = require(key, self._billing)
         endpoint_id = self._endpoint_id(endpoint_id)
         timeout = get_settings().MOBILERUN_WEBHOOK_PING_TIMEOUT
-        async with cloud_client(billing=mode) as client:
+        async with cloud_client() as client:
             try:
                 async with asyncio.timeout(timeout):
                     response = await request_webhook(
@@ -102,7 +98,7 @@ class CloudWebhooks(Webhooks):
                         key,
                     )
             except TimeoutError:
-                raise CloudTimeout(operation=operations.OPERATIONS[key].label) from None
+                raise CloudTimeout(operation="Ping webhook") from None
         data = response.data
         return data.success, (
             int(data.status_code) if data.status_code is not None else None
@@ -110,7 +106,6 @@ class CloudWebhooks(Webhooks):
 
     async def find_by_url(self, url: str) -> WebhookEndpoint | None:
         """Find a non-deleted HTTP endpoint by canonical URL, without changing its state."""
-        require("CloudWebhooks.find_by_url", self._billing)
         target = validate_webhook_url(url)
         return next(
             (
@@ -119,7 +114,7 @@ class CloudWebhooks(Webhooks):
                 if e.kind == "http"
                 and e.url
                 and e.state != "DELETED"
-                and e.url.get_secret_value() == target
+                and e.url == target
             ),
             None,
         )
@@ -127,9 +122,8 @@ class CloudWebhooks(Webhooks):
     async def delete(self, endpoint_id: str) -> None:
         """Delete by UUID. Callers must decide whether they own or may delete it."""
         key = "CloudWebhooks.delete"
-        mode = require(key, self._billing)
         endpoint_id = self._endpoint_id(endpoint_id)
-        async with cloud_client(billing=mode) as client:
+        async with cloud_client() as client:
             await request_webhook(
                 client.webhooks.delete(endpoint_id),
                 key,
@@ -142,11 +136,11 @@ class CloudWebhooks(Webhooks):
         return WebhookEndpoint(
             data.id,
             data.kind,
-            SecretStr(data.url) if data.url else None,
+            data.url or None,
             data.state,
             data.health,
             tuple(data.event_types),
-            SecretStr(secret) if secret else None,
+            secret or None,
         )
 
     @staticmethod
@@ -156,4 +150,4 @@ class CloudWebhooks(Webhooks):
                 return str(UUID(value))
             except ValueError:
                 pass
-        raise CloudValidationError("Expected a webhook endpoint UUID")
+        raise InvalidParameter("endpoint_id", "use a webhook endpoint UUID")

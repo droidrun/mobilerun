@@ -6,9 +6,16 @@ from mobilerun.macro.models import MacroStep
 from mobilerun.macro.replay_actions import validate_action
 
 
+def test_literal_marker_text_is_a_valid_type_argument():
+    step = MacroStep(
+        schema_version=3, i=1, action=Action("type", {"text": "***"}, "device")
+    )
+    assert validate_action(step).model_dump()["text"] == "***"
+
+
 def test_replay_accepts_recorded_native_defaults():
     swipe = MacroStep(
-        schema_version=2,
+        schema_version=3,
         i=1,
         action=Action(
             "swipe",
@@ -17,7 +24,7 @@ def test_replay_accepts_recorded_native_defaults():
         ),
     )
     stop = MacroStep(
-        schema_version=2,
+        schema_version=3,
         i=2,
         action=Action(
             "stop_app",
@@ -40,5 +47,5 @@ def test_replay_accepts_recorded_native_defaults():
 def test_replay_keeps_portability_and_approval_restrictions(action, args):
     with pytest.raises(MacroPreflightError):
         validate_action(
-            MacroStep(schema_version=2, i=1, action=Action(action, args, "device"))
+            MacroStep(schema_version=3, i=1, action=Action(action, args, "device"))
         )

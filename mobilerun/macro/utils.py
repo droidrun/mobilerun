@@ -16,23 +16,6 @@ def compare_states(
     return fingerprint_matches(expected, observed, threshold)
 
 
-def has_masked_arguments(value: object) -> bool:
-    """Detect reserved redaction markers inside nested action arguments."""
-    if isinstance(value, str):
-        return any(
-            marker in value
-            for marker in ("***", "<redacted>", "[redacted]", "[secret:")
-        )
-    if isinstance(value, dict):
-        return any(
-            has_masked_arguments(key) or has_masked_arguments(item)
-            for key, item in value.items()
-        )
-    if isinstance(value, list):
-        return any(has_masked_arguments(item) for item in value)
-    return False
-
-
 def configure_macro_logging(debug: bool = False) -> logging.Logger:
     """Configure logging for the macro CLI."""
     logger = logging.getLogger("mobilerun-macro")

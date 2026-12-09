@@ -21,7 +21,6 @@ from mobilerun.core.extensions import ToolInvocationError, compile_tools
 from mobilerun.core.mailbox import CloudMailbox, Mailbox
 from mobilerun.core.phone_number import CloudPhoneNumber
 from mobilerun.errors import PaymentRequired, PurchaseInProgress
-from mobilerun.models.billing import Billing
 from mobilerun.models.checkout import Checkout
 
 
@@ -71,9 +70,7 @@ def test_mailbox_messages_paginates_and_uses_existing_client():
     client = SimpleNamespace(
         mailboxes=SimpleNamespace(messages=SimpleNamespace(list=listing))
     )
-    result = asyncio.run(
-        Mailboxes(billing=Billing.NO_COMMERCE, client=client).messages("box-1")
-    )
+    result = asyncio.run(Mailboxes(client=client).messages("box-1"))
     assert [item.id for item in result] == ["msg-1", "msg-2"]
     assert listing.await_args_list[1].kwargs["cursor"] == "next"
 
@@ -175,7 +172,7 @@ async def _payment_error(monkeypatch):
         AsyncMock(side_effect=PaymentRequired(checkout, AsyncMock())),
     )
     with pytest.raises(PaymentRequired) as caught:
-        await CloudMailbox(billing="paid")
+        await CloudMailbox()
     return caught.value
 
 
@@ -265,9 +262,7 @@ def test_conflicting_number_purchase_reports_pending_checkout():
             )
         )
         with pytest.raises(PurchaseInProgress) as caught:
-            await numbers.Numbers(billing=Billing.PAID, client=sdk).create(
-                country="US", label="work"
-            )
+            await numbers.Numbers(client=sdk).create(country="US", label="work")
         assert caught.value.resource_id == "pending-id"
         assert caught.value.checkout.url == "https://checkout.test/pay"
 
@@ -304,7 +299,7 @@ def test_new_mailbox_waits_for_active_address(monkeypatch):
                 )
             ),
         )
-        box = await CloudMailbox(billing="paid")
+        box = await CloudMailbox()
         assert box.address == "test@example.com"
 
     asyncio.run(run())
@@ -334,7 +329,7 @@ def test_number_resumes_existing_purchase_without_deleting(monkeypatch):
         delete = AsyncMock()
         monkeypatch.setattr(numbers.Numbers, "delete", delete)
         callback = AsyncMock()
-        number = await CloudPhoneNumber(billing="paid", on_checkout=callback)
+        number = await CloudPhoneNumber(on_checkout=callback)
         assert number.id == "pending-id"
         assert number.resumed_existing
         callback.assert_awaited_once_with(checkout)
@@ -361,9 +356,7 @@ def test_resumed_number_timeout_does_not_delete(monkeypatch):
             await asyncio.sleep(1)
 
         with pytest.raises(TimeoutError):
-            await CloudPhoneNumber(
-                billing="paid", on_checkout=slow, payment_timeout=0.001
-            )
+            await CloudPhoneNumber(on_checkout=slow, payment_timeout=0.001)
         delete.assert_not_awaited()
 
     asyncio.run(run())
@@ -383,7 +376,7 @@ def test_mailbox_readiness_timeout_preserves_resource(monkeypatch):
         delete = AsyncMock()
         monkeypatch.setattr(Mailboxes, "delete", delete)
         with pytest.raises(TimeoutError, match="mailbox"):
-            await CloudMailbox(billing="paid", ready_timeout=0.001)
+            await CloudMailbox(ready_timeout=0.001)
         delete.assert_not_awaited()
 
     asyncio.run(run())
@@ -426,7 +419,7 @@ def test_sdk_shaped_mailbox_waits_then_reads_otp():
                 otp=AsyncMock(return_value=otp),
             )
         )
-        mailbox = await CloudMailbox(client=sdk, billing="paid", ready_timeout=1)
+        mailbox = await CloudMailbox(client=sdk, ready_timeout=1)
         assert await mailbox.wait_for_code(timeout=1) == "012345"
 
     asyncio.run(run())
@@ -445,7 +438,7 @@ def test_terminal_mailbox_does_not_wait(monkeypatch, status):
             Mailboxes, "retrieve", AsyncMock(return_value=SimpleNamespace(data=data))
         )
         with pytest.raises(RuntimeError, match=status):
-            await CloudMailbox(billing="paid", ready_timeout=1)
+            await CloudMailbox(ready_timeout=1)
 
     asyncio.run(run())
 
@@ -458,7 +451,7 @@ def test_resuming_without_checkout_raises_typed_conflict(monkeypatch):
             AsyncMock(side_effect=PurchaseInProgress("pending", None)),
         )
         with pytest.raises(PurchaseInProgress):
-            await CloudPhoneNumber(billing="paid", checkout="print")
+            await CloudPhoneNumber(checkout="print")
 
     asyncio.run(run())
 
@@ -499,7 +492,7 @@ def test_pending_lookup_paginates_and_rejects_ambiguity(ambiguous):
         with pytest.raises(
             CloudConflict if ambiguous else PurchaseInProgress
         ) as caught:
-            await numbers.Numbers(billing=Billing.PAID, client=sdk).create()
+            await numbers.Numbers(client=sdk).create()
         if ambiguous:
             assert not isinstance(caught.value, PurchaseInProgress)
         else:
@@ -521,7 +514,7 @@ def test_cancelled_resume_does_not_delete(monkeypatch):
         monkeypatch.setattr(numbers.Numbers, "delete", delete)
         callback = AsyncMock(side_effect=asyncio.CancelledError())
         with pytest.raises(asyncio.CancelledError):
-            await CloudPhoneNumber(billing="paid", on_checkout=callback)
+            await CloudPhoneNumber(on_checkout=callback)
         delete.assert_not_awaited()
 
     asyncio.run(run())
@@ -542,12 +535,11 @@ def test_payment_failure_does_not_disclose_server_text():
             await adapter.wait_until_active()
         assert "server-secret-canary" not in str(caught.value)
         assert caught.value.status == "server-secret-canary"
-        assert caught.value.value_safe
 
     asyncio.run(run())
 
 
-def test_cloud_error_drops_server_request_id_and_response_body():
+def test_cloud_error_drops_server_request_id_and_shows_server_reason():
     from mobilerun.clients.cloud.transport.error_mapper import CloudErrorMapper
 
     response = httpx.Response(
@@ -562,5 +554,4 @@ def test_cloud_error_drops_server_request_id_and_response_body():
     )
     error = CloudErrorMapper.from_exception(sdk_error, "Numbers.create")
     assert error.request_id is None and "support-request-id" not in str(error)
-    assert "server-secret-canary" not in str(error)
-    assert error.value_safe
+    assert error.server_reason == "server-secret-canary"

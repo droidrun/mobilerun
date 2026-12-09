@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import re
-from typing import cast
 
 from mobilerun_core import AsyncDevice, Observation
 from pydantic import JsonValue
@@ -13,7 +12,6 @@ from mobilerun.config.settings import get_settings
 from mobilerun.models.screen import ModelGeometry, ProjectedElement, ScreenView
 from mobilerun.utils.images import fit_dimensions_to_max_side
 from mobilerun.utils.prompts import load_prompt_text
-from mobilerun.utils.redaction import Redactor, mask_secure_ui
 from mobilerun.utils.screen.fingerprint import observation_fingerprint
 from mobilerun.utils.screen.labels import element_label
 
@@ -35,11 +33,9 @@ class ScreenProvider:
         device: AsyncDevice,
         *,
         options: ScreenOptions | None = None,
-        redactor: Redactor | None = None,
     ) -> None:
         self._device = device
         self._options = options if options is not None else ScreenOptions()
-        self._redactor = redactor if redactor is not None else Redactor()
         self._current: ScreenSnapshot | None = None
 
     @property
@@ -137,123 +133,12 @@ class ScreenProvider:
             }
         focused = observation.focused_text or ""
 
-        # The raw scan covers secure nodes filtered out of the prompt and native
-        # flags (e.g. Android inputType) not yet present on core's Element.
-        # Raw data is never copied into the snapshot.
-        unmasked: dict[str, JsonValue] = {
-            "elements": [row.model_dump(mode="json") for row in rows]
-        }
-        masked = mask_secure_ui(
-            unmasked,
-            retain_targeting=True,
-            raw_state=cast(JsonValue, observation.raw_state),
-        )
-        secure = masked is not unmasked or any(
-            node.password is True for node in native_elements
-        )
-        if secure or self._redactor.sensitive_ui:
-            image = None
-            model_size = None
-            geometry = geometry.model_copy(update={"model_size": None})
-        if secure:
-            phone_state = {}
-            focused = "***"
-        if self._redactor.sensitive_ui:
-            # Opaque values cannot be checked against candidate text. Keep only
-            # targeting geometry in memory; ScreenView serialization hides it all.
-            rows = tuple(
-                ProjectedElement(
-                    index=row.index,
-                    bounds=row.bounds,
-                    clickable=row.clickable,
-                    enabled=row.enabled,
-                    visible=row.visible,
-                    long_clickable=row.long_clickable,
-                    parent_index=row.parent_index,
-                )
-                for row in rows
-            )
-            phone_state = {}
-            focused = "***"
-            focused_index = None
-        else:
-            # Masking a secure row removes its metadata. A missing flag must not
-            # turn a known non-target into a target of unknown reachability.
-            denied = (
-                {
-                    row.index: {
-                        key: False
-                        for key in ("clickable", "enabled", "visible")
-                        if getattr(row, key) is False
-                    }
-                    for row in rows
-                }
-                if secure
-                else {}
-            )
-            clean_rows = cast(
-                list[dict[str, JsonValue]],
-                self._redactor.redact_json(masked["elements"]),
-            )
-            rows = tuple(
-                ProjectedElement.model_validate(
-                    {
-                        key: value
-                        for key, value in row.items()
-                        if (
-                            key != "bounds"
-                            or value is None
-                            or (
-                                isinstance(value, list)
-                                and all(type(part) is int for part in value)
-                            )
-                        )
-                        and (key not in _TYPED_SCALARS or value != "***")
-                    }
-                    | (
-                        {"label": "***", "password": True}
-                        if row.get("isPassword") is True
-                        else {}
-                    )
-                    | denied.get(cast(int, row["index"]), {})
-                )
-                for row in clean_rows
-                if type(row.get("index")) is int
-            )
-            clean_geometry = cast(
-                dict[str, JsonValue],
-                self._redactor.redact_json(geometry.model_dump(mode="json")),
-            )
-            geometry = ModelGeometry(
-                input_size=(
-                    input_size
-                    if clean_geometry["input_size"]
-                    == (list(input_size) if input_size else None)
-                    else None
-                ),
-                model_size=(
-                    model_size
-                    if clean_geometry["model_size"]
-                    == (list(model_size) if model_size else None)
-                    else None
-                ),
-                normalized=clean_geometry["normalized"] is True,
-            )
-            if not any(row.index == focused_index for row in rows):
-                focused_index = None
-        phone_state = cast(
-            dict[str, JsonValue], self._redactor.redact_json(phone_state)
-        )
         ui = ScreenView(
             elements=rows,
             phone_state=phone_state,
-            focused_text=self._redactor.redact(focused),
+            focused_text=focused,
             focused_index=focused_index,
             geometry=geometry,
-        )
-        redactor = self._redactor
-        ui._mask_projection = lambda data: redactor.sensitive_ui or (
-            data is not None and redactor.redact_json(data) != data
         )
 
         if not observation.tree_present:
@@ -270,33 +155,9 @@ class ScreenProvider:
                 )
         return ScreenSnapshot(
             at=observation.timestamp,
-            ui=ui.model_copy(
-                update={"formatted_text": self._redactor.redact(formatted)}
-            ),
+            ui=ui.model_copy(update={"formatted_text": formatted}),
             _pixels=image,
             _targets=tuple(targets),
             _first_index=first_index,
-            _redactor=self._redactor,
-            _fingerprint=(
-                None
-                if secure or ui.opaque
-                else observation_fingerprint(
-                    observation, redactor=self._redactor, include_scope=False
-                )
-            ),
+            _fingerprint=observation_fingerprint(observation),
         )
-
-
-_TYPED_SCALARS = frozenset(
-    {
-        "clickable",
-        "enabled",
-        "visible",
-        "long_clickable",
-        "editable",
-        "password",
-        "checked",
-        "parent_index",
-        "legacy_ios",
-    }
-)

@@ -1,9 +1,7 @@
 """Webhook endpoint metadata safe to display in diagnostics."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
-
-from pydantic import SecretStr
 
 
 @dataclass(frozen=True)
@@ -12,8 +10,8 @@ class WebhookEndpoint:
 
     id: str
     kind: Literal["http", "integration"]
-    url: SecretStr | None
+    url: str | None = field(repr=False)
     state: Literal["ACTIVE", "DISABLED", "DELETED"]
     health: Literal["healthy", "failing", "blocked"]
     event_types: tuple[str, ...]
-    secret: SecretStr | None = None
+    secret: str | None = field(default=None, repr=False)

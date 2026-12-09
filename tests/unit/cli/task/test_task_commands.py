@@ -12,7 +12,6 @@ from mobilerun_sdk.types import TaskGetStatusResponse, TaskStopResponse
 from mobilerun.cli.base import menu, safety
 from mobilerun.clients.cloud.transport import client as connection
 from mobilerun.errors.cloud import CloudAuthRequired
-from mobilerun.models.billing import Billing
 
 
 @pytest.fixture
@@ -36,8 +35,7 @@ def remote(cli, monkeypatch):
     opened = []
 
     @asynccontextmanager
-    async def client(*args, billing):
-        assert billing is Billing.NO_COMMERCE
+    async def client(*args):
         opened.append(True)
         yield SimpleNamespace(tasks=service)
 
@@ -96,7 +94,7 @@ def test_status_cloud_errors_hide_server_details(cli, remote, error, code, messa
 
 
 def test_status_requires_cloud_login(cli, monkeypatch):
-    def missing(*args, billing):
+    def missing(*args):
         raise CloudAuthRequired(code="credentials_required")
 
     monkeypatch.setattr(connection, "cloud_client", missing)

@@ -6,12 +6,11 @@ from .base import (
     ConfigError,
     CredentialError,
     DeviceError,
+    InvalidParameter,
     MobilerunError,
     OperatorError,
 )
 from .cloud import (
-    BillingError,
-    BillingRequired,
     CloudAPIError,
     CloudAuthenticationError,
     CloudAuthRequired,
@@ -60,8 +59,6 @@ __all__ = [
     "CredentialError",
     "DeviceError",
     "OperatorError",
-    "BillingError",
-    "BillingRequired",
     "IncludedCapacityUnavailable",
     "PaymentRequired",
     "PluginAPIVersionError",
@@ -90,6 +87,7 @@ __all__ = [
     "ExpectationInconclusive",
     "InvalidAPIKeyError",
     "InvalidCloudDeviceId",
+    "InvalidParameter",
     "OperatorNotAvailable",
     "OperatorNotSupported",
 ]

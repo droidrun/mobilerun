@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import inspect
 import re
-from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import wraps
 from typing import Any, ParamSpec, TypeAlias, TypeVar, overload
@@ -14,7 +14,6 @@ from mobilerun.errors.tools import ToolInvocationError
 from mobilerun.models.context import JSONValue
 from mobilerun.models.tool_call import ToolCallInfo
 from mobilerun.utils.tools.dispatch import authorize_tool
-from mobilerun.utils.tools.redaction import tool_secret_scope
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -28,7 +27,6 @@ class FunctionDeclaration:
     name: str
     description: str
     to_atomic: AtomicFactory | None = field(repr=False)
-    sensitive_parameters: frozenset[str]
 
 
 def function_name(method: Callable[..., Any], name: str | None = None) -> str:
@@ -79,7 +77,6 @@ def function(
     name: str | None = None,
     description: str | None = None,
     to_atomic: AtomicFactory | None = None,
-    sensitive_parameters: Sequence[str] = (),
 ) -> Callable[[Callable[P, Awaitable[R]]], Callable[P, Coroutine[Any, Any, R]]]: ...
 
 
@@ -90,7 +87,6 @@ def function(
     name: str | None = None,
     description: str | None = None,
     to_atomic: AtomicFactory | None = None,
-    sensitive_parameters: Sequence[str] = (),
 ) -> (
     Callable[P, Coroutine[Any, Any, R]]
     | Callable[[Callable[P, Awaitable[R]]], Callable[P, Coroutine[Any, Any, R]]]
@@ -103,19 +99,10 @@ def function(
         if not inspect.iscoroutinefunction(method):
             raise TypeError("Tool functions must be async")
         signature = inspect.signature(method)
-        sensitive = frozenset(sensitive_parameters)
-        if sensitive - signature.parameters.keys():
-            raise TypeError("Unknown sensitive tool parameter")
-        if any(
-            signature.parameters[key].default is not inspect.Parameter.empty
-            for key in sensitive
-        ):
-            raise TypeError("Sensitive tool parameters cannot declare a default")
         declaration = FunctionDeclaration(
             function_name(method, name),
             function_description(method) if description is None else description,
             to_atomic,
-            sensitive,
         )
 
         @wraps(method)
@@ -125,10 +112,9 @@ def function(
             label = declaration.name
             if isinstance(receiver, Extension):
                 label = f"{receiver.name}.{declaration.name}"
-                authorize_tool(ToolCallInfo(label, label, sensitive))
+                authorize_tool(ToolCallInfo(label, label))
             try:
-                with tool_secret_scope(bound.arguments, sensitive):
-                    return await method(*args, **kwargs)
+                return await method(*args, **kwargs)
             except Exception:
                 pass
             # Raise outside the handler so raw provider errors are not chained.

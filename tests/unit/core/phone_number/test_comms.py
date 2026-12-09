@@ -1,8 +1,6 @@
 """Phone number and mailbox policy, ownership, polling, and SDK contracts."""
 
 import asyncio
-import json
-import logging
 import traceback
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -17,27 +15,18 @@ from mobilerun_sdk import APIStatusError
 import mobilerun.cli.phone_number as group
 from mobilerun.clients.cloud.resources import numbers
 from mobilerun.clients.cloud.transport.error_mapper import CloudErrorMapper
-from mobilerun.config.settings import get_settings
 from mobilerun.core.extensions import (
-    Extension,
     ToolInvocationError,
     compile_tools,
-    function,
 )
 from mobilerun.core.mailbox import CloudMailbox as Mailbox
 from mobilerun.core.phone_number import CloudPhoneNumber as PhoneNumber
-from mobilerun.core.runs import ActionRecording
 from mobilerun.errors import CloudConflict, ExtensionClosed
-from mobilerun.errors.base import is_value_safe
 from mobilerun.errors.cloud import CloudAPIError
 from mobilerun.models import SmsMessage
-from mobilerun.models.billing import Billing
 from mobilerun.utils import codes
 from mobilerun.utils.codes import extract_code
-from mobilerun.utils.json.redaction import safe_json
-from mobilerun.utils.redaction import Redactor, secret_scope
 from mobilerun.utils.tools.dispatch import tool_dispatch_guard
-from tests.support.devices import fake_device
 
 
 def run(coro):
@@ -186,23 +175,16 @@ def sdk():
 
 
 @pytest.mark.parametrize("resource", [PhoneNumber, Mailbox])
-@pytest.mark.parametrize(
-    "billing,enabled,expected",
-    [
-        (None, "included", "included_only"),
-        (None, "paid", "included"),
-        ("paid", "no_commerce", "included"),
-        ("included", "no_commerce", "included_only"),
-        ("included", "paid", "included_only"),
-    ],
-)
-def test_create_billing(sdk, monkeypatch, resource, billing, enabled, expected):
-    monkeypatch.setenv("MOBILERUN_BILLING", enabled)
-    assert get_settings().MOBILERUN_BILLING == enabled
-    item = run(resource(client=sdk, billing=billing))
+def test_create_uses_auto_plan(sdk, resource):
+    item = run(resource(client=sdk))
     adapter = sdk.numbers if resource is PhoneNumber else sdk.mailboxes
-    adapter.create.assert_awaited_once_with(billing_preference=expected)
+    adapter.create.assert_awaited_once_with(billing_preference="included")
     assert item.id
+
+
+def test_number_country_is_normalized_before_create(sdk):
+    run(PhoneNumber(client=sdk, country=" us "))
+    assert sdk.numbers.create.await_args.kwargs["country"] == "US"
 
 
 @pytest.mark.parametrize("resource", [PhoneNumber, Mailbox])
@@ -217,7 +199,7 @@ def test_no_paid_fallback_and_actionable_error(sdk, resource):
     with pytest.raises(
         CloudAPIError,
     ):
-        run(resource(client=sdk, billing="included"))
+        run(resource(client=sdk, plan="included"))
     assert adapter.create.await_count == 1
 
 
@@ -436,9 +418,7 @@ def test_mailbox_otp_filters_and_cursor_messages(sdk):
         pytest.param("No code here", (), id="no-code"),
     ],
 )
-def test_history_masks_codes_in_direct_recording(
-    sdk, resource, message, typed, tmp_path
-):
+def test_history_preserves_message_content(sdk, resource, message, typed, tmp_path):
     if resource is PhoneNumber:
         sdk.numbers.messages.list.return_value = page([sms_item(body=message)])
         field = "body"
@@ -450,23 +430,8 @@ def test_history_masks_codes_in_direct_recording(
 
     async def exercise():
         item = resource("known-id", client=sdk)
-        async with (
-            fake_device() as device,
-            ActionRecording(device, runs_dir=tmp_path) as recording,
-        ):
-            history = await item.messages()
-            assert [getattr(entry, field) for entry in history] == [message]
-            if not typed:
-                assert not recording.redactor
-                return
-            for text in typed:
-                await device.type(text)
-            recording.finish("succeeded")
-        rows = (recording.run_dir / "steps.jsonl").read_text().splitlines()
-        if [json.loads(row)["args"]["text"] for row in rows] != ["***"] * len(typed):
-            pytest.fail(
-                "Message history codes leaked into recorded typing", pytrace=False
-            )
+        history = await item.messages()
+        assert [getattr(entry, field) for entry in history] == [message]
 
     run(exercise())
 
@@ -505,7 +470,7 @@ def test_cloud_context_and_aexit_still_work(sdk, resource):
 
 
 @pytest.mark.parametrize("resource", [PhoneNumber, Mailbox])
-def test_wait_for_code_masks_the_returned_code(sdk, resource, tmp_path):
+def test_wait_for_code_returns_the_code(sdk, resource, tmp_path):
     if resource is PhoneNumber:
         sdk.numbers.messages.list.return_value = page(
             [
@@ -513,24 +478,14 @@ def test_wait_for_code_masks_the_returned_code(sdk, resource, tmp_path):
                 sms_item(body="Your code: 938271"),
             ]
         )
-        expected, grouped = "938271", "938 271"
+        expected = "938271"
     else:
-        expected, grouped = "93 -\t82 - 71", "93 -\t82 - 71"
+        expected = "93 -\t82 - 71"
         sdk.mailboxes.otp.return_value = NS(data=NS(code=expected))
 
     async def exercise():
         item = resource("known-id", client=sdk)
-        async with (
-            fake_device() as device,
-            ActionRecording(device, runs_dir=tmp_path) as recording,
-        ):
-            assert await item.wait_for_code(timeout=0.05) == expected
-            await device.type("938271")
-            await device.type(grouped)
-            recording.finish("succeeded")
-        rows = (recording.run_dir / "steps.jsonl").read_text().splitlines()
-        if [json.loads(row)["args"]["text"] for row in rows] != ["***", "***"]:
-            pytest.fail("Polled code leaked into recorded typing", pytrace=False)
+        assert await item.wait_for_code(timeout=0.05) == expected
 
     run(exercise())
 
@@ -572,15 +527,12 @@ def test_closed_number_cannot_poll_readiness(sdk):
 
 def test_thin_adapter_pagination_and_metadata(sdk):
     sdk.numbers.list.side_effect = [page([NS(id="one")], True), page([NS(id="two")])]
-    assert [
-        item.id
-        for item in run(numbers.Numbers(billing=Billing.INCLUDED, client=sdk).list())
-    ] == [
+    assert [item.id for item in run(numbers.Numbers(client=sdk).list())] == [
         "one",
         "two",
     ]
-    run(numbers.Numbers(billing=Billing.INCLUDED, client=sdk).countries())
-    run(numbers.Numbers(billing=Billing.INCLUDED, client=sdk).capacity("US"))
+    run(numbers.Numbers(client=sdk).countries())
+    run(numbers.Numbers(client=sdk).capacity("US"))
     sdk.numbers.capacity.assert_awaited_once_with(country="US")
 
 
@@ -626,7 +578,7 @@ def test_sms_tools_read_without_exposing_send_or_recording_codes(caplog):
     asyncio.run(run())
 
 
-def test_send_tool_result_serializes_and_masks_code(sdk):
+def test_send_returns_message_body_and_recipient(sdk):
     text = "Code 012345"
     outbound_body = f"{text} — sent"
     recipient = "+15551234567"
@@ -635,88 +587,20 @@ def test_send_tool_result_serializes_and_masks_code(sdk):
         data=sms_item(direction="outbound", body=outbound_body, peer_number=recipient)
     )
 
-    class Caller(Extension):
-        @function
-        async def send(self) -> SmsMessage:
-            message = await number.send("destination", text)
-            assert message.body == outbound_body and message.peer_number == recipient
-            return message
-
-    (tool,) = compile_tools([Caller()])
-    with secret_scope() as redactor:
-        result = run(tool.invoke({}))
-        assert isinstance(result, dict)
-        assert result["id"] == "m1" and result["body"] == outbound_body
-        assert result["peer_number"] == recipient
-        assert result["occurred_at"] == "2026-01-01T00:00:00Z"
-        assert safe_json(result, redactor) == {
-            **result,
-            "body": "***",
-            "peer_number": "***",
-        }
+    result = run(number.send("destination", text))
+    assert result.id == "m1" and result.body == outbound_body
+    assert result.peer_number == recipient
 
 
-@pytest.mark.parametrize("isolated", [False, True], ids=["enclosing", "isolated"])
-def test_sensitive_tool_send_masks_result_only_in_its_run(sdk, isolated):
-    body, recipient = "Your code is 482913", "+15551234567"
-    number = PhoneNumber("number-id", client=sdk, billing="paid")
-    sdk.numbers.messages.send.return_value = NS(
-        data=sms_item(direction="outbound", body=body, peer_number=recipient)
-    )
-
-    class Caller(Extension):
-        @function(sensitive_parameters=("target",))
-        async def send(self, target: str) -> SmsMessage:
-            return await number.send(target, "message")
-
-    (tool,) = compile_tools([Caller()])
-    with secret_scope() as enclosing:
-        with secret_scope(redactor=Redactor() if isolated else None) as active:
-            result = run(tool.invoke({"target": "original-target"}))
-            assert isinstance(result, dict)
-            assert result["body"] == body and result["peer_number"] == recipient
-            masked = {**result, "body": "***", "peer_number": "***"}
-            assert safe_json(result, active) == masked
-            assert active.redact("original-target") == "original-target"
-        assert safe_json(result, enclosing) == (result if isolated else masked)
-
-
-def test_send_masks_body_and_recipient_in_recorder_outside_isolated_scope(
-    sdk, tmp_path
-):
-    body, recipient = "ok", "+15551234567"
-    sdk.numbers.messages.send.return_value = NS(
-        data=sms_item(direction="outbound", body=body, peer_number=recipient)
-    )
-
-    async def exercise():
-        async with (
-            fake_device() as device,
-            ActionRecording(device, runs_dir=tmp_path) as recorder,
-        ):
-            with secret_scope(redactor=Redactor()):
-                await PhoneNumber("number", billing="paid", client=sdk).send(
-                    recipient, body
-                )
-            await device.type(body)
-            await device.type(recipient)
-        return recorder.run_dir
-
-    directory = run(exercise())
-    rows = (directory / "steps.jsonl").read_text().splitlines()
-    assert [json.loads(row)["args"]["text"] for row in rows] == ["***", "***"]
-
-
-def test_denied_send_does_not_register_secrets(sdk):
+def test_denied_send_never_calls_backend(sdk):
     recipient, body = "+15551234567", "Code 012345"
 
     def deny(_):
         raise PermissionError("SMS disabled")
 
-    with secret_scope() as redactor, tool_dispatch_guard(deny):
+    with tool_dispatch_guard(deny):
         with pytest.raises(PermissionError, match="SMS disabled"):
-            run(PhoneNumber("number", billing="paid", client=sdk).send(recipient, body))
-        assert not redactor
+            run(PhoneNumber("number", client=sdk).send(recipient, body))
     sdk.numbers.messages.send.assert_not_awaited()
 
 
@@ -724,7 +608,6 @@ def test_send_does_not_disclose_recipient_or_sms_body(sdk, caplog):
     target, body = "+15551234567", "code-canary-092132"
 
     async def error(number_id, *, to, body):
-        logging.getLogger(__name__).warning("SMS to %s: %s", to, body)
         raise APIStatusError(
             f"Provider rejected {to}: {body}",
             response=httpx.Response(
@@ -734,12 +617,12 @@ def test_send_does_not_disclose_recipient_or_sms_body(sdk, caplog):
         )
 
     sdk.numbers.messages.send.side_effect = error
-    with secret_scope() as redactor:
-        with pytest.raises(CloudAPIError) as caught:
-            run(PhoneNumber("number", billing="paid", client=sdk).send(target, body))
-        assert not redactor
-    output = "".join(traceback.format_exception(caught.value)) + caplog.text
-    assert target not in output and body not in output
+    with pytest.raises(CloudAPIError) as caught:
+        run(PhoneNumber("number", client=sdk).send(target, body))
+    output = "".join(traceback.format_exception(caught.value))
+    assert target not in output
+    assert body not in output  # The provider may echo the body in its error.
+    assert target not in caplog.text and body not in caplog.text
     assert caught.value.__context__ is None and caught.value.__cause__ is None
 
 
@@ -754,18 +637,20 @@ def test_not_cancellable_number_release_has_specific_safe_message():
     error = CloudErrorMapper.from_exception(
         sdk_status_error({"code": "not_cancellable", "message": "server secret"}),
         "Numbers.delete",
+        label="Release number",
     )
     assert isinstance(error, CloudConflict)
     assert str(error) == (
         "Release number failed (HTTP 409). This number can't be released: "
         "only unpaid pending purchases and active rented numbers can be cancelled."
     )
-    assert is_value_safe(error)
 
 
 @pytest.mark.parametrize("body", [None, "invalid json", [], {}, {"code": "other"}])
 def test_other_conflicts_keep_generic_message(body):
-    error = CloudErrorMapper.from_exception(sdk_status_error(body), "Numbers.delete")
+    error = CloudErrorMapper.from_exception(
+        sdk_status_error(body), "Numbers.delete", label="Release number"
+    )
     assert type(error) is CloudConflict
     assert str(error) == (
         "Release number failed (HTTP 409). "
@@ -786,9 +671,7 @@ def test_number_create_without_country_reaches_api():
             return_value=NS(data=NS(number_id="n1", state="active", checkout_url=None))
         )
     )
-    asyncio.run(
-        numbers.Numbers(billing=Billing.PAID, client=NS(numbers=endpoint)).create()
-    )
+    asyncio.run(numbers.Numbers(client=NS(numbers=endpoint)).create())
     endpoint.create.assert_awaited_once_with(billing_preference="included")
 
 
@@ -798,14 +681,17 @@ def test_known_validation_code_is_safe_and_actionable():
         {"code": "unsupported_country", "message": "SECRET"}, status=422
     )
     error = CloudErrorMapper.from_exception(exc, "Numbers.create")
-    assert "mobilerun number countries" in str(error)
-    assert "SECRET" not in str(error)
+    assert error.code == "unsupported_number_country"
+    assert "mobilerun number countries" in repr(error)
+    assert error.server_reason == "SECRET"
 
 
-def test_unknown_validation_code_does_not_leak():
+def test_unknown_validation_code_keeps_server_reason():
 
     exc = sdk_status_error({"code": "SECRET", "message": "SECRET"}, status=422)
-    assert "SECRET" not in str(CloudErrorMapper.from_exception(exc, "Numbers.create"))
+    error = CloudErrorMapper.from_exception(exc, "Numbers.create")
+    assert error.code == "request_failed"
+    assert error.server_reason == "SECRET"
 
 
 def test_known_device_validation_code_is_safe():
@@ -813,9 +699,10 @@ def test_known_device_validation_code_is_safe():
     exc = sdk_status_error(
         {"code": "DEVICE_TYPE_UNAVAILABLE", "message": "SECRET"}, status=422
     )
-    result = str(CloudErrorMapper.from_exception(exc, "AsyncMobilerun.create_cloud"))
-    assert "cloud phone type is unavailable" in result
-    assert "SECRET" not in result
+    error = CloudErrorMapper.from_exception(exc, "AsyncMobilerun.create_cloud")
+    assert error.code == "device_type_unavailable"
+    assert "cloud phone type is unavailable" in repr(error)
+    assert error.server_reason == "SECRET"
 
 
 def test_noninteractive_create_forwards_missing_country(monkeypatch):
@@ -832,7 +719,7 @@ def test_noninteractive_create_forwards_missing_country(monkeypatch):
         "retrieve",
         AsyncMock(return_value=NS(data=NS(state="active", phone_number="+1"))),
     )
-    result = CliRunner().invoke(group.number, ["create", "--billing", "paid", "--yes"])
+    result = CliRunner().invoke(group.number, ["create", "--yes"])
     assert result.exit_code == 0, result.output
     assert created[0]["country"] is None
 
@@ -867,7 +754,7 @@ def test_number_create_prompts_for_supported_country(monkeypatch):
         "retrieve",
         AsyncMock(return_value=NS(data=NS(state="active", phone_number="+1"))),
     )
-    result = CliRunner().invoke(group.number, ["create", "--billing", "paid", "--yes"])
+    result = CliRunner().invoke(group.number, ["create", "--yes"])
     assert result.exit_code == 0, result.output
     assert created[0]["country"] == "US"
     assert created[0]["checkout"] == "browser"
@@ -911,7 +798,6 @@ def test_context_ownership_and_idempotent_close(resource, existing, keep):
             client=NS(
                 **{"numbers" if resource is PhoneNumber else "mailboxes": adapter}
             ),
-            billing="paid",
             keep=keep,
         )
         async with instance as ready:
@@ -945,7 +831,6 @@ def test_creation_failure_does_not_claim_ownership(resource):
             client=NS(
                 **{"numbers" if resource is PhoneNumber else "mailboxes": adapter}
             ),
-            billing="paid",
         )
         with pytest.raises(ValueError, match="blocked"):
             await instance

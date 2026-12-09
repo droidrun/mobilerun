@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from mobilerun_core import AsyncMobilerun
 
 from mobilerun.cli.devices.utils.approval import AsyncHitlGate, cli_hitl_gate
-from mobilerun.clients.local.login_store import LoginStore
+from mobilerun.clients.cloud.transport.client import core_session
 from mobilerun.config.settings import get_settings
 from mobilerun.errors.base import CredentialError
 from mobilerun.errors.cloud import CloudAuthRequired
@@ -21,18 +21,21 @@ async def open_client(
     hitl_gate: AsyncHitlGate | None = None,
 ) -> AsyncIterator[AsyncMobilerun]:
     """Own one command's core client, without requiring login for local work."""
-    key = None
+    gate = cli_hitl_gate() if hitl_gate is None else hitl_gate
+    session = None
     if not local_only:
         try:
-            key = LoginStore.from_settings().resolve_api_key()
+            session = core_session(base_url=base_url, hitl_gate=gate)
+        except CloudAuthRequired:
+            if cloud:
+                raise CloudAuthRequired("No cloud API key found.") from None
         except CredentialError:
             if cloud:
                 raise
-    if cloud and not key:
-        raise CloudAuthRequired("No cloud API key found.")
-    async with AsyncMobilerun(
-        bearer=key,
-        base_url=base_url or get_settings().MOBILERUN_CLOUD_BASE_URL,
-        hitl_gate=cli_hitl_gate() if hitl_gate is None else hitl_gate,
-    ) as run:
+    if session is None:
+        session = AsyncMobilerun(
+            base_url=base_url or get_settings().MOBILERUN_CLOUD_BASE_URL,
+            hitl_gate=gate,
+        )
+    async with session as run:
         yield run

@@ -1,5 +1,6 @@
 """Base configuration with opaque pass-through for unmodeled YAML."""
 
+import os
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, fields
 from os import PathLike
@@ -7,7 +8,6 @@ from typing import Any, Literal, Self
 
 import yaml
 
-from mobilerun.config.env import get_secrets, secret_value
 from mobilerun.config.migrations import CURRENT_VERSION, migrate
 
 
@@ -38,7 +38,7 @@ class DeviceConfig:
             if platform is None or platform.lower() == self.platform.lower()
             else None
         )
-        return secret_value(get_secrets().MOBILERUN_DEVICE_TOKEN) or configured
+        return os.getenv("MOBILERUN_DEVICE_TOKEN") or configured
 
 
 @dataclass

@@ -10,12 +10,10 @@ import pytest
 from click.testing import CliRunner
 
 from mobilerun.cli.app import cli
-from mobilerun.utils.redaction import secret_scope
 
 
 @pytest.mark.smoke_cloud
-def test_webhook_cli_lifecycle(real_env, monkeypatch):
-    monkeypatch.setenv("MOBILERUN_BILLING", "no_commerce")
+def test_webhook_cli_lifecycle(real_env):
     runner = CliRunner()
     with (
         httpx.Client(base_url="https://webhook.site", timeout=15) as receiver,
@@ -41,7 +39,6 @@ def test_webhook_cli_lifecycle(real_env, monkeypatch):
                 ).json()["uuid"]
             )
         )
-        cleanup.enter_context(secret_scope(token))
 
         def delete_token():
             request("DELETE", f"/token/{token}")

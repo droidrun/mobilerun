@@ -5,6 +5,7 @@ import sys
 import webbrowser
 from typing import Literal
 
+from mobilerun.errors.base import InvalidParameter
 from mobilerun.models.checkout import Checkout, CheckoutCallback
 
 CheckoutMode = Literal["error", "print", "browser"]
@@ -31,10 +32,12 @@ def browser_checkout(checkout: Checkout) -> None:
 def checkout_callback(
     mode: CheckoutMode, callback: CheckoutCallback | None
 ) -> CheckoutCallback | None:
-    if mode not in ("error", "print", "browser"):
-        raise ValueError(f"Unknown checkout mode: {mode}")
-    if mode != "error" and callback is not None:
-        raise ValueError("checkout and on_checkout cannot both be set")
+    if not isinstance(mode, str) or mode not in ("error", "print", "browser"):
+        raise InvalidParameter("checkout", "use a supported value")
+    if callback is not None and (not callable(callback) or mode != "error"):
+        raise InvalidParameter(
+            "on_checkout", "use a callback only with error checkout mode"
+        )
     return (
         callback
         if mode == "error"

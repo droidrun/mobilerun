@@ -17,7 +17,6 @@ from filelock import FileLock, Timeout
 from pydantic import BaseModel, SecretStr, ValidationError
 
 from mobilerun.cli.app import cli
-from mobilerun.config.env import Secrets
 from mobilerun.config.file import ConfigFile
 from mobilerun.config.loader import ConfigLoader
 from mobilerun.config.migrations import CURRENT_VERSION
@@ -637,7 +636,7 @@ def test_macro_home_override_does_not_use_package_fallback(monkeypatch, tmp_path
     assert json.loads(result.output) == []
 
 
-MODELS = (Settings, Secrets, MCPSettings, MacroSettings)
+MODELS = (Settings, MCPSettings, MacroSettings)
 
 
 @pytest.mark.parametrize(
@@ -687,7 +686,6 @@ def test_exact_documented_environment_field(monkeypatch, model, name):
 
 
 def test_base_models_do_not_own_agent_fields():
-    assert set(Secrets.model_fields) == {"MOBILERUN_API_KEY", "MOBILERUN_DEVICE_TOKEN"}
     assert not (set(Settings.model_fields) & {"PHOENIX_URL", "PHOENIX_PROJECT_NAME"})
 
 

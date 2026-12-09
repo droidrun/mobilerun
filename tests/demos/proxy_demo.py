@@ -27,12 +27,6 @@ from mobilerun.core.proxy import (  # noqa: E402
     CloudRotatingProxy,
     list_connect_proxies,
 )
-from mobilerun.models import Billing  # noqa: E402
-from tests.demos.demo_billing import (
-    add_billing,
-    billing_value,
-    confirmation,
-)  # noqa: E402
 from tests.support.demo_cli import add_mode, choose_cloud, run_live  # noqa: E402
 
 
@@ -50,7 +44,6 @@ def arguments(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Approve proxy changes and any country proxy charges",
     )
-    add_billing(parser)
     return parser.parse_args(argv)
 
 
@@ -59,14 +52,9 @@ async def main(argv: list[str] | None = None) -> int:
     if not args.live:
         print("Offline preview: switch a borrowed phone to another Connect proxy.")
         return 0
-    billing = billing_value(args.billing)
-    if args.country and billing != Billing.PAID:
-        print("Country proxy selection requires --billing paid.", file=sys.stderr)
-        return 1
-    print(f"Billing: {billing.value}")
     if args.country and not args.yes:
         try:
-            answer = input(confirmation(billing))
+            answer = input("This may incur charges. Continue? [y/N] ")
         except EOFError:
             answer = ""
         if answer.strip().lower() not in ("y", "yes"):
@@ -92,21 +80,19 @@ async def main(argv: list[str] | None = None) -> int:
         phone = await run.connect(identifier, backend="cloud")
         args.name = args.name or "Selected phone"
         try:
-            return await switch_proxy(phone, args, billing)
+            return await switch_proxy(phone, args)
         except (HitlDenied, ProxyOperationError) as exc:
             print(f"Proxy switch failed: {exc}", file=sys.stderr)
             return 1
 
 
-async def switch_proxy(
-    phone: AsyncDevice, args: argparse.Namespace, billing: Billing
-) -> int:
+async def switch_proxy(phone: AsyncDevice, args: argparse.Namespace) -> int:
     status = await phone.proxy_status()
     old = status.reference or "unknown"
     print(
         f"{args.name}: current proxy {old} ({'connected' if status.connected else 'disconnected'})"
     )
-    items = [item async for item in list_connect_proxies(billing=Billing.NO_COMMERCE)]
+    items = [item async for item in list_connect_proxies()]
     for item in items:
         print(f"  {item.ref.id}: {item.name} ({item.country}, {item.status})")
     if status.connected and status.reference is None:
@@ -152,9 +138,7 @@ async def switch_proxy(
         return 1
 
     previous = CloudFixedProxy(ConnectProxyRef(status.reference), device=phone)
-    purchased = await CloudRotatingProxy.purchase(
-        args.country, device=phone, billing=billing
-    )
+    purchased = await CloudRotatingProxy.purchase(args.country, device=phone)
     try:
         await purchased.apply(replace=True)
         print(

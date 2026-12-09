@@ -5,21 +5,16 @@ import json
 import click
 
 from mobilerun.cli.base import render
-from mobilerun.cli.base.billing import (
-    billing_option,
-    confirm_paid_action,
-)
 from mobilerun.cli.base.checkout import complete_checkout
 from mobilerun.cli.base.choices import mailboxes
 from mobilerun.cli.base.cleanup import cleanup
 from mobilerun.cli.base.menu import MenuGroup, PromptingArgument
 from mobilerun.cli.base.run import coro
-from mobilerun.clients.cloud.billing.policy import require
+from mobilerun.cli.base.safety import confirm_paid_action
 from mobilerun.clients.cloud.resources.mailboxes import Mailboxes
 from mobilerun.core.extensions import ToolInvocationError
 from mobilerun.core.mailbox import CloudMailbox as Mailbox
 from mobilerun.errors.base import MobilerunError
-from mobilerun.models.billing import Billing
 
 
 @click.group(cls=MenuGroup)
@@ -32,10 +27,9 @@ def mailbox() -> None:
     "mailbox_id", cls=PromptingArgument, choices=mailboxes, metavar="MAILBOX"
 )
 @click.option("--json", "as_json", is_flag=True, help="Output JSON.")
-@billing_option
 @coro
-async def mailbox_messages(mailbox_id: str, as_json: bool, billing: str) -> None:
-    items = await Mailbox(mailbox_id, billing=Billing(billing)).messages()
+async def mailbox_messages(mailbox_id: str, as_json: bool) -> None:
+    items = await Mailbox(mailbox_id).messages()
     entries = [item.model_dump(mode="json") for item in items]
     if as_json:
         click.echo(json.dumps(entries, ensure_ascii=False))
@@ -62,10 +56,9 @@ async def mailbox_messages(mailbox_id: str, as_json: bool, billing: str) -> None
     "mailbox_id", cls=PromptingArgument, choices=mailboxes, metavar="MAILBOX"
 )
 @click.option("--json", "as_json", is_flag=True)
-@billing_option
 @coro
-async def mailbox_status(mailbox_id: str, as_json: bool, billing: str) -> None:
-    data = (await Mailboxes(billing=Billing(billing)).retrieve(mailbox_id)).data
+async def mailbox_status(mailbox_id: str, as_json: bool) -> None:
+    data = (await Mailboxes().retrieve(mailbox_id)).data
     entry = {"id": data.id, "status": data.status, "address": data.address}
     if as_json:
         click.echo(json.dumps(entry))
@@ -83,10 +76,9 @@ async def mailbox_status(mailbox_id: str, as_json: bool, billing: str) -> None:
 
 @mailbox.command("list", help="List cloud mailboxes.")
 @click.option("--json", "as_json", is_flag=True, help="Output JSON.")
-@billing_option
 @coro
-async def mailbox_list(billing: str, as_json: bool) -> None:
-    items = await Mailboxes(billing=Billing(billing)).list()
+async def mailbox_list(as_json: bool) -> None:
+    items = await Mailboxes().list()
     entries = [
         {"id": item.id, "address": item.address, "status": item.status}
         for item in items
@@ -116,26 +108,23 @@ async def mailbox_list(billing: str, as_json: bool) -> None:
     type=click.Choice(["auto", "included", "rent"]),
     default="auto",
     show_default=True,
-    help="auto = included first, then rent if billing is paid; included = never rent; rent = always rent (requires paid billing).",
+    help="auto = included first, then rent; included = never rent; rent = always rent.",
 )
-@click.option("--yes", "-y", is_flag=True, help="Confirm billing without prompting.")
+@click.option("--yes", "-y", is_flag=True, help="Confirm charges without prompting.")
 @click.option(
     "--payment-timeout",
     type=click.FloatRange(min=0, min_open=True),
     default=600,
     help="Payment wait timeout in seconds.",
 )
-@billing_option
 @coro
 async def mailbox_create(
-    billing: str, yes: bool, payment_timeout: float, plan: str, as_json: bool
+    yes: bool, payment_timeout: float, plan: str, as_json: bool
 ) -> None:
-    mode = require("Mailboxes.create", billing, plan=plan)
-    if mode is Billing.PAID and plan != "included":
+    if plan != "included":
         await confirm_paid_action("Create mailbox", yes=yes)
     item = await complete_checkout(
         Mailbox(
-            billing=mode,
             plan=plan,
             keep=True,
             checkout="browser",
@@ -143,7 +132,7 @@ async def mailbox_create(
         )
     )
     try:
-        data = (await Mailboxes(billing=mode).retrieve(item.id)).data
+        data = (await Mailboxes().retrieve(item.id)).data
     except Exception as exc:
         reason = str(exc) if isinstance(exc, MobilerunError) else type(exc).__name__
         click.echo(f"{item.id} created; details unavailable ({reason})", err=True)
@@ -163,10 +152,9 @@ async def mailbox_create(
 
 @mailbox.command("included", help="Show remaining included mailboxes.")
 @click.option("--json", "as_json", is_flag=True, help="Output JSON.")
-@billing_option
 @coro
-async def mailbox_included(as_json: bool, billing: str) -> None:
-    remaining = await Mailbox.included_available(billing=billing)
+async def mailbox_included(as_json: bool) -> None:
+    remaining = await Mailbox.included_available()
     if as_json:
         click.echo(json.dumps({"remaining": remaining}))
     else:
@@ -184,20 +172,18 @@ async def mailbox_included(as_json: bool, billing: str) -> None:
     nargs=-1,
     required=True,
 )
-@billing_option
 @coro
 async def mailbox_release(
-    mailbox_id: tuple[str, ...], billing: str, yes: bool, as_json: bool
+    mailbox_id: tuple[str, ...], yes: bool, as_json: bool
 ) -> None:
     async def release(item_id: str) -> str:
-        result = await Mailbox(item_id, billing=Billing(billing)).release()
+        result = await Mailbox(item_id).release()
         return result.data.status
 
     await cleanup(
         mailbox_id,
         action="Release",
         noun="mailbox",
-        billing=billing,
         yes=yes,
         as_json=as_json,
         operation=release,
@@ -217,16 +203,11 @@ async def mailbox_release(
     default=60,
     help="Maximum wait in seconds.",
 )
-@billing_option
 @coro
-async def mailbox_code(
-    mailbox_id: str, sender: str | None, timeout: float, billing: str
-) -> None:
+async def mailbox_code(mailbox_id: str, sender: str | None, timeout: float) -> None:
     click.echo(f"Waiting for email on {mailbox_id} ({timeout:g}s)…", err=True)
     try:
-        code = await Mailbox(mailbox_id, billing=Billing(billing)).wait_for_code(
-            sender=sender, timeout=timeout
-        )
+        code = await Mailbox(mailbox_id).wait_for_code(sender=sender, timeout=timeout)
     except (TimeoutError, ToolInvocationError):
         raise click.ClickException(
             "Could not read an email verification code. Check the mailbox and sender, or use a longer --timeout."

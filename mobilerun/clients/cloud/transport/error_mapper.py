@@ -1,11 +1,12 @@
 """Translate detached transport facts to framework errors."""
 
+import re
 from dataclasses import replace
 
+import httpx
 from mobilerun_core import cloud_error_facts
 from mobilerun_sdk import APIStatusError
 
-from mobilerun.clients.cloud.billing import operations
 from mobilerun.errors import (
     CloudAPIError,
     CloudAuthenticationError,
@@ -20,7 +21,7 @@ from mobilerun.errors import (
     CloudValidationError,
     InvalidCloudDeviceId,
 )
-from mobilerun.errors.base import CloudErrorCode
+from mobilerun.errors.base import _CLOUD_OPERATION_LABELS, CloudErrorCode
 from mobilerun.errors.cloud import (
     CloudTaskCredentialInvalid,
     CloudTaskCredentialServiceUnavailable,
@@ -30,6 +31,54 @@ from mobilerun.errors.cloud import (
 
 class CloudErrorMapper:
     """Build safe errors using status and operation-specific known codes."""
+
+    _labels = _CLOUD_OPERATION_LABELS
+
+    @staticmethod
+    def validation_reason(exc: BaseException) -> str | None:
+        """Extract bounded validation diagnostics, excluding reflected inputs."""
+        if not isinstance(exc, (APIStatusError, httpx.HTTPStatusError)):
+            return None
+        try:
+            if (
+                exc.response.status_code not in {400, 422}
+                or len(exc.response.content) > 16384
+            ):
+                return None
+            body = exc.body if isinstance(exc, APIStatusError) else exc.response.json()
+        except (ValueError, RecursionError, httpx.ResponseNotRead):
+            return None
+        if not isinstance(body, dict):
+            return None
+        errors = body.get("errors", [])
+        if not isinstance(errors, list) or len(errors) > 20:
+            return None
+        pieces = []
+        detail = body.get("detail")
+        if isinstance(detail, str) and detail:
+            pieces.append(detail)
+        elif isinstance(body.get("message"), str) and body["message"]:
+            pieces.append(body["message"])
+        for item in errors:
+            if not isinstance(item, dict):
+                continue
+            location = item.get("location", item.get("loc"))
+            if isinstance(location, list):
+                location = (
+                    ".".join(str(part) for part in location)
+                    if all(type(part) in (str, int) for part in location)
+                    else ""
+                )
+            if not isinstance(location, str):
+                location = ""
+            message = item.get("message", item.get("msg"))
+            if isinstance(message, str) and message:
+                pieces.append(f"{location}: {message}" if location else message)
+        result = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", "; ".join(pieces))
+        result = " ".join(
+            "".join(c if c.isprintable() else " " for c in result).split()
+        )
+        return (result if len(result) <= 300 else result[:299] + "…") or None
 
     _statuses: dict[int, type[CloudAPIError]] = {
         400: CloudValidationError,
@@ -96,7 +145,7 @@ class CloudErrorMapper:
     ) -> CloudAPIError:
         """Classify by operation key without retaining transport payloads or URLs."""
         if key is not None:
-            label = operations.OPERATIONS[key].label
+            label = cls._labels.get(key, label)
         facts = cloud_error_facts(exc)
         if isinstance(exc, APIStatusError) and isinstance(exc.body, dict):
             wire_code = exc.body.get("code")
@@ -137,5 +186,22 @@ class CloudErrorMapper:
         if kind is CloudAPIError:
             kind = cls._transport.get(facts.kind, CloudAPIError)
         return kind(
-            operation=label, status=status, request_id=facts.request_id, code=code
+            operation=label,
+            status=status,
+            request_id=facts.request_id,
+            code=code,
+            # Vault writes and SMS sends can echo private request contents.
+            server_reason=(
+                cls.validation_reason(exc)
+                if status in {400, 422}
+                and kind is not CloudTaskCredentialInvalid
+                and key
+                not in {
+                    "Vault.save",
+                    "Vault.create_field",
+                    "Vault.update",
+                    "Numbers.send",
+                }
+                else None
+            ),
         )

@@ -22,7 +22,7 @@ CLI passes an opened core `AsyncDevice` to the macro operator.
 Local credentials come from the selected config; Python callers of `run_replay`
 can also supply `extensions=`. Strict replay denies gated core actions after
 attachment. A handoff can supply a scoped `hitl_gate=` separately from SMS
-consent. Files must use row schema 2.
+consent. Files must use row schema 3.
 
 See [recording and replay](../README.md). Cloud devices can incur charges.
 

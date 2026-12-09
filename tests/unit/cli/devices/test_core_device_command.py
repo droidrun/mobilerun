@@ -16,6 +16,7 @@ from mobilerun_core import (
 from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.utils.connection import device as connection
 from mobilerun.cli.devices.utils.connection.default import save_default_device
+from mobilerun.clients.cloud.transport import client as cloud_transport
 from mobilerun.config.loader import ConfigLoader
 from mobilerun.config.user_config import DeviceConfig, MobileConfig
 from tests.support.devices import FakeDriver
@@ -43,7 +44,11 @@ def core(monkeypatch):
             events.append("close")
 
     monkeypatch.setattr(selection, "AsyncMobilerun", Factory)
-    monkeypatch.setattr(selection.LoginStore, "resolve_api_key", lambda self: None)
+
+    monkeypatch.setattr(cloud_transport, "CoreMobilerun", Factory)
+    monkeypatch.setattr(
+        cloud_transport.LoginStore, "resolve_api_key", lambda self: None
+    )
     return owner, events
 
 
@@ -133,7 +138,7 @@ def test_android_serial_applies_config_through_core_route(monkeypatch, saved):
 
 
 @pytest.mark.parametrize("cancel", [False, True])
-def test_picker_redacts_url_and_runs_before_command_prompt(core, monkeypatch, cancel):
+def test_picker_shows_origin_and_runs_before_command_prompt(core, monkeypatch, cancel):
     from mobilerun.cli.devices.base import device
 
     owner, events = core
@@ -178,7 +183,7 @@ def test_cloud_command_uses_management_handle_without_connecting(core, monkeypat
     from mobilerun.cli.devices.base.device import cloud_command
 
     monkeypatch.setattr(
-        selection.LoginStore, "resolve_api_key", lambda self: "test-only"
+        cloud_transport.LoginStore, "resolve_api_key", lambda self: "test-only"
     )
     owner, events = core
 

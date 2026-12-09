@@ -133,13 +133,10 @@ def test_picker_output_does_not_contaminate_json(monkeypatch):
         ("workspace", "apps", "remove"),
     ],
 )
-def test_batch_commands_process_in_order_with_billing_and_safe_json(
-    monkeypatch, command
-):
+def test_batch_commands_process_in_order_with_safe_json(monkeypatch, command):
     import mobilerun.cli.mailbox as mailbox
     import mobilerun.cli.phone_number as number
     import mobilerun.cli.workspace as workspace
-    from mobilerun.models.billing import Billing
 
     calls = []
 
@@ -150,7 +147,6 @@ def test_batch_commands_process_in_order_with_billing_and_safe_json(
         return NS(data=NS(state="released", status="released"))
 
     operation = AsyncMock(side_effect=process)
-    billing = Billing.NO_COMMERCE
     if command == ("proxy", "release"):
         monkeypatch.setattr(proxy, "release_connect_proxy", operation)
     elif command == ("number", "release") or command == ("mailbox", "release"):
@@ -186,8 +182,7 @@ def test_batch_commands_process_in_order_with_billing_and_safe_json(
             ),
         )
 
-        def open_client(*, billing):
-            assert billing is Billing.NO_COMMERCE
+        def open_client():
             return nullcontext(client)
 
         monkeypatch.setattr(number, "cloud_client", open_client)
@@ -198,8 +193,6 @@ def test_batch_commands_process_in_order_with_billing_and_safe_json(
             operation,
         )
     args = [*command, "one", "two", "--yes", "--json"]
-    if command[0] != "workspace":
-        args += ["--billing", "no_commerce"]
     result = CliRunner().invoke(cli, args)
     assert result.exit_code == 1, result.output
     status = (
@@ -222,10 +215,7 @@ def test_batch_commands_process_in_order_with_billing_and_safe_json(
     )
     assert [item for item, _ in calls] == expected_ids
     for _, kwargs in calls:
-        if command[0] == "workspace" or command == ("number", "unbind"):
-            assert kwargs == {}
-        else:
-            assert kwargs == {"billing": billing}
+        assert kwargs == {}
 
 
 def test_number_release_reports_not_cancellable_per_item(monkeypatch):
@@ -340,7 +330,7 @@ def test_release_json(monkeypatch):
 
 
 def test_workspace_json_operations_and_interactive_confirmation(monkeypatch, tmp_path):
-    from mobilerun.cli.base import billing, menu
+    from mobilerun.cli.base import menu
 
     path = tmp_path / "input.txt"
     path.write_text("hello")
@@ -356,8 +346,9 @@ def test_workspace_json_operations_and_interactive_confirmation(monkeypatch, tmp
     )
     monkeypatch.setattr(workspace.Workspace, "delete_file", AsyncMock())
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
-    monkeypatch.setattr(billing, "can_prompt", lambda _: True)
     from mobilerun.cli.base import safety
+
+    monkeypatch.setattr(safety, "can_prompt", lambda _: True)
 
     async def confirm(message, **kwargs):
         print(message)
@@ -366,7 +357,7 @@ def test_workspace_json_operations_and_interactive_confirmation(monkeypatch, tmp
     monkeypatch.setattr(safety, "confirm_prompt_async", confirm)
     runner = CliRunner()
     for args, status in (
-        (["upload", str(path), "--billing", "paid"], "uploaded"),
+        (["upload", str(path)], "uploaded"),
         (["download", "f1"], "downloaded"),
         (["rm", "f1"], "deleted"),
     ):
@@ -394,13 +385,12 @@ def test_proxy_cancel_wrapper_sdk_and_error_mapping(monkeypatch):
     from mobilerun.clients.cloud.resources.proxies import Proxies
     from mobilerun.clients.cloud.transport import client as connection
     from mobilerun.errors.cloud import CloudResourceNotFound
-    from mobilerun.models.billing import Billing
 
     cancel = AsyncMock()
     context = AsyncMock()
     context.__aenter__.return_value = NS(connect=NS(proxies=NS(cancel=cancel)))
     monkeypatch.setattr(connection, "cloud_client", lambda *a, **k: context)
-    proxies = Proxies(billing=Billing.NO_COMMERCE)
+    proxies = Proxies()
     asyncio.run(proxies.cancel("p1"))
     cancel.assert_awaited_once_with("p1")
     response = httpx.Response(
@@ -471,7 +461,7 @@ def test_workspace_apps_mutation_json(monkeypatch, tmp_path):
     runner = CliRunner()
     result = runner.invoke(
         workspace.workspace,
-        ["apps", "upload", str(apk), "--json", "--billing", "paid", "--yes"],
+        ["apps", "upload", str(apk), "--json", "--yes"],
     )
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["id"] == "a1"

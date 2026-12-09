@@ -1,4 +1,4 @@
-"""Schema-2 recording and replay against the real core device facade."""
+"""Schema-3 recording and replay against the real core device facade."""
 
 from pathlib import Path
 
@@ -12,7 +12,6 @@ from mobilerun.macro import (
     MacroError,
     MacroOperator,
     MacroPlayer,
-    MacroSecretError,
     MacroStep,
     build_macro,
     load_macro,
@@ -55,7 +54,7 @@ async def test_round_trip(
             rec.finish("succeeded")
     macro = build_macro(rec.run_dir / "steps.jsonl", "roundtrip")
     (step,) = load_macro(macro)
-    assert step.schema_version == 2 and step.action.name == verb
+    assert step.schema_version == 3 and step.action.name == verb
     assert args.items() <= step.action.arguments.items()
     async with fake_device(driver=replayed) as phone:
         async with ActionRecording(phone, runs_dir=tmp_path) as replay:
@@ -81,8 +80,8 @@ async def test_all_rows_preflight_even_outside_selected_slice(
     action: str, args: dict[str, JsonValue]
 ) -> None:
     driver = FakeDriver()
-    first = MacroStep(schema_version=2, i=1, action="tap", args={"x": 10, "y": 20})
-    invalid = MacroStep(schema_version=2, i=2, action=action, args=args)
+    first = MacroStep(schema_version=3, i=1, action="tap", args={"x": 10, "y": 20})
+    invalid = MacroStep(schema_version=3, i=2, action=action, args=args)
     async with fake_device(driver=driver) as phone:
         with pytest.raises(MacroError):
             await MacroPlayer(phone).replay_macro([first, invalid], max_steps=1)
@@ -113,25 +112,3 @@ async def test_recorded_secret_reference_resolves_without_persisting_value(
         name == "input_text" and args == (canary,) for name, args, _ in driver.calls
     )
     assert canary not in caplog.text
-
-
-@pytest.mark.anyio
-async def test_bare_secret_keeps_mask_but_cannot_guess_credential(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("MOBILERUN_MACRO_DIRECTORY", str(tmp_path / "macros"))
-    canary = "synthetic-bare-secret"
-    async with fake_device() as phone:
-        async with ActionRecording(phone, runs_dir=tmp_path) as rec:
-            await phone.type_secret(Secret(canary), clear=True)
-            rec.finish("succeeded")
-    path = build_macro(rec.run_dir / "steps.jsonl", "masked")
-    (step,) = load_macro(path)
-    assert step.action.arguments == {"secret": "***", "clear": True}
-    assert canary not in path.read_text()
-    driver = FakeDriver()
-    async with fake_device(driver=driver) as phone:
-        vault = DictCredentials({"login": canary}, device=phone)
-        with pytest.raises(MacroSecretError, match="No credential reference"):
-            await MacroOperator(path, extensions=[vault]).do(phone, "ignored")
-    assert driver.calls == []

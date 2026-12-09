@@ -5,9 +5,21 @@ import pytest
 from mobilerun_sdk import AsyncMobilerun
 
 from mobilerun.clients.cloud.resources.mailboxes import Mailboxes
-from mobilerun.errors import PaymentRequired
-from mobilerun.models.billing import Billing
+from mobilerun.clients.cloud.resources.numbers import Numbers
+from mobilerun.errors import InvalidParameter, PaymentRequired
 from mobilerun.models.checkout import Checkout
+
+
+@pytest.mark.parametrize("country", ["us", "USA", " U", 12])
+def test_number_country_rejected_before_transport(country):
+    with pytest.raises(InvalidParameter):
+        asyncio.run(Numbers().capacity(country))
+
+
+@pytest.mark.parametrize("adapter", [Numbers, Mailboxes])
+def test_allocation_override_rejected_before_transport(adapter):
+    with pytest.raises(InvalidParameter):
+        asyncio.run(adapter().create(extra_body={"billingPreference": "rent"}))
 
 
 @pytest.mark.parametrize("status", ["pending_payment", "provisioning", "active"])
@@ -37,7 +49,7 @@ def test_mailbox_create_only_hands_off_checkout_for_payment_status(status):
             base_url="https://example.test",
             http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)),
         ) as sdk:
-            return await Mailboxes(billing=Billing.PAID, client=sdk).create()
+            return await Mailboxes(client=sdk).create()
 
     if status == "pending_payment":
         with pytest.raises(PaymentRequired) as exc:

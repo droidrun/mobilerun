@@ -3,7 +3,6 @@
 from mobilerun.macro.builder import build_macro, load_macro, resolve_macro_path
 from mobilerun.macro.errors import (
     MacroError,
-    MacroHandoffRefused,
     MacroMismatch,
     MacroPreflightError,
     MacroSecretError,
@@ -15,7 +14,6 @@ from mobilerun.macro.player import MacroPlayer
 
 __all__ = [
     "MacroError",
-    "MacroHandoffRefused",
     "MacroMismatch",
     "MacroPreflightError",
     "MacroSecretError",

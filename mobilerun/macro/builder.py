@@ -7,7 +7,7 @@ from collections.abc import Collection
 from contextvars import ContextVar
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Any, TypeVar
+from typing import TypeVar
 
 from pydantic import BaseModel
 
@@ -15,39 +15,11 @@ from mobilerun.macro.errors import MacroError, OlderMacroError
 from mobilerun.macro.models import MacroStep
 from mobilerun.macro.replay_actions import is_replay_action, validate_action
 from mobilerun.macro.settings import get_macro_settings
-from mobilerun.macro.utils import has_masked_arguments
 from mobilerun.models import RunStep
+from mobilerun.models.recording import RECORDING_SCHEMA_VERSION
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 _VERSION = re.compile(r"v([1-9][0-9]*)\.jsonl")
-_LEGACY_RENAMES = {
-    "button_press": ("key", {"button": "name_or_code"}),
-    "press_key_code": ("key", {"key_code": "name_or_code"}),
-    "swipe": (
-        "swipe",
-        {
-            "start_x": "x1",
-            "start_y": "y1",
-            "end_x": "x2",
-            "end_y": "y2",
-            "duration_ms": "ms",
-        },
-    ),
-    "drag": (
-        "drag",
-        {
-            "start_x": "x1",
-            "start_y": "y1",
-            "end_x": "x2",
-            "end_y": "y2",
-            "duration": "ms",
-        },
-    ),
-    "wait": ("wait", {"duration": "seconds"}),
-    "input_text": ("type", {"stealth": "humanize"}),
-    "start_app": ("start_app", {"package": "app_id"}),
-    "stop_app": ("stop_app", {"package": "app_id"}),
-}
 _Row = TypeVar("_Row", bound=BaseModel)
 _replay_snapshot: ContextVar[tuple[Path, list[MacroStep]] | None] = ContextVar(
     "macro_replay_snapshot", default=None
@@ -99,51 +71,17 @@ def _read_rows(path: Path, model: type[_Row]) -> list[_Row]:
                 try:
                     raw = json.loads(line)
                     if isinstance(raw, dict):
-                        if "schema_version" not in raw:
-                            if "macro_schema_version" in raw:
-                                raise OlderMacroError()
-                            _migrate_legacy_row(raw)
-                        elif (
-                            type(raw["schema_version"]) is not int
-                            or raw["schema_version"] != 2
+                        if (
+                            type(raw.get("schema_version")) is not int
+                            or raw["schema_version"] != RECORDING_SCHEMA_VERSION
                         ):
-                            raise OlderMacroError()
+                            raise OlderMacroError(raw.get("schema_version"))
                     rows.append(model.model_validate(raw))
                 except (ValueError, RecursionError, OverflowError):
                     raise MacroError(f"Invalid JSONL row {line_number}.") from None
     except (OSError, UnicodeError):
         raise MacroError("Could not read macro evidence") from None
     return rows
-
-
-def _migrate_legacy_row(row: dict[str, Any]) -> None:
-    """Normalize the previous unstamped JSONL dialect without changing the file."""
-    row["schema_version"] = 2
-    name, args = row.get("action"), row.get("args")
-    if not isinstance(name, str) or not isinstance(args, dict):
-        return  # Let the row model reject malformed evidence.
-    if name in _LEGACY_RENAMES:
-        row["action"], renamed = _LEGACY_RENAMES[name]
-        for old, new in renamed.items():
-            if old in args:
-                if new in args:
-                    raise ValueError("Duplicate legacy action argument")
-                args[new] = args.pop(old)
-        if name == "drag" and type(args.get("ms")) in (float, int):
-            args["ms"] *= 1000  # HEAD recorded drag duration in seconds.
-        if name == "input_text":
-            if args.get("humanize") is False:
-                args.pop("humanize")
-            if type(args.get("wpm")) is int and args["wpm"] == 0:
-                args.pop("wpm")
-    elif name == "extension_call" and args.get("name") == "vault.type_field":
-        values = args.get("arguments")
-        if (
-            isinstance(values, dict)
-            and isinstance(values.get("name"), str)
-            and not values.get("protected", False)
-        ):
-            args["name"] = "vault.type_secret"
 
 
 def build_macro(
@@ -163,10 +101,6 @@ def build_macro(
         if row.ok
         and is_replay_action(row.action.name)
         and (step_ids is None or row.i in step_ids)
-        and (
-            row.action.name == "type_secret"
-            or not has_masked_arguments(row.action.arguments)
-        )
     ]
     if not rows:
         raise MacroError("No replayable steps to build a macro")

@@ -5,7 +5,6 @@ import logging
 import subprocess
 import sys
 import traceback
-from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,18 +14,16 @@ import httpx
 import pytest
 from mobilerun_core import AppIdentity, FileOperationError
 from mobilerun_sdk import AsyncMobilerun
+from pydantic import SecretStr
 
 from mobilerun import Workspace
-from mobilerun.clients.cloud.billing import operations as operation_table
 from mobilerun.clients.cloud.transport import client as cloud_connection
 from mobilerun.clients.local.login_store import LoginStore
 from mobilerun.errors import (
-    BillingError,
-    BillingRequired,
     CloudConnectionError,
     CloudPermissionDenied,
 )
-from mobilerun.models import App, Billing, WorkspaceFile
+from mobilerun.models import App, WorkspaceFile
 from tests.support.devices import FakeDriver, fake_device
 
 
@@ -55,25 +52,36 @@ def test_workspace_operations_borrow_the_same_sdk_without_closing_it() -> None:
     sdk.__aexit__.assert_not_awaited()
 
 
-def test_list_files_rejects_invalid_per_call_billing_before_sdk():
-    list_files = AsyncMock()
-    sdk = SimpleNamespace(files=SimpleNamespace(list=list_files))
-    workspace = Workspace(client=sdk, billing="paid")
-    with pytest.raises(BillingError):
-        asyncio.run(workspace.list_files(billing="bogus"))
-    list_files.assert_not_awaited()
-
-
-def test_list_files_valid_per_call_billing_is_not_sdk_argument():
+def test_list_files_uses_sdk_argument():
     list_files = AsyncMock(return_value=SimpleNamespace(files=[]))
     sdk = SimpleNamespace(files=SimpleNamespace(list=list_files))
-    workspace = Workspace(client=sdk, billing="paid")
-    assert asyncio.run(workspace.list_files(billing="no_commerce")) == []
+    workspace = Workspace(client=sdk)
+    assert asyncio.run(workspace.list_files()) == []
     list_files.assert_awaited_once_with(zone="user")
 
 
+def test_upload_app_borrows_header_authenticated_sdk_without_login(
+    monkeypatch, tmp_path
+):
+    from mobilerun_core import AsyncMobilerun as CoreMobilerun
+
+    monkeypatch.delenv("MOBILERUN_API_KEY", raising=False)
+    monkeypatch.setattr(LoginStore, "resolve_api_key", lambda self: None)
+    sdk = SimpleNamespace(
+        api_key=None, default_headers={"Authorization": "Bearer test"}
+    )
+    uploaded = SimpleNamespace(
+        identity=AppIdentity("app"), name="App", resource_id="id"
+    )
+    upload = AsyncMock(return_value=uploaded)
+    monkeypatch.setattr(CoreMobilerun, "upload_app", upload)
+    path = tmp_path / "app.apk"
+    result = asyncio.run(Workspace(client=sdk).upload_app(path))
+    assert result.resource_id == "id"
+    upload.assert_awaited_once_with(path, client=sdk)
+
+
 def test_catalog_pagination_mapping_and_delete(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("MOBILERUN_BILLING", "no_commerce")
     client = AsyncMock()
     client.__aenter__.return_value = client
     first = SimpleNamespace(
@@ -94,10 +102,8 @@ def test_catalog_pagination_mapping_and_delete(monkeypatch: pytest.MonkeyPatch) 
     ]
     calls = []
 
-    def connect(
-        api_key: str | None, base_url: str | None, *, billing: Billing
-    ) -> AsyncMock:
-        calls.append((api_key, base_url, billing))
+    def connect(api_key: str | None, base_url: str | None) -> AsyncMock:
+        calls.append((api_key, base_url))
         return client
 
     monkeypatch.setattr(cloud_connection, "cloud_client", connect)
@@ -109,14 +115,13 @@ def test_catalog_pagination_mapping_and_delete(monkeypatch: pytest.MonkeyPatch) 
     assert [call.kwargs["page"] for call in client.apps.list.await_args_list] == [1, 2]
     asyncio.run(workspace.delete_app("a"))
     client.apps.delete.assert_awaited_once_with("a")
-    assert calls == [("source", "https://source.test", Billing.NO_COMMERCE)] * 2
+    assert calls == [("source", "https://source.test")] * 2
     assert client.__aexit__.await_count == 2
 
 
-def test_get_app_default_billing_and_client_cleanup_on_failure(
+def test_get_app_client_cleanup_on_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("MOBILERUN_BILLING", "no_commerce")
     client = AsyncMock()
     client.__aenter__.return_value = client
     client.apps.retrieve.return_value = SimpleNamespace(
@@ -124,10 +129,8 @@ def test_get_app_default_billing_and_client_cleanup_on_failure(
     )
     calls = []
 
-    def connect(
-        api_key: str | None, base_url: str | None, *, billing: Billing
-    ) -> AsyncMock:
-        calls.append((api_key, base_url, billing))
+    def connect(api_key: str | None, base_url: str | None) -> AsyncMock:
+        calls.append((api_key, base_url))
         return client
 
     monkeypatch.setattr(cloud_connection, "cloud_client", connect)
@@ -138,20 +141,21 @@ def test_get_app_default_billing_and_client_cleanup_on_failure(
     client.apps.retrieve.side_effect = RuntimeError("unavailable")
     with pytest.raises(RuntimeError, match="unavailable"):
         asyncio.run(Workspace().get_app("b"))
-    assert calls == [(None, None, Billing.NO_COMMERCE)] * 2
+    assert calls == [(None, None)] * 2
     assert client.__aexit__.await_count == 2
 
 
 def test_canonical_api_key_only_and_saved_login_fallback(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
-
-    monkeypatch.setattr(LoginStore, "load", lambda self: {"api_key": "saved"})
+    store = LoginStore(tmp_path / "login.json")
+    store.save({"api_key": "saved"})
     monkeypatch.setenv("MOBILERUN_CLOUD_API_KEY", "obsolete")
     monkeypatch.delenv("MOBILERUN_API_KEY", raising=False)
-    assert LoginStore.from_settings().resolve_api_key() == "saved"
+    assert store.resolve_api_key() == SecretStr("saved")
     monkeypatch.setenv("MOBILERUN_API_KEY", "canonical")
-    assert LoginStore.from_settings().resolve_api_key() == "canonical"
+    assert store.resolve_api_key() == SecretStr("canonical")
 
 
 def test_workspace_api_owns_client_and_downloads_into_directory(
@@ -217,39 +221,16 @@ def workspace_client(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
 
 
 def test_download_listing_error_uses_list_files_label(monkeypatch, workspace_client):
-    key = "Workspace.list_files"
-    operations = dict(operation_table.OPERATIONS)
-    operations[key] = replace(operations[key], label="Find workspace files fixture")
-    monkeypatch.setattr(operation_table, "OPERATIONS", operations)
     workspace_client.files.list.side_effect = httpx.ConnectError("offline")
 
     with pytest.raises(CloudConnectionError) as raised:
-        asyncio.run(Workspace(billing="no_commerce").download_file("id"))
-    assert raised.value.operation == "Find workspace files fixture"
-
-
-@pytest.mark.parametrize("billing", ["no_commerce", "included"])
-@pytest.mark.parametrize("pull", [False, True])
-def test_workspace_upload_refuses_before_device_or_sdk(
-    workspace_client, monkeypatch, billing, pull
-):
-    monkeypatch.setenv("MOBILERUN_BILLING", billing)
-    driver = FakeDriver(supported={"pull_file"})
-    workspace = Workspace()
-    with pytest.raises(BillingRequired, match="requires billing='paid'") as caught:
-        if pull:
-            asyncio.run(workspace.pull_file(fake_device(driver=driver), "/source.bin"))
-        else:
-            asyncio.run(workspace.upload_file("unread.bin"))
-    assert caught.value.given.value == billing
-    assert driver.calls == []
-    workspace_client.__aenter__.assert_not_awaited()
+        asyncio.run(Workspace().download_file("id"))
+    assert raised.value.operation == "List files"
 
 
 def test_workspace_file_round_trip(
     workspace_client: AsyncMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("MOBILERUN_BILLING", "paid")
     now = datetime.now(timezone.utc)
     item = WorkspaceFile("source", "source.png", "image/png", 3, now)
     workspace_client.files.with_raw_response.download.return_value = SimpleNamespace(
@@ -259,8 +240,7 @@ def test_workspace_file_round_trip(
     device = fake_device(driver=driver)
     staged = []
 
-    async def upload(self: Workspace, path: Path, *, billing: Billing) -> WorkspaceFile:
-        assert billing is Billing.PAID
+    async def upload(self: Workspace, path: Path) -> WorkspaceFile:
         staged.append(path)
         assert path.name == "renamed.png"
         assert path.read_bytes() == b"\x00\xff!"
@@ -270,8 +250,8 @@ def test_workspace_file_round_trip(
 
     async def run() -> WorkspaceFile:
         await Workspace().push_file(item, device, "/sdcard/renamed.png")
-        return await Workspace(api_key="target", billing="no_commerce").pull_file(
-            device, "/sdcard/renamed.png", billing="paid"
+        return await Workspace(api_key="target").pull_file(
+            device, "/sdcard/renamed.png"
         )
 
     assert asyncio.run(run()) == WorkspaceFile(
@@ -309,39 +289,22 @@ def test_pull_preserves_typed_core_error(workspace_client: AsyncMock) -> None:
     error = FileOperationError("file request failed")
     device = fake_device(driver=FakeDriver(failures={"pull_file": error}))
     with pytest.raises(FileOperationError) as caught:
-        asyncio.run(Workspace().pull_file(device, "/sdcard/source.png", billing="paid"))
+        asyncio.run(Workspace().pull_file(device, "/sdcard/source.png"))
     assert caught.value is error
-    workspace_client.__aenter__.assert_not_awaited()
-
-
-def test_pull_billing_precedes_path_validation(
-    workspace_client: AsyncMock,
-) -> None:
-    driver = FakeDriver(supported={"pull_file"})
-    with pytest.raises(BillingRequired, match="requires billing='paid'"):
-        asyncio.run(
-            Workspace().pull_file(fake_device(driver=driver), "/", billing="included")
-        )
-    assert driver.calls == []
     workspace_client.__aenter__.assert_not_awaited()
 
 
 @pytest.mark.parametrize("device_path", ["/", "..", "/sdcard/", "/sdcard/."])
 def test_pull_requires_a_filename(device_path: str) -> None:
     driver = FakeDriver()
-    with pytest.raises(ValueError, match="including its filename"):
-        asyncio.run(
-            Workspace().pull_file(
-                fake_device(driver=driver), device_path, billing="paid"
-            )
-        )
+    with pytest.raises(ValueError, match="full device file path"):
+        asyncio.run(Workspace().pull_file(fake_device(driver=driver), device_path))
     assert driver.calls == []
 
 
 def test_upload_confirms_only_after_put_and_cancels_on_failure(
     workspace_client: AsyncMock, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setenv("MOBILERUN_BILLING", "paid")
 
     path = tmp_path / "photo.jpg"
     path.write_bytes(b"image")
@@ -381,7 +344,7 @@ def test_upload_confirms_only_after_put_and_cancels_on_failure(
     resource.cancel_pending.assert_not_awaited()
     http.put.side_effect = httpx.ConnectError("storage offline")
     with pytest.raises(CloudConnectionError) as raised:
-        asyncio.run(Workspace().upload_file(path, billing="paid"))
+        asyncio.run(Workspace().upload_file(path))
     assert raised.value.operation == "Upload file"
     resource.cancel_pending.assert_awaited_once_with("f1")
     resource.confirm.assert_awaited_once_with("f1")
@@ -393,7 +356,7 @@ def test_upload_preparation_error_uses_table_label(workspace_client, tmp_path):
     workspace_client.files.upload_url.side_effect = httpx.ConnectError("offline")
 
     with pytest.raises(CloudConnectionError) as raised:
-        asyncio.run(Workspace(billing="paid").upload_file(path))
+        asyncio.run(Workspace().upload_file(path))
     assert raised.value.operation == "Prepare file upload"
 
 

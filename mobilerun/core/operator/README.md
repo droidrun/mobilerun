@@ -20,14 +20,13 @@ from mobilerun.core.operator.cloud import CloudTaskOperator
 
 # Given a core cloud phone, SDK client, and cloud credentials:
 # Cloud tasks may incur pay-as-you-go charges.
-operator = CloudTaskOperator(client=client, extensions=[vault], billing="paid")
+operator = CloudTaskOperator(client=client, extensions=[vault])
 result = await operator.do(phone, "Open the inventory screen", max_steps=10)
 verdict = await operator.expect(phone, "Inventory is visible", timeout=30)
 ```
 
-Cloud tasks require `paid` billing because credit overage may incur pay-as-you-go
-charges. Use `billing="paid"` per call to override a restricted default. The
-operator borrows the SDK client and extensions; the caller closes both. It streams progress,
+Cloud task overage may incur pay-as-you-go charges; the API key controls access.
+The operator borrows the SDK client and extensions; the caller closes both. It streams progress,
 polls for the result and attempts to stop the task on cancellation or timeout
 through its bound `Tasks` adapter. Cloud tasks use only reference
 inputs from supplied cloud-native extensions. Other extensions raise

@@ -33,6 +33,22 @@ its UI to Home, and close the connection without terminating it.
 
 ## Cloud resources and vaults
 
+- `test_paid_resources.py` has no-cost client and CLI validation checks and a
+  read-only unsupported-country capacity check. The latter skips if the server
+  accepts `ZZ`. These checks need `MOBILERUN_API_KEY` but create nothing.
+- The four `test_paid_*` cases each create at most one resource: an auto-plan
+  mailbox (may rent), an included-only phone number (skips if included capacity
+  is unavailable; never falls back to rent), a German residential proxy (may
+  charge), and an auto-plan CLI mailbox (may rent). No SMS or device is created.
+  Deselect these new paid cases with `-k 'not test_paid_'`; other smoke files
+  may still contain paid cases, so select this file explicitly for free checks.
+- The purchase tests capture and print each returned resource ID before checkout
+  or readiness handling, also storing it as a pytest property. Fixture teardown
+  releases each captured ID, including pending checkout, and tolerates a 404.
+  CLI checkout does not open a browser; it times out after 30 seconds if payment
+  is needed. A lost create response or interrupted process can still leave an
+  unconfirmed resource: inspect the account and do not release borrowed IDs.
+  Cancellation may take effect at period end and charges are not exposed here.
 - Read-only inventory, capacity, and borrowed-resource tests do not purchase
   resources. Mailbox message reads need no phone. Cloud vault CRUD manages a
   uniquely named test credential and deletes it in `finally`. The shared

@@ -15,7 +15,6 @@ async def cleanup(
     *,
     action: str,
     noun: str,
-    billing: str,
     yes: bool,
     as_json: bool,
     operation: Callable[[str], Awaitable[str]],
@@ -35,7 +34,6 @@ async def cleanup(
     )
     await confirm_action_async(
         f"{action.lower()} {noun}",
-        billing,
         f"{action} {count} {label}: {', '.join(ids)}{warning}.",
         yes=yes,
         err=True,

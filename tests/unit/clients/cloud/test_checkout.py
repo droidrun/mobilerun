@@ -17,12 +17,10 @@ from mobilerun.clients.cloud.transport.client import AsyncMobilerun
 from mobilerun.core.mailbox.cloud import CloudMailbox
 from mobilerun.core.phone_number.cloud import CloudPhoneNumber
 from mobilerun.errors import (
-    BillingRequired,
     IncludedCapacityUnavailable,
+    InvalidParameter,
     PaymentRequired,
 )
-from mobilerun.errors.cloud import BillingError
-from mobilerun.models.billing import Billing
 from mobilerun.models.checkout import PaymentSnapshot
 
 
@@ -31,25 +29,22 @@ def _plan_client(create):
     return NS(numbers=endpoint, mailboxes=endpoint)
 
 
-def _creator(resource, billing, client=None):
+def _creator(resource, client=None):
     adapter = numbers.Numbers if resource is numbers else mailboxes.Mailboxes
-    return adapter(billing=billing, client=client).create
+    return adapter(client=client).create
 
 
 @pytest.mark.parametrize("resource", [numbers, mailboxes])
 @pytest.mark.parametrize(
-    "billing,plan,expected",
+    "plan,expected",
     [
-        ("included", None, "included_only"),
-        ("paid", None, "included"),
-        ("included", "auto", "included_only"),
-        ("paid", "auto", "included"),
-        ("included", "included", "included_only"),
-        ("paid", "included", "included_only"),
-        ("paid", "rent", "rent"),
+        (None, "included"),
+        ("auto", "included"),
+        ("included", "included_only"),
+        ("rent", "rent"),
     ],
 )
-def test_create_preference(resource, billing, plan, expected):
+def test_create_preference(resource, plan, expected):
     data = NS(
         number_id="num",
         state="active",
@@ -61,19 +56,8 @@ def test_create_preference(resource, billing, plan, expected):
     create = AsyncMock(return_value=NS(data=data))
     client = _plan_client(create)
     kwargs = {} if plan is None else {"plan": plan}
-    asyncio.run(_creator(resource, billing, client)(**kwargs))
+    asyncio.run(_creator(resource, client)(**kwargs))
     assert create.await_args.kwargs["billing_preference"] == expected
-
-
-@pytest.mark.parametrize("resource", [numbers, mailboxes])
-@pytest.mark.parametrize("billing", ["included", "no_commerce"])
-def test_rent_requires_paid(resource, billing):
-    create = AsyncMock()
-    client = _plan_client(create)
-    with pytest.raises(BillingRequired) as exc:
-        asyncio.run(_creator(resource, billing, client)(plan="rent"))
-    assert (exc.value.needed, exc.value.given) == (Billing.PAID, Billing(billing))
-    create.assert_not_awaited()
 
 
 @pytest.mark.parametrize("resource", [numbers, mailboxes])
@@ -84,9 +68,7 @@ def test_authorized_rent_reaches_transport_only_once(resource):
     create = AsyncMock(return_value=NS(data=data))
     client = _plan_client(create)
 
-    result = asyncio.run(
-        _creator(resource, Billing.INCLUDED, client)(plan="rent", billing=Billing.PAID)
-    )
+    result = asyncio.run(_creator(resource, client)(plan="rent"))
     assert result.data is data
     create.assert_awaited_once_with(billing_preference="rent")
 
@@ -102,7 +84,7 @@ def test_included_capacity_failure_never_replays_transport(resource):
     )
     client = _plan_client(create)
     with pytest.raises(IncludedCapacityUnavailable):
-        asyncio.run(_creator(resource, Billing.INCLUDED, client)(plan="auto"))
+        asyncio.run(_creator(resource, client)(plan="included"))
     create.assert_awaited_once_with(billing_preference="included_only")
 
 
@@ -114,12 +96,10 @@ def test_authorized_proxy_purchase_reaches_transport_only_once(monkeypatch):
     client = Mock(return_value=context)
     monkeypatch.setattr(cloud_connection, "cloud_client", client)
 
-    result = asyncio.run(
-        proxies.Proxies(billing=Billing.INCLUDED).buy("US", billing=Billing.PAID)
-    )
+    result = asyncio.run(proxies.Proxies().buy("us"))
     assert result is response
     client.assert_called_once()
-    buy.assert_awaited_once_with(country="US", type="residential")
+    buy.assert_awaited_once_with(country="us", type="residential")
 
 
 @pytest.mark.parametrize("resource", [numbers, mailboxes])
@@ -127,7 +107,7 @@ def test_invalid_plan_rejected_before_sdk(resource):
     create = AsyncMock()
     client = _plan_client(create)
     with pytest.raises(ValueError):
-        asyncio.run(_creator(resource, "paid", client)(plan="invalid"))
+        asyncio.run(_creator(resource, client)(plan="invalid"))
     create.assert_not_awaited()
 
 
@@ -136,14 +116,13 @@ def test_invalid_plan_rejected_before_sdk(resource):
 def test_billing_preference_cannot_be_smuggled(resource, field):
     create = AsyncMock()
     client = _plan_client(create)
-    with pytest.raises(BillingError) as exc:
+    with pytest.raises(InvalidParameter):
         asyncio.run(
-            _creator(resource, "paid", client)(
+            _creator(resource, client)(
                 plan="rent",
                 **{field: {"billing_preference": "included"}},
             )
         )
-    assert exc.value.code == "billing_override"
     create.assert_not_awaited()
 
 
@@ -165,7 +144,7 @@ def test_core_forwards_plan(monkeypatch, cls, resource, plan):
     monkeypatch.setattr(resource, "create", create)
 
     async def run():
-        return await cls(billing="paid", plan=plan)
+        return await cls(plan=plan)
 
     asyncio.run(run())
     assert create.await_args.kwargs["plan"] == plan
@@ -188,10 +167,7 @@ def test_included_available(monkeypatch, cls, resource, status, expected):
     monkeypatch.setattr(resource, "capacity", capacity)
     args = ("US",) if cls is CloudPhoneNumber else ()
     client = object()
-    assert (
-        asyncio.run(cls.included_available(*args, billing="no_commerce", client=client))
-        == expected
-    )
+    assert asyncio.run(cls.included_available(*args, client=client)) == expected
     capacity.assert_awaited_once_with(*args)
 
 
@@ -202,9 +178,12 @@ def test_resource_plan_public_export():
 
 
 @pytest.mark.parametrize("cls", [CloudPhoneNumber, CloudMailbox])
-def test_constructor_rejects_invalid_plan_eagerly(cls):
-    with pytest.raises(ValueError):
-        cls(billing="paid", plan="invalid")
+def test_invalid_plan_rejected_before_transport(cls):
+    create = AsyncMock()
+    sdk = NS(numbers=NS(create=create), mailboxes=NS(create=create))
+    with pytest.raises(InvalidParameter):
+        asyncio.run(cls(plan="invalid", client=sdk)._ready())
+    create.assert_not_awaited()
 
 
 @pytest.mark.parametrize(
@@ -226,7 +205,7 @@ def test_existing_resource_does_not_create(monkeypatch, cls, resource):
     monkeypatch.setattr(resource, "create", create)
 
     async def run():
-        return await cls("existing", billing="included", plan="rent")
+        return await cls("existing", plan="rent")
 
     asyncio.run(run())
     create.assert_not_awaited()
@@ -255,11 +234,9 @@ def test_payment_required_preserves_resource(kind, keep):
     async def run():
         with pytest.raises(PaymentRequired) as caught:
             if kind == "number":
-                await CloudPhoneNumber(client=sdk, billing=Billing.PAID, keep=keep)
+                await CloudPhoneNumber(client=sdk, keep=keep)
             else:
-                await CloudMailbox(
-                    client=cast(AsyncMobilerun, sdk), billing=Billing.PAID, keep=keep
-                )
+                await CloudMailbox(client=cast(AsyncMobilerun, sdk), keep=keep)
         assert caught.value.payment_url == url
         assert url not in str(caught.value)
 
@@ -277,7 +254,7 @@ def test_nonpayment_proxy_response_is_unchanged(monkeypatch):
     monkeypatch.setattr(
         cloud_connection, "cloud_client", lambda *args, **kwargs: context
     )
-    assert asyncio.run(proxies.Proxies(billing=Billing.PAID).buy("US")) is response
+    assert asyncio.run(proxies.Proxies().buy("us")) is response
     endpoint.cancel.assert_not_awaited()
 
 
@@ -319,7 +296,6 @@ def test_delayed_checkout_is_reported_without_cancel(monkeypatch):
         asyncio.run(
             mailboxes.Mailboxes(
                 client=cast(AsyncMobilerun, NS(mailboxes=endpoint)),
-                billing=Billing.PAID,
             ).create()
         )
     assert caught.value.payment_url == "https://example.test/pay"
@@ -363,7 +339,6 @@ def test_interactive_checkout_waits_until_active(monkeypatch, capsys):
     asyncio.run(
         mailboxes.Mailboxes(
             client=cast(AsyncMobilerun, NS(mailboxes=endpoint)),
-            billing=Billing.PAID,
         ).create(on_checkout=callback)
     )
     callback.assert_awaited_once()
@@ -443,7 +418,7 @@ def test_proxy_checking_then_checkout(monkeypatch):
         cloud_connection, "cloud_client", lambda *args, **kwargs: context
     )
     with pytest.raises(PaymentRequired) as caught:
-        asyncio.run(proxies.Proxies(billing=Billing.PAID).buy("US"))
+        asyncio.run(proxies.Proxies().buy("us"))
     assert caught.value.checkout.url == "https://example.test"
     assert "https://example.test" not in str(caught.value)
     endpoint.cancel.assert_not_awaited()
@@ -458,7 +433,7 @@ def test_cli_interactive_paid_checkout(monkeypatch, resource, timeout):
 
     url = "https://example.test/pay"
     opened = []
-    monkeypatch.setattr("mobilerun.cli.base.billing.can_prompt", lambda _stream: True)
+    monkeypatch.setattr("mobilerun.cli.base.safety.can_prompt", lambda _stream: True)
 
     async def confirm(message, **kwargs):
         print(message)
@@ -479,7 +454,7 @@ def test_cli_interactive_paid_checkout(monkeypatch, resource, timeout):
         )
         client = NS(numbers=endpoint)
         module = cloud_connection
-        args = ["number", "create", "--country", "US", "--billing", "paid"]
+        args = ["number", "create", "--country", "US"]
         cancel = endpoint.delete
         success = "✓ Created number +123 (n1; active)"
     else:
@@ -505,7 +480,7 @@ def test_cli_interactive_paid_checkout(monkeypatch, resource, timeout):
         )
         client = NS(connect=NS(proxies=endpoint))
         module = cloud_connection
-        args = ["proxy", "buy", "--country", "US", "--billing", "paid"]
+        args = ["proxy", "buy", "--country", "US"]
         cancel = endpoint.cancel
         success = "✓ Bought proxy p1 (US)"
     context = AsyncMock()
@@ -556,7 +531,6 @@ def test_checkout_callback_is_typed_and_library_is_silent(monkeypatch, capsys):
     asyncio.run(
         mailboxes.Mailboxes(
             client=cast(AsyncMobilerun, NS(mailboxes=endpoint)),
-            billing=Billing.PAID,
         ).create(on_checkout=callback)
     )
     callback.assert_called_once_with(
@@ -598,7 +572,7 @@ def test_core_payment_error_resumes_to_resource(monkeypatch, kind):
 
     async def run():
         with pytest.raises(PaymentRequired) as caught:
-            await resource_type(billing="paid")
+            await resource_type()
         assert caught.value.checkout == checkout
         resource = await caught.value.wait_until_paid()
         assert isinstance(resource, resource_type)
@@ -690,11 +664,11 @@ def test_browser_checkout_headless_still_prints_expiry(monkeypatch, capsys):
 @pytest.mark.parametrize("resource", ["mailbox", "number", "proxy"])
 def test_cloud_creators_reject_checkout_and_callback(resource):
     creator = {
-        "mailbox": _creator(mailboxes, Billing.PAID),
-        "number": _creator(numbers, Billing.PAID),
-        "proxy": proxies.Proxies(billing=Billing.PAID).buy,
+        "mailbox": _creator(mailboxes),
+        "number": _creator(numbers),
+        "proxy": proxies.Proxies().buy,
     }[resource]
-    params = {"country": "US"} if resource == "proxy" else {}
+    params = {"country": "us"} if resource == "proxy" else {}
     with pytest.raises(ValueError, match="on_checkout"):
         asyncio.run(
             creator(
@@ -733,7 +707,7 @@ def test_callback_failure_preserves_resource_and_reports_recovery_id(
 
     with pytest.raises(RuntimeError, match="callback failed") as err:
         asyncio.run(
-            _creator(resource, Billing.PAID, client)(
+            _creator(resource, client)(
                 on_checkout=async_cb if async_callback else callback,
             )
         )

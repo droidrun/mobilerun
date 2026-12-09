@@ -16,7 +16,9 @@ from mobilerun.cli.devices.utils.labels import display_label
 from mobilerun.cli.devices.utils.targets import adb_tcp_address, classify_target
 
 
-@click.command(short_help="Choose default device")
+@click.command(
+    name="set-default", short_help="Set the default device; connect network addresses."
+)
 @click.argument("target", required=False)
 @click.option("--config", "config_path", type=click.Path(exists=True, dir_okay=False))
 @run_command

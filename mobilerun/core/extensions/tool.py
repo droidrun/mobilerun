@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from collections.abc import Awaitable, Callable, Mapping
-from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, cast
@@ -15,7 +14,6 @@ from mobilerun.errors.tools import ToolArgumentsError, ToolInvocationError
 from mobilerun.models.context import JSONValue
 from mobilerun.models.tool_call import ToolCallInfo
 from mobilerun.utils.tools.dispatch import authorize_tool
-from mobilerun.utils.tools.redaction import tool_secret_scope
 
 
 @dataclass(frozen=True)
@@ -27,7 +25,6 @@ class Tool:
     description: str = field(repr=False)
     input_schema: dict[str, Any] = field(repr=False)
     output_schema: dict[str, Any] = field(repr=False)
-    sensitive_parameters: frozenset[str]
     _arguments: type[BaseModel] = field(repr=False)
     _returns: TypeAdapter[Any] = field(repr=False)
     _call: Callable[..., Awaitable[Any]] = field(repr=False)
@@ -41,7 +38,7 @@ class Tool:
 
     @property
     def bound_arguments(self) -> Mapping[str, JSONValue] | None:
-        """Read-only snapshot of validated, masked wire arguments for an alias."""
+        """Read-only snapshot of validated wire arguments for an alias."""
         return (
             None
             if self._bound_json is None
@@ -50,31 +47,19 @@ class Tool:
 
     async def invoke(self, arguments: Mapping[str, object]) -> JSONValue:
         """Validate JSON arguments, call once, and return a JSON-safe result."""
-        with ExitStack() as scope:
-            parsed = self.validate_arguments(arguments, scope=scope)
-            return self._serialize(await self._invoke(parsed))
+        parsed = self.validate_arguments(arguments)
+        return self._serialize(await self._invoke(parsed))
 
-    def validate_arguments(
-        self, arguments: Mapping[str, object], *, scope: ExitStack | None = None
-    ) -> BaseModel:
-        """Validate JSON inputs without dispatch and return their typed values.
-
-        If supplied, keep input redaction active until the caller exits ``scope``.
-        Sensitive fields are omitted from repr and str, but the model still
-        contains their actual validated values; do not log it.
-        """
+    def validate_arguments(self, arguments: Mapping[str, object]) -> BaseModel:
+        """Validate JSON inputs without dispatch."""
         try:
             if not isinstance(arguments, Mapping) or any(
                 not isinstance(key, str) for key in arguments
             ):
                 raise TypeError("Expected an object with string keys")
-            with ExitStack() if scope is None else nullcontext(scope) as stack:
-                stack.enter_context(
-                    tool_secret_scope(arguments, self.sensitive_parameters)
-                )
-                return self._arguments.model_validate_json(
-                    json.dumps(dict(arguments), allow_nan=False), strict=True
-                )
+            return self._arguments.model_validate_json(
+                json.dumps(dict(arguments), allow_nan=False), strict=True
+            )
         except Exception:
             pass
         raise ToolArgumentsError(f"Invalid arguments for '{self.name}'") from None
@@ -82,9 +67,7 @@ class Tool:
     async def _invoke(self, parsed: BaseModel) -> object:
         if not self._atomic:
             return await self._call(**dict(parsed))
-        authorize_tool(
-            ToolCallInfo(self.name, self.canonical_name, self.sensitive_parameters)
-        )
+        authorize_tool(ToolCallInfo(self.name, self.canonical_name))
         try:
             return await self._call()
         except Exception:

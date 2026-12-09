@@ -4,15 +4,11 @@ import json
 import traceback
 
 import pytest
-from mobilerun_core import Secret
 
-from mobilerun.core.credentials import CredentialPolicy, DictCredentials
+from mobilerun.core.credentials import DictCredentials
 from mobilerun.core.extensions import Extension, function
 from mobilerun.core.runs import ActionRecording
-from mobilerun.errors.base import is_value_safe
 from mobilerun.macro import (
-    MacroError,
-    MacroHandoffRefused,
     MacroMismatch,
     MacroPlayer,
     MacroPreflightError,
@@ -20,7 +16,6 @@ from mobilerun.macro import (
     MacroStep,
 )
 from mobilerun.models import Fingerprint
-from mobilerun.utils.credentials.masking import CredentialMasks
 from tests.support.devices import FakeDriver, fake_device
 
 
@@ -31,7 +26,7 @@ def anyio_backend():
 
 def _secret(name: str = "login", **selector: str | bool) -> MacroStep:
     return MacroStep(
-        schema_version=2,
+        schema_version=3,
         i=2,
         action="extension_call",
         args={"name": "vault.type_secret", "arguments": {"name": name, **selector}},
@@ -40,14 +35,12 @@ def _secret(name: str = "login", **selector: str | bool) -> MacroStep:
 
 def _tap(*, before: Fingerprint | None = None) -> MacroStep:
     return MacroStep(
-        schema_version=2, i=1, action="tap", args={"x": 10, "y": 20}, before=before
+        schema_version=3, i=1, action="tap", args={"x": 10, "y": 20}, before=before
     )
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(
-    "case", ["no_vault", "missing", "protected", "pre_mask", "lookup_error"]
-)
+@pytest.mark.parametrize("case", ["no_vault", "missing", "lookup_error"])
 async def test_credential_preflight_stops_before_guard_or_action(case, caplog):
     canary = "synthetic-private-resolver-error"
 
@@ -60,10 +53,6 @@ async def test_credential_preflight_stops_before_guard_or_action(case, caplog):
     driver = FakeDriver()
     async with fake_device(driver=driver) as device:
         vault = Vault({"login": "sample-secret"}, device=device)
-        if case == "protected":
-            vault.policies = (CredentialPolicy("login", requires_approval=True),)
-        elif case == "pre_mask":
-            vault.policies = (CredentialPolicy("absent", mask_from_start=True),)
         player = MacroPlayer(device, extensions=[] if case == "no_vault" else [vault])
         with pytest.raises(MacroSecretError) as caught:
             await player.replay_macro(
@@ -88,7 +77,9 @@ async def test_credential_replay_selects_only_the_recorded_scope(scope, missing)
     driver = FakeDriver()
     typed = []
 
-    async def input_probe(text: str, *, clear: bool, humanize: bool) -> bool:
+    async def input_probe(
+        text: str, *, clear: bool = False, humanize: bool = False, wpm: int = 0
+    ) -> bool:
         typed.append({flat_value: "flat", package_value: "package"}.get(text))
         return True
 
@@ -168,20 +159,37 @@ async def test_credential_preflight_rejects_conflicting_scope_selectors():
 
 
 @pytest.mark.anyio
-async def test_stepwise_replay_refuses_handoff_after_a_vault_row():
+async def test_stepwise_replay_hands_off_mismatch_after_a_vault_row():
     async with fake_device() as device:
         vault = DictCredentials({"login": "sample-secret"}, device=device)
         player = MacroPlayer(device, state_timeout=0, extensions=[vault])
-        with player.replay_scope():
-            await player.play_step(_secret())
-            assert player.tainted
-            assert CredentialMasks.current.get().active
-            with pytest.raises(MacroError, match="handoff refused"):
-                await player.play_step(
-                    _tap(before=Fingerprint(app="wrong", activity=None, elements=()))
-                )
-        assert CredentialMasks.current.get() is None
-        assert player.tainted
+        await player.play_step(_secret())
+        with pytest.raises(MacroMismatch) as caught:
+            await player.play_step(
+                _tap(before=Fingerprint(app="wrong", activity=None, elements=()))
+            )
+        assert caught.value.phase == "before"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("phase", ["action", "after"])
+async def test_credential_step_mismatch_uses_normal_handoff(phase):
+    driver = FakeDriver()
+
+    async def input_probe(text: str, **kwargs: object) -> bool:
+        return phase != "action"
+
+    driver.input_text = input_probe
+    async with fake_device(driver=driver) as device:
+        vault = DictCredentials({"login": "synthetic-value"}, device=device)
+        player = MacroPlayer(device, state_timeout=0, extensions=[vault])
+        step = _secret().model_copy(
+            update={"after": Fingerprint(app="wrong", activity=None, elements=())}
+        )
+        with pytest.raises(MacroMismatch) as caught:
+            await player.play_step(step)
+        assert caught.value.phase == phase
+        assert caught.value.step == step
 
 
 class Counter(Extension):
@@ -203,7 +211,7 @@ async def test_canonical_extension_arguments_preflight(name, amount):
     driver = FakeDriver()
     counter = Counter()
     row = MacroStep(
-        schema_version=2,
+        schema_version=3,
         i=2,
         action="extension_call",
         args={"name": name, "arguments": {"amount": amount}},
@@ -225,7 +233,7 @@ async def test_canonical_extension_arguments_preflight(name, amount):
 async def test_replay_records_extension_only_step(tmp_path):
     counter = Counter()
     step = MacroStep(
-        schema_version=2,
+        schema_version=3,
         i=1,
         action="extension_call",
         args={"name": "counter.add", "arguments": {"amount": 3}},
@@ -245,91 +253,30 @@ async def test_replay_records_extension_only_step(tmp_path):
 
 
 @pytest.mark.anyio
-async def test_replay_records_only_the_vault_reference(tmp_path):
-    canary = "synthetic-replay-audit-credential"
-    async with fake_device() as device:
-        vault = DictCredentials({"login": canary}, device=device)
-        async with ActionRecording(device, runs_dir=tmp_path) as recorder:
-            player = MacroPlayer(device, extensions=[vault], recorder=recorder)
-            await player.play_step(_secret())
-            assert player.tainted
-            assert recorder.redactor.sensitive_ui
-            if canary in recorder.redactor.redact(f"echo: {canary}"):
-                pytest.fail("The recorder did not learn the replay mask", pytrace=False)
-            recorder.finish("succeeded")
-
-    for path in recorder.run_dir.rglob("*"):
-        if path.is_file() and canary.encode() in path.read_bytes():
-            pytest.fail("The run contains a plaintext credential", pytrace=False)
-    [line] = (recorder.run_dir / "steps.jsonl").read_text().splitlines()
-    row = json.loads(line)
-    assert row["action"] == "extension_call"
-    assert row["args"] == _secret().action.arguments
-    assert row["ok"] is True
-
-
-@pytest.mark.anyio
 @pytest.mark.parametrize("failure_phase", ["action", "after"])
-async def test_replay_refuses_handoff_after_a_non_vault_extension_types_secret(
-    tmp_path, failure_phase
-):
+async def test_extension_input_mismatch_is_handed_off(failure_phase):
     async with fake_device() as device:
 
         class SecretInput(Extension):
             @function
             async def enter(self) -> bool:
-                await device.type_secret(Secret("synthetic-extension-secret"))
+                await device.type("synthetic-input")
                 return failure_phase != "action"
 
         step = MacroStep(
-            schema_version=2,
+            schema_version=3,
             i=7,
             action="extension_call",
             args={"name": "input.enter", "arguments": {}},
             after=Fingerprint(app="wrong", activity=None, elements=()),
         )
-        async with ActionRecording(device, runs_dir=tmp_path) as recorder:
-            player = MacroPlayer(
-                device,
-                extensions=[SecretInput(name="input")],
-                recorder=recorder,
-                state_timeout=0,
-            )
-            with pytest.raises(
-                MacroHandoffRefused, match=rf"\({failure_phase}\).*handoff refused"
-            ) as caught:
-                await player.play_step(step)
-            assert is_value_safe(caught.value)
-            assert vars(caught.value) == {"step_index": 7, "phase": failure_phase}
-            assert not isinstance(caught.value, MacroMismatch)
-            assert recorder.redactor.sensitive_ui
-            assert player.tainted
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("already_tainted", [False, True])
-async def test_replay_checks_recorder_taint_before_a_guard_mismatch(
-    tmp_path, already_tainted
-):
-    async with fake_device() as device:
-        async with ActionRecording(device, runs_dir=tmp_path) as recorder:
-            if already_tainted:
-                recorder.redactor.mark_sensitive()
-            player = MacroPlayer(device, recorder=recorder, state_timeout=0)
-            step = _tap(before=Fingerprint(app="wrong", activity=None, elements=()))
-            if already_tainted:
-                with pytest.raises(
-                    MacroHandoffRefused, match=r"\(before\).*handoff refused"
-                ) as caught:
-                    await player.play_step(step)
-                assert is_value_safe(caught.value)
-                assert vars(caught.value) == {"step_index": 1, "phase": "before"}
-                assert not isinstance(caught.value, MacroMismatch)
-            else:
-                with pytest.raises(MacroMismatch):
-                    await player.play_step(step)
-            assert player.tainted is already_tainted
-            assert recorder.step_index == 0
+        player = MacroPlayer(
+            device, extensions=[SecretInput(name="input")], state_timeout=0
+        )
+        with pytest.raises(MacroMismatch) as caught:
+            await player.play_step(step)
+        assert caught.value.phase == failure_phase
+        assert caught.value.step == step
 
 
 @pytest.mark.anyio
@@ -339,7 +286,7 @@ async def test_replay_does_not_record_an_extension_blocked_before_dispatch(
 ):
     counter = Counter()
     step = MacroStep(
-        schema_version=2,
+        schema_version=3,
         i=1,
         action="extension_call",
         args={

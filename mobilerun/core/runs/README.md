@@ -46,45 +46,40 @@ outcome` around a validated, authorized tool invocation. Call
 `outcome.set_result(value)`; only literal `False` is kept, not the response
 payload. Nested actions on this recorder's phone are grouped into the tool row.
 Await all spawned work before leaving the scope and do not interleave unrelated
-phone actions with it. Mask declared sensitive parameters before passing args
-and register newly learned values with `rec.redactor` before the scope exits.
+phone actions with it.
 Arguments are snapshotted as JSON before dispatch, including enum values and
-Pydantic models. Failed rows keep the redacted snapshot for audit, but macro
+Pydantic models. Failed rows keep the snapshot for audit, but macro
 building only includes successful, replayable rows.
-Unsupported argument values are masked instead of blocking the tool call;
-masked rows are not replayable.
+Unsupported argument values are omitted instead of blocking the tool call;
+such rows are not replayable.
 
 `recording_scope(enabled=False)` suppresses rows in the current task and its
 children. A nested scope cannot lift an ancestor's veto. `recording_scope(by="agent")`
 overrides attribution. `rec.collect_steps()` collects committed row indices from
 the current context and children awaited within it.
 
-Each row has `schema_version: 2`, `i`, `action`, `args`, UTC `started_at` and
+Each row has `schema_version: 3`, `i`, `action`, `args`, UTC `started_at` and
 `finished_at`, `ok`, `result`, `error`, `by`, `before`, `after`, `note`, `target`,
 and `screens`. `action` and argument names follow core's public signatures.
 Successful element taps are recorded as coordinate taps at the native point
 that was tapped, so macros replay that point. Errors are names, not exception
-messages. Opaque action arguments, including `set_clipboard(value)`, are masked.
-Mailbox and phone-number verification readers register their codes with each
-recording active in the reader's task context. Later actions mask matching
-arguments as `***`; macro building skips those rows.
+messages. Action arguments are recorded as supplied when JSON-serializable.
 Old runs must be re-recorded for macro building. Screen evidence is linked as
-`screens/<i>.<before|after>.{json,png}`. JSON is redacted, but **PNGs may contain
-credentials or codes**. Use action-only recording when capturing pixels is not
-appropriate.
+`screens/<i>.<before|after>.{json,png}`. **Recordings and screen evidence may
+contain credentials or codes.** Do not record sensitive sessions.
 
 | File | Purpose |
 | --- | --- |
 | `recording.py` | Action hooks and extension recording scopes |
 | `outcome.py` | Capture literal tool failure without keeping the tool response |
 | `screen.py` | Screen recording |
-| `evidence.py` | Capture and write normalized, redacted native UI evidence and original PNGs |
+| `evidence.py` | Capture and write normalized native UI evidence and original PNGs |
 | `writer.py` | Append JSONL rows, publish run metadata and collect committed step IDs |
 | [`utils/recording/policy.py`](../../utils/recording/policy.py) | Task-local recording vetoes and attribution |
 | `__init__.py` | Public run API |
 
 `RunWriter` takes a factory for the initial `RunRecord` and accepts caller-built
-rows. Those callers must redact values themselves. Each append advances
+rows. Each append advances
 `step_index` only after the row is written;
 `finish()` atomically replaces `run.json`. Runs cannot be resumed and are not
 crash-durable. See [run values](../../models/recording.py).

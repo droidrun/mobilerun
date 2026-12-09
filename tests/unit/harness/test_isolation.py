@@ -286,7 +286,6 @@ async def test_smoke_phone_borrows_id_without_creating_or_cleaning_up(phone_run)
 
 @pytest.mark.anyio
 async def test_smoke_phone_checks_owned_id_after_body_failure(phone_run, monkeypatch):
-    monkeypatch.setenv("MOBILERUN_BILLING", "no_commerce")
     failure = RuntimeError("smoke body failed")
     with pytest.raises(RuntimeError) as caught:
         async with smoke_phone.open_smoke_phone(
@@ -349,3 +348,18 @@ async def test_smoke_phone_preserves_unknown_create_failure_without_scanning(pho
     ]
     phone_run.create_cloud.assert_awaited_once()
     phone_run.list_cloud_devices.assert_not_awaited()
+
+
+def test_unit_network_guard_blocks_connections_and_dns(request):
+    import socket
+
+    if request.config.getoption("--smoke"):
+        pytest.skip("network guard is disabled for smoke tests")
+    with pytest.raises(RuntimeError, match="network"):
+        with socket.socket() as sock:
+            sock.connect(("127.0.0.1", 9))
+    with pytest.raises(RuntimeError, match="network"):
+        socket.getaddrinfo("example.invalid", 80)
+    with pytest.raises(RuntimeError, match="network"):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.sendto(b"test", ("127.0.0.1", 9))

@@ -1,1 +1,1 @@
-"""Shared credential masking and private file utilities."""
+"""Shared utilities for private credential files."""

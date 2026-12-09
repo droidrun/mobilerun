@@ -9,8 +9,8 @@ perform Portal recovery.
 ```python
 from mobilerun.core.screen import ScreenOptions, ScreenProvider
 
-async def step(phone, choose, redactor):
-    screen = ScreenProvider(phone, options=ScreenOptions(normalized=True), redactor=redactor)
+async def step(phone, choose):
+    screen = ScreenProvider(phone, options=ScreenOptions(normalized=True))
     state = await screen.observe(screenshot=True)
     choice = await choose(state.ui.formatted_text, state.screenshot)
     if isinstance(choice, int):
@@ -24,8 +24,7 @@ read. Indices start at 1 for Portal-style trees and 0 for legacy XCTest, as
 before. `state.element(index)` returns a native target for core;
 `state.ui.element(index)` returns only a [prompt row](../../models/screen/README.md).
 The screenshot is resized, not privacy-redacted. A tree and screenshot are
-successive reads, not one atomic frame. Reuse the run's `Redactor` for known
-codes and persistence taint. CLI code can use `ScreenOptions(detail="concise")`
+successive reads, not one atomic frame. CLI code can use `ScreenOptions(detail="concise")`
 and `observe(screenshot=False)`; recording should use native observations and
 unmodified screenshot bytes, not this view.
 
@@ -39,4 +38,4 @@ observation.
 | `options.py` | Prompt, coordinate and model resize options |
 | `filters.py` | Concise/detailed Portal pruning and legacy XCTest prioritization |
 | `formatter.py` | Indexed and screenshot-only prompts |
-| `snapshot.py` | Live targets, safe JSON, and native structural fingerprint |
+| `snapshot.py` | Live targets, JSON projection, and native structural fingerprint |

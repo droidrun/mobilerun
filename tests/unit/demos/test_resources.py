@@ -1,4 +1,4 @@
-"""Offline resource demos: billing consent, ownership and cleanup."""
+"""Offline resource demos: consent, ownership and cleanup."""
 
 import asyncio
 from argparse import Namespace
@@ -60,9 +60,7 @@ def test_confirmation_accepts_y(monkeypatch, capsys):
             Namespace(payment_timeout=600, yes=False, keep=False, timeout=1)
         )
     )
-    assert (
-        "This may use paid cloud services. Continue? [y/N]" in capsys.readouterr().out
-    )
+    assert "This may incur charges. Continue? [y/N]" in capsys.readouterr().out
     mailbox.close.assert_awaited_once()
 
 
@@ -80,9 +78,7 @@ def test_yes_receives_code_and_releases(monkeypatch, capsys):
             Namespace(payment_timeout=600, yes=True, keep=False, timeout=25)
         )
     )
-    create.assert_called_once_with(
-        billing="paid", keep=False, checkout="print", payment_timeout=600
-    )
+    create.assert_called_once_with(keep=False, checkout="print", payment_timeout=600)
     assert mailbox.wait_for_code.await_args.kwargs["timeout"] == 25
     mailbox.close.assert_awaited_once()
     output = capsys.readouterr().out
@@ -136,7 +132,7 @@ def test_mailbox_without_phone_polls_then_honors_keep(monkeypatch, capsys, keep)
         delete.assert_awaited_once_with("box-1")
 
 
-def test_included_uses_quota_and_passes_billing(monkeypatch):
+def test_mailbox_confirms_possible_charges(monkeypatch):
     mailbox = SimpleNamespace(
         id="box",
         address="example",
@@ -151,16 +147,14 @@ def test_included_uses_quota_and_passes_billing(monkeypatch):
         mailbox_demo.main(
             Namespace(
                 yes=False,
-                billing="included",
                 payment_timeout=600,
                 keep=False,
                 timeout=1,
             )
         )
     )
-    assert create.await_args.kwargs["billing"] == "included"
-    assert "included quota only (no charges)" in prompts[0]
-    assert "paid" not in prompts[0].lower()
+    create.assert_awaited_once()
+    assert "may incur charges" in prompts[0]
 
 
 def phone_args(**kwargs):
@@ -195,7 +189,7 @@ def phone_setup(monkeypatch):
 def test_supplied_number_is_closed_not_released(phone_setup, capsys):
     number, create = phone_setup
     asyncio.run(phone_demo.main(phone_args(number_id="number-1")))
-    create.assert_awaited_once_with(number_id="number-1", billing="paid")
+    create.assert_awaited_once_with(number_id="number-1")
     number.close.assert_awaited_once()
     number.release.assert_not_awaited()
     assert "Preserved existing number number-1" in capsys.readouterr().out
@@ -236,9 +230,7 @@ def test_borrowed_number_waits_without_deleting(monkeypatch, capsys):
 def test_happy_path(phone_setup, capsys):
     number, create = phone_setup
     asyncio.run(phone_demo.main(phone_args()))
-    create.assert_awaited_once_with(
-        country="US", billing="paid", checkout="print", keep=False
-    )
+    create.assert_awaited_once_with(country="US", checkout="print", keep=False)
     number.wait_ready.assert_awaited_once()
     number.wait_for_code.assert_awaited_once_with(timeout=30)
     number.close.assert_awaited_once()
@@ -275,9 +267,7 @@ def test_timeout_releases_number(phone_setup):
 def test_keep_does_not_release_phone(phone_setup, capsys):
     number, create = phone_setup
     asyncio.run(phone_demo.main(phone_args(keep=True, country="DE")))
-    create.assert_awaited_once_with(
-        country="DE", billing="paid", checkout="print", keep=True
-    )
+    create.assert_awaited_once_with(country="DE", checkout="print", keep=True)
     number.close.assert_awaited_once()
     assert "Kept number" in capsys.readouterr().out
 
@@ -353,34 +343,11 @@ def test_readiness_failure_releases_number(phone_setup):
     number.close.assert_awaited_once()
 
 
-def test_included_billing_is_used_for_number(phone_setup, capsys):
-    number, create = phone_setup
-    options = phone_args()
-    options.billing = "included"
-    options.plan = None
-    asyncio.run(phone_demo.main(options))
-    assert create.await_args.kwargs["billing"] == "included"
-    assert "Billing: included" in capsys.readouterr().out
-
-
-def test_included_attachment_refuses_unterminable_phone(phone_setup):
+def test_attachment_refuses_unterminable_phone(phone_setup):
     _, create = phone_setup
     options = phone_args(bind=True)
-    options.billing = "included"
     options.plan = "subscription"
     with pytest.raises(ValueError, match="temporary.*minute"):
-        asyncio.run(phone_demo.main(options))
-    create.assert_not_called()
-
-
-def test_included_minute_rejected_before_purchase(phone_setup):
-    from mobilerun.errors import BillingRequired
-
-    _, create = phone_setup
-    options = phone_args(bind=True)
-    options.billing = "included"
-    options.plan = "minute"
-    with pytest.raises(BillingRequired, match="--billing paid"):
         asyncio.run(phone_demo.main(options))
     create.assert_not_called()
 
@@ -396,7 +363,7 @@ def test_number_plan_cli_reaches_constructor(
     options = phone_demo.parse_args()
     asyncio.run(phone_demo.main(options))
     assert create.await_args.kwargs["plan"] == number_plan
-    assert f"number plan: {number_plan}" in capsys.readouterr().out
+    assert f"Number plan: {number_plan}" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("flag", ["--phone-plan", "--plan"])
@@ -439,8 +406,7 @@ def proxy_setup(monkeypatch):
         ),
     ]
 
-    async def list_connect_proxies(*, billing):
-        assert billing == "no_commerce"
+    async def list_connect_proxies():
         for item in items:
             yield item
 
@@ -525,7 +491,7 @@ def test_country_purchase_restores_existing_proxy_before_releasing(
 
     monkeypatch.setattr(proxy, "close", AsyncMock(side_effect=close))
     assert run_proxy_demo("--country", "DE", "--yes") == 0
-    assert purchase.await_args.kwargs["billing"] == "paid"
+    purchase.assert_awaited_once_with("DE", device=phone)
     proxy.close.assert_awaited_once()
 
 
@@ -586,13 +552,11 @@ def test_task_demo_creates_minute_phone_and_closes(monkeypatch, capsys):
         yield run
 
     @asynccontextmanager
-    async def account_client(*, billing):
-        assert billing == "paid"
+    async def account_client():
         yield client
 
-    monkeypatch.setattr(task_demo, "AsyncMobilerun", core_client)
+    monkeypatch.setattr(task_demo, "core_session", core_client)
     monkeypatch.setattr(task_demo, "cloud_client", account_client)
-    monkeypatch.setattr(task_demo.LoginStore, "resolve_api_key", lambda self: None)
     close = phone.aclose
 
     async def close_phone():
@@ -615,8 +579,7 @@ def test_task_demo_creates_minute_phone_and_closes(monkeypatch, capsys):
         ),
     )
 
-    def make_operator(*, client, billing):
-        assert billing == "paid"
+    def make_operator(*, client):
         return operator
 
     monkeypatch.setattr(task_demo, "CloudTaskOperator", make_operator)
@@ -642,22 +605,9 @@ def test_task_demo_decline_does_not_create(monkeypatch):
     create.assert_not_called()
 
 
-def test_task_demo_included_subscription_rejected_before_creation(monkeypatch):
-    from mobilerun.models import Billing
-
+def test_task_demo_subscription_rejected_before_creation(monkeypatch):
     create = AsyncMock()
     monkeypatch.setattr(task_demo.CloudRotatingProxy, "select", create)
     with pytest.raises(ValueError, match="temporary.*minute"):
-        asyncio.run(task_demo.main(billing=Billing.INCLUDED, plan="subscription"))
-    create.assert_not_called()
-
-
-def test_included_minute_is_rejected_before_creation(monkeypatch):
-    from mobilerun.errors import BillingRequired
-    from mobilerun.models import Billing
-
-    create = AsyncMock()
-    monkeypatch.setattr(task_demo.CloudRotatingProxy, "select", create)
-    with pytest.raises(BillingRequired, match="--billing paid"):
-        asyncio.run(task_demo.main(yes=True, billing=Billing.INCLUDED, plan="minute"))
+        asyncio.run(task_demo.main(plan="subscription"))
     create.assert_not_called()

@@ -1,10 +1,9 @@
-"""Cloud API, authentication, billing, and proxy errors."""
+"""Cloud API, authentication, checkout, and proxy errors."""
 
 from collections.abc import Awaitable, Callable
 from typing import ClassVar, Generic, Literal, TypeVar
 
 from mobilerun.errors.base import CloudError, CredentialError
-from mobilerun.models.billing import Billing
 from mobilerun.models.checkout import Checkout
 
 T = TypeVar("T")
@@ -82,51 +81,25 @@ class CloudConnectionError(CloudAPIError):
 class CloudTimeout(CloudAPIError, TimeoutError):
     """The cloud request timed out."""
 
-    # Audited multiple-inheritance layout also declares a weakref descriptor.
-    safe_rendering: ClassVar[bool] = True
     _hint: ClassVar[str] = "Check connectivity or increase the request timeout."
 
 
-class BillingError(CloudAPIError, ValueError):
-    """The billing policy does not authorize this operation."""
-
-
-class BillingRequired(BillingError):
-    """A valid billing mode was rejected by a preflight guard."""
-
-    safe_rendering: ClassVar[bool] = True
-
-    def __init__(self, *, needed: Billing, given: Billing, operation: str) -> None:
-        self.needed = Billing(needed)
-        self.given = Billing(given)
-        super().__init__(
-            operation=operation,
-            code="billing_required",
-            required_billing=self.needed.value,
-            detail=self.given.value,
-        )
-
-
-class IncludedCapacityUnavailable(BillingError):
+class IncludedCapacityUnavailable(CloudAPIError):
     """Included inventory is exhausted; arbitrary country text is never rendered."""
-
-    safe_rendering: ClassVar[bool] = True
 
     def __init__(
         self, resource: Literal["number", "mailbox"], *, country: object = None
     ) -> None:
-        from mobilerun.clients.cloud.billing import operations
-
         if resource == "number":
             super().__init__(
-                operation=operations.OPERATIONS["Numbers.create"].label,
+                operation="Create number",
                 status=409,
                 code="included_number_capacity",
                 country=country,
             )
         elif resource == "mailbox":
             super().__init__(
-                operation=operations.OPERATIONS["Mailboxes.create"].label,
+                operation="Create mailbox",
                 status=409,
                 code="included_mailbox_capacity",
             )
@@ -168,9 +141,7 @@ class InvalidCloudDeviceId(CloudValidationError):
     _hint: ClassVar[str] = "Pass a valid cloud device UUID."
 
 
-class PaymentRequired(BillingError, Generic[T]):
-    safe_rendering: ClassVar[bool] = True
-
+class PaymentRequired(CloudAPIError, Generic[T]):
     def __init__(
         self, checkout: Checkout, resume: Callable[[float], Awaitable[T]]
     ) -> None:
@@ -192,8 +163,6 @@ class PaymentRequired(BillingError, Generic[T]):
 
 class PurchaseInProgress(CloudConflict):
     """A purchase already exists; its checkout URL may be sensitive."""
-
-    safe_rendering: ClassVar[bool] = True
 
     def __init__(self, resource_id: str, checkout: Checkout | None) -> None:
         self.resource_id = resource_id

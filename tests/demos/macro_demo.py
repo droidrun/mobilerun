@@ -40,7 +40,7 @@ from tests.support.devices import fake_device  # noqa: E402
 
 async def main(phone: AsyncDevice) -> None:
     """Record and replay a short Settings workflow on the supplied phone."""
-    # ScreenProvider projects the native Observation into a redacted ScreenView.
+    # ScreenProvider projects the native Observation into a ScreenView.
     view: ScreenView = (await ScreenProvider(phone).observe(screenshot=False)).ui
     click.echo(f"Screen view: {len(view.elements)} elements")
 
@@ -83,7 +83,7 @@ def cli(ctx: click.Context, device: str | None, fake: bool) -> None:
     except (DeviceDisconnectedError, PortalUnavailable, ConnectionError, TimeoutError):
         label = f"Device {display_label(target)}" if target else "Selected device"
         raise click.ClickException(
-            f"{label} is not reachable; start it or run `mobilerun device connect`."
+            f"{label} is not reachable; start it or run `mobilerun device set-default`."
         ) from None
 
 

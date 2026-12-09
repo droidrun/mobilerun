@@ -25,6 +25,7 @@ from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.utils import approval
 from mobilerun.cli.devices.utils.prompts import pickers, source
 from mobilerun.clients.cloud.transport import client as cloud_client
+from mobilerun.clients.cloud.transport import client as cloud_transport
 from mobilerun.core.workspace import Workspace
 from mobilerun.models import App, WorkspaceFile
 from tests.support.devices import FakeDriver, fake_device
@@ -103,7 +104,11 @@ def driver(monkeypatch: pytest.MonkeyPatch) -> FakeDriver:
             return self.phone
 
     monkeypatch.setattr(selection, "AsyncMobilerun", Factory)
-    monkeypatch.setattr(selection.LoginStore, "resolve_api_key", lambda self: "test")
+
+    monkeypatch.setattr(cloud_transport, "CoreMobilerun", Factory)
+    monkeypatch.setattr(
+        cloud_transport.LoginStore, "resolve_api_key", lambda self: "test"
+    )
     return fake
 
 
@@ -170,7 +175,7 @@ def test_install_forwards_source_and_flags(
     monkeypatch.setattr(approval, "is_interactive", lambda: False)
     result = CliRunner().invoke(
         device,
-        ["app", "install", *args, "--reinstall", "--yes", "--billing", "no_commerce"],
+        ["app", "install", *args, "--reinstall", "--yes"],
     )
     assert result.exit_code == 0, result.output
     assert result.stdout == "✓ serial: Installed org.example 1.0\n"
@@ -183,23 +188,27 @@ def test_install_forwards_source_and_flags(
         lookup.assert_awaited_once_with("asset")
 
 
-@pytest.mark.parametrize("mode", ["no_commerce", "included", "paid"])
-def test_install_cloud_apk_requires_paid(driver, monkeypatch, tmp_path, mode):
-    monkeypatch.setenv("MOBILERUN_BILLING", "no_commerce")
+def test_install_cloud_apk_approved(driver, tmp_path):
     path = tmp_path / "app.apk"
     path.touch()
     result = CliRunner().invoke(
         device,
-        ["app", "install", str(path), "serial", "--cloud", "--yes", "--billing", mode],
+        ["app", "install", str(path), "serial", "--cloud", "--yes"],
     )
     calls = [call for call in driver.calls if call[0] == "install_app"]
-    if mode == "paid":
-        assert result.exit_code == 0, result.output
-        assert len(calls) == 1 and calls[0][1] == (str(path),)
-        assert "Uploading this APK may incur storage charges." in result.stderr
-    else:
-        assert result.exit_code == 1 and "--billing paid" in result.output
-        assert not calls
+    assert result.exit_code == 0, result.output
+    assert len(calls) == 1 and calls[0][1] == (str(path),)
+
+
+def test_install_cloud_apk_refuses_without_confirmation(driver, tmp_path):
+    path = tmp_path / "app.apk"
+    path.touch()
+    result = CliRunner().invoke(
+        device, ["app", "install", str(path), "serial", "--cloud"]
+    )
+    assert result.exit_code == 1
+    assert "--yes" in result.stderr
+    assert not [call for call in driver.calls if call[0] == "install_app"]
 
 
 @pytest.mark.parametrize("machine", [False, True], ids=["plain", "json"])

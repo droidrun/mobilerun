@@ -1,7 +1,7 @@
 """Bound SDK operations for cloud tasks."""
 
-from collections.abc import AsyncGenerator
-from typing import Unpack
+from collections.abc import AsyncGenerator, Iterable, Sequence
+from typing import Unpack, get_args, get_type_hints
 
 from mobilerun_sdk.types import (
     TaskGetStatusResponse,
@@ -13,9 +13,9 @@ from mobilerun_sdk.types import TaskRunParams as TaskRunParams
 from mobilerun_sdk.types.task_run_params import Credential as Credential
 from mobilerun_sdk.types.tasks import ScreenshotListResponse
 
-from mobilerun.clients.cloud.resources.base import CloudResource
+from mobilerun.clients.cloud.resources.base import CloudResource, validate_id
 from mobilerun.clients.cloud.transport.request_options import RequestOptions
-from mobilerun.models.billing import Billing
+from mobilerun.errors.base import InvalidParameter
 
 
 class Tasks(CloudResource):
@@ -23,21 +23,119 @@ class Tasks(CloudResource):
 
     async def run(
         self,
-        *,
-        billing: Billing | str | None = None,
         **params: Unpack[TaskRunParams],
     ) -> TaskRunResponse:
         """Run a task on an existing phone."""
-        mode = self._authorize("Tasks.run", billing)
-        async with self._request("Tasks.run", mode) as sdk:
+        options: dict[str, object] = dict(params)
+        if options.keys() - (
+            TaskRunParams.__annotations__.keys()
+            | RequestOptions.__annotations__.keys()
+            | {"idempotency_key"}
+        ):
+            raise InvalidParameter("options", "use supported task options")
+        for key in (
+            "accessibility",
+            "continue_on_failure",
+            "humanize",
+            "internal",
+            "reasoning",
+            "recording_enabled",
+            "stealth",
+            "vision",
+        ):
+            if key in options and not isinstance(options[key], bool):
+                raise InvalidParameter(key, "use a boolean")
+        for key in ("display_id", "max_steps"):
+            if key in options and type(options[key]) is not int:
+                raise InvalidParameter(key, "use an integer")
+        for key in ("apps", "files"):
+            if key in options:
+                value = options[key]
+                if (
+                    not isinstance(value, Sequence)
+                    or isinstance(value, (str, bytes))
+                    or any(not isinstance(item, str) for item in value)
+                ):
+                    raise InvalidParameter(key, "use a sequence of strings")
+        for key in ("llm_model", "subagent_model"):
+            if key in options and not isinstance(options[key], str):
+                raise InvalidParameter(key, "use a string")
+        for key, expected_type in (
+            ("system_prompt", str),
+            ("output_schema", dict),
+            ("idempotency_key", str),
+        ):
+            if (
+                key in options
+                and options[key] is not None
+                and not isinstance(options[key], expected_type)
+            ):
+                raise InvalidParameter(key, "use a supported value or null")
+        if "temperature" in options and (
+            isinstance(options["temperature"], bool)
+            or not isinstance(options["temperature"], (int, float))
+        ):
+            raise InvalidParameter("temperature", "use a number")
+        if (
+            "humanize" in options
+            and "stealth" in options
+            and options["humanize"] != options["stealth"]
+        ):
+            raise InvalidParameter("humanize", "use the same value as stealth")
+        validate_id(params.get("device_id"), "device_id")
+        validate_id(params.get("task"), "task")
+        country = params.get("vpn_country")
+        country_type = get_type_hints(TaskRunParams)["vpn_country"]
+        choices = get_args(
+            next(item for item in get_args(country_type) if get_args(item))
+        )
+        if country is not None and (
+            not isinstance(country, str) or country not in choices
+        ):
+            raise InvalidParameter(
+                "vpn_country", "use a supported uppercase VPN country"
+            )
+        timeout = params.get("execution_timeout")
+        if "execution_timeout" in params and (
+            type(timeout) is not int or not 1 <= timeout <= 2700
+        ):
+            raise InvalidParameter(
+                "execution_timeout", "use an integer from 1 to 2700 seconds"
+            )
+        if "credentials" in params and (
+            not isinstance(params["credentials"], Iterable)
+            or isinstance(params["credentials"], (str, bytes, dict))
+        ):
+            raise InvalidParameter(
+                "credentials", "use an iterable of credential references"
+            )
+        credentials = params.get("credentials")
+        if isinstance(credentials, (list, tuple)):
+            for entry in credentials:
+                if not isinstance(entry, dict):
+                    raise InvalidParameter("credentials", "use credential references")
+                package = entry.get("package_name")
+                names = entry.get("credential_names")
+                if (
+                    not isinstance(package, str)
+                    or not package.strip()
+                    or not isinstance(names, Sequence)
+                    or isinstance(names, (str, bytes))
+                    or any(
+                        not isinstance(name, str) or not name.strip() for name in names
+                    )
+                ):
+                    raise InvalidParameter(
+                        "credentials",
+                        "use credential references with package and names",
+                    )
+        async with self._request("Tasks.run") as sdk:
             return await sdk.tasks.run(**params)
 
-    async def progress(
-        self, task_id: str, *, billing: Billing | str | None = None
-    ) -> AsyncGenerator[str, None]:
+    async def progress(self, task_id: str) -> AsyncGenerator[str, None]:
         """Yield SSE lines with transport failures mapped."""
-        mode = self._authorize("Tasks.progress", billing)
-        async with self._request("Tasks.progress", mode) as sdk:
+        validate_id(task_id, "task_id")
+        async with self._request("Tasks.progress") as sdk:
             # SDK attach() parses to None; its streaming response exposes SSE lines.
             async with sdk.tasks.with_streaming_response.attach(
                 task_id, timeout=None
@@ -45,38 +143,30 @@ class Tasks(CloudResource):
                 async for line in stream.iter_lines():
                     yield line
 
-    async def status(
-        self, task_id: str, *, billing: Billing | str | None = None
-    ) -> TaskGetStatusResponse:
+    async def status(self, task_id: str) -> TaskGetStatusResponse:
         """Poll a cloud task's status."""
-        mode = self._authorize("Tasks.status", billing)
-        async with self._request("Tasks.status", mode) as sdk:
+        validate_id(task_id, "task_id")
+        async with self._request("Tasks.status") as sdk:
             return await sdk.tasks.get_status(task_id)
 
-    async def stop(
-        self, task_id: str, *, billing: Billing | str | None = None
-    ) -> TaskStopResponse:
+    async def stop(self, task_id: str) -> TaskStopResponse:
         """Cancel a running cloud task."""
-        mode = self._authorize("Tasks.stop", billing)
-        async with self._request("Tasks.stop", mode) as sdk:
+        validate_id(task_id, "task_id")
+        async with self._request("Tasks.stop") as sdk:
             return await sdk.tasks.stop(task_id)
 
-    async def trajectory(
-        self, task_id: str, *, billing: Billing | str | None = None
-    ) -> TaskGetTrajectoryResponse:
+    async def trajectory(self, task_id: str) -> TaskGetTrajectoryResponse:
         """Retrieve a task trajectory."""
-        mode = self._authorize("Tasks.trajectory", billing)
-        async with self._request("Tasks.trajectory", mode) as sdk:
+        validate_id(task_id, "task_id")
+        async with self._request("Tasks.trajectory") as sdk:
             return await sdk.tasks.get_trajectory(task_id)
 
     async def screenshots(
         self,
         task_id: str,
-        *,
-        billing: Billing | str | None = None,
         **params: Unpack[RequestOptions],
     ) -> ScreenshotListResponse:
         """Retrieve task screenshots."""
-        mode = self._authorize("Tasks.screenshots", billing)
-        async with self._request("Tasks.screenshots", mode) as sdk:
+        validate_id(task_id, "task_id")
+        async with self._request("Tasks.screenshots") as sdk:
             return await sdk.tasks.screenshots.list(task_id, **params)

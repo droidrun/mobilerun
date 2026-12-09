@@ -6,7 +6,6 @@ import httpx
 import pytest
 from click.testing import CliRunner
 from mobilerun_sdk import BadRequestError
-from pydantic import SecretStr
 
 from mobilerun.cli.app import cli
 from mobilerun.errors.cloud import CloudConflict, CloudServiceUnavailable
@@ -15,7 +14,6 @@ from mobilerun.models import WebhookEndpoint
 URL = (
     "https://example.invalid:8443/path?token=private-token&opaque-sentinel&other=value"
 )
-DISPLAY_URL = "https://example.invalid:8443/path?token=•••&•••&other=•••"
 SECRET = "test-only-signature"
 ID = "0b177bf3-abda-4746-a7bc-559924eb9436"
 USAGE = "Use it as endpointId in a flow's webhooks.send step."
@@ -39,11 +37,11 @@ def hooks(monkeypatch):
     endpoint = WebhookEndpoint(
         ID,
         "http",
-        SecretStr(URL),
+        URL,
         "ACTIVE",
         "healthy",
         (DEFAULT_WEBHOOK_EVENT,),
-        SecretStr(SECRET),
+        SECRET,
     )
     fake = AsyncMock()
     fake.find_by_url.return_value = None
@@ -70,11 +68,11 @@ def test_register_then_duplicate(hooks, flags):
     ]
     result = invoke(*args)
     assert result.exit_code == 0
-    assert result.output.count(SECRET) == 1 and URL not in result.output
+    assert result.output.count(SECRET) == 1
     assert "store" in result.output.lower()
     if flags:
         assert json.loads(result.stdout)["secret"] == SECRET
-        assert json.loads(result.stdout)["url"] == DISPLAY_URL
+        assert json.loads(result.stdout)["url"] == URL
     hooks.register.assert_awaited_once_with(
         URL, event_types=("workflow.step.emit", "sms.received")
     )
@@ -83,7 +81,9 @@ def test_register_then_duplicate(hooks, flags):
     assert result.exit_code == 0 and ID in result.output
     assert "already" in result.output.lower()
     assert USAGE in result.output
-    assert SECRET not in result.output and URL not in result.output
+    assert SECRET not in result.output
+    if flags:
+        assert json.loads(result.stdout)["url"] == URL
     assert hooks.register.await_count == 1
 
 
@@ -104,17 +104,20 @@ def test_missing_input(hooks, args):
 
 @pytest.mark.parametrize("args", [["list"], ["get", ID]])
 @pytest.mark.parametrize("flags", [[], ["--json"]])
-def test_read_redacts(hooks, args, flags):
+def test_read_shows_destination_and_omits_signing_secret(hooks, args, flags):
     result = invoke(*args, *flags)
     assert result.exit_code == 0
-    assert URL not in result.output and SECRET not in result.output
+    assert SECRET not in result.output
     assert "healthy" in result.output
     if flags:
         data = json.loads(result.stdout)
         row = data[0] if args == ["list"] else data
         assert row["id"] == ID and "secret" not in row
-        assert row["url"] == DISPLAY_URL
+        assert row["url"] == URL
     else:
+        from mobilerun.cli.webhook import _fields
+
+        assert _fields(hooks.get.return_value, False)["URL"].plain == URL
         for label in ("ID", "URL", "Events", "State", "Health"):
             assert label in result.output
 
@@ -141,10 +144,9 @@ def test_url_is_the_only_prompt(hooks, monkeypatch):
 
     monkeypatch.setattr(group, "is_interactive", lambda: True)
 
-    result = invoke("register", input=f"http://bad.invalid\n{URL}\n")
+    result = invoke("register", input=f"{URL}\n")
     assert result.exit_code == 0 and URL in result.output
-    assert result.output.count("Webhook URL (https://…)") == 2
-    assert "must start with https://" in result.output
+    assert result.output.count("Webhook URL (http:// or https://…)") == 1
     hooks.find_by_url.assert_awaited_once_with(URL)
     hooks.register.assert_awaited_once_with(URL, event_types=("workflow.step.emit",))
 
@@ -284,7 +286,7 @@ def test_flow_only_endpoint_cannot_be_reused_for_sms(hooks, flags, also_request_
         f"failed {URL} {SECRET}",
     ],
 )
-def test_400_returns_generic_validation_error(hooks, message):
+def test_400_returns_server_validation_message(hooks, message):
     from mobilerun.core.webhooks.helpers.requests import request_webhook
 
     async def rejected():
@@ -300,8 +302,7 @@ def test_400_returns_generic_validation_error(hooks, message):
     hooks.register.side_effect = register
     result = invoke("register", URL, "--event-type", "test")
     hooks.register.assert_awaited_once_with(URL, event_types=("test",))
-    assert result.exit_code == 1 and "Check the supplied parameters." in result.output
-    assert URL not in result.output and SECRET not in result.output
+    assert result.exit_code == 1 and message in result.output
 
 
 @pytest.mark.parametrize("command", ["get", "delete", "ping"])
@@ -312,9 +313,8 @@ def test_select_endpoint_or_empty(hooks, monkeypatch, command):
 
     def select(_, choices):
         label = choices[0].label
-        for field in (ID[:8], DISPLAY_URL, "ACTIVE", "healthy", "workflow.step.emit"):
+        for field in (ID[:8], URL, "ACTIVE", "healthy", "workflow.step.emit"):
             assert field in label
-        assert URL not in label
         return choices[0].value
 
     monkeypatch.setattr(group, "select_prompt", select)
@@ -372,7 +372,7 @@ def test_smoke_cleans_up_before_failing_on_missing_secret(hooks, monkeypatch, ca
     monkeypatch.setattr(httpx.Client, "request", receiver)
     hooks.register.return_value = replace(hooks.get.return_value, secret=None)
     with pytest.raises(pytest.fail.Exception, match="signing secret"):
-        test_webhook_cli_lifecycle(real_env=None, monkeypatch=monkeypatch)
+        test_webhook_cli_lifecycle(real_env=None)
     hooks.delete.assert_awaited_once_with(ID)
     assert calls == [("POST", "/token"), ("DELETE", f"/token/{token}")]
     output = capsys.readouterr()

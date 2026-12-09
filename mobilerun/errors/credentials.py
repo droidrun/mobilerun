@@ -6,8 +6,6 @@ from mobilerun.errors.base import CredentialError
 class CredentialNotFoundError(CredentialError, KeyError):
     """Raised when a credential key is not found."""
 
-    value_safe = True
-
 
 class CredentialFieldNotFound(CredentialNotFoundError):
     """Raised when a requested credential field cannot be found."""

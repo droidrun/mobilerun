@@ -157,7 +157,7 @@ def test_credential_provider_conformance(implementation):
         drift := differences(
             CredentialProvider,
             implementation,
-            shared_members={"list", "type_secret", "requires_approval"},
+            shared_members={"list", "type_secret"},
         )
     ), drift
 
@@ -222,7 +222,7 @@ def test_conformance_allows_extra_keyword_only_defaults():
         def send(self, to: str, *, text: str) -> str: ...
 
     class Implementation:
-        def send(self, to: str, *, billing: str | None = None, text: str) -> str:
+        def send(self, to: str, *, text: str, label: str | None = None) -> str:
             return text
 
     assert not (drift := differences(Contract, Implementation)), drift

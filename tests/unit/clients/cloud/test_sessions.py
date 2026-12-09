@@ -5,15 +5,14 @@ import json
 import os
 import stat
 from contextlib import asynccontextmanager
-from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 from mobilerun_sdk import APIConnectionError, APIStatusError
+from pydantic import SecretStr
 
-from mobilerun.clients.cloud.billing import operations as operation_table
 from mobilerun.clients.cloud.resources.api_keys import ApiKeys
 from mobilerun.clients.cloud.transport import client
 from mobilerun.clients.cloud.transport import device_flow as deviceauth
@@ -21,13 +20,11 @@ from mobilerun.clients.cloud.transport.device_flow import DeviceAuthorization
 from mobilerun.clients.local.login_store import LoginStore
 from mobilerun.core.operator.cloud import CloudTaskOperator
 from mobilerun.errors.cloud import (
-    BillingError,
     CloudAuthenticationError,
     CloudConnectionError,
     CloudPermissionDenied,
     CloudServiceUnavailable,
 )
-from mobilerun.models.billing import Billing
 
 
 def fake_client(monkeypatch, error=None):
@@ -46,7 +43,7 @@ def fake_client(monkeypatch, error=None):
 
 def test_valid_key_uses_sdk(monkeypatch):
     endpoint = fake_client(monkeypatch)
-    asyncio.run(ApiKeys(api_key="example-key", billing="included").validate())
+    asyncio.run(ApiKeys(api_key="example-key").validate())
     assert endpoint.await_args.kwargs["page_size"] == 1
 
 
@@ -65,7 +62,7 @@ def test_http_errors(monkeypatch, status, expected):
     error = APIStatusError("private response", response=response, body=None)
     fake_client(monkeypatch, error)
     with pytest.raises(expected, match=f"HTTP {status}") as raised:
-        asyncio.run(ApiKeys(api_key="key", billing="included").validate())
+        asyncio.run(ApiKeys(api_key="key").validate())
     assert raised.value.__cause__ is None and raised.value.__context__ is None
     assert "private response" not in str(raised.value)
 
@@ -74,7 +71,7 @@ def test_network_error(monkeypatch):
     error = APIConnectionError(request=httpx.Request("GET", "https://example.com"))
     fake_client(monkeypatch, error)
     with pytest.raises(CloudConnectionError):
-        asyncio.run(ApiKeys(api_key="key", billing="included").validate())
+        asyncio.run(ApiKeys(api_key="key").validate())
 
 
 def test_device_code_request_does_not_leak_auth_transport_details(monkeypatch, caplog):
@@ -90,9 +87,7 @@ def test_device_code_request_does_not_leak_auth_transport_details(monkeypatch, c
     caplog.set_level("DEBUG", logger="httpx")
     with pytest.raises(CloudPermissionDenied) as raised:
         asyncio.run(
-            DeviceAuthorization(
-                f"https://{secret}.test", billing="no_commerce"
-            ).request_code("client")
+            DeviceAuthorization(f"https://{secret}.test").request_code("client")
         )
     assert raised.value.__cause__ is None and raised.value.__context__ is None
     assert secret not in str(raised.value) and secret not in caplog.text
@@ -106,7 +101,7 @@ def test_login_stores_keep_separate_credentials(tmp_path):
     second.save({"access_token": "second"})
     assert first.clear()
     assert first.load() is None
-    assert second.load() == {"access_token": "second"}
+    assert second.load() == {"access_token": SecretStr("second")}
 
 
 def _mode(path):
@@ -196,6 +191,23 @@ def _mock_auth_http(monkeypatch, respond):
     )
 
 
+def test_device_session_uses_saved_token_as_http_bearer(monkeypatch, tmp_path):
+    store = LoginStore(tmp_path / "login.json")
+    store.save({"access_token": "fixture-session-token"})
+
+    def respond(request):
+        assert request.headers["Authorization"] == "Bearer fixture-session-token"
+        return httpx.Response(200, json={"user": {"id": "fixture-user"}})
+
+    _mock_auth_http(monkeypatch, respond)
+    credentials = store.load()
+    assert credentials is not None
+    auth = DeviceAuthorization("https://auth.example")
+    assert asyncio.run(auth.fetch_session(credentials["access_token"])) == {
+        "user": {"id": "fixture-user"}
+    }
+
+
 @pytest.mark.parametrize(
     "method,args",
     [
@@ -204,13 +216,14 @@ def _mock_auth_http(monkeypatch, respond):
         ("fetch_session", ("token",)),
     ],
 )
-def test_auth_refuses_invalid_billing_before_transport(monkeypatch, method, args):
-    monkeypatch.setattr(
-        deviceauth.httpx, "AsyncClient", lambda: pytest.fail("auth transport opened")
-    )
-    invalid_billing = "invalid-billing-canary"
-    auth = DeviceAuthorization("https://auth.example", billing=invalid_billing)
-    with pytest.raises(BillingError) as raised:
+def test_auth_transport_error_uses_operation_label(monkeypatch, method, args):
+    def fail(request):
+        raise httpx.ConnectError("offline", request=request)
+
+    _mock_auth_http(monkeypatch, fail)
+    monkeypatch.setattr(deviceauth.asyncio, "sleep", AsyncMock())
+    auth = DeviceAuthorization("https://auth.example")
+    with pytest.raises(CloudConnectionError) as raised:
         asyncio.run(getattr(auth, method)(*args))
     assert (
         raised.value.operation
@@ -220,32 +233,6 @@ def test_auth_refuses_invalid_billing_before_transport(monkeypatch, method, args
             "fetch_session": "Retrieve authentication session",
         }[method]
     )
-    assert invalid_billing not in str(raised.value)
-
-
-@pytest.mark.parametrize(
-    "method,args",
-    [
-        ("request_code", ("client",)),
-        ("poll_token", ("client", _device_code())),
-        ("fetch_session", ("token",)),
-    ],
-)
-def test_auth_transport_error_uses_billing_table_label(monkeypatch, method, args):
-    key = f"DeviceAuthorization.{method}"
-    operations = dict(operation_table.OPERATIONS)
-    operations[key] = replace(operations[key], label="Authenticate device fixture")
-    monkeypatch.setattr(operation_table, "OPERATIONS", operations)
-
-    def fail(request):
-        raise httpx.ConnectError("offline", request=request)
-
-    _mock_auth_http(monkeypatch, fail)
-    monkeypatch.setattr(deviceauth.asyncio, "sleep", AsyncMock())
-    auth = DeviceAuthorization("https://auth.example", billing="no_commerce")
-    with pytest.raises(CloudConnectionError) as raised:
-        asyncio.run(getattr(auth, method)(*args))
-    assert raised.value.operation == "Authenticate device fixture"
 
 
 @pytest.mark.parametrize(
@@ -272,7 +259,7 @@ def test_poll_token_retries_until_approved(monkeypatch, reason, second_delay):
     monkeypatch.setattr(
         deviceauth.asyncio, "sleep", AsyncMock(side_effect=sleeps.append)
     )
-    auth = DeviceAuthorization("https://auth.example/", billing="included")
+    auth = DeviceAuthorization("https://auth.example/")
     assert asyncio.run(auth.poll_token("client", _device_code())) == "token"
     assert len(calls) == 2
     assert sleeps == [2.0, second_delay]
@@ -287,14 +274,14 @@ def test_poll_token_raises_on_expiration_or_denial(monkeypatch, reason, expected
         monkeypatch, lambda request: httpx.Response(400, json={"error": reason})
     )
     monkeypatch.setattr(deviceauth.asyncio, "sleep", AsyncMock())
-    auth = DeviceAuthorization("https://auth.example", billing="included")
+    auth = DeviceAuthorization("https://auth.example")
     with pytest.raises(deviceauth.DeviceAuthError, match=expected):
         asyncio.run(auth.poll_token("client", _device_code(expires_in=0)))
 
 
 def _client_options(monkeypatch, *, api_key=None):
     monkeypatch.setattr(client, "AsyncMobilerun", lambda **options: options)
-    return client.cloud_client(api_key, billing=Billing.NO_COMMERCE)
+    return client.cloud_client(api_key)
 
 
 @pytest.mark.parametrize(
@@ -330,7 +317,7 @@ def test_missing_credentials_raises_safe_auth_error(monkeypatch, tmp_path):
     monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path))
 
     with pytest.raises(CloudAuthRequired) as error:
-        client.cloud_client(billing=Billing.NO_COMMERCE)
+        client.cloud_client()
     assert "mobilerun account login" in str(error.value)
     assert "secret" not in str(error.value)
 
@@ -343,6 +330,42 @@ def test_default_base_url_comes_from_settings(monkeypatch):
         _client_options(monkeypatch)["base_url"]
         == get_settings().MOBILERUN_CLOUD_BASE_URL
     )
+
+
+@pytest.mark.parametrize("field", ["api_key", "access_token"])
+def test_core_session_resolves_environment_then_saved_login(
+    monkeypatch, tmp_path, field
+):
+    store = LoginStore(tmp_path / "login.json")
+    store.save({field: "saved-secret"})
+    monkeypatch.setattr(LoginStore, "from_settings", lambda: store)
+    monkeypatch.setattr(client, "CoreMobilerun", lambda **options: options)
+    monkeypatch.delenv("MOBILERUN_API_KEY", raising=False)
+    assert client.core_session()["bearer"] == "saved-secret"
+    monkeypatch.setenv("MOBILERUN_API_KEY", "environment-secret")
+    assert client.core_session(base_url="https://example.test", hitl_gate="gate") == {
+        "bearer": "environment-secret",
+        "base_url": "https://example.test",
+        "hitl_gate": "gate",
+    }
+
+
+def test_core_session_missing_credentials(monkeypatch, tmp_path):
+    from mobilerun.errors import CloudAuthRequired
+
+    monkeypatch.delenv("MOBILERUN_API_KEY", raising=False)
+    monkeypatch.setattr(
+        LoginStore, "from_settings", lambda: LoginStore(tmp_path / "missing")
+    )
+    with pytest.raises(CloudAuthRequired) as error:
+        client.core_session()
+    assert error.value.code == "credentials_required"
+
+
+def test_core_session_explicit_key_takes_precedence(monkeypatch):
+    monkeypatch.setenv("MOBILERUN_API_KEY", "environment-secret")
+    monkeypatch.setattr(client, "CoreMobilerun", lambda **options: options)
+    assert client.core_session(api_key="explicit-secret")["bearer"] == "explicit-secret"
 
 
 def test_progress_disconnect_polls_without_stopping():
@@ -363,9 +386,7 @@ def test_progress_disconnect_polls_without_stopping():
         get_status=status,
         stop=stop,
     )
-    operator = CloudTaskOperator(
-        client=SimpleNamespace(tasks=service), billing=Billing.PAID
-    )
+    operator = CloudTaskOperator(client=SimpleNamespace(tasks=service))
     phone = SimpleNamespace(
         device_id="phone", info=lambda: SimpleNamespace(backend="cloud")
     )

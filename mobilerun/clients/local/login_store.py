@@ -4,11 +4,13 @@ import json
 import os
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Self
+from typing import Self, cast
 
-from mobilerun.config.env import get_secrets, secret_value
+from pydantic import SecretStr
+
 from mobilerun.config.settings import get_settings
 from mobilerun.errors.credentials import CredentialFormatError, CredentialReadError
+from mobilerun.models.credentials import SavedLogin
 from mobilerun.utils.credentials.private import private_credential_writer
 
 
@@ -33,7 +35,7 @@ class LoginStore:
             json.dump(dict(credentials), handle)
         return path
 
-    def load(self) -> dict[str, str] | None:
+    def load(self) -> SavedLogin | None:
         """Load the saved login or return None if it has not been created."""
         try:
             text = self.path.read_text(encoding="utf-8")
@@ -59,7 +61,10 @@ class LoginStore:
                     "saved_at",
                 )
             ):
-                return data
+                for key in ("api_key", "access_token"):
+                    if key in data:
+                        data[key] = SecretStr(data[key])
+                return cast(SavedLogin, data)
         except ValueError:
             pass
         raise CredentialFormatError(
@@ -74,10 +79,12 @@ class LoginStore:
             return False
         return True
 
-    def resolve_api_key(self) -> str | None:
+    def resolve_api_key(self) -> SecretStr | None:
         """Prefer the environment API key over a saved key or session token."""
-        env_key = secret_value(get_secrets().MOBILERUN_API_KEY)
+        env_key = get_settings().MOBILERUN_API_KEY
         if env_key:
             return env_key
         data = self.load()
-        return (data.get("api_key") or data.get("access_token")) if data else None
+        return (
+            (data.get("api_key") or data.get("access_token") or None) if data else None
+        )

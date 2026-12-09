@@ -8,14 +8,13 @@ from mobilerun.logs.handlers import VERBOSE
 
 logger = logging.getLogger("mobilerun.actions")
 
-_TYPING_SUMMARY = "type <redacted>"
 _ACTIONS = {
     "tap": "tap",
     "tap_element": "tap element",
     "swipe": "swipe",
     "drag": "drag",
-    "type": _TYPING_SUMMARY,
-    "type_secret": _TYPING_SUMMARY,
+    "type": "type",
+    "type_secret": "type",
     "key": "button",
     "wait": "wait",
     "start_app": "open app",
@@ -29,7 +28,7 @@ _ACTIONS = {
     "reset_location": "reset location",
     "set_timezone": "set timezone",
     "set_locale": "set locale",
-    "set_clipboard": "set clipboard <redacted>",
+    "set_clipboard": "set clipboard",
     "set_proxy": "set proxy",
     "clear_proxy": "clear proxy",
     "recover_portal": "recover Portal",
@@ -55,7 +54,6 @@ _TASK_ONLY_ACTIONS = {
     "long_press_at": "long press",
     "complete": "done",
 }
-_SENSITIVE_FIELDS = {"text", "password", "secret", "token", "credential"}
 
 
 def _point(x: object, y: object) -> str | None:
@@ -122,7 +120,5 @@ def cloud_progress(data: str | bytes | bytearray) -> tuple[str, int | None] | No
             target = _point(*coordinate)
         if target is not None:
             summary = f"{_TASK_ONLY_ACTIONS.get(name, 'tap')} {target}"
-    if _SENSITIVE_FIELDS.intersection(args) and not summary.endswith("<redacted>"):
-        summary += " <redacted>"
     step = payload.get("step_number", payload.get("step"))
     return summary, step if type(step) is int and step > 0 else None

@@ -10,46 +10,30 @@ import pytest
 from mobilerun.clients.cloud.resources.proxies import Proxies
 from mobilerun.clients.cloud.transport import client as connection
 from mobilerun.core.proxy import list_connect_proxies
-from mobilerun.models.billing import Billing
 
 
 @pytest.mark.parametrize(
     "method,endpoint",
     [("list", "list"), ("retrieve", "retrieve"), ("cancel", "cancel")],
 )
-def test_proxy_reads_and_cancel_use_explicit_billing(method, endpoint) -> None:
-    calls = []
+def test_proxy_reads_and_cancel_forward_to_sdk(method, endpoint) -> None:
     operation = AsyncMock(
         return_value=SimpleNamespace(items=[], model_copy=lambda **_: None)
     )
     client = SimpleNamespace(
         connect=SimpleNamespace(proxies=SimpleNamespace(**{endpoint: operation}))
     )
-    resource = Proxies(client=client, billing=Billing.INCLUDED)
-    authorize = resource._authorize
-
-    def record(key, billing=None, *, plan=None):
-        calls.append(("authorize", key, billing))
-        return authorize(key, billing, plan=plan)
-
-    resource._authorize = record
+    resource = Proxies(client=client)
 
     async def run():
         if method == "list":
-            await resource.list(billing=Billing.NO_COMMERCE)
+            await resource.list()
         elif method == "retrieve":
-            await resource.retrieve("proxy", billing=Billing.INCLUDED)
+            await resource.retrieve("proxy")
         else:
-            await resource.cancel("proxy", billing=Billing.INCLUDED)
+            await resource.cancel("proxy")
 
     asyncio.run(run())
-    assert calls == [
-        (
-            "authorize",
-            f"Proxies.{method}",
-            Billing.NO_COMMERCE if method == "list" else Billing.INCLUDED,
-        )
-    ]
     operation.assert_awaited_once()
 
 

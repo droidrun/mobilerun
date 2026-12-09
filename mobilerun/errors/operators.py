@@ -11,8 +11,6 @@ from mobilerun.models.results import (
 class ExtensionNotSupported(DeviceError):
     """Declared device facts do not satisfy an extension."""
 
-    value_safe = True
-
 
 class ExtensionBindError(ExtensionNotSupported):
     """An extension cannot be paired with the supplied device."""
@@ -20,8 +18,6 @@ class ExtensionBindError(ExtensionNotSupported):
 
 class ExtensionClosed(DeviceError):
     """The extension is shutting down or has already released its resource."""
-
-    value_safe = True
 
 
 class OperatorNotAvailable(OperatorError, NotImplementedError):

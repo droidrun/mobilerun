@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from mobilerun_core import (
@@ -20,6 +20,7 @@ from mobilerun_core import (
 from pydantic import BaseModel
 
 from mobilerun.clients.cloud.resources import mailboxes, numbers
+from mobilerun.core.credentials import DictCredentials
 from mobilerun.core.extensions import Extension, compile_tools, function
 from mobilerun.core.mailbox import CloudMailbox
 from mobilerun.core.phone_number import CloudPhoneNumber
@@ -29,12 +30,13 @@ from mobilerun.core.runs import (
     recording_scope,
     screen,
 )
+from mobilerun.core.runs import recording as recording_module
 from mobilerun.macro import build_macro
 from mobilerun.macro.builder import load_macro
 from mobilerun.macro.errors import MacroError
+from mobilerun.macro.models import MacroStep
 from mobilerun.macro.player import MacroPlayer
 from mobilerun.models import SmsMessage
-from mobilerun.utils.redaction import redact, secret_scope
 from tests.support.devices import FakeDriver, fake_device
 
 
@@ -60,6 +62,39 @@ def assert_absent_from_run(directory: Path, canary: str) -> None:
             pytest.fail(f"Sensitive input was written to {path.name}", pytrace=False)
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize("via_tool", [False, True])
+async def test_vault_typing_records_only_outer_tool_reference(tmp_path, via_tool):
+    canary = "vault-recording-canary"
+    driver = FakeDriver()
+    phone = fake_device(driver=driver)
+    vault = DictCredentials({"login": canary}, device=phone)
+    reference = {
+        "name": "vault.type_secret",
+        "arguments": {"name": "login", "field": "password"},
+    }
+    async with ActionRecording(phone, runs_dir=tmp_path) as rec:
+        if via_tool:
+            await MacroPlayer(phone, extensions=[vault], recorder=rec).play_step(
+                MacroStep(
+                    schema_version=3, i=1, action="extension_call", args=reference
+                )
+            )
+        else:
+            await vault.type_secret("login", field="password")
+        await phone.tap(1, 2)
+    assert any(
+        name == "input_text" and args == (canary,) for name, args, _ in driver.calls
+    )
+    assert_absent_from_run(rec.run_dir, canary)
+    written = rows(rec.run_dir)
+    assert [row["action"] for row in written] == (
+        ["extension_call", "tap"] if via_tool else ["tap"]
+    )
+    if via_tool:
+        assert written[0]["args"] == reference
+
+
 @pytest.fixture
 def mailbox_with_code(monkeypatch: pytest.MonkeyPatch) -> CloudMailbox:
     monkeypatch.setattr(
@@ -72,7 +107,7 @@ def mailbox_with_code(monkeypatch: pytest.MonkeyPatch) -> CloudMailbox:
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("channel", ["email", "sms"])
-async def test_verification_code_is_masked_and_not_replayed(
+async def test_verification_code_is_recorded_and_replayed(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     mailbox_with_code: CloudMailbox,
@@ -97,15 +132,17 @@ async def test_verification_code_is_masked_and_not_replayed(
     async with ActionRecording(phone, runs_dir=tmp_path) as rec:
         await phone.tap(1, 2)
         await phone.type(await resource.wait_for_code())
-    assert_absent_from_run(rec.run_dir, canary)
     _, typed = rows(rec.run_dir)
-    assert typed["ok"] and typed["args"]["text"] == "***"
+    assert typed["ok"] and typed["args"]["text"] == canary
     macro = build_macro(rec.run_dir / "steps.jsonl", "tap-only")
-    assert [(step.i, step.action.name) for step in load_macro(macro)] == [(1, "tap")]
+    assert [(step.i, step.action.name) for step in load_macro(macro)] == [
+        (1, "tap"),
+        (2, "type"),
+    ]
 
 
 @pytest.mark.anyio
-async def test_recording_masks_code_in_mapped_message(tmp_path, monkeypatch):
+async def test_recording_keeps_code_in_mapped_message(tmp_path, monkeypatch):
     canary = "761823"
     item = SimpleNamespace(
         id="sms",
@@ -123,12 +160,11 @@ async def test_recording_masks_code_in_mapped_message(tmp_path, monkeypatch):
         (message,) = await number.messages()
         assert isinstance(message, SmsMessage)
         await phone.type(canary)
-    assert_absent_from_run(rec.run_dir, canary)
-    assert rows(rec.run_dir)[0]["args"]["text"] == "***"
+    assert rows(rec.run_dir)[0]["args"]["text"] == canary
 
 
 @pytest.mark.anyio
-async def test_code_read_updates_all_recordings_in_context_but_not_another_task(
+async def test_code_read_does_not_change_other_recordings(
     tmp_path: Path, mailbox_with_code: CloudMailbox
 ) -> None:
     first, second, other = (fake_device() for _ in range(3))
@@ -146,17 +182,13 @@ async def test_code_read_updates_all_recordings_in_context_but_not_another_task(
     other_task = asyncio.create_task(independent())
     try:
         await asyncio.wait_for(other_started.wait(), timeout=2)
-        with secret_scope("outer-mask"):
-            async with ActionRecording(first, runs_dir=tmp_path) as outer:
-                async with ActionRecording(second, runs_dir=tmp_path) as inner:
-                    with secret_scope("temporary-mask"):
-                        code = await mailbox_with_code.wait_for_code()
-                    read_ready.set()
-                    await second.type(f"code: {code}")
-                await first.type(code)
-                await first.type("outer-mask")
-            assert redact("outer-mask") == "***"
-            assert redact(code) != "***"
+        async with ActionRecording(first, runs_dir=tmp_path) as outer:
+            async with ActionRecording(second, runs_dir=tmp_path) as inner:
+                code = await mailbox_with_code.wait_for_code()
+                read_ready.set()
+                await second.type(f"code: {code}")
+            await first.type(code)
+            await first.type("outer-mask")
         unrelated = await other_task
     finally:
         if not other_task.done():
@@ -164,16 +196,14 @@ async def test_code_read_updates_all_recordings_in_context_but_not_another_task(
             with pytest.raises(asyncio.CancelledError):
                 await other_task
 
-    for rec in (outer, inner):
-        assert_absent_from_run(rec.run_dir, "761823")
-        assert_absent_from_run(rec.run_dir, "outer-mask")
-        assert rows(rec.run_dir)[0]["args"]["text"] == "***"
+    assert rows(outer.run_dir)[0]["args"]["text"] == "761823"
+    assert rows(inner.run_dir)[0]["args"]["text"] == "code: 761823"
     if rows(unrelated.run_dir)[0]["args"]["text"] != "761823":
         pytest.fail("An unrelated recording changed ordinary text", pytrace=False)
 
 
 @pytest.mark.anyio
-async def test_clipboard_payload_is_masked_and_taints_screen_evidence(
+async def test_core_clipboard_payload_and_screen_evidence(
     tmp_path: Path,
 ) -> None:
     canary = "clipboard-canary"
@@ -185,9 +215,9 @@ async def test_clipboard_payload_is_masked_and_taints_screen_evidence(
     assert_absent_from_run(rec.run_dir, canary)
     (row,) = rows(rec.run_dir)
     assert row["ok"] and row["args"] == {"value": "***"}
-    assert row["after"] is None
+    assert row["after"] is not None
     state = json.loads((rec.run_dir / row["screens"]["after"]["json"]).read_text())
-    assert state["ui"] == "***"
+    assert isinstance(state["ui"], dict)
 
 
 @pytest.mark.anyio
@@ -226,7 +256,7 @@ async def test_action_rows_use_core_arguments_and_record_outcomes(
     written = rows(rec.run_dir)
     assert [row["action"] for row in written] == ["tap", "type", "key", "wait"]
     assert [row["i"] for row in written] == [1, 2, 3, 4]
-    assert all(row["schema_version"] == 2 and row["screens"] is None for row in written)
+    assert all(row["schema_version"] == 3 and row["screens"] is None for row in written)
     assert written[0]["args"] == {"x": 10, "y": 20}
     assert written[1]["args"] == {
         "text": "hello",
@@ -245,7 +275,7 @@ async def test_action_rows_use_core_arguments_and_record_outcomes(
         for key in ("started_at", "finished_at")
     ]
     assert times == sorted(times)
-    assert manifest(rec.run_dir)["schema_version"] == 2
+    assert manifest(rec.run_dir)["schema_version"] == 3
     assert manifest(rec.run_dir)["status"] == "succeeded"
 
 
@@ -270,11 +300,11 @@ async def test_only_successful_element_taps_are_replayable(
     (row,) = rows(rec.run_dir)
     steps_path = rec.run_dir / "steps.jsonl"
     taps = [call for call in driver.calls if call[0] == "tap"]
-    assert row["schema_version"] == 2
+    assert row["schema_version"] == 3
     assert row["result"] is None
     if not approved:
         assert row["action"] == "tap_element"
-        assert row["args"] == {"element": "***"}
+        assert row["args"]["element"]["bounds"] == [10, 20, 30, 40]
         assert row["ok"] is False and row["error"] == "HitlDenied"
         assert taps == []
         with pytest.raises(MacroError, match="No replayable steps"):
@@ -331,12 +361,31 @@ async def test_custom_after_hook_and_explicit_failed_finish(tmp_path: Path) -> N
 
 
 @pytest.mark.anyio
-async def test_extension_call_suppresses_nested_rows_and_redacts_args(
+@pytest.mark.parametrize("suppression", ["veto", "extension"])
+async def test_suppressed_action_does_not_convert_arguments(
+    tmp_path, monkeypatch, suppression
+):
+    convert = Mock(wraps=recording_module.to_jsonable_python)
+    monkeypatch.setattr(recording_module, "to_jsonable_python", convert)
+    phone = fake_device()
+    async with ActionRecording(phone, runs_dir=tmp_path) as rec:
+        if suppression == "veto":
+            with recording_scope(enabled=False):
+                await phone.type("secret")
+                convert.assert_not_called()
+        else:
+            async with rec.extension_call("example", {}):
+                convert.reset_mock()
+                await phone.type("secret")
+                convert.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_extension_call_suppresses_nested_rows_and_keeps_args(
     tmp_path: Path,
 ) -> None:
     phone = fake_device()
     async with ActionRecording(phone, runs_dir=tmp_path) as rec:
-        rec.redactor.remember_codes("482913")
         async with rec.extension_call(
             "mail.confirm", {"text": "code: 482 913"}
         ) as outcome:
@@ -350,16 +399,19 @@ async def test_extension_call_suppresses_nested_rows_and_redacts_args(
         await phone.tap(3, 4)
     written = rows(rec.run_dir)
     assert [row["action"] for row in written] == ["extension_call", "tap"]
-    assert written[0]["args"] == {"name": "mail.confirm", "arguments": {"text": "***"}}
+    assert written[0]["args"] == {
+        "name": "mail.confirm",
+        "arguments": {"text": "code: 482 913"},
+    }
     assert written[0]["result"] is None
 
 
 @pytest.mark.anyio
-async def test_sensitive_tool_records_no_nested_input(tmp_path):
+async def test_tool_records_no_nested_input(tmp_path):
     phone = fake_device()
 
     class Form(Extension):
-        @function(sensitive_parameters=("text",))
+        @function()
         async def fill(self, text: str) -> None:
             await phone.type(text)
             await phone.tap(1, 2)
@@ -367,12 +419,11 @@ async def test_sensitive_tool_records_no_nested_input(tmp_path):
     (tool,) = compile_tools([Form(name="form")])
     canary = "sensitive-tool-input"
     async with ActionRecording(phone, runs_dir=tmp_path) as rec:
-        async with rec.extension_call(tool.canonical_name, {"text": "***"}):
+        async with rec.extension_call(tool.canonical_name, {"text": canary}):
             await tool.invoke({"text": canary})
-        assert rec.redactor.sensitive_ui
     (row,) = rows(rec.run_dir)
     assert row["action"] == "extension_call"
-    assert_absent_from_run(rec.run_dir, canary)
+    assert row["args"]["arguments"] == {"text": canary}
 
 
 @pytest.mark.anyio
@@ -419,22 +470,17 @@ async def test_unserializable_extension_args_do_not_block_call_or_enter_macro(
     assert driver.calls == [("tap", (1, 2), {})]
     (row,) = rows(rec.run_dir)
     assert row["action"] == "extension_call" and row["ok"]
-    assert row["args"]["arguments"] == (
-        "***" if circular else {"value": "***", "label": "keep"}
-    )
-    with pytest.raises(MacroError, match="No replayable steps"):
+    assert row["args"]["arguments"] is None
+    with pytest.raises(MacroError, match="Invalid macro arguments"):
         build_macro(rec.run_dir / "steps.jsonl", "unserializable")
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("raises", [False, True])
-async def test_failed_extension_call_keeps_redacted_pre_execution_snapshot(
-    tmp_path, raises
-):
+async def test_failed_extension_call_keeps_pre_execution_snapshot(tmp_path, raises):
     phone = fake_device()
     values = ["before", "482913"]
     async with ActionRecording(phone, runs_dir=tmp_path) as rec:
-        rec.redactor.remember_codes("482913")
         if raises:
             with pytest.raises(ValueError):
                 async with rec.extension_call("example.run", {"values": values}):
@@ -446,7 +492,7 @@ async def test_failed_extension_call_keeps_redacted_pre_execution_snapshot(
                 outcome.set_result(False)
     (row,) = rows(rec.run_dir)
     assert row["ok"] is False
-    assert row["args"]["arguments"] == {"values": ["before", "***"]}
+    assert row["args"]["arguments"] == {"values": ["before", "482913"]}
 
 
 @pytest.mark.anyio
@@ -454,17 +500,12 @@ async def test_cancelling_recording_preserves_committed_rows(tmp_path: Path) -> 
     committed = asyncio.Event()
     phone = fake_device()
     rec = ActionRecording(phone, runs_dir=tmp_path)
-    rec.redactor.remember_sensitive("cancel-canary")
 
     async def run() -> None:
-        try:
-            async with rec:
-                await phone.tap(1, 2)
-                committed.set()
-                assert redact("cancel-canary") == "***"
-                await asyncio.Future()
-        finally:
-            assert redact("cancel-canary") != "***"
+        async with rec:
+            await phone.tap(1, 2)
+            committed.set()
+            await asyncio.Future()
 
     task = asyncio.create_task(run())
     await asyncio.wait_for(committed.wait(), timeout=2)
@@ -509,24 +550,24 @@ async def test_screen_recording_links_fresh_evidence_and_does_not_record_reads(
 
 
 @pytest.mark.anyio
-async def test_secret_is_masked_and_screen_pixels_are_still_saved(
+async def test_core_protected_action_and_screen_pixels_are_still_saved(
     tmp_path: Path,
 ) -> None:
     phone = fake_device()
     async with ScreenRecording(phone, runs_dir=tmp_path) as rec:
         await phone.type_secret(Secret("credential-canary"))
-        with secret_scope("scoped-canary"):
-            await phone.type("scoped-canary")
+        await phone.type("scoped-canary")
     first, second = rows(rec.run_dir)
     assert first["action"] == "type_secret" and first["ok"] is True
     assert first["args"] == {"secret": "***", "clear": False}
-    assert second["args"]["text"] == "***"
+    assert second["args"]["text"] == "scoped-canary"
     for row in (first, second):
-        assert row["after"] is None
+        assert row["after"] is not None
         files = row["screens"]["after"]
         assert (rec.run_dir / files["png"]).is_file()
-        assert json.loads((rec.run_dir / files["json"]).read_text())["ui"] == "***"
-    assert "canary" not in (rec.run_dir / "steps.jsonl").read_text()
+        assert isinstance(
+            json.loads((rec.run_dir / files["json"]).read_text())["ui"], dict
+        )
 
 
 @pytest.mark.anyio
@@ -604,7 +645,7 @@ async def test_evidence_sink_failure_keeps_committed_rows_and_never_redispatches
 
 
 @pytest.mark.anyio
-async def test_screen_json_redacts_known_codes_and_secure_values(
+async def test_screen_json_captures_native_values(
     tmp_path: Path,
 ) -> None:
     driver = FakeDriver(
@@ -619,12 +660,10 @@ async def test_screen_json_redacts_known_codes_and_secure_values(
     )
     phone = fake_device(driver=driver)
     async with ScreenRecording(phone, runs_dir=tmp_path) as rec:
-        rec.redactor.remember_codes("482913")
         await phone.tap(1, 2)
     (row,) = rows(rec.run_dir)
-    assert row["before"] is None and row["after"] is None
+    assert row["before"] is not None and row["after"] is not None
     for evidence in row["screens"].values():
         state = (rec.run_dir / evidence["json"]).read_text()
-        assert "prefilled-pass" not in state and "482 913" not in state
-        assert "***" in state
+        assert "prefilled-pass" in state and "482 913" in state
         assert (rec.run_dir / evidence["png"]).read_bytes() == driver.screenshot_bytes

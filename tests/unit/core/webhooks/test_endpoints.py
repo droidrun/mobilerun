@@ -2,22 +2,18 @@
 
 import asyncio
 import json
-from dataclasses import replace
 from uuid import UUID
 
 import httpx
 import pytest
 from mobilerun_sdk import AsyncMobilerun
 
-from mobilerun.clients.cloud.billing import operations as operation_table
+from mobilerun.errors.base import InvalidParameter
 from mobilerun.errors.cloud import (
-    BillingRequired,
     CloudConflict,
     CloudResourceNotFound,
     CloudTimeout,
-    CloudValidationError,
 )
-from mobilerun.models.billing import Billing
 
 ID = str(UUID(int=7))
 URL = "https://receiver.example/path?token=test-sentinel"
@@ -27,8 +23,8 @@ SIGNATURE = "test-signing-value"
 @pytest.mark.parametrize(
     ("value", "reason"),
     [
-        ("https://host.example/" + "x" * 2048 + "sentinel", "exceeds"),
-        ("http://sentinel.example/", "must start with https://"),
+        ("https://host.example/" + "x" * 2048 + "sentinel", "2048"),
+        ("ftp://sentinel.example/", "http or https"),
         ("https://sentinel.example/a b", "whitespace"),
         ("https://sentinel.example/a\x7fb", "control"),
         ("https://sentinel@host.example", "username or password"),
@@ -40,7 +36,7 @@ SIGNATURE = "test-signing-value"
 def test_url_validation_reasons_never_include_input(value, reason):
     from mobilerun.core.webhooks import validate_webhook_url
 
-    with pytest.raises(CloudValidationError) as error:
+    with pytest.raises(InvalidParameter) as error:
         validate_webhook_url(value)
     assert reason in str(error.value)
     assert "sentinel" not in str(error.value) and error.value.__context__ is None
@@ -51,9 +47,9 @@ def test_url_rejects_percent_encoding_that_exceeds_length_limit():
 
     # Each é becomes six characters; the canonical URL would be 2049 characters.
     value = "https://receiver.example/" + "é" * 337 + "ab"
-    with pytest.raises(CloudValidationError) as error:
+    with pytest.raises(InvalidParameter) as error:
         validate_webhook_url(value)
-    assert str(error.value) == "Webhook URL exceeds 2048 characters."
+    assert "2048" in str(error.value)
 
 
 def test_url_accepts_canonical_length_at_limit_after_trimming_slash():
@@ -121,7 +117,7 @@ def service(monkeypatch, request):
             return httpx.Response(404, json={"message": URL + SIGNATURE})
         return httpx.Response(200, json={"data": row})
 
-    def factory(*, billing):
+    def factory():
         client = AsyncMobilerun(
             api_key="offline",
             base_url="https://api.example/v1",
@@ -132,7 +128,7 @@ def service(monkeypatch, request):
         return client
 
     monkeypatch.setattr(cloud, "cloud_client", factory)
-    return CloudWebhooks(billing="no_commerce"), requests, clients
+    return CloudWebhooks(), requests, clients
 
 
 @pytest.mark.anyio
@@ -227,33 +223,24 @@ async def test_registration_classifies_http_errors_without_exposing_body(
     ],
     indirect=["service"],
 )
-async def test_registration_error_uses_billing_table_label(
+async def test_registration_error_uses_operation_label(
     service, monkeypatch, error_type, code
 ):
-    key = "CloudWebhooks.register"
-    operations = dict(operation_table.OPERATIONS)
-    operations[key] = replace(operations[key], label="Register endpoint fixture")
-    monkeypatch.setattr(operation_table, "OPERATIONS", operations)
     manager, _, _ = service
     with pytest.raises(error_type) as raised:
         await manager.register(URL, event_types=[])
     assert raised.value.code == code
-    assert raised.value.operation == "Register endpoint fixture"
-    assert str(raised.value).startswith("Register endpoint fixture failed")
+    assert raised.value.operation == "Register webhook"
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("service", ["ping-timeout"], indirect=True)
-async def test_ping_timeout_uses_billing_table_label(service, monkeypatch):
-    key = "CloudWebhooks.ping"
-    operations = dict(operation_table.OPERATIONS)
-    operations[key] = replace(operations[key], label="Test webhook delivery fixture")
-    monkeypatch.setattr(operation_table, "OPERATIONS", operations)
+async def test_ping_timeout_uses_operation_label(service, monkeypatch):
     monkeypatch.setenv("MOBILERUN_WEBHOOK_PING_TIMEOUT", "0.01")
     manager, _, _ = service
     with pytest.raises(CloudTimeout) as raised:
         await manager.ping(ID)
-    assert raised.value.operation == "Test webhook delivery fixture"
+    assert raised.value.operation == "Ping webhook"
 
 
 @pytest.mark.anyio
@@ -267,8 +254,8 @@ async def test_register_lookup_delete(service, caplog):
     created = await manager.register(
         URL, event_types=[DEFAULT_WEBHOOK_EVENT], idempotency_key="stable"
     )
-    assert created.id == ID and created.secret.get_secret_value() == SIGNATURE
-    assert created.url.get_secret_value() == URL
+    assert created.id == ID and created.secret == SIGNATURE
+    assert created.url == URL
     assert URL not in repr(created) and SIGNATURE not in repr(created)
     assert URL not in caplog.text and SIGNATURE not in caplog.text
     assert requests[0].headers["Idempotency-Key"] == "stable"
@@ -301,34 +288,17 @@ async def test_list_uses_configured_page_size_for_every_page(service, monkeypatc
 
 
 @pytest.mark.anyio
-async def test_webhook_operation_checks_billing_before_sdk(service, monkeypatch):
-    manager, requests, clients = service
-    operations = dict(operation_table.OPERATIONS)
-    operations["CloudWebhooks.get"] = replace(
-        operations["CloudWebhooks.get"], minimum=Billing.PAID
-    )
-    monkeypatch.setattr(operation_table, "OPERATIONS", operations)
-
-    with pytest.raises(BillingRequired):
-        await manager.get(ID)
-
-    assert not requests
-    assert not clients
-
-
-@pytest.mark.anyio
 async def test_invalid_inputs_and_error_privacy(service):
     manager, requests, _ = service
     for bad in [
-        URL.replace("https:", "http:"),
         URL + "#fragment",
         "https://a:b@example.com",
         "not-a-url",
     ]:
-        with pytest.raises(CloudValidationError) as error:
+        with pytest.raises(InvalidParameter) as error:
             await manager.register(bad, event_types=[])
         assert bad not in str(error.value)
-    with pytest.raises(CloudValidationError):
+    with pytest.raises(InvalidParameter):
         await manager.delete(URL)
     assert not requests
     with pytest.raises(CloudResourceNotFound) as error:
@@ -340,7 +310,7 @@ async def test_invalid_inputs_and_error_privacy(service):
 @pytest.mark.anyio
 async def test_ping_uses_signed_backend_test_and_drops_receiver_error(service):
     manager, requests, clients = service
-    with pytest.raises(CloudValidationError):
+    with pytest.raises(InvalidParameter):
         await manager.ping(URL)
     assert not requests
     assert await manager.ping(ID) == (False, 503)

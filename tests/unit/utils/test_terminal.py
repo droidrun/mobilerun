@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from mobilerun.cli.base import menu, safety
-from mobilerun.cli.base.billing import BillingConsentError, confirm_paid_action
+from mobilerun.cli.base.safety import ConsentError, confirm_paid_action
 from mobilerun.utils.terminal import can_prompt
 
 
@@ -32,11 +32,11 @@ def test_prompt_needs_terminal_stdin_and_output(monkeypatch, stdin, output, expe
 
 
 @pytest.mark.parametrize(
-    "stdout,stderr,menu_prompts,billing_prompts",
+    "stdout,stderr,menu_prompts,consent_prompts",
     [(True, False, True, False), (False, True, False, True), (None, True, False, True)],
 )
-def test_cli_and_billing_checks_differ_only_by_stream(
-    monkeypatch, stdout, stderr, menu_prompts, billing_prompts
+def test_cli_and_consent_checks_differ_only_by_stream(
+    monkeypatch, stdout, stderr, menu_prompts, consent_prompts
 ):
     monkeypatch.setattr(sys, "stdin", _stream(True))
     monkeypatch.setattr(sys, "stdout", _stream(stdout))
@@ -45,11 +45,23 @@ def test_cli_and_billing_checks_differ_only_by_stream(
     monkeypatch.setattr(safety, "confirm_prompt_async", prompt)
     try:
         asyncio.run(confirm_paid_action("Buy Connect proxy", yes=False))
-    except BillingConsentError:
-        can_bill = False
+    except ConsentError:
+        consented = False
     else:
-        can_bill = True
-    results = menu.is_interactive(), can_bill
+        consented = True
+    results = menu.is_interactive(), consented
     monkeypatch.undo()
-    assert results == (menu_prompts, billing_prompts)
-    assert prompt.await_count == int(billing_prompts)
+    assert results == (menu_prompts, consent_prompts)
+    assert prompt.await_count == int(consent_prompts)
+
+
+def test_paid_consent_asks_about_charges_without_a_billing_mode(monkeypatch):
+    monkeypatch.setattr(sys, "stdin", _stream(True))
+    monkeypatch.setattr(sys, "stderr", _stream(True))
+    prompt = AsyncMock(return_value=False)
+    monkeypatch.setattr(safety, "confirm_prompt_async", prompt)
+    with pytest.raises(ConsentError, match="Cancelled"):
+        asyncio.run(confirm_paid_action("Buy Connect proxy", yes=False))
+    prompt.assert_awaited_once_with(
+        "Buy Connect proxy (charges may apply)?", default=False
+    )

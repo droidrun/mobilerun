@@ -8,10 +8,11 @@ from click import Context
 from click.testing import CliRunner
 from mobilerun_core import AsyncMobilerun, HitlDenied
 
-from mobilerun.cli.base import billing, safety
-from mobilerun.cli.base.billing import BillingConsentError
+from mobilerun.cli.base import safety
+from mobilerun.cli.base.safety import ConsentError
 from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.utils import approval
+from mobilerun.clients.cloud.transport import client as cloud_transport
 from mobilerun.config.loader import ConfigLoader
 from mobilerun.config.user_config import MobileConfig
 from mobilerun.core.extensions import Extension, function
@@ -73,6 +74,8 @@ def test_replay_only_approves_automatic_portal_setup(monkeypatch, tmp_path, flag
             return fake_device(driver=driver, hitl_gate=self.gate)
 
     monkeypatch.setattr(selection, "AsyncMobilerun", Core)
+
+    monkeypatch.setattr(cloud_transport, "CoreMobilerun", Core)
     if flags is None:
         run_replay(
             ReplayWithUninstall,
@@ -173,8 +176,7 @@ def replay_sms(tmp_path, monkeypatch, request):
     monkeypatch.setattr(
         import_module("mobilerun.macro.cli.replay"), "MacroOperator", cli_operator
     )
-    monkeypatch.setattr(billing, "can_prompt", lambda _stream: True)
-    monkeypatch.setenv("MOBILERUN_BILLING", "paid")
+    monkeypatch.setattr(safety, "can_prompt", lambda _stream: True)
     confirm = AsyncMock(return_value=False)
     monkeypatch.setattr(safety, "confirm_prompt_async", confirm)
 
@@ -202,9 +204,7 @@ def test_declining_paid_sms_replays_nothing(replay_sms):
 
     assert result.exit_code == 1, result.output
     assert "Cancelled." in result.output
-    confirm.assert_awaited_once_with(
-        "Send 2 SMS with paid billing (charges may apply)?", default=False
-    )
+    confirm.assert_awaited_once_with("Send 2 SMS (charges may apply)?", default=False)
     assert device.calls == []
     assert outbox.messages == []
 
@@ -221,16 +221,14 @@ def test_accepting_paid_sms_replays_with_one_prompt(replay_sms):
     result = invoke()
 
     assert result.exit_code == 0, result.output
-    confirm.assert_awaited_once_with(
-        "Send 2 SMS with paid billing (charges may apply)?", default=False
-    )
+    confirm.assert_awaited_once_with("Send 2 SMS (charges may apply)?", default=False)
     assert device.calls == [("tap", (10, 20), {})]
     assert outbox.messages == [("+15550100000", "first"), ("+15550100000", "second")]
 
 
 def test_yes_replays_paid_sms_without_a_terminal(replay_sms, monkeypatch):
     invoke, device, outbox, confirm = replay_sms
-    monkeypatch.setattr(billing, "can_prompt", lambda _stream: False)
+    monkeypatch.setattr(safety, "can_prompt", lambda _stream: False)
     result = invoke("--yes")
 
     assert result.exit_code == 0, result.output
@@ -241,7 +239,7 @@ def test_yes_replays_paid_sms_without_a_terminal(replay_sms, monkeypatch):
 
 def test_noninteractive_paid_sms_requires_yes_before_any_step(replay_sms, monkeypatch):
     invoke, device, outbox, confirm = replay_sms
-    monkeypatch.setattr(billing, "can_prompt", lambda _stream: False)
+    monkeypatch.setattr(safety, "can_prompt", lambda _stream: False)
     result = invoke()
 
     assert result.exit_code == 1, result.output
@@ -253,8 +251,7 @@ def test_noninteractive_paid_sms_requires_yes_before_any_step(replay_sms, monkey
 
 def test_custom_sms_in_included_mode_still_requires_consent(replay_sms, monkeypatch):
     invoke, device, outbox, confirm = replay_sms
-    monkeypatch.setenv("MOBILERUN_BILLING", "included")
-    monkeypatch.setattr(billing, "can_prompt", lambda _stream: False)
+    monkeypatch.setattr(safety, "can_prompt", lambda _stream: False)
     result = invoke()
 
     assert result.exit_code == 1, result.output
@@ -278,7 +275,7 @@ def test_sms_refusal_never_discovers_or_opens_device(
 
     monkeypatch.setattr(AsyncMobilerun, "list_devices", discoveries)
     monkeypatch.setattr(AsyncMobilerun, "connect", fake_open)
-    monkeypatch.setattr(billing, "can_prompt", lambda _stream: interactive)
+    monkeypatch.setattr(safety, "can_prompt", lambda _stream: interactive)
     for explicit_target in (True, False):
         result = invoke(explicit_target=explicit_target)
         assert result.exit_code == 1, result.output
@@ -353,9 +350,7 @@ def test_paid_sms_confirmation_counts_only_selected_steps(replay_sms):
     result = invoke("--start-from", "3", "--max-steps", "1")
 
     assert result.exit_code == 0, result.output
-    confirm.assert_awaited_once_with(
-        "Send 1 SMS with paid billing (charges may apply)?", default=False
-    )
+    confirm.assert_awaited_once_with("Send 1 SMS (charges may apply)?", default=False)
     assert device.calls == []
     assert outbox.messages == [("+15550100000", "second")]
 
@@ -365,7 +360,7 @@ def test_dry_run_with_paid_sms_does_not_prompt_or_replay(replay_sms):
     result = invoke("--dry-run")
 
     assert result.exit_code == 0, result.output
-    assert "extension_call [redacted]" in result.output
+    assert "extension_call" in result.output
     confirm.assert_not_awaited()
     assert device.calls == []
     assert outbox.messages == []
@@ -403,9 +398,9 @@ def direct_replay(replay_sms, monkeypatch):
 
 def test_direct_replay_requires_consent_before_opening(direct_replay, monkeypatch):
     invoke, opened, outbox, confirm = direct_replay
-    monkeypatch.setattr(billing, "can_prompt", lambda _stream: False)
+    monkeypatch.setattr(safety, "can_prompt", lambda _stream: False)
 
-    with pytest.raises(BillingConsentError, match="without confirmation"):
+    with pytest.raises(ConsentError, match="without confirmation"):
         invoke()
 
     assert opened == []
@@ -415,7 +410,7 @@ def test_direct_replay_requires_consent_before_opening(direct_replay, monkeypatc
 
 def test_direct_replay_accepts_explicit_yes(direct_replay, monkeypatch):
     invoke, opened, outbox, confirm = direct_replay
-    monkeypatch.setattr(billing, "can_prompt", lambda _stream: False)
+    monkeypatch.setattr(safety, "can_prompt", lambda _stream: False)
 
     invoke(yes=True)
 
@@ -438,13 +433,11 @@ def test_direct_replay_prompts_for_selected_sms_only(direct_replay, accept):
         assert len(opened) == 1
         assert outbox.messages == [("+15550100000", "second")]
     else:
-        with pytest.raises(BillingConsentError, match="Cancelled"):
+        with pytest.raises(ConsentError, match="Cancelled"):
             invoke(start_from=3, max_steps=1)
         assert opened == []
         assert outbox.messages == []
-    confirm.assert_awaited_once_with(
-        "Send 1 SMS with paid billing (charges may apply)?", default=False
-    )
+    confirm.assert_awaited_once_with("Send 1 SMS (charges may apply)?", default=False)
 
 
 @pytest.mark.parametrize("max_steps", [0, 1])
@@ -473,7 +466,7 @@ def test_direct_replay_rejects_an_operator_macro_file_override(direct_replay, tm
     invoke, opened, outbox, confirm = direct_replay
     safe_file = tmp_path / "safe.jsonl"
     safe_file.write_text(
-        '{"schema_version":2,"i":1,"action":"wait","args":{"seconds":0}}\n'
+        '{"schema_version":3,"i":1,"action":"wait","args":{"seconds":0}}\n'
     )
 
     with pytest.raises(ValueError, match="path.*macro_file"):

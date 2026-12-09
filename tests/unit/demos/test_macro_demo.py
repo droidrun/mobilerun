@@ -107,5 +107,5 @@ def test_macro_demo_resolves_device_and_reports_connection_failure(
     else:
         assert result.exit_code == 1
         assert result.output.splitlines() == [
-            f"Error: Device {device_id} is not reachable; start it or run `mobilerun device connect`."
+            f"Error: Device {device_id} is not reachable; start it or run `mobilerun device set-default`."
         ]

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import builtins
+import re
 from datetime import datetime
 from functools import partial
-from typing import Literal, Unpack, cast
+from typing import Literal, Unpack, cast, get_args
 
 from mobilerun_sdk import AsyncMobilerun
 from mobilerun_sdk.types import (
@@ -20,13 +21,14 @@ from mobilerun_sdk.types.number_list_response import Item as NumberItem
 from mobilerun_sdk.types.numbers import MessageSendResponse as MessageSendResponse
 from mobilerun_sdk.types.numbers.message_list_response import Item as MessageItem
 
-from mobilerun.clients.cloud.billing import operations
 from mobilerun.clients.cloud.billing.checkout import PaymentFlow
-from mobilerun.clients.cloud.billing.policy import (
-    resource_preference,
-    validate_create_params,
+from mobilerun.clients.cloud.resources.base import (
+    CloudResource,
+    allocation_preference,
+    validate_id,
+    validate_literal,
+    validate_timeout,
 )
-from mobilerun.clients.cloud.resources.base import CloudResource
 from mobilerun.clients.cloud.transport.request_options import RequestOptions
 from mobilerun.errors import (
     CloudAPIError,
@@ -34,14 +36,16 @@ from mobilerun.errors import (
     IncludedCapacityUnavailable,
     PurchaseInProgress,
 )
-from mobilerun.models.billing import Billing, ResourcePlan
+from mobilerun.errors.base import InvalidParameter
 from mobilerun.models.checkout import (
     AWAITING_PAYMENT,
     Checkout,
     CheckoutCallback,
     PaymentSnapshot,
 )
+from mobilerun.models.resource_plan import ResourcePlan
 from mobilerun.utils.checkout.presentation import CheckoutMode, checkout_callback
+from mobilerun.utils.network.quiet import quiet_transport_logs
 from mobilerun.utils.timestamps import to_api_timestamp
 
 
@@ -51,8 +55,11 @@ class NumberCreateOptions(RequestOptions, total=False):
     idempotency_key: str | None
 
 
+MessageDirection = Literal["all", "inbound", "outbound"]
+
+
 class MessageOptions(RequestOptions, total=False):
-    direction: Literal["all", "inbound", "outbound"]
+    direction: MessageDirection
     since: str | datetime
 
 
@@ -62,7 +69,6 @@ class Numbers(CloudResource):
     async def create(
         self,
         *,
-        billing: Billing | str | None = None,
         plan: ResourcePlan | str | None = None,
         on_checkout: CheckoutCallback | None = None,
         checkout: CheckoutMode = "error",
@@ -70,15 +76,25 @@ class Numbers(CloudResource):
         **params: Unpack[NumberCreateOptions],
     ) -> NumberCreateResponse:
         """Provision a number or expose checkout without buying a duplicate."""
-        mode = self._authorize("Numbers.create", billing, plan=plan)
+        validate_timeout(payment_timeout)
+        checkout_callback(checkout, on_checkout)
+        preference = allocation_preference(plan, params)
+        if "country" in params:
+            self._validate_country(params["country"])
+        for key in ("label", "idempotency_key"):
+            if (
+                key in params
+                and params[key] is not None
+                and not isinstance(params[key], str)
+            ):
+                raise InvalidParameter(key, "use a string or None")
         on_checkout = checkout_callback(checkout, on_checkout)
-        validate_create_params(params)
         unknown = params.keys() - NumberCreateOptions.__annotations__.keys()
         if unknown:
-            raise TypeError(f"Unexpected create options: {', '.join(sorted(unknown))}")
+            raise InvalidParameter("create options", "use supported number options")
         purchase = cast(NumberCreateParams, params)
-        purchase["billing_preference"] = resource_preference(mode, plan)
-        async with self._request("Numbers.create", mode) as sdk:
+        purchase["billing_preference"] = preference
+        async with self._request("Numbers.create") as sdk:
             try:
                 with self._errors("Numbers.create"):
                     response = await sdk.numbers.create(**purchase)
@@ -92,7 +108,7 @@ class Numbers(CloudResource):
                     ) from None
                 if exc.code != "purchase_in_progress":
                     raise
-                conflict = await self._pending_purchase(sdk, exc, purchase, mode)
+                conflict = await self._pending_purchase(sdk, exc, purchase)
                 raise conflict from None
             return response
 
@@ -101,13 +117,11 @@ class Numbers(CloudResource):
         sdk: AsyncMobilerun,
         conflict: CloudConflict,
         params: NumberCreateParams,
-        mode: Billing,
     ) -> CloudConflict:
         # The listing cannot verify idempotency or opaque request overrides.
         pending: list[NumberItem] = []
         if (
-            mode is Billing.PAID
-            and params.get("billing_preference") != "included_only"
+            params.get("billing_preference") != "included_only"
             and params.get("idempotency_key") is None
             and not any(
                 params.get(key)
@@ -124,7 +138,7 @@ class Numbers(CloudResource):
             except CloudAPIError:
                 # If lookup fails, keep the original purchase conflict.
                 return CloudConflict(
-                    operation=operations.OPERATIONS["Numbers.create"].label,
+                    operation="Create number",
                     status=409,
                     request_id=conflict.request_id,
                 )
@@ -148,7 +162,7 @@ class Numbers(CloudResource):
                 )
                 return PurchaseInProgress(item.id, checkout)
         failure = CloudConflict(
-            operation=operations.OPERATIONS["Numbers.create"].label,
+            operation="Create number",
             status=409,
             request_id=conflict.request_id,
         )
@@ -183,8 +197,7 @@ class Numbers(CloudResource):
     async def _resume_checkout(
         self, number_id: str, timeout: float
     ) -> NumberRetrieveResponse:
-        mode = self._authorize("Numbers.resume_checkout", Billing.NO_COMMERCE)
-        async with self._request("Numbers.resume_checkout", mode) as sdk:
+        async with self._request("Numbers.resume_checkout") as sdk:
             await PaymentFlow(
                 "phone number",
                 number_id,
@@ -202,61 +215,60 @@ class Numbers(CloudResource):
                 return items
             page += 1
 
-    async def list(
-        self, *, billing: Billing | str | None = None
-    ) -> builtins.list[NumberItem]:
+    async def list(self) -> builtins.list[NumberItem]:
         """List every number page."""
-        mode = self._authorize("Numbers.list", billing)
-        async with self._request("Numbers.list", mode) as sdk:
+        async with self._request("Numbers.list") as sdk:
             return await self._list_pages(sdk)
 
-    async def retrieve(
-        self, number_id: str, *, billing: Billing | str | None = None
-    ) -> NumberRetrieveResponse:
+    async def retrieve(self, number_id: str) -> NumberRetrieveResponse:
         """Retrieve a number."""
-        mode = self._authorize("Numbers.retrieve", billing)
-        async with self._request("Numbers.retrieve", mode) as sdk:
+        validate_id(number_id, "number_id")
+        async with self._request("Numbers.retrieve") as sdk:
             return await sdk.numbers.retrieve(number_id)
 
-    async def delete(
-        self, number_id: str, *, billing: Billing | str | None = None
-    ) -> NumberDeleteResponse:
+    async def delete(self, number_id: str) -> NumberDeleteResponse:
         """Release a number."""
-        mode = self._authorize("Numbers.delete", billing)
-        async with self._request("Numbers.delete", mode) as sdk:
+        validate_id(number_id, "number_id")
+        async with self._request("Numbers.delete") as sdk:
             return await sdk.numbers.delete(number_id)
 
-    async def countries(
-        self, *, billing: Billing | str | None = None
-    ) -> NumberCountriesResponse:
+    async def countries(self) -> NumberCountriesResponse:
         """List number countries."""
-        mode = self._authorize("Numbers.countries", billing)
-        async with self._request("Numbers.countries", mode) as sdk:
+        async with self._request("Numbers.countries") as sdk:
             return await sdk.numbers.countries()
 
-    async def capacity(
-        self, country: str, *, billing: Billing | str | None = None
-    ) -> NumberCapacityResponse:
+    async def capacity(self, country: str) -> NumberCapacityResponse:
         """Retrieve number capacity."""
-        mode = self._authorize("Numbers.capacity", billing)
-        async with self._request("Numbers.capacity", mode) as sdk:
+        self._validate_country(country)
+        async with self._request("Numbers.capacity") as sdk:
             return await sdk.numbers.capacity(country=country)
 
     async def messages(
         self,
         number_id: str,
         *,
-        billing: Billing | str | None = None,
         after: str | datetime | None = None,
         **params: Unpack[MessageOptions],
     ) -> builtins.list[MessageItem]:
         """List every SMS message page."""
-        mode = self._authorize("Numbers.messages", billing)
+        validate_id(number_id, "number_id")
+        if params.keys() - MessageOptions.__annotations__.keys():
+            raise InvalidParameter("message options", "use supported message options")
+        if "direction" in params:
+            validate_literal(
+                params["direction"], "direction", get_args(MessageDirection)
+            )
+        if after is not None and not isinstance(after, (str, datetime)):
+            raise InvalidParameter("after", "use a timestamp")
+        if "since" in params and not isinstance(params["since"], (str, datetime)):
+            raise InvalidParameter("since", "use a timestamp")
         if after is not None:
             params["since"] = (
                 to_api_timestamp(after) if isinstance(after, datetime) else after
             )
-        async with self._request("Numbers.messages", mode) as sdk:
+        elif isinstance(params.get("since"), datetime):
+            params["since"] = to_api_timestamp(params["since"])
+        async with self._request("Numbers.messages") as sdk:
             items, page = [], 1
             while True:
                 response = await sdk.numbers.messages.list(
@@ -272,10 +284,19 @@ class Numbers(CloudResource):
         number_id: str,
         to: str,
         text: str,
-        *,
-        billing: Billing | str | None = None,
     ) -> MessageSendResponse:
         """Send an SMS using an existing number."""
-        mode = self._authorize("Numbers.send", billing)
-        async with self._request("Numbers.send", mode) as sdk:
-            return await sdk.numbers.messages.send(number_id, to=to, body=text)
+        validate_id(number_id, "number_id")
+        validate_id(to, "to")
+        if not isinstance(text, str) or not text.strip() or len(text) > 1600:
+            raise InvalidParameter("text", "use a message of 1 to 1600 characters")
+        with quiet_transport_logs("mobilerun_sdk._base_client"):
+            async with self._request("Numbers.send") as sdk:
+                return await sdk.numbers.messages.send(number_id, to=to, body=text)
+
+    @staticmethod
+    def _validate_country(value: object) -> None:
+        if not isinstance(value, str) or not re.fullmatch(r"[A-Z]{2}", value):
+            raise InvalidParameter(
+                "country", "use an uppercase two-letter country code"
+            )

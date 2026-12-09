@@ -19,6 +19,7 @@ from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.group import device
 from mobilerun.cli.devices.utils.connection import device as connection
 from mobilerun.cli.devices.utils.prompts import pickers
+from mobilerun.clients.cloud.transport import client as cloud_transport
 from mobilerun.config.loader import ConfigLoader
 from mobilerun.config.migrations import CURRENT_VERSION
 from mobilerun.config.user_config import MobileConfig
@@ -60,7 +61,10 @@ def core(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 
     owners: list[Factory] = []
     monkeypatch.setattr(selection, "AsyncMobilerun", Factory)
-    monkeypatch.setattr(selection.LoginStore, "resolve_api_key", lambda self: None)
+    monkeypatch.setattr(cloud_transport, "CoreMobilerun", Factory)
+    monkeypatch.setattr(
+        cloud_transport.LoginStore, "resolve_api_key", lambda self: None
+    )
     return SimpleNamespace(driver=driver, owners=owners, local=local, closed=closed)
 
 

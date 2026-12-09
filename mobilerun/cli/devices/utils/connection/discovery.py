@@ -8,6 +8,7 @@ from mobilerun_core import AsyncMobilerun, CloudLifecycleError, DeviceDescriptor
 
 from mobilerun.cli.base.errors import safe_error_message
 from mobilerun.cli.devices.base.selection import open_client
+from mobilerun.cli.devices.utils.connection.adb import adb_missing, adb_missing_message
 from mobilerun.clients.local.login_store import LoginStore
 from mobilerun.errors.base import CredentialError
 from mobilerun.errors.cloud import CloudAuthRequired
@@ -40,8 +41,13 @@ async def discover_devices(
                     inventory = [handle.info() for handle in handles]
                 else:
                     inventory = await owner.local.list_android_devices()
-        except Exception:
-            logger.warning("Local inventory unavailable.")
+        except Exception as exc:
+            if adb_missing(exc):
+                reason = adb_missing_message()
+            else:
+                reason = f"Local inventory unavailable: {safe_error_message(exc)}"
+            click.echo(reason, err=True)
+            logger.debug("Local inventory discovery failed", exc_info=True)
         else:
             devices.extend(
                 item

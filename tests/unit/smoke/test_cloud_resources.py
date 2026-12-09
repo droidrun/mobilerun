@@ -1,4 +1,4 @@
-"""Opt-in resource smoke tests; each case retains its own billing and cleanup rules."""
+"""Opt-in resource smoke tests with explicit cleanup."""
 
 import asyncio
 import json
@@ -16,13 +16,10 @@ from mobilerun_core import AsyncMobilerun, ConnectProxyRef, HttpProxy, ProxyStat
 from mobilerun_sdk import APIStatusError
 
 from mobilerun.clients.cloud.resources import mailboxes, numbers
-from mobilerun.clients.cloud.transport.client import cloud_client
-from mobilerun.clients.local.login_store import LoginStore
-from mobilerun.config.settings import get_settings
+from mobilerun.clients.cloud.transport.client import cloud_client, core_session
 from mobilerun.core.mailbox import CloudMailbox
 from mobilerun.core.phone_number import CloudPhoneNumber
 from mobilerun.core.proxy import CloudRotatingProxy, list_connect_proxies
-from mobilerun.models.billing import Billing
 from tests.support.smoke_settings import CLOUD_ID, SERIAL
 
 
@@ -36,15 +33,13 @@ async def _approve_owned_cloud_changes(
 
 
 def _cloud(*, create: bool = False) -> AsyncMobilerun:
-    return AsyncMobilerun(
-        bearer=LoginStore.from_settings().resolve_api_key(),
-        base_url=get_settings().MOBILERUN_CLOUD_BASE_URL,
+    return core_session(
         hitl_gate=_approve_owned_cloud_changes if create else None,
     )
 
 
 async def _existing_proxy() -> ConnectProxyRef:
-    async for product in list_connect_proxies(billing=Billing.NO_COMMERCE):
+    async for product in list_connect_proxies():
         if product.status == "active":
             return product.ref
     pytest.skip("No existing active Connect proxy; this smoke does not buy one")
@@ -60,25 +55,21 @@ async def _verify_terminated(core: AsyncMobilerun, device_id: str) -> None:
 
 
 @pytest.mark.smoke_cloud
-def test_free_clients_no_commerce(real_env):
+def test_read_only_clients(real_env):
     async def run():
         async with _cloud() as core:
             assert isinstance(await core.list_cloud_devices(), list)
-        async with cloud_client(billing=Billing.NO_COMMERCE) as client:
+        async with cloud_client() as client:
             assert isinstance(
-                await numbers.Numbers(
-                    client=client, billing=Billing.NO_COMMERCE
-                ).list(),
+                await numbers.Numbers(client=client).list(),
                 list,
             )
             assert isinstance(
-                await mailboxes.Mailboxes(
-                    client=client, billing=Billing.NO_COMMERCE
-                ).list(),
+                await mailboxes.Mailboxes(client=client).list(),
                 list,
             )
         assert isinstance(
-            [item async for item in list_connect_proxies(billing=Billing.NO_COMMERCE)],
+            [item async for item in list_connect_proxies()],
             list,
         )
 
@@ -90,7 +81,7 @@ def test_paid_minute_phone_released(real_env, record_property):
     async def run():
         proxy = await _existing_proxy()
         started = time.monotonic()
-        name = f"client-billing-minute-smoke-{uuid4().hex}"
+        name = f"client-minute-smoke-{uuid4().hex}"
         record_property("device_name", name)
         async with _cloud(create=True) as core:
             async with await core.create_cloud(
@@ -123,13 +114,13 @@ def run_check(coro):
 @pytest.mark.smoke_cloud
 def test_free_lists_countries_and_capacity(real_env):
     async def exercise():
-        adapter = numbers.Numbers(billing="no_commerce")
+        adapter = numbers.Numbers()
         await adapter.list()
         countries = await adapter.countries()
         assert countries.data.items
         await adapter.capacity(countries.data.items[0].country)
-        await mailboxes.Mailboxes(billing="no_commerce").list()
-        await mailboxes.Mailboxes(billing="no_commerce").capacity()
+        await mailboxes.Mailboxes().list()
+        await mailboxes.Mailboxes().capacity()
 
     run_check(exercise())
 
@@ -137,7 +128,7 @@ def test_free_lists_countries_and_capacity(real_env):
 @pytest.mark.smoke_cloud
 def test_paid_number_create_release_and_sms(real_env, record_property):
     async def exercise():
-        adapter = numbers.Numbers(billing="included")
+        adapter = numbers.Numbers()
         countries = await adapter.countries()
         country = next(
             (item.country for item in countries.data.items if item.in_stock), None
@@ -146,7 +137,7 @@ def test_paid_number_create_release_and_sms(real_env, record_property):
             pytest.skip("No phone numbers in stock")
         label = f"smoke-{uuid4().hex}"
         record_property("number_label", label)
-        number = CloudPhoneNumber(country=country, billing="paid", label=label)
+        number = CloudPhoneNumber(country=country, label=label)
         try:
             await number
             record_property("created_number", number.id)
@@ -181,11 +172,7 @@ def test_paid_number_create_release_and_sms(real_env, record_property):
 
 async def _verify_released_number(number_id: str) -> None:
     remaining = next(
-        (
-            item
-            for item in await numbers.Numbers(billing=Billing.NO_COMMERCE).list()
-            if item.id == number_id
-        ),
+        (item for item in await numbers.Numbers().list() if item.id == number_id),
         None,
     )
     assert (
@@ -200,11 +187,11 @@ def test_paid_mailbox_create_release(real_env, record_property):
     async def exercise():
         label = f"smoke-{uuid4().hex}"
         record_property("mailbox_label", label)
-        mailbox = CloudMailbox(billing="paid", label=label)
+        mailbox = CloudMailbox(label=label)
         try:
             await mailbox
             record_property("created_mailbox", mailbox.id)
-            await mailboxes.Mailboxes(billing="included").retrieve(mailbox.id)
+            await mailboxes.Mailboxes().retrieve(mailbox.id)
             # Receiving real email requires an external sender, which this SDK lacks.
             record_property(
                 "email_flow", "not run: no authorized outbound email transport"
@@ -214,9 +201,7 @@ def test_paid_mailbox_create_release(real_env, record_property):
         remaining = next(
             (
                 item
-                for item in await mailboxes.Mailboxes(
-                    billing=Billing.NO_COMMERCE
-                ).list()
+                for item in await mailboxes.Mailboxes().list()
                 if item.id == mailbox.id
             ),
             None,
@@ -234,7 +219,7 @@ def test_paid_mailbox_create_release(real_env, record_property):
 @pytest.mark.smoke_cloud
 def test_existing_mailbox_messages(real_env):
     async def exercise():
-        existing = await CloudMailbox.list(billing=Billing.NO_COMMERCE)
+        existing = await CloudMailbox.list()
         if not existing:
             pytest.skip("No existing mailbox available")
         mailbox = existing[0]
@@ -255,8 +240,6 @@ def test_number_included_all_countries(real_env):
             str(Path(sys.executable).with_name("mobilerun")),
             "number",
             "included",
-            "--billing",
-            "no_commerce",
             "--json",
         ],
         capture_output=True,
@@ -277,7 +260,7 @@ def test_number_included_all_countries(real_env):
 @pytest.mark.smoke_cloud
 def test_paid_number_attach_detach_and_release(real_env, record_property):
     async def exercise():
-        countries = await numbers.Numbers(billing=Billing.NO_COMMERCE).countries()
+        countries = await numbers.Numbers().countries()
         country = next(
             (item.country for item in countries.data.items if item.in_stock), None
         )
@@ -294,9 +277,7 @@ def test_paid_number_attach_detach_and_release(real_env, record_property):
                 record_property("created_phone", phone_id)
                 label = f"smoke-{uuid4().hex}"
                 record_property("number_label", label)
-                number = CloudPhoneNumber(
-                    country=country, billing=Billing.PAID, label=label
-                )
+                number = CloudPhoneNumber(country=country, label=label)
                 started = time.monotonic()
                 try:
                     await number
@@ -305,7 +286,7 @@ def test_paid_number_attach_detach_and_release(real_env, record_property):
                     record_property("number_ready_seconds", time.monotonic() - started)
                     await number.attach(phone)
                     assert number.device_id == phone_id
-                    async with cloud_client(billing=Billing.NO_COMMERCE) as client:
+                    async with cloud_client() as client:
                         remote = await client.devices.number.retrieve(phone_id)
                         assert remote.binding and remote.binding.number_id == number.id
                         assert await number.detach()
@@ -354,7 +335,7 @@ def test_connected_phone_exposes_core_proxy_status(cloud_ready):
 @pytest.mark.smoke_cloud
 def test_list_and_existing_status(cloud_ready):
     async def run():
-        async for product in list_connect_proxies(billing=Billing.NO_COMMERCE):
+        async for product in list_connect_proxies():
             assert product.ref.id and product.status
         async with _cloud() as core:
             async with await core.connect(CLOUD_ID, backend="cloud") as phone:
@@ -373,8 +354,6 @@ def test_proxy_list_included_json(real_env):
             "proxy",
             "list",
             "--included",
-            "--billing",
-            "no_commerce",
             "--json",
         ],
         capture_output=True,
@@ -417,7 +396,7 @@ def test_local_proxy_cleared(local_ready):
 def test_paid_create_with_proxy(real_env, record_property):
     async def run():
         try:
-            proxy = await CloudRotatingProxy.select("DE", billing=Billing.NO_COMMERCE)
+            proxy = await CloudRotatingProxy.select("DE")
         except LookupError:
             pytest.skip("No active German residential proxy available for safe reuse")
         name = f"proxy-smoke-{uuid4().hex}"

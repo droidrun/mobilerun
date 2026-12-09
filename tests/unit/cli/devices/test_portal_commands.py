@@ -12,6 +12,7 @@ from mobilerun_core import LocalDevices, PortalStatus, SetupResult
 
 from mobilerun.cli.app import cli
 from mobilerun.cli.devices.utils import approval
+from mobilerun.clients.cloud.transport import client as cloud_transport
 
 
 @pytest.mark.parametrize(
@@ -119,6 +120,8 @@ def test_setup_gate(
             )
 
     monkeypatch.setattr(selection, "AsyncMobilerun", Core)
+
+    monkeypatch.setattr(cloud_transport, "CoreMobilerun", Core)
     result = CliRunner().invoke(cli, ["device", "setup", "serial", "-pv", "0.7.1"])
     assert result.exit_code == 1, (result.output, result.exception)
     assert ("not approved" if interactive else "pass --yes") in result.output

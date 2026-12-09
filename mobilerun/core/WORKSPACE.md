@@ -1,7 +1,7 @@
 # Workspace assets
 
 `Workspace` manages account-wide files and apps, independently of a phone.
-Create a `Workspace` to bind the account and billing settings once. Operations
+Create a `Workspace` to bind the account settings once. Operations
 that transfer to or from a phone take a `mobilerun_core.AsyncDevice`.
 
 ## Quick example
@@ -15,15 +15,16 @@ from mobilerun import Workspace
 
 # Use an existing core AsyncDevice as `device`.
 workspace = Workspace()
-file = await workspace.upload_file("photo.jpg", billing="paid")
+info = await workspace.info()  # owner_id, user_id, auth_method, optional api_key_id
+file = await workspace.upload_file("photo.jpg")
 files = await workspace.list_files()
 path = await workspace.download_file(file.id, ".")
 await workspace.push_file(file, device, "/sdcard/Download/photo.jpg")
 # Set scan_media=True for Android media indexing after the push.
-copy = await workspace.pull_file(device, "/sdcard/Download/photo.jpg", billing="paid")
+copy = await workspace.pull_file(device, "/sdcard/Download/photo.jpg")
 await workspace.delete_file(file.id)
 
-app = await workspace.upload_app("counter.apk", billing="paid")
+app = await workspace.upload_app("counter.apk")
 apps = await workspace.list_apps()
 installed = await device.install_app(app.identity)
 await device.install_app(Path("counter.apk"))  # or install a local APK
@@ -33,12 +34,9 @@ await workspace.delete_app(app.resource_id)
 Use `app.resource_id` for workspace operations. `app.identity.app_id` is the
 Android package name or iOS bundle ID used on the device.
 
-The constructor accepts `api_key=`, `base_url=`, and `billing=` overrides.
-Credentials default to `MOBILERUN_API_KEY`, then saved login. Billing defaults
-to `MOBILERUN_BILLING` (`paid` if unset).
-File uploads (including `pull_file`) and APK uploads require `paid` because
-workspace storage is metered. Per-call `billing=` overrides the workspace mode.
-Listing, downloads, deletion, and failed-upload cleanup remain `no_commerce`.
+The constructor accepts `api_key=` and `base_url=` overrides.
+Credentials default to `MOBILERUN_API_KEY`, then saved login. Workspace storage
+is metered; the API key controls access.
 Each operation owns and closes its client unless you pass a borrowed `client=`
 to the constructor. These options select the source
 workspace for `push_file` and the destination workspace for `pull_file`. They

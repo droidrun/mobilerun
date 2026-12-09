@@ -18,7 +18,6 @@ from mobilerun.core.credentials import DictCredentials
 from mobilerun.core.operator.cloud import CloudTaskOperator
 from mobilerun.errors.cloud import CloudAuthenticationError
 from mobilerun.errors.operators import OperatorNotSupported
-from mobilerun.models import Billing
 from tests.support.smoke_settings import CLOUD_ID
 
 pytestmark = pytest.mark.smoke_cloud
@@ -36,13 +35,11 @@ def test_cloud_info_and_wait_ready(cloud_ready, cloud_run):
 
 def test_cloud_rejects_local_secrets(cloud_ready, cloud_run):
     async def exercise() -> None:
-        async with cloud_run() as run, cloud_client(billing=Billing.NO_COMMERCE) as sdk:
+        async with cloud_run() as run, cloud_client() as sdk:
             async with await run.connect(CLOUD_ID, backend="cloud") as device:
                 vault = DictCredentials({"test": "not-a-real-secret"}, device=device)
                 try:
-                    operator = CloudTaskOperator(
-                        client=sdk, billing=Billing.NO_COMMERCE, extensions=[vault]
-                    )
+                    operator = CloudTaskOperator(client=sdk, extensions=[vault])
                     with pytest.raises(OperatorNotSupported, match="non-cloud-native"):
                         await operator.do(device, "This must never be submitted")
                 finally:
@@ -184,11 +181,7 @@ def test_cloud_ping_reports_unsupported(cloud_ready):
 
 
 def test_real_api_key_is_valid(cloud_key):
-    asyncio.run(
-        ApiKeys(
-            api_key=os.environ["MOBILERUN_API_KEY"], billing=Billing.NO_COMMERCE
-        ).validate()
-    )
+    asyncio.run(ApiKeys(api_key=os.environ["MOBILERUN_API_KEY"]).validate())
 
 
 def test_bad_api_key_is_invalid(real_env):
@@ -196,6 +189,5 @@ def test_bad_api_key_is_invalid(real_env):
         asyncio.run(
             ApiKeys(
                 api_key="obviously-invalid-mobilerun-api-key",
-                billing=Billing.NO_COMMERCE,
             ).validate()
         )

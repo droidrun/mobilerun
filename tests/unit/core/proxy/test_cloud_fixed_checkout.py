@@ -142,7 +142,7 @@ def test_checkout_deadline_covers_final_sdk_retrieve(
         monkeypatch.setattr(cloud_connection, "cloud_client", lambda *a, **kw: context)
 
         with pytest.raises(PaymentRequired) as caught:
-            await CloudFixedProxy.purchase("de", billing="paid")
+            await CloudFixedProxy.purchase("de")
         first = asyncio.create_task(caught.value.wait_until_paid(timeout=0.01))
         try:
             await asyncio.wait_for(started.wait(), timeout=0.5)

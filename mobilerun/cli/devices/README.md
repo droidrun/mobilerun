@@ -19,13 +19,13 @@ in non-interactive use. Cloud devices that are not ready are marked in the picke
 
 `mobilerun device list` (including `--json`) shows ADB states such as `offline`
 and `unauthorized`. Listing does not require approval. These devices are marked
-as not ready in the `connect` picker and are excluded from automatic command
+as not ready in the `set-default` picker and are excluded from automatic command
 target selection.
 
-Run `mobilerun device connect` to choose a default from a picker, pass a
+Run `mobilerun device set-default` to choose a default from a picker, pass a
 known device ID, or provide a network address such as `host:5555`. The picker
 also offers an address-entry option for devices not yet discovered. Run
-`mobilerun device disconnect` to clear the default; network defaults are also
+`mobilerun device unset-default` to clear the default; network defaults are also
 disconnected from ADB. Pass a network address to disconnect that device alone.
 Changing an ADB network connection requires confirmation or `--yes`.
 Choosing an existing ID or clearing a non-network default doesn't need approval.
@@ -54,14 +54,14 @@ Reading location is supported on cloud devices; local Android, iOS and remote de
 
 ## Command tree
 
-Top-level commands: `list`, `connect`, `disconnect`, `ping`, `setup`.
+Top-level commands: `list`, `set-default`, `unset-default`, `ping`, `setup`.
 Subgroups: `app`, `file`, `input`, `screen`, `settings`, `cloud`.
 Package directories mirror these groups, with the group entry in `__init__.py`.
 Each selected command accepts `[DEVICE]` or `--device/-d`; conflicting values fail.
 
 | Path | Purpose |
 | --- | --- |
-| `group.py`, `list.py`, `connect.py`, `disconnect.py`, `ping.py`, `setup.py` | Root device commands |
+| `group.py`, `list.py`, `set_default.py`, `unset_default.py`, `ping.py`, `setup.py` | Root device commands |
 | [base/](base/README.md) | Shared Click plumbing and core client ownership |
 | [utils/](utils/README.md) | Target routing, safe labels, approval, and prompts |
 | [app/](app/README.md), [cloud/](cloud/README.md) | Apps and cloud lifecycle |

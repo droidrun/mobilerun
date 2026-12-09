@@ -37,9 +37,7 @@ assert await labels.lookup("archive") == "ARCHIVE"
   annotated. `Tool.invoke()` validates strict JSON inputs and returns a
   JSON-safe result. Use `Tool.validate_arguments(arguments)` for the same strict
   validation and typed defaults without dispatch (for example, macro preflight).
-  Sensitive fields are omitted from the returned model's `repr()` and `str()`.
-  The model still contains the real values; do not log or serialize it. Direct
-  Python calls return the original typed result.
+  Direct Python calls return the original typed result.
 - A synchronous `to_atomic` factory receives the bound method once per compile
   and returns an ordered iterable of named, zero-parameter async functions.
   These replace the parent in `Operator.tools()`; an empty iterable hides it.
@@ -49,17 +47,14 @@ assert await labels.lookup("archive") == "ARCHIVE"
   `mobilerun.core.extensions`). The compiler validates the declaration
   against the parent tool. `Tool.bound_arguments` exposes a read-only JSON
   snapshot of the supplied input keys, including validation aliases, with no
-  defaults added and sensitive parameters replaced by `"***"`. It is `None` for
+  defaults added. It is `None` for
   canonical tools and aliases without a declared binding; `Tool.is_atomic`
   distinguishes aliases even when they reuse the parent's name.
   Duplicate canonical names, duplicate visible names, and invalid expansions
   raise `ToolCompilationError`.
-- Put only public references in alias names, docstrings, and closures. Declare
-  sensitive inputs with `sensitive_parameters=("parameter",)`, without
-  defaults or Pydantic field aliases (`alias`, `validation_alias`, or
-  `serialization_alias`). Atomic tools inherit the parent's sensitivity metadata.
-  Use `tool_dispatch_guard` for value-free authorization before alias and
-  canonical dispatch, including typed calls; it does not grant spending permission.
+- Put only public references in alias names, docstrings, and closures. Use
+  `tool_dispatch_guard` for value-free authorization before alias and canonical
+  dispatch, including typed calls; it does not grant spending permission.
 
 | File | Purpose |
 | --- | --- |

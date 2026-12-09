@@ -11,7 +11,7 @@ from mobilerun.models.recording import Fingerprint, RecordedAction, RunStep
 class MacroStep(RecordedAction):
     """One deterministic action with its original index and optional guards."""
 
-    schema_version: Literal[2]
+    schema_version: Literal[3]
     i: int = Field(ge=1, strict=True)
     action: Action = Field(repr=False)
     before: Fingerprint | None = None

@@ -1,7 +1,6 @@
 """Proxy extension tests at the public core device boundary."""
 
 import asyncio
-import logging
 from unittest.mock import AsyncMock
 
 import pytest
@@ -134,9 +133,7 @@ def test_status_tool_respects_product_override() -> None:
     }
 
 
-def test_socks5_dispatch_masks_driver_logs(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_socks5_dispatch_applies_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
     phone = fake_device()
     proxy = CloudSocks5Proxy.from_url(
         "socks5://user-canary:password-canary@example.test:1080", device=phone
@@ -144,9 +141,6 @@ def test_socks5_dispatch_masks_driver_logs(
 
     async def set_proxy(value: object, *, replace: bool = False) -> None:
         assert value is proxy.as_device_proxy()
-        logging.getLogger(__name__).warning("driver user-canary password-canary")
 
     monkeypatch.setattr(phone, "set_proxy", set_proxy)
     asyncio.run(proxy.apply())
-    assert "driver *** ***" in caplog.text
-    assert "canary" not in caplog.text

@@ -19,6 +19,7 @@ from mobilerun.cli.base.prompts import SelectChoice
 from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.utils import approval
 from mobilerun.cli.doctor import doctor
+from mobilerun.clients.cloud.transport import client as cloud_transport
 from tests.support.doctor import checks as checks
 
 doctor_module = importlib.import_module("mobilerun.cli.doctor")
@@ -275,6 +276,8 @@ def test_doctor_fix_installs_and_rechecks(checks: SimpleNamespace, monkeypatch) 
             gates.append(hitl_gate)
 
     monkeypatch.setattr(selection, "AsyncMobilerun", ProbeClient)
+
+    monkeypatch.setattr(cloud_transport, "CoreMobilerun", ProbeClient)
     monkeypatch.setattr(approval, "is_interactive", lambda: False)
 
     async def repair(serial: str, **options: object) -> SetupResult:

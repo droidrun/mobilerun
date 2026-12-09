@@ -13,6 +13,7 @@ from mobilerun.cli.devices import device
 from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.utils import approval
 from mobilerun.cli.devices.utils.prompts import pickers
+from mobilerun.clients.cloud.transport import client as cloud_transport
 from tests.support.devices import FakeDriver, fake_device
 
 CLOUD_ID = "11111111-1111-1111-1111-111111111111"
@@ -78,7 +79,7 @@ WRITES = [
 def cloud_trace(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Trace]:
     """Keep real cloud routing and consent; replace the network transport."""
     monkeypatch.setattr(
-        selection.LoginStore, "resolve_api_key", lambda self: "test-key"
+        cloud_transport.LoginStore, "resolve_api_key", lambda self: "test-key"
     )
 
     def install(response: dict[str, object] | None = None) -> Trace:
@@ -275,6 +276,8 @@ def test_unsupported_backend_is_a_cli_error(
             return self.phone
 
     monkeypatch.setattr(selection, "AsyncMobilerun", Factory)
+
+    monkeypatch.setattr(cloud_transport, "CoreMobilerun", Factory)
     monkeypatch.setattr(approval, "is_interactive", lambda: True)
     prompt = AsyncMock(return_value=True)
     monkeypatch.setattr(approval, "confirm_prompt_async", prompt)

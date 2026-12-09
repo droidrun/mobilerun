@@ -15,23 +15,19 @@ if __package__ in (None, ""):
 
 from mobilerun.core.mailbox import CloudMailbox
 from mobilerun.errors import PaymentRequired
-from tests.demos.demo_billing import add_billing, billing_value, confirmation
 from tests.support.demo_cli import add_mode, run_live
 
 
 async def main(args: argparse.Namespace) -> None:
-    billing = billing_value(getattr(args, "billing", None))
-    print(f"Billing: {billing.value}")
     if not args.yes:
         try:
-            answer = input(confirmation(billing))
+            answer = input("This may incur charges. Continue? [y/N] ")
         except EOFError:
             answer = ""
         if answer.strip().lower() not in {"y", "yes"}:
             return
     try:
         mailbox = await CloudMailbox(
-            billing=billing,
             keep=args.keep,
             checkout="print",
             payment_timeout=args.payment_timeout,
@@ -73,7 +69,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--keep", action="store_true", help="keep the mailbox after the demo"
     )
-    add_billing(parser)
     return parser.parse_args()
 
 

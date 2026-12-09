@@ -5,7 +5,7 @@ vault references to a cloud task. Providers borrow an optional core
 `AsyncDevice`; they never connect to or close it.
 
 Use `mobilerun.core.credentials.CredentialProvider` to type code that lists
-metadata or requests protected typing. The base provider starts with an
+metadata or requests credential typing. The base provider starts with an
 empty inventory; it does not require subclasses to implement private methods
 or expose secret values through the service contract.
 
@@ -46,28 +46,23 @@ YAML/JSON dictionaries map a name to a password. Nested dictionaries map app
 package → credential name → fields. `Credential.from_mapping()` converts both
 forms to credential records. `EnvCredentials` uses a flat mapping from variables
 with the `MOBILERUN_SECRET_` prefix by default.
+Plain strings are accepted on input. In memory, field values are Pydantic
+`SecretStr` objects: their display hides the value and `json.dumps()` rejects them.
 
 `type_secret(name, *, package=None, field=None)` selects the password or sole
 field by default. Specify `package` for duplicate names and `field` for another
 field. `vault.device` exposes the bound handle read-only, or `None` if unbound.
 Missing `device=` raises `CredentialDeviceRequired`; listing still works.
-Core checks fresh editable focus and types once without humanization. Direct
-Python calls preserve `NoFocusedInput`, `FocusUnknown`, and
-`SecretInputRejected`; no retry is attempted. An app or OS can still change
-focus between the check and the write.
-
-`CredentialPolicy` preserves host approval and pre-mask rules. The typing scope
-masks logging during the operation. Direct typing registers the value in all
-active recordings in the current task context so later action arguments are
-masked. Use `CredentialMasks.scope(redactor=recorder.redactor)` from
-`mobilerun.utils.credentials.masking` when you also need normalized snapshot
-masks for replay. This does not redact screenshot pixels.
+The provider uses the device’s ordinary `type` action and does not probe focus.
+A false return raises `CredentialError`. The inner typing action is not recorded;
+an enclosing recorded tool call keeps the credential reference only. Screen
+observations may still show entered values; do not capture or share sensitive sessions.
 
 ## Files
 
 | File | Purpose |
 | --- | --- |
-| `base.py` | Metadata, atomic tool expansion and protected input |
+| `base.py` | Metadata, atomic tool expansion and credential input |
 | `dict.py`, `env.py`, `file.py` | Local stores; files use atomic private writes |
 | `cloud.py` | Cached Cloud and 1Password vault entries and cloud-task references |
 

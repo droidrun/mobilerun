@@ -15,7 +15,6 @@ from mobilerun_core import (
 from mobilerun.core.extensions import Extension, function
 from mobilerun.errors.operators import ExtensionBindError
 from mobilerun.models.context import ContextItem
-from mobilerun.utils.redaction import secret_scope
 
 P = TypeVar("P", bound=ConnectProxyRef | HttpProxy | Socks5Proxy, covariant=True)
 _Receiver = TypeVar("_Receiver", bound=Extension)
@@ -80,17 +79,7 @@ class Proxy(Extension, Generic[P]):
         """Apply this proxy to the selected phone; replacement must be explicit."""
         value = self.as_device_proxy()
         phone = self._require_phone()
-        if isinstance(value, Socks5Proxy):
-            with secret_scope(
-                *(
-                    secret.reveal()
-                    for secret in (value.user, value.password)
-                    if secret is not None
-                )
-            ):
-                await phone.set_proxy(value, replace=replace)
-        else:
-            await phone.set_proxy(value, replace=replace)
+        await phone.set_proxy(value, replace=replace)
 
     async def clear(self) -> None:
         """Clear the selected phone's proxy; Android ADB only."""

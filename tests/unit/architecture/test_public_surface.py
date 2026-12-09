@@ -92,18 +92,11 @@ def test_workspace_operations_use_bound_connection_settings():
         "pull_file",
     }
     assert {name for name in vars(Workspace) if not name.startswith("_")} == expected
-    paid = {"upload_file", "pull_file", "upload_app"}
     for name in expected:
         parameters = inspect.signature(getattr(Workspace, name)).parameters
-        assert not {"api_key", "base_url", "client"}.intersection(parameters), name
-        if name in paid:
-            assert "billing" in parameters, name
-            assert parameters["billing"].kind is inspect.Parameter.KEYWORD_ONLY, name
-            assert parameters["billing"].default is None, name
-        else:
-            assert "billing" in parameters, name
-            assert parameters["billing"].kind is inspect.Parameter.KEYWORD_ONLY, name
-            assert parameters["billing"].default is None, name
+        assert not {"api_key", "base_url", "billing", "client"}.intersection(
+            parameters
+        ), name
 
 
 @pytest.mark.parametrize("suffix", ["telemetry", "credential_manager"])
@@ -262,8 +255,8 @@ def test_unknown_alias_suggests_current_command():
         ["account", "logout"],
         ["account", "status"],
         ["device", "list"],
-        ["device", "connect"],
-        ["device", "disconnect"],
+        ["device", "set-default"],
+        ["device", "unset-default"],
         ["device", "setup"],
         ["device", "ping"],
         ["device", "input", "tap"],

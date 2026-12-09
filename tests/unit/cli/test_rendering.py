@@ -23,6 +23,7 @@ from mobilerun_sdk.types.connect.proxy_list_response import ProxyListResponse
 from mobilerun.cli.base import menu
 from mobilerun.cli.base.errors import render_error
 from mobilerun.cli.devices.utils.connection import discovery
+from mobilerun.clients.cloud.transport import client as cloud_transport
 from mobilerun.clients.local.login_store import LoginStore
 from tests.support.devices import FakeDriver, fake_device
 
@@ -237,6 +238,7 @@ def test_proxy_menu_dispatches_included_list(monkeypatch, fake_proxy_pages):
         assert [choice.label for choice in choices] == [
             "bind",
             "buy",
+            "countries",
             "included",
             "list",
             "release",
@@ -316,6 +318,17 @@ def test_doctor_result_starts_with_status_symbol(capsys):
 def test_auth_status_account_fields(monkeypatch):
 
     module = importlib.import_module("mobilerun.cli.auth.status")
+    from mobilerun.models import WorkspaceInfo
+
+    monkeypatch.setattr(
+        module.Workspace,
+        "info",
+        AsyncMock(
+            return_value=WorkspaceInfo(
+                owner_id="owner", user_id="user-1", auth_method="session"
+            )
+        ),
+    )
     monkeypatch.delenv("MOBILERUN_API_KEY", raising=False)
     monkeypatch.setattr(LoginStore, "load", lambda self: {"access_token": "test"})
     monkeypatch.setattr(
@@ -376,6 +389,8 @@ def test_uninstall_failure_result_is_not_reported_as_success(
             yield NS(connect=AsyncMock(return_value=phone))
 
     monkeypatch.setattr(selection, "AsyncMobilerun", owner)
+
+    monkeypatch.setattr(cloud_transport, "CoreMobilerun", owner)
     result = CliRunner().invoke(
         device, ["app", "uninstall", "bad.package", "serial", "--android", "--yes"]
     )
@@ -508,23 +523,21 @@ def test_workspace_files_list_plain(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "action,billing,description",
+    "action,description",
     [
-        ("delete file", "no_commerce", "Delete file."),
-        ("release mailbox", "paid", "Release mailbox."),
+        ("delete file", "Delete file."),
+        ("release mailbox", "Release mailbox."),
     ],
     ids=["file-delete", "mailbox-release"],
 )
-def test_non_charge_confirmation_omits_billing(
-    monkeypatch, action, billing, description
-):
+def test_non_charge_confirmation_omits_billing(monkeypatch, action, description):
     from mobilerun.cli.base.safety import confirm_action_async
 
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
 
     @click.command()
     def command():
-        asyncio.run(confirm_action_async(action, billing, description, yes=True))
+        asyncio.run(confirm_action_async(action, description, yes=True))
 
     result = CliRunner().invoke(command)
     assert result.exit_code == 0, result.output

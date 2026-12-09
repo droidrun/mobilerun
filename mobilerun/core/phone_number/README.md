@@ -9,7 +9,7 @@ Creating a number may incur charges. This waits for an SMS sent to the new numbe
 ```python
 from mobilerun.core.phone_number import CloudPhoneNumber
 
-async with CloudPhoneNumber(country="US", billing="paid") as number:
+async with CloudPhoneNumber(country="US") as number:
     await number.attach(phone)  # phone is a mobilerun_core.AsyncDevice
     code = await number.wait_for_code(timeout=60)
 ```
@@ -21,7 +21,7 @@ See [mailboxes](../mailbox/README.md) and [extensions](../extensions/README.md).
 `await number.wait_ready()` polls `numbers.retrieve(id).data.state` until
 `active`. The SDK states are `awaiting_payment`, `provisioning`, `active`,
 `cancel_scheduled`, `expired` and `failed`. Only `provisioning` is polled;
-`awaiting_payment` raises `PaymentRequired(BillingError)` immediately, including
+`awaiting_payment` raises `PaymentRequired` immediately, including
 the resource ID and checkout URL when provided. A non-interactive pending purchase is
 not cancelled. Creation polls for an asynchronously prepared URL. Pass
 `on_checkout=callback` to receive typed `Checkout` details once and wait for
@@ -52,8 +52,7 @@ abstract base to implement a number extension with your own resource context
 and cleanup. Only `CloudPhoneNumber` exposes the cloud `id` and `device_id`.
 
 `CloudPhoneNumber` creates an owned number
-when awaited, or retrieves an existing number by id. Creation accepts `billing`,
-`country` and `keep`.
+when awaited, or retrieves an existing number by id. Creation accepts `plan`, `country` and `keep`.
 
 Use `await number.attach(phone)` and `await number.detach()`. Connect never
 adopts a number. `attach` requires a cloud phone with telephony; it uses the
@@ -71,26 +70,21 @@ the local `device_id` even if a pre-existing link remains on the server. A
 closed handle cannot be reopened or used for backend operations.
 
 Pass `extensions=[number]` to a local operator to expose `sms.messages` and
-`sms.wait_for_code`. Neither read needs an attached phone. `messages()` and
-`wait_for_code()` register code candidates with recordings active in the current
-task context so later action arguments are masked. Don't print or store
+`sms.wait_for_code`. Neither read needs an attached phone. Don't print or store
 verification codes. `messages()` returns a list of immutable
 `mobilerun.models.SmsMessage` values. `send(to, text)` returns one `SmsMessage`;
 read its ID from `.id`, not `.data.id`. Sending is a typed Python/CLI operation, not an
-operator tool. It may incur charges and requires `paid` billing. An active tool
+operator tool. It may incur charges. An active tool
 dispatch guard can still deny a direct call, including one made by another tool.
-A sent body is masked literally in enclosing scopes, so a short body like `ok` also masks later identical text.
 
-### Included quota and billing plan
+### Included quota and allocation plan
 
 `await CloudPhoneNumber.included_available("US")` returns the remaining included
 numbers for a country. This is a snapshot, not a reservation.
-`await CloudPhoneNumber(country="US", billing="paid", plan="included")` uses
-only included quota. The default `plan="auto"` uses included quota first and
-rents only with `billing="paid"`; `plan="rent"` always rents and requires paid
-billing. Unlike a cloud phone's explicit `plan="auto"`, resource `auto` also
-works with `billing="included"`. Import `ResourcePlan` from `mobilerun.models`
-to use enum values instead of strings.
+`await CloudPhoneNumber(country="US", plan="included")` uses only included
+quota. The default `plan="auto"` uses included quota first, then rents;
+`plan="rent"` always rents. The API key determines access. Import `ResourcePlan`
+from `mobilerun.models` to use enum values instead of strings.
 
 | File | Purpose |
 | --- | --- |

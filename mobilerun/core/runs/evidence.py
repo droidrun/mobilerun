@@ -1,4 +1,4 @@
-"""Capture and redact native observations without dispatching phone actions."""
+"""Capture native observations without dispatching phone actions."""
 
 from __future__ import annotations
 
@@ -8,16 +8,13 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal
 from uuid import uuid4
 
 from mobilerun_core import AsyncDevice, FocusEvidence, Observation, ScreenGeometry
 from PIL import Image
-from pydantic import JsonValue
 
 from mobilerun.models import Fingerprint
-from mobilerun.utils.json.redaction import safe_json
-from mobilerun.utils.redaction import Redactor, mask_secure_ui
 from mobilerun.utils.screen.fingerprint import observation_fingerprint
 from mobilerun.utils.screen.observation import observation_ui
 
@@ -71,14 +68,12 @@ class ScreenSample:
                 )
         return cls(observation, state_captured)
 
-    def fingerprint(self, redactor: Redactor) -> Fingerprint | None:
+    def fingerprint(self) -> Fingerprint | None:
         if self.observation is None:
             return None
-        return observation_fingerprint(self.observation, redactor=redactor)
+        return observation_fingerprint(self.observation)
 
-    def save(
-        self, run_dir: Path, index: int, phase: Phase, redactor: Redactor
-    ) -> ScreenFiles:
+    def save(self, run_dir: Path, index: int, phase: Phase) -> ScreenFiles:
         """Write files before publishing their row links; keep PNG bytes unchanged."""
         files: ScreenFiles = {}
         observation = self.observation
@@ -87,15 +82,7 @@ class ScreenSample:
         stem = f"screens/{index}.{phase}"
         (run_dir / "screens").mkdir(mode=0o700, exist_ok=True)
         if self.state_captured:
-            ui: JsonValue = "***"
-            if not redactor.sensitive_ui:
-                ui = safe_json(
-                    mask_secure_ui(
-                        observation_ui(observation),
-                        raw_state=cast(JsonValue, observation.raw_state),
-                    ),
-                    redactor,
-                )
+            ui = observation_ui(observation)
             files["json"] = f"{stem}.json"
             (run_dir / files["json"]).write_text(
                 json.dumps(

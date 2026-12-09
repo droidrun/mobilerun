@@ -1,112 +1,130 @@
-"""The bound numbers adapter borrows clients and opens fresh ones for resume."""
+"""Offline number input and checkout lifetime contracts."""
 
 import asyncio
 from contextlib import asynccontextmanager
-from dataclasses import replace
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
-import httpx
 import pytest
-from mobilerun_sdk import APIStatusError
 
-from mobilerun.clients.cloud.billing import operations as operation_table
-from mobilerun.clients.cloud.resources import numbers
-from mobilerun.errors import (
-    BillingRequired,
-    IncludedCapacityUnavailable,
-    PaymentRequired,
+from mobilerun.clients.cloud.resources.mailboxes import Mailboxes
+from mobilerun.clients.cloud.resources.numbers import Numbers
+from mobilerun.errors import InvalidParameter, PaymentRequired
+
+
+@pytest.mark.parametrize("country", ["us", " USA", "U", "U1", "ÜS", "", None, 1])
+@pytest.mark.parametrize("method", ["create", "capacity"])
+def test_invalid_country_does_not_reach_sdk(country, method):
+    endpoint = NS(create=AsyncMock(), capacity=AsyncMock())
+    adapter = Numbers(client=NS(numbers=endpoint))
+    with pytest.raises(InvalidParameter):
+        asyncio.run(getattr(adapter, method)(country=country))
+    endpoint.create.assert_not_awaited()
+    endpoint.capacity.assert_not_awaited()
+
+
+@pytest.mark.parametrize("plan", ["AUTO", "included ", "weekly", 1, False])
+def test_invalid_plan_does_not_reach_sdk(plan):
+    create = AsyncMock()
+    with pytest.raises(InvalidParameter):
+        asyncio.run(Numbers(client=NS(numbers=NS(create=create))).create(plan=plan))
+    create.assert_not_awaited()
+
+
+@pytest.mark.parametrize("method", ["retrieve", "delete", "messages", "send"])
+@pytest.mark.parametrize("number_id", ["", " ", None, 12])
+def test_invalid_id_does_not_reach_sdk(method, number_id):
+    endpoint = NS(
+        retrieve=AsyncMock(),
+        delete=AsyncMock(),
+        messages=NS(list=AsyncMock(), send=AsyncMock()),
+    )
+    adapter = Numbers(client=NS(numbers=endpoint))
+    args = (number_id, "+123", "hello") if method == "send" else (number_id,)
+    with pytest.raises(InvalidParameter):
+        asyncio.run(getattr(adapter, method)(*args))
+    endpoint.retrieve.assert_not_awaited()
+    endpoint.delete.assert_not_awaited()
+    endpoint.messages.list.assert_not_awaited()
+    endpoint.messages.send.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "to,text",
+    [
+        ("", "hello"),
+        (None, "hello"),
+        ("+123", " "),
+        ("+123", None),
+        ("+123", "x" * 1601),
+    ],
 )
-from mobilerun.models.billing import Billing
-
-
-def test_bound_number_checks_billing_before_using_sdk():
-    endpoint = AsyncMock()
-    client = NS(numbers=NS(messages=NS(send=endpoint)))
-    with pytest.raises(BillingRequired) as raised:
+def test_invalid_sms_does_not_reach_sdk(to, text):
+    send = AsyncMock()
+    with pytest.raises(InvalidParameter):
         asyncio.run(
-            numbers.Numbers(client=client, billing="included").send("n", "t", "b")
+            Numbers(client=NS(numbers=NS(messages=NS(send=send)))).send("n", to, text)
         )
-    assert raised.value.needed is Billing.PAID
-    endpoint.assert_not_called()
+    send.assert_not_awaited()
 
 
-def test_renamed_number_create_label_renders_in_billing_error(monkeypatch):
-    key = "Numbers.create"
-    rows = dict(operation_table.OPERATIONS)
-    rows[key] = replace(rows[key], label="Create phone number")
-    monkeypatch.setattr(operation_table, "OPERATIONS", rows)
+@pytest.mark.parametrize("adapter_type", [Numbers, Mailboxes])
+def test_payment_resume_opens_a_fresh_owned_client(monkeypatch, adapter_type):
+    from mobilerun.clients.cloud.transport import client
 
-    adapter = numbers.Numbers(billing="no_commerce")
-    with pytest.raises(BillingRequired, match="^Create phone number:"):
-        asyncio.run(adapter.create())
-
-
-def test_renamed_number_create_label_preserves_capacity_conflict(monkeypatch):
-    key = "Numbers.create"
-    rows = dict(operation_table.OPERATIONS)
-    rows[key] = replace(rows[key], label="Create phone number")
-    monkeypatch.setattr(operation_table, "OPERATIONS", rows)
-    body = {"code": "included_capacity_unavailable"}
-    response = httpx.Response(
-        409, request=httpx.Request("POST", "https://sdk.test/v1/numbers"), json=body
-    )
-    create = AsyncMock(
-        side_effect=APIStatusError("conflict", response=response, body=body)
-    )
-    adapter = numbers.Numbers(client=NS(numbers=NS(create=create)), billing="included")
-
-    with pytest.raises(
-        IncludedCapacityUnavailable, match="^Create phone number failed"
-    ) as raised:
-        asyncio.run(adapter.create())
-    assert raised.value.code == "included_number_capacity"
-
-
-def test_number_payment_resume_opens_a_fresh_owned_client(monkeypatch):
-    checkout_url = "https://example.test/checkout"
-    ready = NS(data=NS(state="active", checkout_url=None))
-    created = NS(
-        data=NS(number_id="n", state="awaiting_payment", checkout_url=checkout_url)
-    )
     events = []
-    create = AsyncMock(return_value=created)
+    create = AsyncMock(
+        return_value=NS(
+            data=NS(
+                number_id="n",
+                id="n",
+                state="awaiting_payment",
+                status="awaiting_payment",
+                checkout_url="https://example.test/checkout",
+                checkout_expires_at=None,
+            )
+        )
+    )
+    delete = AsyncMock()
 
     async def retrieve(number_id):
         events.append(("retrieve", number_id))
-        return ready
+        return NS(
+            data=NS(
+                state="active",
+                status="active",
+                checkout_url=None,
+                checkout_expires_at=None,
+            )
+        )
 
     @asynccontextmanager
-    async def open_client(api_key, base_url, *, billing):
-        events.append(("open", api_key, base_url, billing))
+    async def open_client(api_key, base_url):
+        events.append(("open", api_key, base_url))
         try:
-            if billing is Billing.PAID:
-                yield NS(numbers=NS(create=create))
-            else:
-                yield NS(numbers=NS(retrieve=retrieve))
+            endpoint = NS(create=create, retrieve=retrieve, delete=delete)
+            yield NS(numbers=endpoint, mailboxes=endpoint)
         finally:
-            events.append(("close", billing))
-
-    async def run():
-        adapter = numbers.Numbers(
-            api_key="fake", base_url="https://example.test", billing=Billing.NO_COMMERCE
-        )
-        with pytest.raises(PaymentRequired) as raised:
-            await adapter.create(billing=Billing.PAID)
-        assert events[-1] == ("close", Billing.PAID)
-        assert raised.value.checkout.resource_id == "n"
-        assert await raised.value.wait_until_paid() is ready
-
-    from mobilerun.clients.cloud.transport import client
+            events.append(("close",))
 
     monkeypatch.setattr(client, "cloud_client", open_client)
+
+    async def run():
+        adapter = adapter_type(api_key="fake", base_url="https://example.test")
+        with pytest.raises(PaymentRequired) as raised:
+            await adapter.create()
+        assert events == [("open", "fake", "https://example.test"), ("close",)]
+        assert raised.value.checkout.resource_id == "n"
+        assert (await raised.value.wait_until_paid()).data.state == "active"
+
     asyncio.run(run())
     assert events == [
-        ("open", "fake", "https://example.test", Billing.PAID),
-        ("close", Billing.PAID),
-        ("open", "fake", "https://example.test", Billing.NO_COMMERCE),
+        ("open", "fake", "https://example.test"),
+        ("close",),
+        ("open", "fake", "https://example.test"),
         ("retrieve", "n"),
         ("retrieve", "n"),
-        ("close", Billing.NO_COMMERCE),
+        ("close",),
     ]
     create.assert_awaited_once_with(billing_preference="included")
+    delete.assert_not_awaited()

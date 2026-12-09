@@ -71,7 +71,15 @@ Local AI agents require `mobilerun-agents`, a separate add-on that is not yet pu
 
 ## 60-second quickstart
 
-Connect an Android device or emulator with [ADB](https://developer.android.com/studio/releases/platform-tools) and USB debugging, then set up Portal:
+Connect an Android device or emulator with [ADB](https://developer.android.com/studio/releases/platform-tools) and USB debugging, then set up Portal.
+
+If `mobilerun device list` shows no local devices on macOS, `adb` is probably not on your `PATH`. Android Studio installs it in `~/Library/Android/sdk/platform-tools`:
+
+```bash
+echo 'export PATH="$HOME/Library/Android/sdk/platform-tools:$PATH"' >> ~/.zshrc
+source ~/.zshrc
+mobilerun device list
+```
 
 ```bash
 mobilerun device setup DEVICE
@@ -147,11 +155,9 @@ Use the actual iOS Portal or mobilerun-ios URL for your setup. See [device setup
 ```python
 from mobilerun_core import AsyncMobilerun, ConnectProxyRef, HitlGate
 
-from mobilerun.clients.cloud.devices import CloudPhones
-
 async def cloud_phone(proxy_id: str, gate: HitlGate):
     async with AsyncMobilerun(hitl_gate=gate) as run:
-        phone = await CloudPhones(run, billing="paid").create(
+        phone = await run.create_cloud(
             name="demo",
             plan="minute",
             proxy=ConnectProxyRef(proxy_id),
@@ -159,7 +165,7 @@ async def cloud_phone(proxy_id: str, gate: HitlGate):
         await phone.key("home")
 ```
 
-Closing a newly created phone terminates it unless `keep=True`. Automatic termination requires the `minute` plan. Phones connected by ID are borrowed; closing them does not terminate them. `MOBILERUN_BILLING` sets the default billing mode; the explicit `billing="paid"` above overrides it.
+Closing a newly created phone terminates it unless `keep=True`. Automatic termination requires the `minute` plan. Phones connected by ID are borrowed; closing them does not terminate them. Access is determined by the API key scope chosen when the key is created.
 
 ### Run an agent task
 
@@ -201,7 +207,7 @@ async def replay(path: Path):
         await MacroPlayer(phone).replay_macro(load_macro(path))
 ```
 
-Use `ScreenRecording` if you also need before/after screenshots and UI state. Screenshots are not redacted. Recordings and macros use schema 2; re-record older macros.
+Use `ScreenRecording` if you also need before/after screenshots and UI state. Recordings and screen evidence are not redacted and may contain sensitive data. Recordings and macros use schema 3; re-record older macros.
 
 ### Credentials and vault
 
@@ -211,7 +217,7 @@ Vault access uses your cloud account. A provider only needs `device=` when it ty
 from mobilerun.core.credentials import CloudCredentials
 
 async def credentials():
-    vault = CloudCredentials(billing="no_commerce")
+    vault = CloudCredentials()
     try:
         return await vault.list("com.example.demo")
     finally:
@@ -276,9 +282,9 @@ class AndroidVersion(BaseModel):
     version: str
 
 async def structured(device_id: str):
-    async with AsyncMobilerun() as run, cloud_client(billing="paid") as client:
+    async with AsyncMobilerun() as run, cloud_client() as client:
         phone = await run.connect(device_id, backend="cloud")
-        operator = CloudTaskOperator(client=client, billing="paid")
+        operator = CloudTaskOperator(client=client)
         result = await operator.do(phone, "Find the Android version", output=AndroidVersion)
         return result.output
 ```
@@ -287,7 +293,7 @@ From a source checkout, run `python -m tests.demos.task_demo` for the complete c
 
 ## CLI overview
 
-Run `mobilerun --help` or `mobilerun COMMAND --help`. The base CLI includes `device`, `macro`, `account`, `credentials`, `number`, `mailbox`, `proxy`, `task`, `webhook`, `workspace`, `skills`, `mcp`, and `doctor`. `mobilerun device connect <id>` saves a default device; `mobilerun device disconnect` clears it. The `agent` group requires the separate add-on. See the [CLI guide](mobilerun/cli/README.md).
+Run `mobilerun --help` or `mobilerun COMMAND --help`. The base CLI includes `device`, `macro`, `account`, `credentials`, `number`, `mailbox`, `proxy`, `task`, `webhook`, `workspace`, `skills`, `mcp`, and `doctor`. `mobilerun device set-default <id>` saves a default device; `mobilerun device unset-default` clears it. The `agent` group requires the separate add-on. See the [CLI guide](mobilerun/cli/README.md).
 
 Cloud reboot, termination, metered resume, app uninstall, Android Portal setup or repair, and ADB network connect or disconnect require confirmation or `--yes`. Saving an already connected device as the default does not require confirmation. A first `mobilerun proxy bind` does not prompt for approval; replacing an active proxy requires `--force` or interactive confirmation.
 

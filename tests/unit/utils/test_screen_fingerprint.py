@@ -4,6 +4,21 @@ from tests.support.devices import FakeDriver, fake_device
 
 
 @pytest.mark.anyio
+async def test_fingerprint_retains_literal_marker_in_structural_keys():
+    from mobilerun.models import Fingerprint
+    from mobilerun.utils.screen.fingerprint import observation_fingerprint
+
+    driver = FakeDriver(
+        ui_tree={"phone_state": {"packageName": "example.***"}, "a11y_tree": []}
+    )
+    async with fake_device(driver=driver) as device:
+        observation = await device.observe(screenshot=False)
+    assert observation_fingerprint(observation) == Fingerprint(
+        app="example.***", activity=None, elements=()
+    )
+
+
+@pytest.mark.anyio
 async def test_fingerprint_uses_only_distinct_structural_keys():
     from mobilerun.models import Fingerprint
     from mobilerun.utils.screen.fingerprint import observation_fingerprint

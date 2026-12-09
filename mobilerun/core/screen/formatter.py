@@ -41,9 +41,7 @@ def format_screen(view: ScreenView, *, legacy_ios: bool) -> str:
     for row in view.elements:
         parts = [f"{row.index}."]
         short_class = row.class_name.rsplit(".", 1)[-1]
-        if view.opaque:
-            parts.append("***")
-        elif legacy_ios:
+        if legacy_ios:
             parts.append(f"{short_class or 'Unknown'}:")
             if row.label:
                 parts.append(row.label)

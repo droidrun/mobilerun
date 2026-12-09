@@ -1,23 +1,41 @@
 # Cloud device lifecycle
 
-`mobilerun device cloud` exposes status, resume, stop, reboot, rename and terminate for an
+`mobilerun device cloud` creates phones and exposes status, resume, stop, reboot, rename and terminate for an
 existing cloud phone. These operations use a core lifecycle handle without
 attaching to the phone, so stopped phones can be resumed or inspected.
 Core asks for one confirmation for every change (`--yes` in automation). Status
 is read-only. Terminate permanently deletes the phone and its data.
 Missing IDs offer the cloud-device picker on a terminal.
 
-`resume` requires `paid` billing before device selection because the backend
+## Which command do I need?
+
+| Goal | Command |
+| --- | --- |
+| Create a new phone | `create` (requires a Connect proxy; charges may apply) |
+| Check whether a phone is running | `status` |
+| Start a stopped phone | `resume` (charges may apply) |
+| Restart a running phone | `reboot` (does not start a stopped phone) |
+| Turn a phone off and keep its data | `stop` |
+| Permanently delete a phone and its data | `terminate` |
+
+Create requires `--proxy PROXY_ID` in non-interactive use. On a terminal,
+omitting it opens a picker of existing Connect proxies. If you have none, buy
+one first with `mobilerun proxy buy --country de`. Creation keeps the phone
+after the command exits and requires confirmation or `--yes`.
+
+`resume` may incur charges because the backend
 does not offer an included-only resume. Core warns that charges may apply.
-`--yes` approves the resume without prompting but does not override billing.
+`--yes` approves the resume without prompting.
 
 ```sh
+mobilerun device cloud create --proxy PROXY_ID --name "My phone" --yes
 mobilerun device cloud status
 mobilerun device cloud rename DEVICE "My phone" --yes
 ```
 
 | File | Purpose |
 | --- | --- |
+| `create.py` | Create and keep a cloud phone. |
 | `status.py` | Read status as a table or allowlisted JSON. |
 | `stop.py`, `resume.py`, `reboot.py` | Control the phone's power state. |
 | `rename.py` | Change the phone's display name. |

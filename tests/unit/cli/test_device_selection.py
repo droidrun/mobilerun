@@ -18,6 +18,7 @@ from mobilerun_core import (
 from mobilerun.cli.devices import device
 from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.utils.connection import discovery
+from mobilerun.clients.cloud.transport import client as cloud_transport
 from mobilerun.clients.local.login_store import LoginStore
 from mobilerun.config.loader import ConfigLoader
 from mobilerun.config.user_config import MobileConfig
@@ -52,6 +53,8 @@ def core(monkeypatch):
             pass
 
     monkeypatch.setattr(selection, "AsyncMobilerun", Factory)
+
+    monkeypatch.setattr(cloud_transport, "CoreMobilerun", Factory)
     return SimpleNamespace(
         adb=adb,
         cloud=cloud,

@@ -11,18 +11,17 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from mobilerun_core import AsyncDevice, AsyncMobilerun  # noqa: E402
+from mobilerun_core import AsyncDevice  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
 from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
-from mobilerun.clients.cloud.billing.policy import require  # noqa: E402
-from mobilerun.clients.cloud.transport.client import cloud_client  # noqa: E402
-from mobilerun.clients.local.login_store import LoginStore  # noqa: E402
+from mobilerun.clients.cloud.transport.client import (
+    cloud_client,
+    core_session,
+)  # noqa: E402
 from mobilerun.config.settings import get_settings  # noqa: E402
 from mobilerun.core.operator.base import Operator  # noqa: E402
 from mobilerun.core.operator.cloud import CloudTaskOperator  # noqa: E402
-from mobilerun.models import Billing  # noqa: E402
-from tests.demos.demo_billing import add_billing, billing_value  # noqa: E402
 from tests.support.demo_cli import (
     UNREACHABLE,
     add_mode,
@@ -57,13 +56,8 @@ async def install_and_open(device: AsyncDevice) -> None:
 
 
 async def main(
-    yes: bool = False,
-    *,
-    serial: str | None = None,
-    cloud_device: str | None = None,
-    billing: Billing | str | None = None,
+    yes: bool = False, *, serial: str | None = None, cloud_device: str | None = None
 ) -> None:
-    mode = require("Tasks.run", billing)
     if not yes:
         try:
             answer = input("This demo uses paid cloud services. Continue? [y/N] ")
@@ -75,14 +69,11 @@ async def main(
     print("── counter demo: start ──")
 
     # The demo prompt (or --yes) already approved the operations below.
-    settings = get_settings()
     async with (
-        AsyncMobilerun(
-            bearer=LoginStore.from_settings().resolve_api_key(),
-            base_url=settings.MOBILERUN_CLOUD_BASE_URL,
+        core_session(
             hitl_gate=cli_hitl_gate(yes=True),
         ) as run,
-        cloud_client(billing=mode) as client,
+        cloud_client() as client,
     ):
         serial = await run.local.select_android(serial)
         local = await run.connect(serial, backend="local-android-adb")
@@ -91,7 +82,7 @@ async def main(
         )
         devices = (
             ("local", local, local_operator()),
-            ("cloud", cloud, CloudTaskOperator(client=client, billing=mode)),
+            ("cloud", cloud, CloudTaskOperator(client=client)),
         )
         for _, device, _ in devices:
             await install_and_open(device)
@@ -123,28 +114,19 @@ async def main(
         print("── counter demo: done ──")
 
 
-def cli(argv: list[str] | None = None) -> int:
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.WARNING, format="%(message)s")
+    logging.getLogger("mobilerun.actions").setLevel(logging.INFO)
     parser = argparse.ArgumentParser(description=__doc__)
     add_mode(parser)
-    add_billing(parser)
     parser.add_argument("--serial", help="Local Android serial")
     parser.add_argument("--cloud-device", help="Existing cloud device ID")
     parser.add_argument("--yes", action="store_true", help="Approve paid cloud usage")
-    args = parser.parse_args(argv)
+    args = parser.parse_args()
     if args.live:
-        logging.basicConfig(level=logging.WARNING, format="%(message)s")
-        logging.getLogger("mobilerun.actions").setLevel(logging.INFO)
-        return run_live(
-            main(
-                yes=args.yes,
-                serial=args.serial,
-                cloud_device=args.cloud_device,
-                billing=billing_value(args.billing),
+        sys.exit(
+            run_live(
+                main(yes=args.yes, serial=args.serial, cloud_device=args.cloud_device)
             )
         )
     print("Offline counter output:", CounterValue(value=10).model_dump_json())
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(cli())

@@ -1,4 +1,4 @@
-"""Manage webhook endpoints and inspect destinations with query values masked."""
+"""Manage webhook endpoints."""
 
 import asyncio
 import json
@@ -15,17 +15,9 @@ from mobilerun.cli.base.prompts import SelectChoice, confirm_prompt, select_prom
 from mobilerun.core.webhooks import (
     DEFAULT_WEBHOOK_EVENT,
     CloudWebhooks,
-    validate_webhook_url,
 )
-from mobilerun.errors.cloud import CloudAPIError, CloudConflict, CloudValidationError
+from mobilerun.errors.cloud import CloudAPIError, CloudConflict
 from mobilerun.models import WebhookEndpoint
-from mobilerun.utils.redaction import mask_url
-
-
-def _endpoint_url(endpoint: WebhookEndpoint) -> str | None:
-    return (
-        mask_url(endpoint.url.get_secret_value()) if endpoint.url is not None else None
-    )
 
 
 def _endpoint_id(value: str | None) -> str:
@@ -40,7 +32,7 @@ def _endpoint_id(value: str | None) -> str:
     choices = [
         SelectChoice(
             e.id,
-            f"{e.id[:8]}  {_endpoint_url(e) or e.kind}  {', '.join(e.event_types) or 'all'}  {e.state}  {e.health}",
+            f"{e.id[:8]}  {e.url or e.kind}  {', '.join(e.event_types) or 'all'}  {e.state}  {e.health}",
         )
         for e in endpoints
     ]
@@ -51,22 +43,11 @@ def _endpoint_id(value: str | None) -> str:
 
 
 def _destination(url: str | None) -> str:
-    while True:
-        if url is None and not is_interactive():
-            raise click.UsageError("Missing required webhook URL.")
-        value = (
-            url
-            if url is not None
-            else click.prompt("Webhook URL (https://…)", err=True)
-        )
-        try:
-            return validate_webhook_url(value)
-        except CloudValidationError as exc:
-            reason = str(exc)
-        if not is_interactive():
-            raise click.UsageError(reason)
-        click.echo(reason, err=True)
-        url = None
+    if url is not None:
+        return url
+    if not is_interactive():
+        raise click.UsageError("Missing required webhook URL.")
+    return click.prompt("Webhook URL (http:// or https://…)", err=True)
 
 
 def _metadata(endpoint: WebhookEndpoint) -> dict[str, object]:
@@ -75,7 +56,7 @@ def _metadata(endpoint: WebhookEndpoint) -> dict[str, object]:
         "kind": endpoint.kind,
         "state": endpoint.state,
         "health": endpoint.health,
-        "url": _endpoint_url(endpoint),
+        "url": endpoint.url,
         "event_types": endpoint.event_types,
     }
 
@@ -149,9 +130,9 @@ def register(url: str | None, event_types: tuple[str, ...], as_json: bool) -> No
         notice = "Signing secret (shown once, store it now)"
         if as_json:
             click.echo(notice, err=True)
-            data["secret"] = endpoint.secret.get_secret_value()
+            data["secret"] = endpoint.secret
         else:
-            click.echo(f"{notice}: {endpoint.secret.get_secret_value()}")
+            click.echo(f"{notice}: {endpoint.secret}")
     elif created:
         click.echo(
             f'Signing secret unavailable (already issued); use client.webhooks.rotate_secret("{endpoint.id}") and update your receiver with the new secret.',
@@ -170,7 +151,7 @@ def register(url: str | None, event_types: tuple[str, ...], as_json: bool) -> No
 @webhook.command("list")
 @click.option("--json", "as_json", is_flag=True, help="Output JSON.")
 def list_webhooks(as_json: bool) -> None:
-    """List endpoints with destination query values masked."""
+    """List endpoints with destination URLs."""
     endpoints = asyncio.run(CloudWebhooks().list())
     if as_json:
         click.echo(json.dumps([_metadata(e) for e in endpoints], ensure_ascii=False))
@@ -200,7 +181,7 @@ def _fields(endpoint: WebhookEndpoint, show_kind: bool) -> dict[str, Text]:
     }
     fields = {
         "ID": Text(endpoint.id),
-        "URL": Text(_endpoint_url(endpoint) or "—"),
+        "URL": Text(endpoint.url or "—"),
         "Events": Text(", ".join(endpoint.event_types) or "all"),
         "State": Text(endpoint.state, style=colors.get(endpoint.state, "")),
         "Health": Text(endpoint.health, style=colors.get(endpoint.health, "")),
@@ -214,7 +195,7 @@ def _fields(endpoint: WebhookEndpoint, show_kind: bool) -> dict[str, Text]:
 @click.argument("id", required=False)
 @click.option("--json", "as_json", is_flag=True, help="Output JSON.")
 def get(id: str | None, as_json: bool) -> None:
-    """Inspect a webhook with destination query values masked."""
+    """Inspect a webhook with its destination URL."""
     endpoint = asyncio.run(CloudWebhooks().get(_endpoint_id(id)))
     if as_json:
         click.echo(json.dumps(_metadata(endpoint), ensure_ascii=False))

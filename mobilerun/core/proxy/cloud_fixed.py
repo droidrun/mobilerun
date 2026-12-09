@@ -8,7 +8,6 @@ from mobilerun_core import AsyncDevice, ConnectProxyRef
 from mobilerun.core.proxy.account import purchase_connect_proxy, release_connect_proxy
 from mobilerun.core.proxy.base import Proxy
 from mobilerun.errors.cloud import PaymentRequired
-from mobilerun.models.billing import Billing
 from mobilerun.models.checkout import CheckoutCallback
 from mobilerun.models.proxy import ProxyProduct, ProxyProductType
 from mobilerun.utils.checkout.presentation import CheckoutMode
@@ -42,7 +41,6 @@ class CloudFixedProxy(Proxy[ConnectProxyRef]):
         device: AsyncDevice | None = None,
         name: str | None = None,
         product_name: str | None = None,
-        billing: Billing | str | None = None,
         checkout: CheckoutMode = "error",
         payment_timeout: float = 600,
         on_checkout: CheckoutCallback | None = None,
@@ -64,7 +62,6 @@ class CloudFixedProxy(Proxy[ConnectProxyRef]):
                 country,
                 proxy_type=cls._purchase_type,
                 product_name=product_name,
-                billing=billing,
                 checkout=checkout,
                 payment_timeout=payment_timeout,
                 on_checkout=on_checkout,
@@ -105,5 +102,5 @@ class CloudFixedProxy(Proxy[ConnectProxyRef]):
 
     async def on_close(self) -> None:
         if self._owned:
-            await release_connect_proxy(self.id, billing=Billing.NO_COMMERCE)
+            await release_connect_proxy(self.id)
             self._owned = False

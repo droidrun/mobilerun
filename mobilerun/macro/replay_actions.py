@@ -1,24 +1,16 @@
 """Closed replay vocabulary and value-safe validation of persisted arguments."""
 
-from typing import Literal
-
 from mobilerun_core import AsyncDevice
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
 from mobilerun.macro.errors import MacroPreflightError
 from mobilerun.macro.models import MacroStep
-from mobilerun.macro.utils import has_masked_arguments
 
 
 class _Args(BaseModel):
     model_config = ConfigDict(
         extra="forbid", strict=True, allow_inf_nan=False, hide_input_in_errors=True
     )
-
-
-class MaskedSecret(_Args):
-    secret: Literal["***"]
-    clear: bool = False
 
 
 class ExtensionCall(_Args):
@@ -43,7 +35,6 @@ _ARGUMENT_MODELS: dict[str, type[BaseModel]] = {
             "wait",
         )
     },
-    "type_secret": MaskedSecret,
     "extension_call": ExtensionCall,
 }
 
@@ -59,8 +50,6 @@ def validate_action(step: MacroStep) -> BaseModel:
     model = _ARGUMENT_MODELS.get(name)
     if model is None:
         raise MacroPreflightError(f"Unknown macro action at step {step.i}")
-    if model is not MaskedSecret and has_masked_arguments(inputs):
-        raise MacroPreflightError(f"Cannot replay redacted arguments at step {step.i}")
     try:
         arguments = model.model_validate(inputs)
     except ValidationError:

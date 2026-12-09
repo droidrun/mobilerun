@@ -20,10 +20,10 @@ PACKAGE = REPO_ROOT / "mobilerun"
 
 
 @pytest.mark.parametrize(
-    ("device_args", "lines", "expected"),
+    ("device_id", "lines", "expected"),
     [
         pytest.param(
-            ("86f8d29f12345678",),
+            "86f8d29f12345678",
             (
                 'data: {"type":"progress"}',
                 'data: {"step":3,"action":{"name":"click","args":{"index":10}}}',
@@ -32,19 +32,19 @@ PACKAGE = REPO_ROOT / "mobilerun"
             id="skip-empty-show-device",
         ),
         pytest.param(
-            (),
+            "12345678abcdef00",
             (
                 'data: {"type":"tool_execution", "tool_name":"click_at", "tool_args":{"x":540,"y":1200,"text":"sensitive"}}',
                 'data: {"type":"unknown", "token":"sensitive"}',
                 "data: not-json",
             ),
-            "unknown       · task  · step 1  tap (540, 1200) <redacted>",
-            id="redact-sensitive-ignore-invalid",
+            "12345678      · task  · step 1  tap (540, 1200)",
+            id="omit-payload-ignore-invalid",
         ),
     ],
 )
 def test_cloud_progress_reports_only_safe_actions(
-    device_args, lines, expected, caplog, monkeypatch
+    device_id, lines, expected, caplog, monkeypatch
 ):
     class Stream:
         async def __aenter__(self):
@@ -72,10 +72,10 @@ def test_cloud_progress_reports_only_safe_actions(
     monkeypatch.setattr(logging.getLogger("mobilerun"), "propagate", True)
     with caplog.at_level(logging.INFO, logger="mobilerun.actions"):
         phone = SimpleNamespace(
-            device_id=device_args[0] if device_args else "",
+            device_id=device_id,
             info=lambda: SimpleNamespace(backend="cloud"),
         )
-        operator = CloudTaskOperator(client=client, billing="paid")
+        operator = CloudTaskOperator(client=client)
         assert asyncio.run(operator.do(phone, "fake task")).success
     assert [record.message for record in caplog.records] == [expected]
 
@@ -109,7 +109,7 @@ def test_core_hook_never_logs_secret_input(caplog, monkeypatch) -> None:
 
     with caplog.at_level(logging.INFO, logger=logger.name):
         asyncio.run(run())
-    assert caplog.messages == ["type <redacted>"]
+    assert caplog.messages == ["type"]
     assert canary not in caplog.text
 
 
@@ -119,10 +119,10 @@ def test_core_hook_never_logs_secret_input(caplog, monkeypatch) -> None:
         (
             "type_secret",
             {"secret": "SECRET-INPUT-CANARY", "x": 12, "y": 34},
-            "type <redacted>",
+            "type",
         ),
         ("tap_element", {"element": {"text": "SECRET-ELEMENT"}}, "tap element"),
-        ("set_clipboard", {"value": "SECRET-CLIPBOARD"}, "set clipboard <redacted>"),
+        ("set_clipboard", {"value": "SECRET-CLIPBOARD"}, "set clipboard"),
         (
             "open_deep_link",
             {"deep_link": "https://example.invalid/?token=SECRET"},

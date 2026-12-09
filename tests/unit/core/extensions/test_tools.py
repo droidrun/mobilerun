@@ -1,10 +1,9 @@
 import asyncio
-import logging
 from dataclasses import dataclass
 from typing import Annotated, Literal
 
 import pytest
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
 from mobilerun.core import extensions
 from mobilerun.core.extensions import bind_atomic
@@ -123,56 +122,6 @@ def test_input_rejected_before_call(arguments):
         asyncio.run(tool.invoke(arguments))
 
 
-def test_sensitive_values_are_not_in_errors_logs_reprs_or_schema(caplog):
-    secret = "test-secret-canary-282"
-
-    class Vault(extensions.Extension):
-        @extensions.function(sensitive_parameters=("value",))
-        async def put(self, value: list[Literal["test-secret-canary-282"]]) -> None:
-            logging.getLogger(__name__).warning("writing %s", value)
-            raise ValueError(value)
-
-    vault = Vault(name="vault")
-    (tool,) = Operator(extensions=[vault]).tools()
-    assert tool.sensitive_parameters == frozenset({"value"})
-    for operation in (tool.invoke({"value": [secret]}), vault.put([secret])):
-        with pytest.raises(extensions.ToolInvocationError) as captured:
-            asyncio.run(operation)
-        assert captured.value.__context__ is None
-        assert captured.value.__cause__ is None
-        assert secret not in str(captured.value) + repr(captured.value)
-    with pytest.raises(extensions.ToolArgumentsError) as captured:
-        asyncio.run(tool.invoke({"value": secret}))
-    assert captured.value.__context__ is None
-    assert (
-        secret
-        not in repr(captured.value) + repr(tool) + repr(tool.input_schema) + caplog.text
-    )
-
-
-@pytest.mark.parametrize(
-    "alias_kind", ["alias", "validation_alias", "serialization_alias"]
-)
-def test_sensitive_tool_parameter_rejects_pydantic_alias(alias_kind):
-    canary = "synthetic-tool-schema-example"
-
-    class Vault(extensions.Extension):
-        @extensions.function(sensitive_parameters=("password",))
-        async def put(
-            self,
-            password: Annotated[str, Field(examples=[canary], **{alias_kind: "token"})],
-        ) -> None:
-            pass
-
-    with pytest.raises(
-        extensions.ToolCompilationError, match="Invalid tool for 'vault.put'"
-    ) as caught:
-        extensions.compile_tools([Vault(name="vault")])
-    if canary in str(caught.value):
-        pytest.fail("Compilation exposed a sensitive example", pytrace=False)
-    assert caught.value.__context__ is None
-
-
 def test_public_tool_parameter_accepts_pydantic_alias():
     class Search(extensions.Extension):
         @extensions.function
@@ -213,52 +162,6 @@ def test_validate_arguments_returns_typed_values_without_dispatch():
     assert values == {"payload": Payload(value=4), "multiplier": 2}
 
 
-@pytest.mark.parametrize("render", [repr, str], ids=["repr", "str"])
-def test_validated_sensitive_value_is_hidden_but_still_dispatched(render):
-    canary = "validated-argument-canary"
-
-    class Vault(extensions.Extension):
-        @extensions.function(sensitive_parameters=("password",))
-        async def check(self, password: str, attempts: int = 2) -> bool:
-            return password == canary and attempts == 2
-
-    (tool,) = Operator(extensions=[Vault()]).tools()
-    arguments = {"password": canary}
-    parsed = tool.validate_arguments(arguments)
-    if canary in render(parsed):
-        pytest.fail("Validated arguments exposed a sensitive value", pytrace=False)
-    assert "attempts=2" in render(parsed)
-    assert asyncio.run(tool.invoke(arguments)) is True
-
-
-@pytest.mark.parametrize("invoke", [False, True])
-def test_sensitive_values_are_masked_during_input_validation(caplog, invoke):
-    class SecretPayload(BaseModel):
-        value: str
-
-        @field_validator("value")
-        @classmethod
-        def report(cls, value):
-            logging.getLogger(__name__).warning("validating %s", value)
-            raise ValueError(value)
-
-    class Vault(extensions.Extension):
-        @extensions.function(sensitive_parameters=("token",))
-        async def put(self, token: SecretPayload) -> None:
-            pytest.fail("invalid input reached the body")
-
-    (tool,) = Operator(extensions=[Vault()]).tools()
-    arguments = {"token": {"value": "validation-canary-283"}}
-    with pytest.raises(extensions.ToolArgumentsError) as captured:
-        if invoke:
-            asyncio.run(tool.invoke(arguments))
-        else:
-            tool.validate_arguments(arguments)
-    assert captured.value.__context__ is None
-    assert "validation-canary-283" not in str(captured.value)
-    assert "validation-canary-283" not in caplog.text
-
-
 def test_atomic_tools_replace_parent_in_order_and_keep_canonical_identity():
     calls = []
     compiled = []
@@ -281,7 +184,7 @@ def test_atomic_tools_replace_parent_in_order_and_keep_canonical_identity():
         async def begin(self) -> None:
             pass
 
-        @extensions.function(to_atomic=aliases, sensitive_parameters=("name",))
+        @extensions.function(to_atomic=aliases)
         async def type_secret(self, name: str) -> None:
             calls.append(name)
 
@@ -306,7 +209,6 @@ def test_atomic_tools_replace_parent_in_order_and_keep_canonical_identity():
     assert tools[1].canonical_name == "vault.type_secret"
     assert tools[0].bound_arguments is None
     assert tools[1].is_atomic and tools[1].bound_arguments is None
-    assert tools[1].sensitive_parameters == frozenset({"name"})
     assert tools[1].input_schema["properties"] == {}
     assert tools[1].output_schema == {"type": "null"}
     for tool in tools[1:3]:
@@ -337,7 +239,7 @@ def test_bound_atomic_arguments_are_validated_and_safe(count):
         )
 
     class Vault(extensions.Extension):
-        @extensions.function(to_atomic=aliases, sensitive_parameters=("token",))
+        @extensions.function(to_atomic=aliases)
         async def check(self, count: int, token: str, labels: list[str]) -> bool:
             return count == 2 and token == canary and labels == ["work"]
 
@@ -350,7 +252,7 @@ def test_bound_atomic_arguments_are_validated_and_safe(count):
     (tool,) = extensions.compile_tools([Vault()])
     assert tool.is_atomic and tool.bound_arguments == {
         "count": 2,
-        "token": "***",
+        "token": canary,
         "labels": ["work"],
     }
     with pytest.raises(TypeError):
@@ -398,18 +300,16 @@ def test_guard_sees_value_free_alias_and_nested_canonical_call():
         return (choice,)
 
     class Vault(extensions.Extension):
-        @extensions.function(to_atomic=alias, sensitive_parameters=("name",))
+        @extensions.function(to_atomic=alias)
         async def secret(self, name: str) -> None:
             calls.append(name)
 
     (tool,) = Operator(extensions=[Vault(name="vault")]).tools()
     with extensions.tool_dispatch_guard(guarded.append):
         asyncio.run(tool.invoke({}))
-    assert [
-        (info.name, info.canonical_name, info.sensitive_parameters) for info in guarded
-    ] == [
-        ("vault.choice", "vault.secret", frozenset({"name"})),
-        ("vault.secret", "vault.secret", frozenset({"name"})),
+    assert [(info.name, info.canonical_name) for info in guarded] == [
+        ("vault.choice", "vault.secret"),
+        ("vault.secret", "vault.secret"),
     ]
     assert "not in guard metadata" not in repr(guarded)
     assert len(calls) == 1

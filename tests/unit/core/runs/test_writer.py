@@ -14,7 +14,7 @@ def record():
     from mobilerun.models import DeviceInfo, RunRecord
 
     return RunRecord(
-        schema_version=2,
+        schema_version=3,
         run_id="run-1",
         kind="recording",
         device=DeviceInfo(platform="android", identifier="fake"),
@@ -26,7 +26,7 @@ def _step(i=1, ok=True):
     from mobilerun.models import RunStep
 
     return RunStep(
-        schema_version=2,
+        schema_version=3,
         i=i,
         started_at=datetime.now(timezone.utc),
         finished_at=datetime.now(timezone.utc),
@@ -34,6 +34,20 @@ def _step(i=1, ok=True):
         ok=ok,
         by="script",
     )
+
+
+def test_schema_two_run_records_are_rejected(record):
+    from pydantic import ValidationError
+
+    from mobilerun.models import RunRecord, RunStep
+
+    for model, payload in (
+        (RunRecord, record.model_dump()),
+        (RunStep, _step().model_dump()),
+    ):
+        payload["schema_version"] = 2
+        with pytest.raises(ValidationError):
+            model.model_validate(payload)
 
 
 def test_writer_starts_lazily_commits_rows_and_atomically_finishes(record, tmp_path):

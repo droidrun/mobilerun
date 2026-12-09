@@ -10,11 +10,9 @@ rotating, and SOCKS5 products inherit the same status implementation.
 ```python
 from mobilerun_core import ConnectProxyRef
 
-from mobilerun.clients.cloud.billing.policy import require
 from mobilerun.core.proxy import CloudFixedProxy
 
 # This can incur per-minute charges. `run` must also have an approval gate.
-require("AsyncMobilerun.create_cloud", None)
 phone = await run.create_cloud(proxy=ConnectProxyRef("my-connect-id"), plan="minute")
 
 # Wrap only when you want the extension tools.
@@ -60,8 +58,7 @@ If purchase raises `PaymentRequired`, `await error.wait_until_paid(...)` returns
 the owned extension without another purchase.
 Use `purchase_connect_proxy(...)` for a persistent purchase and
 `release_connect_proxy(id)` for explicit release. The purchase result carries a
-`ref` you can pass to `device.set_proxy()` without rebuilding it. `no_commerce`
-blocks purchases.
+`ref` you can pass to `device.set_proxy()` without rebuilding it.
 
 For raw SDK responses and individual catalogue pages, use the
 [bound Proxies adapter](../../clients/cloud/README.md). Prefer the account

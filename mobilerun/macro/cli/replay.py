@@ -11,8 +11,8 @@ from typing import Any, NotRequired, TypedDict, TypeVar, Unpack, cast
 import click
 
 from mobilerun.cli.base import render
-from mobilerun.cli.base.billing import confirm_paid_action
 from mobilerun.cli.base.menu import is_interactive
+from mobilerun.cli.base.safety import confirm_paid_action
 from mobilerun.cli.devices.base.selection import open_client
 from mobilerun.cli.devices.utils.approval import AsyncHitlGate, cli_hitl_gate
 from mobilerun.cli.devices.utils.connection.default import device_target
@@ -211,7 +211,7 @@ def _action_summary(step: MacroStep) -> str:
     """Preview the operation without displaying snapshots or free-form payloads."""
     kind = step.action.name
     if kind in {"type_secret", "type", "extension_call"}:
-        return f"{kind} [redacted]"
+        return kind
     fields = {
         "tap": ("x", "y"),
         "swipe": ("x1", "y1", "x2", "y2", "ms"),
@@ -278,7 +278,7 @@ def run_replay(
     identifier, kind = device_target(target, settings, device_kind)
     if not identifier and not is_interactive():
         raise click.UsageError(
-            "Pass DEVICE or --device, or set a default with `mobilerun device connect`."
+            "Pass DEVICE or --device, or set a default with `mobilerun device set-default`."
         )
 
     async def execute() -> ExecutionResult[Any]:

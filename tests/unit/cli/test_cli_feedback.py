@@ -85,24 +85,38 @@ def test_http_rate_limit_renders_only_safe_retry_after(retry_after, visible):
     assert "private-data" not in message
 
 
-def test_http_validation_details_are_bounded_and_never_echo_values():
+def test_http_validation_errors_show_reason_but_not_input_field():
     request = httpx.Request("POST", "https://example.invalid/")
     response = httpx.Response(
         422,
         request=request,
         json={
-            "detail": [
-                {"type": "missing", "msg": "private-data", "input": "private-data"}
+            "errors": [
+                {
+                    "loc": ["body", "country"],
+                    "msg": "invalid country",
+                    "input": "private-data",
+                }
             ]
-            * 30
         },
     )
     error = httpx.HTTPStatusError("private-data", request=request, response=response)
     message = safe_error_message(error)
-    assert "required field is missing" in message
-    assert "more" in message
+    assert "body.country: invalid country" in message
     assert len(message) < 400
     assert "private-data" not in message
+
+
+def test_raw_http_validation_uses_server_reason_even_in_debug(capsys):
+    request = httpx.Request("POST", "https://example.invalid/")
+    response = httpx.Response(400, request=request, json={"detail": "Invalid country"})
+    error = httpx.HTTPStatusError(
+        "raw-private-error", request=request, response=response
+    )
+    render_error(error, debug=True)
+    message = capsys.readouterr().err
+    assert "Invalid country" in message
+    assert "raw-private-error" not in message
 
 
 @pytest.mark.parametrize("wrapper", ["group", "cause", "context", "cycle"])

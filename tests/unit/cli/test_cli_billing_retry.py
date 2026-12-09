@@ -1,10 +1,9 @@
-"""Ensure CLI consent never retries a refused purchase with higher billing."""
+"""Consent and one-attempt guarantees for chargeable CLI actions."""
 
 import asyncio
 import json
 import sys
 from contextlib import asynccontextmanager, contextmanager
-from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
@@ -16,10 +15,9 @@ from click.testing import CliRunner
 import mobilerun.cli.phone_number as number_cli
 from mobilerun.cli.app import cli as app
 from mobilerun.cli.base import safety
-from mobilerun.clients.cloud.billing import operations as operation_table
 from mobilerun.clients.cloud.resources import numbers
 from mobilerun.clients.cloud.transport import client as cloud_connection
-from mobilerun.models.billing import Billing
+from mobilerun.models.recording import RECORDING_SCHEMA_VERSION
 
 
 class TTYRunner(CliRunner):
@@ -37,59 +35,15 @@ class TTYRunner(CliRunner):
             yield streams
 
 
-def test_cli_billing_preflight_uses_operation_table(monkeypatch):
-    operations = dict(operation_table.OPERATIONS)
-    monkeypatch.setattr(
-        operation_table,
-        "OPERATIONS",
-        {
-            **operations,
-            "Numbers.send": replace(
-                operations["Numbers.send"],
-                label="Create number",
-                minimum=Billing.INCLUDED,
-            ),
-        },
-    )
-
-    def unexpected_dispatch(**kwargs):
-        pytest.fail("billing preflight must deny before dispatch")
-
-    monkeypatch.setattr(number_cli.number_send, "callback", unexpected_dispatch)
-    result = CliRunner().invoke(
-        app,
-        ["number", "send", "num", "+15550100", "hello", "--billing", "no_commerce"],
-    )
-
-    assert result.exit_code == 1, result.output
-    assert "Create number" in result.stderr
-    assert "--billing included" in result.stderr
-
-
 @pytest.mark.parametrize(
-    "command,plan,mode,override,interactive,yes,answer,runs,exit_code",
+    "command,plan,interactive,yes,answer,runs,exit_code",
     [
-        pytest.param(command, plan, *case)
-        for command, plan in (
-            ("number create", "rent"),
-            ("mailbox create", "rent"),
-            ("proxy buy", None),
-            ("number send", None),
-        )
-        for case in (
-            ("included", None, True, False, None, 0, 1),
-            ("included", None, False, True, None, 0, 1),
-            ("no_commerce", None, False, True, None, 0, 1),
-            ("no_commerce", "paid", False, True, None, 1, 0),
-        )
-    ]
-    + [
-        (command, "included", "paid", None, interactive, False, None, 1, 0)
+        (command, "included", interactive, False, None, 1, 0)
         for command in ("number create", "mailbox create")
         for interactive in (True, False)
     ]
     + [
-        (command, plan, "paid", None, interactive, yes, answer, runs, exit_code)
+        (command, plan, interactive, yes, answer, runs, exit_code)
         for command, plan in (
             ("number create", None),  # default auto can rent
             ("number create", "rent"),
@@ -107,12 +61,10 @@ def test_cli_billing_preflight_uses_operation_table(monkeypatch):
         )
     ],
 )
-def test_resource_cli_requires_billing_and_charge_consent(
+def test_resource_cli_requires_charge_consent(
     monkeypatch,
     command,
     plan,
-    mode,
-    override,
     interactive,
     yes,
     answer,
@@ -135,7 +87,8 @@ def test_resource_cli_requires_billing_and_charge_consent(
 
     @asynccontextmanager
     async def client(*args, **kwargs):
-        client_entries.append(kwargs["billing"])
+        assert "billing" not in kwargs
+        client_entries.append(True)
         yield NS(
             numbers=NS(create=mutate, retrieve=details, messages=NS(send=mutate)),
             mailboxes=NS(create=mutate, retrieve=details),
@@ -145,13 +98,12 @@ def test_resource_cli_requires_billing_and_charge_consent(
     async def confirm(message, *, default):
         mutate.assert_not_awaited()
         assert not client_entries
-        assert answer is not None, "unexpected billing prompt"
+        assert answer is not None, "unexpected charge prompt"
         assert "charges may apply" in message and default is False
         prompts.append(message)
         return answer
 
     monkeypatch.setattr(safety, "confirm_prompt_async", confirm)
-    monkeypatch.setenv("MOBILERUN_BILLING", mode)
     monkeypatch.setattr(cloud_connection, "cloud_client", client)
     args = command.split()
     if command == "number create":
@@ -166,7 +118,7 @@ def test_resource_cli_requires_billing_and_charge_consent(
             type="residential",
             billing_mode="paid",
         )
-        args += ["--country", "US"]
+        args += ["--country", "US", "--type", "residential"]
     elif command == "number send":
         mutate.return_value = NS(
             data=NS(
@@ -182,8 +134,6 @@ def test_resource_cli_requires_billing_and_charge_consent(
         args += ["number-id", "+15550100", "hello"]
     if plan is not None:
         args += ["--plan", plan]
-    if override is not None:
-        args += ["--billing", override]
 
     result = TTYRunner(interactive, interactive, interactive).invoke(
         app, [*args, *(["--yes"] if yes else [])]
@@ -191,21 +141,17 @@ def test_resource_cli_requires_billing_and_charge_consent(
     assert result.exit_code == exit_code, result.output
     assert len(prompts) == (answer is not None)
     assert mutate.await_count == runs
-    assert client_entries == [Billing.PAID] * (runs + details.await_count)
+    assert len(client_entries) == runs + details.await_count
     if plan == "included":
         assert mutate.await_args.kwargs["billing_preference"] == "included_only"
     if answer is False:
         assert "Cancelled" in result.stderr
-    elif exit_code and mode == "paid":
-        assert "without confirmation; pass --yes" in result.stderr
     elif exit_code:
-        assert "--billing paid" in result.stderr
-        assert 'billing="paid"' in result.stderr
-        assert "--yes" not in result.stderr
+        assert "without confirmation; pass --yes" in result.stderr
 
 
 @pytest.mark.parametrize("command", ["number create", "mailbox create"])
-def test_included_auto_never_retries_with_metered_billing(monkeypatch, command):
+def test_included_only_never_retries_with_rent(monkeypatch, command):
     from mobilerun.errors.cloud import IncludedCapacityUnavailable
 
     mutate = AsyncMock(
@@ -214,15 +160,14 @@ def test_included_auto_never_retries_with_metered_billing(monkeypatch, command):
     prompt = AsyncMock(return_value=True)
 
     @asynccontextmanager
-    async def client(*args, billing, **kwargs):
-        assert billing is Billing.INCLUDED
+    async def client(*args, **kwargs):
         yield NS(numbers=NS(create=mutate), mailboxes=NS(create=mutate))
 
     monkeypatch.setattr(cloud_connection, "cloud_client", client)
     monkeypatch.setattr(safety, "confirm_prompt_async", prompt)
     args = ["--country", "US"] if command.startswith("number") else []
     result = CliRunner().invoke(
-        app, [*command.split(), *args, "--billing", "included", "--yes"]
+        app, [*command.split(), *args, "--plan", "included", "--yes"]
     )
     assert result.exit_code == 1, result.output
     assert mutate.await_count == 1
@@ -230,13 +175,13 @@ def test_included_auto_never_retries_with_metered_billing(monkeypatch, command):
     prompt.assert_not_awaited()
 
 
-@pytest.mark.parametrize("mode", [Billing.PAID, Billing.INCLUDED, Billing.NO_COMMERCE])
-def test_typed_sms_records_one_explicit_schema_two_outcome(tmp_path, mode):
+@pytest.mark.parametrize("allowed", [True, False])
+def test_typed_sms_records_one_explicit_outcome(tmp_path, allowed):
     from contextlib import nullcontext
 
     from mobilerun.core.phone_number import CloudPhoneNumber
     from mobilerun.core.runs import ActionRecording
-    from mobilerun.errors.cloud import BillingRequired
+    from mobilerun.errors import CloudPermissionDenied
     from tests.support.devices import fake_device
     from tests.support.macro import read_run_steps
 
@@ -260,56 +205,40 @@ def test_typed_sms_records_one_explicit_schema_two_outcome(tmp_path, mode):
         )
     )
     sdk = NS(numbers=NS(messages=NS(send=send), cancel=release, retrieve=retrieve))
-    allowed = mode is Billing.PAID
+    if not allowed:
+        send.side_effect = CloudPermissionDenied(status=403)
 
     async def run():
         phone = fake_device()
         async with ActionRecording(phone, runs_dir=tmp_path) as rec:
-            async with CloudPhoneNumber(
-                "number-id", billing=mode, client=sdk
-            ) as number:
-                with nullcontext() if allowed else pytest.raises(BillingRequired):
+            async with CloudPhoneNumber("number-id", client=sdk) as number:
+                with nullcontext() if allowed else pytest.raises(CloudPermissionDenied):
                     async with rec.extension_call(
-                        "sms.send", {"to": "***", "text": "***"}
+                        "sms.send", {"to": "5550100", "text": "hello"}
                     ):
                         await number.send("5550100", "hello")
         return rec.run_dir
 
     (row,) = read_run_steps(asyncio.run(run()))
-    assert row.schema_version == 2 and row.ok is allowed
+    assert row.schema_version == RECORDING_SCHEMA_VERSION and row.ok is allowed
     assert row.action.name == "extension_call"
     assert row.action.scope == "extension"
     assert row.action.arguments == {
         "name": "sms.send",
-        "arguments": {"to": "***", "text": "***"},
+        "arguments": {"to": "5550100", "text": "hello"},
     }
-    if allowed:
-        send.assert_awaited_once_with("number-id", to="5550100", body="hello")
-    else:
-        send.assert_not_awaited()
+    send.assert_awaited_once_with("number-id", to="5550100", body="hello")
     release.assert_not_awaited()
 
 
-@pytest.mark.parametrize(
-    "mode,plan,error",
-    [
-        ("paid", "auto", "without confirmation; pass --yes"),
-        ("included", "rent", "--billing paid"),
-        ("no_commerce", "auto", "--billing included"),
-    ],
-)
-def test_number_create_json_refuses_without_country_lookup(
-    monkeypatch, mode, plan, error
-):
+def test_number_create_json_refuses_without_country_lookup(monkeypatch):
     countries = AsyncMock(side_effect=AssertionError("unexpected country lookup"))
     monkeypatch.setattr(numbers.Numbers, "countries", countries)
 
-    result = TTYRunner(True, True, False).invoke(
-        app, ["number", "create", "--billing", mode, "--plan", plan, "--json"]
-    )
+    result = TTYRunner(True, True, False).invoke(app, ["number", "create", "--json"])
 
     assert result.exit_code == 1
-    assert error in result.stderr
+    assert "without confirmation; pass --yes" in result.stderr
     assert result.stdout == ""
     countries.assert_not_called()
 
@@ -337,7 +266,7 @@ def test_number_create_json_picker_runs_before_confirmation_on_stderr(
 
     async def create(**kwargs):
         events.append("create")
-        assert kwargs["country"] == "us" and kwargs["billing_preference"] == "rent"
+        assert kwargs["country"] == "US" and kwargs["billing_preference"] == "rent"
         return NS(data=NS(number_id="num", state="active", checkout_url=None))
 
     monkeypatch.setattr(safety, "confirm_prompt_async", confirm)
@@ -346,7 +275,6 @@ def test_number_create_json_picker_runs_before_confirmation_on_stderr(
 
     @asynccontextmanager
     async def client(*args, **kwargs):
-        assert kwargs["billing"] is Billing.PAID
         yield NS(
             numbers=NS(
                 create=create,
@@ -359,7 +287,7 @@ def test_number_create_json_picker_runs_before_confirmation_on_stderr(
 
     monkeypatch.setattr(cloud_connection, "cloud_client", client)
     result = TTYRunner(True, stdout_tty, True).invoke(
-        app, ["number", "create", "--plan", "rent", "--billing", "paid", "--json"]
+        app, ["number", "create", "--plan", "rent", "--json"]
     )
 
     assert result.exit_code == 0, result.output
