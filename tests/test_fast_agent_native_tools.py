@@ -446,3 +446,84 @@ def test_delegated_actions_without_native_ids_stay_a_valid_native_exchange():
         for message in shared_state.message_history
         for block in message.blocks
     )
+
+
+def test_explicit_native_tool_calling_enables_native_for_chat_completions_llms():
+    result, responder, registry, _ = _run(
+        [_reply("Tap it.", _call("call_1", "click", {"index": 3})), _complete()],
+        native=False,
+        tool_calling="native",
+        native_tool_api="chat_completions",
+    )
+
+    assert result["success"] is True
+    assert registry.executed[0] == ("click", {"index": 3})
+    first_messages, first_kwargs = responder.requests[0]
+    assert first_messages[0].content == "native"
+    assert first_kwargs == {
+        "tools": [
+            {
+                "type": "function",
+                "function": {
+                    "name": "click",
+                    "description": "Tap an element.",
+                    "parameters": CLICK_PARAMETERS,
+                },
+            }
+        ],
+        "tool_choice": "auto",
+        "parallel_tool_calls": True,
+    }
+
+
+def test_explicit_native_tool_calling_rejects_non_llm_selector():
+    from selector_helpers import StubSelector
+
+    with pytest.raises(ValueError, match="requires an LLM"):
+        _run(
+            [],
+            tool_calling="native",
+            selector=lambda _llm: StubSelector(),
+        )
+
+
+def test_explicit_native_tool_calling_rejects_mixed_native_tool_apis():
+    from mobilerun.agent.selectors import FallbackSelector
+
+    responses_llm = SimpleNamespace(
+        supports_native_tool_calls=True, native_tool_api="responses"
+    )
+    chat_llm = SimpleNamespace(
+        supports_native_tool_calls=False, native_tool_api="chat_completions"
+    )
+
+    with pytest.raises(ValueError, match="native_tool_api"):
+        _run(
+            [],
+            tool_calling="native",
+            selector=lambda _llm: FallbackSelector(
+                LlamaIndexLLMSelector(responses_llm),
+                [LlamaIndexLLMSelector(chat_llm)],
+            ),
+        )
+
+
+def test_openai_like_uses_chat_completions_without_auto_opt_in():
+    from mobilerun.agent.fast_agent.native_tools import (
+        native_tool_api_for,
+        native_tool_kwargs,
+    )
+    from mobilerun.agent.utils.llm_picker import load_llm
+
+    llm = load_llm(
+        "OpenAILike",
+        model="qwen3-vl",
+        api_base="http://localhost:8000/v1",
+        api_key="stub",
+    )
+    assert type(llm).__name__ == "OpenAILike"
+    assert not getattr(llm, "supports_native_tool_calls", False)
+    assert native_tool_api_for(llm) == "chat_completions"
+    kwargs = native_tool_kwargs(llm, [CLICK_SPEC], parallel=True)
+    assert kwargs["tool_choice"] == "auto"
+    assert kwargs["tools"][0]["function"]["name"] == "click"

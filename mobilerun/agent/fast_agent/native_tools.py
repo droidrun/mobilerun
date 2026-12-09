@@ -18,11 +18,22 @@ from mobilerun.agent.fast_agent.xml_parser import (
 )
 
 
+def native_tool_api_for(llm: Any) -> str:
+    """Return the native tool wire format for an LLM ('responses' or 'chat_completions')."""
+    api = getattr(llm, "native_tool_api", None)
+    if api:
+        return api
+    class_name_fn = getattr(llm, "class_name", None)
+    if callable(class_name_fn) and class_name_fn() in {"OpenAILike", "OpenRouter"}:
+        return "chat_completions"
+    return "responses"
+
+
 def native_tool_kwargs(
     llm: Any, specs: List[Dict[str, Any]], parallel: bool
 ) -> Dict[str, Any]:
     """Build the request arguments that send tools to the LLM."""
-    if getattr(llm, "native_tool_api", "responses") == "chat_completions":
+    if native_tool_api_for(llm) == "chat_completions":
         return {
             "tools": [
                 {
