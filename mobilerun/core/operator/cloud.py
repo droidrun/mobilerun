@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 
 
 class CloudAgentOperator(Operator):
-    """Submit tasks through a borrowed SDK client for an existing cloud phone."""
+    """Submit tasks for an existing cloud phone, optionally using a borrowed client."""
 
     def __init__(
         self,
@@ -180,7 +180,11 @@ class CloudAgentOperator(Operator):
             else timeout
         )
         if type(execution_timeout) is int:
-            timeout = max(timeout, execution_timeout + 60)
+            timeout = max(
+                timeout,
+                execution_timeout
+                + settings.MOBILERUN_CLOUD_TASK_RESPONSE_MARGIN_SECONDS,
+            )
         task_id = "unknown"
         deadline = asyncio.timeout(timeout)
         try:
@@ -260,15 +264,18 @@ class CloudAgentOperator(Operator):
                 timeout=timeout,
             ) from exc
 
+    def _warn(self, message: str) -> None:
+        logger.warning("%s", message)
+        if self._on_task_warning is not None:
+            try:
+                self._on_task_warning(message)
+            except Exception:
+                logger.warning("Cloud task warning callback failed")
+
     async def _stop(self, task_id: str) -> asyncio.CancelledError | None:
         if task_id == "unknown":
             message = "A cloud task may have started; check the Mobilerun dashboard."
-            logger.warning("%s", message)
-            if self._on_task_warning is not None:
-                try:
-                    self._on_task_warning(message)
-                except Exception:
-                    logger.warning("Cloud task warning callback failed")
+            self._warn(message)
             return None
 
         async def stop_with_timeout() -> None:
@@ -285,12 +292,7 @@ class CloudAgentOperator(Operator):
                 f"Could not confirm cloud task {task_id} stopped; "
                 f"run `mobilerun task stop {shlex.quote(task_id)}`."
             )
-            logger.warning("%s", message)
-            if self._on_task_warning is not None:
-                try:
-                    self._on_task_warning(message)
-                except Exception:
-                    logger.warning("Cloud task warning callback failed")
+            self._warn(message)
 
         # Keep waiting for the bounded stop even if the caller is cancelled again.
         cleanup = asyncio.create_task(stop_with_timeout())

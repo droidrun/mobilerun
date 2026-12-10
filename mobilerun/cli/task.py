@@ -78,14 +78,18 @@ async def run(
             if not is_interactive():
                 raise click.UsageError("Pass DEVICE in non-interactive mode.")
     if device_id is not None:
-        await confirm_paid_action(f"Run cloud task on {device_id}", yes=yes)
+        await confirm_paid_action(
+            f"Run cloud task on {device_id}: {instruction}", yes=yes
+        )
     async with open_client(
         base_url=base_url, cloud=True, hitl_gate=cli_hitl_gate(yes=yes)
     ) as session:
         if device_id is None:
             with redirect_stdout(sys.stderr) if as_json else nullcontext():
                 device_id = (await pick_device(session, "cloud")).device_id
-            await confirm_paid_action(f"Run cloud task on {device_id}", yes=yes)
+            await confirm_paid_action(
+                f"Run cloud task on {device_id}: {instruction}", yes=yes
+            )
         device = await session.connect(device_id, backend="cloud")
         operator = CloudAgentOperator(
             base_url=base_url,
@@ -108,6 +112,8 @@ async def run(
         click.echo(json.dumps(result.model_dump(mode="json", exclude_none=True)))
     else:
         render.kv((("Success", result.success), ("Answer", result.answer or "")))
+    if not result.success:
+        raise click.exceptions.Exit(1)
 
 
 @asynccontextmanager

@@ -20,6 +20,24 @@ URL = "https://agent.example.invalid/choose"
 DONE = {"done": True, "success": True, "answer": "complete"}
 
 
+def test_borrowed_recorder_requires_operator_extensions(tmp_path):
+    phone = fake_device()
+    extension = Extension(name="missing")
+    recorder = ActionRecording(phone, runs_dir=tmp_path)
+    operator = RemoteAgentOperator(URL, extensions=[extension], recorder=recorder)
+    with pytest.raises(ValueError, match="missing"):
+        operator.check(phone)
+
+
+@pytest.mark.anyio
+async def test_element_tap_not_advertised_without_ui_tree():
+    async with remote(DONE) as (client, requests):
+        await RemoteAgentOperator(
+            URL, client=client, record=False, include=("tools",)
+        ).do(fake_device(), "go")
+    assert "tap_element" not in {tool["name"] for tool in requests[0]["tools"]}
+
+
 @asynccontextmanager
 async def remote(*replies):
     requests = []

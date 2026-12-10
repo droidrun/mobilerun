@@ -193,7 +193,8 @@ def test_run_forwards_options_and_keeps_json_stdout_clean(cli, monkeypatch):
             calls.append((device.device_id, instruction, kwargs))
             self.started("task-1")
             return SimpleNamespace(
-                model_dump=lambda **kw: {"success": True, "answer": "done"}
+                success=True,
+                model_dump=lambda **kw: {"success": True, "answer": "done"},
             )
 
     monkeypatch.setattr(cli, "open_client", open_client)
@@ -281,6 +282,33 @@ def test_run_requires_confirmation_noninteractively(cli, monkeypatch):
     assert "pass --yes" in str(result.exception) or "pass --yes" in result.output
 
 
+@pytest.mark.parametrize("as_json", [False, True])
+def test_run_unsuccessful_task_exits_one_after_output(cli, monkeypatch, as_json):
+    @asynccontextmanager
+    async def open_client(**kwargs):
+        yield SimpleNamespace(connect=AsyncMock(return_value=object()))
+
+    class Operator:
+        def __init__(self, **kwargs):
+            pass
+
+        async def do(self, *args, **kwargs):
+            return SimpleNamespace(
+                success=False,
+                answer="failed task",
+                model_dump=lambda **kw: {"success": False, "answer": "failed task"},
+            )
+
+    monkeypatch.setattr(cli, "open_client", open_client)
+    monkeypatch.setattr(cli, "CloudAgentOperator", Operator)
+    args = ["run", "phone", "go", "--yes"]
+    if as_json:
+        args.append("--json")
+    result = CliRunner().invoke(cli.task, args)
+    assert result.exit_code == 1
+    assert "failed task" in result.stdout
+
+
 def test_run_confirms_before_start(cli, monkeypatch):
     prompt = AsyncMock(return_value=False)
     monkeypatch.setattr(safety, "can_prompt", lambda stream: True)
@@ -288,7 +316,7 @@ def test_run_confirms_before_start(cli, monkeypatch):
     result = CliRunner().invoke(cli.task, ["run", "phone", "go"])
     assert result.exit_code != 0
     prompt.assert_awaited_once_with(
-        "Run cloud task on phone (charges may apply)?", default=False
+        "Run cloud task on phone: go (charges may apply)?", default=False
     )
 
 
@@ -312,7 +340,9 @@ def test_json_picker_uses_stderr_for_interactivity_and_prompt(cli, monkeypatch):
             pass
 
         async def do(self, *args, **kwargs):
-            return SimpleNamespace(model_dump=lambda **kw: {"success": True})
+            return SimpleNamespace(
+                success=True, model_dump=lambda **kw: {"success": True}
+            )
 
     monkeypatch.setattr(cli, "open_client", open_client)
     monkeypatch.setattr(cli, "CloudAgentOperator", Operator)

@@ -112,9 +112,15 @@ class RemoteAgentOperator(Operator):
         self._client = client
 
     def check(self, device: AsyncDevice) -> None:
-        """A borrowed recorder must use the exact same device handle."""
+        """Validate the device and extensions of a borrowed recorder."""
         if self._recorder is not None and self._recorder.device is not device:
             raise ValueError("A borrowed recorder must use the same device")
+        if self._recorder is not None:
+            for extension in self.extensions:
+                if extension not in self._recorder.extensions:
+                    raise ValueError(
+                        f"Borrowed recorder is missing extension {extension.name}"
+                    )
 
     async def _execute(
         self,
@@ -149,7 +155,10 @@ class RemoteAgentOperator(Operator):
             for name, spec in device.native_actions().items()
             if not spec.protected_parameters
             and device.supports(name)
-            and (name != "tap_element" or device.state_provider.tree_supported)
+            and (
+                name != "tap_element"
+                or ("ui_tree" in self._include and device.state_provider.tree_supported)
+            )
         }
         common: dict[str, object] = {"task": instruction}
         if "tools" in self._include:

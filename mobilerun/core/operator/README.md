@@ -44,7 +44,8 @@ Both accept optional `llm_model`, `vision`, `reasoning`, and `execution_timeout`
 (seconds). Unset options are omitted; the API decides defaults and limits.
 `execution_timeout` controls the server run; `timeout` limits the local wait.
 The local wait is extended when necessary to cover `execution_timeout` plus
-60 seconds for the response and final status.
+`MOBILERUN_CLOUD_TASK_RESPONSE_MARGIN_SECONDS` (default 60 seconds) for the
+response and final status.
 For a negative verdict or a missing verdict, `expect()` raises
 `ExpectationFailed` or `ExpectationInconclusive`, respectively.
 
@@ -139,7 +140,7 @@ Each decision is a JSON `POST` to the exact URL (no redirects or retries):
   "tools": [{"name": "tap", "description": "Tap at the given screen coordinates.", "input_schema": {"type": "object", "properties": {"x": {"type": "integer"}, "y": {"type": "integer"}}, "required": ["x", "y"]}}],
   "screen": {"ui_tree": "Current UI elements…", "screenshot": null, "focused_app": "example.app"},
   "context": [],
-  "last_result": {"action": "tap", "ok": true, "error": null}
+  "last_result": {"action": "tap", "ok": true, "error": null, "result": null}
 }
 ```
 
@@ -154,7 +155,8 @@ Reply with `{"action":"tap","arguments":{"x":12,"y":34}}` (use `{}` for
 no arguments) or `{"done":true,"success":true,"answer":"Inventory opened"}`.
 Unknown actions and bad arguments are reported in the next `last_result`.
 Successful tool results appear in `last_result.result` when JSON-serializable;
-unserializable results, including `Secret`, are omitted. Decisions must contain
+tools returning non-JSON values, including `Secret`, are reported as failed steps.
+Decisions must contain
 exactly the fields shown above with the indicated types; malformed decisions end
 the run without dispatching an action.
 Non-2xx replies end the run with the HTTP status and standard reason phrase;
