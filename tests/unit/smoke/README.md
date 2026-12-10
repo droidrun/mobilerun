@@ -25,7 +25,7 @@ tests use explicit commands such as `mobilerun device cloud status` and
 `test_cloud_devices.py::test_paid_cloud_create_lifecycle` creates a billable
 phone and resets it; `test_auto_create_and_terminate` also creates a billable
 minute phone. Collect only until explicitly approved. The typed-output
-task smoke uses `CloudTaskOperator(client=..., extensions=...)` and checks
+task smoke uses `CloudAgentOperator(client=..., extensions=...)` and checks
 trajectory and screenshot reads by task ID after `do`. The `do`/`expect`
 pair submits two paid tasks. The timeout and cancellation cases each submit
 one paid task and check that it stopped. All use the borrowed phone, return

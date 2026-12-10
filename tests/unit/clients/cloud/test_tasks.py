@@ -24,7 +24,7 @@ from mobilerun.clients.cloud.transport.error_mapper import CloudErrorMapper
 from mobilerun.core.credentials import CloudCredentials, DictCredentials
 from mobilerun.core.extensions import Extension, function
 from mobilerun.core.mailbox import CloudMailbox
-from mobilerun.core.operator.cloud import CloudTaskOperator
+from mobilerun.core.operator.cloud import CloudAgentOperator
 from mobilerun.core.phone_number import CloudPhoneNumber
 from mobilerun.errors import (
     CloudAPIError,
@@ -71,7 +71,7 @@ def cloud_phone() -> AsyncDevice:
 def test_cloud_task_rejects_non_native_extensions(factory, cloud_phone, monkeypatch):
     execute = AsyncMock()
     monkeypatch.setattr(TaskResource, "run", execute)
-    operator = CloudTaskOperator(
+    operator = CloudAgentOperator(
         client=cast(AsyncMobilerun, SimpleNamespace()), extensions=[factory()]
     )
     with pytest.raises(OperatorNotSupported, match="non-cloud-native extensions"):
@@ -143,7 +143,7 @@ def test_cloud_operator_merges_only_opted_in_extensions(monkeypatch, cloud_phone
     monkeypatch.setattr(TaskResource, "run", run)
     service = Tasks()
     client = cast(AsyncMobilerun, SimpleNamespace(tasks=service))
-    operator = CloudTaskOperator(
+    operator = CloudAgentOperator(
         client=client,
         extensions=[Contribution(name="first"), Contribution(name="second")],
     )
@@ -164,7 +164,7 @@ def test_tool_errors_stay_wrapped_without_backend_details():
 
     async def scenario():
         extension = Failing()
-        operator = CloudTaskOperator(
+        operator = CloudAgentOperator(
             client=cast(AsyncMobilerun, SimpleNamespace()), extensions=[extension]
         )
         (tool,) = operator.tools()
@@ -292,13 +292,177 @@ def test_task_submission_uses_sdk_payload_contract():
     assert tuple(params) == ("self", "params")
 
 
+def test_execution_timeout_extends_default_wait(cloud_phone, monkeypatch):
+    original = asyncio.timeout
+    observed = []
+
+    def capture(seconds):
+        observed.append(seconds)
+        return original(seconds)
+
+    monkeypatch.setattr(asyncio, "timeout", capture)
+    tasks = Tasks()
+    asyncio.run(
+        CloudAgentOperator(client=SimpleNamespace(tasks=tasks)).do(
+            cloud_phone, "go", execution_timeout=2400
+        )
+    )
+    assert observed[0] > 2400
+
+
+@pytest.mark.parametrize("stage", ["submit", "rejected", "error"])
+def test_cancel_warns_when_remote_task_may_still_run(
+    stage, cloud_phone, caplog, monkeypatch
+):
+    monkeypatch.setattr(logging.getLogger("mobilerun"), "propagate", True)
+
+    async def scenario():
+        tasks = Tasks(block=True)
+        if stage == "submit":
+
+            async def submit(**kwargs):
+                tasks.started.set()
+                await asyncio.Event().wait()
+
+            tasks.run.side_effect = submit
+        elif stage == "rejected":
+            tasks.stop.return_value = SimpleNamespace(cancelled=False)
+        else:
+            tasks.stop.side_effect = RuntimeError("network")
+        warnings = []
+        operator = CloudAgentOperator(
+            client=SimpleNamespace(tasks=tasks), on_task_warning=warnings.append
+        )
+        pending = asyncio.create_task(operator.do(cloud_phone, "go"))
+        await tasks.started.wait()
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+        assert len(warnings) == 1
+        if stage == "submit":
+            assert "may have started" in warnings[0]
+            assert "dashboard" in warnings[0]
+        else:
+            assert "mobilerun task stop task-1" in warnings[0]
+        assert warnings[0] in caplog.text
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("method", ["do", "expect"])
+@pytest.mark.parametrize(
+    "options",
+    [
+        {},
+        {"llm_model": "custom-model"},
+        {"vision": False},
+        {"reasoning": True},
+        {"execution_timeout": 0},
+    ],
+)
+def test_operator_forwards_optional_task_options(method, options, cloud_phone):
+    tasks = Tasks()
+    tasks.get_status.return_value.output = {"passed": True, "reason": "verified"}
+    operator = CloudAgentOperator(client=SimpleNamespace(tasks=tasks))
+    asyncio.run(getattr(operator, method)(cloud_phone, "check", **options))
+    sent = tasks.run.await_args.kwargs
+    assert {key: sent[key] for key in options} == options
+    for key in {
+        "llm_model",
+        "vision",
+        "reasoning",
+        "execution_timeout",
+    } - options.keys():
+        assert key not in sent
+
+
+def test_operator_owns_factory_clients_but_not_borrowed(monkeypatch, cloud_phone):
+    tasks = Tasks()
+    closed = []
+
+    class Client:
+        def __init__(self):
+            self.tasks = tasks
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            closed.append(True)
+
+    created = []
+
+    def factory(api_key, base_url):
+        created.append((api_key, base_url))
+        return Client()
+
+    monkeypatch.setattr(
+        "mobilerun.clients.cloud.transport.client.cloud_client", factory
+    )
+    asyncio.run(
+        CloudAgentOperator(api_key="key", base_url="https://example.test").do(
+            cloud_phone, "go"
+        )
+    )
+    assert created and all(item == ("key", "https://example.test") for item in created)
+    assert len(closed) == len(created)
+    created.clear()
+    closed.clear()
+    asyncio.run(CloudAgentOperator(client=Client()).do(cloud_phone, "go"))
+    assert not created and not closed
+
+
+@pytest.mark.parametrize("borrowed", [True, False])
+@pytest.mark.parametrize("error", [RuntimeError, asyncio.CancelledError])
+def test_operator_client_ownership_on_submission_failure(
+    monkeypatch, cloud_phone, borrowed, error
+):
+    tasks = Tasks()
+    tasks.run.side_effect = error("failed")
+    closed = []
+
+    class Client:
+        def __init__(self):
+            self.tasks = tasks
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            closed.append(True)
+
+    monkeypatch.setattr(
+        "mobilerun.clients.cloud.transport.client.cloud_client", lambda *args: Client()
+    )
+    operator = CloudAgentOperator(client=Client() if borrowed else None)
+    with pytest.raises(error):
+        asyncio.run(operator.do(cloud_phone, "go"))
+    assert closed == ([] if borrowed else [True])
+
+
+def test_unknown_model_surfaces_validation_reason(cloud_phone):
+    tasks = Tasks()
+    response = httpx.Response(
+        422, request=httpx.Request("POST", "https://sdk.test/v1/tasks")
+    )
+    tasks.run.side_effect = APIStatusError(
+        "rejected", response=response, body={"detail": "Unknown model"}
+    )
+    with pytest.raises(CloudValidationError, match="Unknown model"):
+        asyncio.run(
+            CloudAgentOperator(client=SimpleNamespace(tasks=tasks)).do(
+                cloud_phone, "go", llm_model="unknown"
+            )
+        )
+
+
 def test_stream_output_and_lazy_artifacts(caplog, monkeypatch):
     monkeypatch.setattr(logging.getLogger("mobilerun"), "propagate", True)
 
     async def run():
         tasks = Tasks()
         with caplog.at_level("INFO", logger="mobilerun.actions"):
-            result = await CloudTaskOperator(
+            result = await CloudAgentOperator(
                 client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
             ).do(
                 SimpleNamespace(
@@ -348,7 +512,7 @@ def test_timeout_and_cancellation_stop_remote_task(cancel, stop_fails):
         if stop_fails:
             tasks.stop.side_effect = RuntimeError("stop unavailable")
         pending = asyncio.create_task(
-            CloudTaskOperator(
+            CloudAgentOperator(
                 client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
             ).do(
                 SimpleNamespace(
@@ -392,7 +556,7 @@ def test_remote_stop_completes_despite_cancellation_during_cleanup(
 
         tasks.stop.side_effect = stop
         pending = asyncio.create_task(
-            CloudTaskOperator(
+            CloudAgentOperator(
                 client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
             ).do(
                 SimpleNamespace(
@@ -442,7 +606,7 @@ def test_status_error_does_not_stop_remote_task(
         tasks = Tasks()
         tasks.get_status.side_effect = error
         with pytest.raises(expected) as caught:
-            await CloudTaskOperator(
+            await CloudAgentOperator(
                 client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
             ).do(
                 SimpleNamespace(
@@ -462,7 +626,7 @@ def test_keyboard_interrupt_stops_remote_task() -> None:
         tasks = Tasks()
         tasks.get_status.side_effect = KeyboardInterrupt
         with pytest.raises(KeyboardInterrupt):
-            await CloudTaskOperator(
+            await CloudAgentOperator(
                 client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
             ).do(
                 SimpleNamespace(
@@ -484,7 +648,7 @@ def test_local_credentials_rejected_before_any_api(monkeypatch, cloud_phone):
     async def run():
         vault = CloudCredentials(api_key="test")
         try:
-            operator = CloudTaskOperator(
+            operator = CloudAgentOperator(
                 client=cast(AsyncMobilerun, SimpleNamespace()),
                 extensions=[vault, DictCredentials({"secret": "value"}, name="local")],
             )
@@ -515,7 +679,7 @@ def test_vault_passes_only_references(monkeypatch, cloud_phone):
     async def run():
         vault = CloudCredentials(api_key="test")
         try:
-            operator = CloudTaskOperator(
+            operator = CloudAgentOperator(
                 client=cast(AsyncMobilerun, SimpleNamespace(tasks=Tasks())),
                 extensions=[vault],
             )
@@ -586,7 +750,7 @@ def test_real_sdk_stream_and_wire_credentials():
             base_url="https://sdk.test/v1",
             http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
         ) as client:
-            result = await CloudTaskOperator(
+            result = await CloudAgentOperator(
                 client=client, extensions=[References()]
             ).do(
                 SimpleNamespace(

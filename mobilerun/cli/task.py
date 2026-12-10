@@ -1,27 +1,113 @@
-"""Inspect and stop existing Mobilerun Cloud tasks."""
+"""Run, inspect and stop Mobilerun Cloud tasks."""
 
+import asyncio
 import json
+import sys
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext, redirect_stdout
+from typing import Any
 
 import click
 
 from mobilerun.cli.base import render
-from mobilerun.cli.base.menu import MenuGroup
+from mobilerun.cli.base.menu import MenuGroup, is_interactive
 from mobilerun.cli.base.run import coro
-from mobilerun.cli.base.safety import confirm_action_async
+from mobilerun.cli.base.safety import confirm_action_async, confirm_paid_action
+from mobilerun.cli.devices.base.selection import open_client
+from mobilerun.cli.devices.utils.approval import cli_hitl_gate
+from mobilerun.cli.devices.utils.connection.device import pick_device
 from mobilerun.clients.cloud.resources.tasks import Tasks
 from mobilerun.clients.cloud.transport import client as connection
+from mobilerun.core.operator.cloud import CloudAgentOperator
 from mobilerun.errors.cloud import (
     CloudAPIError,
     CloudAuthRequired,
     CloudResourceNotFound,
 )
+from mobilerun.models.results import ExecutionResult
 
 
 @click.group(cls=MenuGroup)
 def task() -> None:
-    """Inspect and stop cloud tasks."""
+    """Run, inspect and stop cloud tasks."""
+
+
+@task.command()
+@click.argument("args", nargs=-1, required=True, metavar="[DEVICE] INSTRUCTION")
+@click.option("--model", help="Model (default: decided by the API).")
+@click.option(
+    "--vision/--no-vision", default=None, help="Vision (default: decided by the API)."
+)
+@click.option(
+    "--reasoning/--no-reasoning",
+    default=None,
+    help="Reasoning (default: decided by the API).",
+)
+@click.option(
+    "--timeout",
+    type=int,
+    help="Execution timeout in seconds (default: decided by the API).",
+)
+@click.option(
+    "--max-steps", type=int, help="Maximum steps (default: decided by the API)."
+)
+@click.option("--yes", is_flag=True, help="Approve without prompting.")
+@click.option("--json", "as_json", is_flag=True, help="Output JSON.")
+@click.option("--base-url", help="Cloud API base URL.")
+@coro
+async def run(
+    args: tuple[str, ...],
+    model: str | None,
+    vision: bool | None,
+    reasoning: bool | None,
+    timeout: int | None,
+    max_steps: int | None,
+    yes: bool,
+    as_json: bool,
+    base_url: str | None,
+) -> None:
+    """Run INSTRUCTION on an existing cloud device; charges may apply."""
+    if len(args) > 2:
+        raise click.UsageError(
+            "Pass [DEVICE] INSTRUCTION; quote instructions with spaces."
+        )
+    device_id = args[0] if len(args) == 2 else None
+    instruction = args[-1]
+    if device_id is None:
+        with redirect_stdout(sys.stderr) if as_json else nullcontext():
+            if not is_interactive():
+                raise click.UsageError("Pass DEVICE in non-interactive mode.")
+    if device_id is not None:
+        await confirm_paid_action(f"Run cloud task on {device_id}", yes=yes)
+    async with open_client(
+        base_url=base_url, cloud=True, hitl_gate=cli_hitl_gate(yes=yes)
+    ) as session:
+        if device_id is None:
+            with redirect_stdout(sys.stderr) if as_json else nullcontext():
+                device_id = (await pick_device(session, "cloud")).device_id
+            await confirm_paid_action(f"Run cloud task on {device_id}", yes=yes)
+        device = await session.connect(device_id, backend="cloud")
+        operator = CloudAgentOperator(
+            base_url=base_url,
+            on_task_started=lambda task_id: click.echo(f"Task ID: {task_id}", err=True),
+            on_task_warning=lambda message: click.echo(f"Warning: {message}", err=True),
+        )
+        try:
+            result: ExecutionResult[Any] = await operator.do(
+                device,
+                instruction,
+                llm_model=model,
+                vision=vision,
+                reasoning=reasoning,
+                execution_timeout=timeout,
+                max_steps=max_steps,
+            )
+        except asyncio.CancelledError:
+            raise click.Abort() from None
+    if as_json:
+        click.echo(json.dumps(result.model_dump(mode="json", exclude_none=True)))
+    else:
+        render.kv((("Success", result.success), ("Answer", result.answer or "")))
 
 
 @asynccontextmanager

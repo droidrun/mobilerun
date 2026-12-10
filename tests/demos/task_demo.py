@@ -19,7 +19,7 @@ from mobilerun.clients.cloud.transport.client import (
     cloud_client,
     core_session,
 )  # noqa: E402
-from mobilerun.core.operator.cloud import CloudTaskOperator  # noqa: E402
+from mobilerun.core.operator.cloud import CloudAgentOperator  # noqa: E402
 from mobilerun.core.proxy import CloudRotatingProxy  # noqa: E402
 from tests.support.demo_cli import add_mode, run_live  # noqa: E402
 
@@ -74,7 +74,7 @@ async def main(yes: bool = False, plan: str | None = None) -> None:
             print("proxy country requested: US")
 
             # Step 2: Use the cloud task operator to open and check Settings.
-            operator = CloudTaskOperator(client=client)
+            operator = CloudAgentOperator(client=client)
             opened: ExecutionResult[BaseModel] = await operator.do(
                 phone, "Open the Settings app"
             )

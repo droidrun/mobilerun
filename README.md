@@ -175,7 +175,7 @@ Closing a newly created phone terminates it unless `keep=True`. Automatic termin
 
 ### Run an agent task
 
-Pass the phone to a concrete operator with `await operator.do(phone, "Open Settings")` or `await operator.expect(phone, "Settings is open")`. Supply extensions when constructing the operator. Use `CloudTaskOperator` for hosted tasks (see [Structured output](#structured-output)) or `AgentOperator` from the separate `mobilerun-agents` add-on for local execution.
+Pass the phone to a concrete operator with `await operator.do(phone, "Open Settings")` or `await operator.expect(phone, "Settings is open")`. Supply extensions when constructing the operator. Use `CloudAgentOperator` for hosted tasks (see [Structured output](#structured-output)) or `AgentOperator` from the separate `mobilerun-agents` add-on for local execution.
 
 **Cost:** cloud tasks can consume credits; local agent tasks can consume LLM tokens.
 
@@ -296,7 +296,7 @@ from pydantic import BaseModel
 from mobilerun_core import AsyncMobilerun
 
 from mobilerun.clients.cloud.transport.client import cloud_client
-from mobilerun.core.operator.cloud import CloudTaskOperator
+from mobilerun.core.operator.cloud import CloudAgentOperator
 
 class AndroidVersion(BaseModel):
     version: str
@@ -304,7 +304,7 @@ class AndroidVersion(BaseModel):
 async def structured(device_id: str):
     async with AsyncMobilerun() as run, cloud_client() as client:
         phone = await run.connect(device_id, backend="cloud")
-        operator = CloudTaskOperator(client=client)
+        operator = CloudAgentOperator(client=client)
         result = await operator.do(phone, "Find the Android version", output=AndroidVersion)
         return result.output
 ```

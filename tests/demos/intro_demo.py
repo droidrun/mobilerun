@@ -23,7 +23,7 @@ from mobilerun.clients.cloud.transport.client import (
 )  # noqa: E402
 from mobilerun.config.settings import get_settings  # noqa: E402
 from mobilerun.core.credentials import CloudCredentials, DictCredentials  # noqa: E402
-from mobilerun.core.operator.cloud import CloudTaskOperator  # noqa: E402
+from mobilerun.core.operator.cloud import CloudAgentOperator  # noqa: E402
 from mobilerun.core.proxy import CloudRotatingProxy  # noqa: E402
 from mobilerun.core.runs import ActionRecording  # noqa: E402
 from mobilerun.macro import MacroOperator, build_macro  # noqa: E402
@@ -315,7 +315,7 @@ async def main(*, serial: str | None = None, cloud_device: str | None = None) ->
         if AGENT:
             sdk = await stack.enter_async_context(cloud_client())
             local_operator = AgentOperator()
-            cloud_operator = CloudTaskOperator(client=sdk)
+            cloud_operator = CloudAgentOperator(client=sdk)
         print_skills()
 
         # Run both devices at once, keeping each device's demos in order.

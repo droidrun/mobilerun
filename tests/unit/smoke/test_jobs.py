@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from mobilerun.clients.cloud.resources.tasks import Tasks
 from mobilerun.clients.cloud.transport.client import cloud_client, core_session
-from mobilerun.core.operator.cloud import CloudTaskOperator
+from mobilerun.core.operator.cloud import CloudAgentOperator
 from mobilerun.errors import CloudTaskTimeout
 from tests.support.smoke_settings import CLOUD_ID
 
@@ -39,7 +39,7 @@ async def _task_phone() -> AsyncIterator[tuple[AsyncDevice, CloudSDK]]:
 def test_cloud_do_and_expect(cloud_ready):
     async def run():
         async with _task_phone() as (device, client):
-            operator = CloudTaskOperator(client=client, extensions=())
+            operator = CloudAgentOperator(client=client, extensions=())
             start = time.monotonic()
             result = await operator.do(device, "Open the Settings app", max_steps=3)
             print(
@@ -59,7 +59,7 @@ def test_cloud_do_and_expect(cloud_ready):
 def test_cloud_typed_output(cloud_ready):
     async def run():
         async with _task_phone() as (device, client):
-            operator = CloudTaskOperator(
+            operator = CloudAgentOperator(
                 client=client,
                 extensions=(),
                 on_task_started=lambda task_id: print(
@@ -96,7 +96,7 @@ def test_cloud_do_timeout_stops_task(cloud_ready, cancel):
                 print(f"task_id={task_id}", flush=True)
                 started.set()
 
-            operator = CloudTaskOperator(
+            operator = CloudAgentOperator(
                 client=client,
                 extensions=(),
                 on_task_started=task_started,

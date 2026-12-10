@@ -582,7 +582,7 @@ def test_task_demo_creates_minute_phone_and_closes(monkeypatch, capsys):
     def make_operator(*, client):
         return operator
 
-    monkeypatch.setattr(task_demo, "CloudTaskOperator", make_operator)
+    monkeypatch.setattr(task_demo, "CloudAgentOperator", make_operator)
     asyncio.run(task_demo.main(yes=True))
     assert phone_create.await_args.kwargs["name"] == "cloud-phone-demo"
     assert phone_create.await_args.kwargs["plan"] == "minute"

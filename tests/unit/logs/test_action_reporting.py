@@ -10,7 +10,7 @@ import pytest
 from mobilerun_core import ActionEvent, AsyncDevice, Secret
 
 from mobilerun.config.user_config import LoggingConfig
-from mobilerun.core.operator.cloud import CloudTaskOperator
+from mobilerun.core.operator.cloud import CloudAgentOperator
 from mobilerun.logs.actions import format_action
 from mobilerun.logs.handlers import VERBOSE, configure_logging, resolve_log_level
 from tests.support.devices import fake_device
@@ -75,7 +75,7 @@ def test_cloud_progress_reports_only_safe_actions(
             device_id=device_id,
             info=lambda: SimpleNamespace(backend="cloud"),
         )
-        operator = CloudTaskOperator(client=client)
+        operator = CloudAgentOperator(client=client)
         assert asyncio.run(operator.do(phone, "fake task")).success
     assert [record.message for record in caplog.records] == [expected]
 

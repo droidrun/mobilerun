@@ -37,7 +37,7 @@ class Fixture(Extension):
 tools = Operator(extensions=[Fixture(name="fixture")]).tools()
 ```
 
-The base `Operator` can compile tools but does not execute tasks. Use `CloudTaskOperator` for hosted tasks, `MacroOperator` for deterministic replay, or the separate `mobilerun-agents` add-on for local LLM execution. Hosted tasks can cost credits; local LLM calls can cost tokens.
+The base `Operator` can compile tools but does not execute tasks. Use `CloudAgentOperator` for hosted tasks, `MacroOperator` for deterministic replay, or the separate `mobilerun-agents` add-on for local LLM execution. Hosted tasks can cost credits; local LLM calls can cost tokens.
 
 ## Recording
 

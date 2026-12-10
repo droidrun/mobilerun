@@ -21,7 +21,7 @@ from mobilerun.clients.cloud.transport.client import (
 )  # noqa: E402
 from mobilerun.config.settings import get_settings  # noqa: E402
 from mobilerun.core.operator.base import Operator  # noqa: E402
-from mobilerun.core.operator.cloud import CloudTaskOperator  # noqa: E402
+from mobilerun.core.operator.cloud import CloudAgentOperator  # noqa: E402
 from tests.support.demo_cli import (
     UNREACHABLE,
     add_mode,
@@ -82,7 +82,7 @@ async def main(
         )
         devices = (
             ("local", local, local_operator()),
-            ("cloud", cloud, CloudTaskOperator(client=client)),
+            ("cloud", cloud, CloudAgentOperator(client=client)),
         )
         for _, device, _ in devices:
             await install_and_open(device)

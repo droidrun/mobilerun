@@ -18,7 +18,7 @@ from mobilerun.clients.cloud.transport import client
 from mobilerun.clients.cloud.transport import device_flow as deviceauth
 from mobilerun.clients.cloud.transport.device_flow import DeviceAuthorization
 from mobilerun.clients.local.login_store import LoginStore
-from mobilerun.core.operator.cloud import CloudTaskOperator
+from mobilerun.core.operator.cloud import CloudAgentOperator
 from mobilerun.errors.cloud import (
     CloudAuthenticationError,
     CloudConnectionError,
@@ -386,7 +386,7 @@ def test_progress_disconnect_polls_without_stopping():
         get_status=status,
         stop=stop,
     )
-    operator = CloudTaskOperator(client=SimpleNamespace(tasks=service))
+    operator = CloudAgentOperator(client=SimpleNamespace(tasks=service))
     phone = SimpleNamespace(
         device_id="phone", info=lambda: SimpleNamespace(backend="cloud")
     )

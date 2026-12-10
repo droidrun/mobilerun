@@ -2,7 +2,7 @@
 
 import sys
 from collections.abc import Callable, Sequence
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 from difflib import get_close_matches
 from typing import Any
 
@@ -82,7 +82,12 @@ class PromptingParameter(click.Parameter):
                 elif self.nargs == -1:
                     entries = []
                     while True:
-                        item = text_prompt(label).strip()
+                        with (
+                            redirect_stdout(sys.stderr)
+                            if ctx.params.get("as_json")
+                            else nullcontext()
+                        ):
+                            item = text_prompt(label).strip()
                         if not item:
                             if entries:
                                 break

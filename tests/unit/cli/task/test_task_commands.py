@@ -73,6 +73,19 @@ def test_status_prompts_for_missing_task_id(cli, remote, monkeypatch):
     remote[0].get_status.assert_awaited_once_with("prompted-id")
 
 
+def test_run_json_missing_instruction_prompt_does_not_write_stdout(cli, monkeypatch):
+    monkeypatch.setattr(menu, "is_interactive", lambda: True)
+
+    def prompt(label):
+        print("instruction prompt")
+        return ""
+
+    monkeypatch.setattr(menu, "text_prompt", prompt)
+    result = CliRunner().invoke(cli.task, ["run", "--json"])
+    assert result.stdout == ""
+    assert "instruction prompt" in result.stderr
+
+
 @pytest.mark.parametrize(
     "error,code,message",
     [
@@ -161,3 +174,209 @@ def test_stop_reports_rejected_cancellation(cli, remote):
     result = CliRunner().invoke(cli.task, ["stop", "abc", "--yes"])
     assert result.exit_code == 1
     assert "Task abc was not stopped" in result.stderr
+
+
+def test_run_forwards_options_and_keeps_json_stdout_clean(cli, monkeypatch):
+    calls = []
+
+    @asynccontextmanager
+    async def open_client(**kwargs):
+        yield SimpleNamespace(
+            connect=AsyncMock(return_value=SimpleNamespace(device_id="phone"))
+        )
+
+    class Operator:
+        def __init__(self, *, base_url, on_task_started, on_task_warning):
+            self.started = on_task_started
+
+        async def do(self, device, instruction, **kwargs):
+            calls.append((device.device_id, instruction, kwargs))
+            self.started("task-1")
+            return SimpleNamespace(
+                model_dump=lambda **kw: {"success": True, "answer": "done"}
+            )
+
+    monkeypatch.setattr(cli, "open_client", open_client)
+    monkeypatch.setattr(cli, "CloudAgentOperator", Operator)
+    result = CliRunner().invoke(
+        cli.task,
+        [
+            "run",
+            "phone",
+            "go",
+            "--model",
+            "x",
+            "--no-vision",
+            "--reasoning",
+            "--timeout",
+            "15",
+            "--max-steps",
+            "3",
+            "--yes",
+            "--json",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert calls == [
+        (
+            "phone",
+            "go",
+            {
+                "llm_model": "x",
+                "vision": False,
+                "reasoning": True,
+                "execution_timeout": 15,
+                "max_steps": 3,
+            },
+        )
+    ]
+    assert json.loads(result.stdout) == {"success": True, "answer": "done"}
+    assert "task-1" in result.stderr
+
+
+def test_run_omitted_options_and_picker(cli, monkeypatch):
+    calls = []
+
+    @asynccontextmanager
+    async def open_client(**kwargs):
+        yield SimpleNamespace(
+            connect=AsyncMock(return_value=SimpleNamespace(device_id="picked"))
+        )
+
+    class Operator:
+        def __init__(self, **kwargs):
+            pass
+
+        async def do(self, device, instruction, **kwargs):
+            calls.append((device.device_id, instruction, kwargs))
+            return SimpleNamespace(success=True, answer="done")
+
+    monkeypatch.setattr(cli, "open_client", open_client)
+    monkeypatch.setattr(cli, "CloudAgentOperator", Operator)
+    monkeypatch.setattr(cli, "is_interactive", lambda: True)
+    monkeypatch.setattr(
+        cli, "pick_device", AsyncMock(return_value=SimpleNamespace(device_id="picked"))
+    )
+    result = CliRunner().invoke(cli.task, ["run", "go", "--yes"])
+    assert result.exit_code == 0, result.output
+    assert calls == [
+        (
+            "picked",
+            "go",
+            {
+                "llm_model": None,
+                "vision": None,
+                "reasoning": None,
+                "execution_timeout": None,
+                "max_steps": None,
+            },
+        )
+    ]
+
+
+def test_run_requires_confirmation_noninteractively(cli, monkeypatch):
+    monkeypatch.setattr(safety, "can_prompt", lambda stream: False)
+    result = CliRunner().invoke(cli.task, ["run", "phone", "go"])
+    assert result.exit_code != 0
+    assert "pass --yes" in str(result.exception) or "pass --yes" in result.output
+
+
+def test_run_confirms_before_start(cli, monkeypatch):
+    prompt = AsyncMock(return_value=False)
+    monkeypatch.setattr(safety, "can_prompt", lambda stream: True)
+    monkeypatch.setattr(safety, "confirm_prompt_async", prompt)
+    result = CliRunner().invoke(cli.task, ["run", "phone", "go"])
+    assert result.exit_code != 0
+    prompt.assert_awaited_once_with(
+        "Run cloud task on phone (charges may apply)?", default=False
+    )
+
+
+def test_json_picker_uses_stderr_for_interactivity_and_prompt(cli, monkeypatch):
+    import sys
+
+    import click
+
+    @asynccontextmanager
+    async def open_client(**kwargs):
+        yield SimpleNamespace(
+            connect=AsyncMock(return_value=SimpleNamespace(device_id="picked"))
+        )
+
+    async def picker(*args):
+        click.echo("Pick a phone")
+        return SimpleNamespace(device_id="picked")
+
+    class Operator:
+        def __init__(self, **kwargs):
+            pass
+
+        async def do(self, *args, **kwargs):
+            return SimpleNamespace(model_dump=lambda **kw: {"success": True})
+
+    monkeypatch.setattr(cli, "open_client", open_client)
+    monkeypatch.setattr(cli, "CloudAgentOperator", Operator)
+    monkeypatch.setattr(cli, "is_interactive", lambda: sys.stdout is sys.stderr)
+    monkeypatch.setattr(cli, "pick_device", picker)
+    result = CliRunner().invoke(cli.task, ["run", "go", "--yes", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == {"success": True}
+    assert "Pick a phone" in result.stderr
+
+
+@pytest.mark.parametrize("stage", ["complete", "submit", "stop", "stop-error"])
+def test_run_real_operator_with_fake_sdk(cli, monkeypatch, stage):
+    import asyncio
+
+    from mobilerun_core import DeviceDescriptor
+
+    phone = SimpleNamespace(
+        device_id="phone", info=lambda: DeviceDescriptor("phone", "cloud")
+    )
+
+    @asynccontextmanager
+    async def open_client(**kwargs):
+        yield SimpleNamespace(connect=AsyncMock(return_value=phone))
+
+    @asynccontextmanager
+    async def attach(*args, **kwargs):
+        if stage in {"stop", "stop-error"}:
+            raise asyncio.CancelledError()
+        yield SimpleNamespace(iter_lines=lambda: lines())
+
+    async def lines():
+        if False:
+            yield ""
+
+    service = SimpleNamespace(
+        run=AsyncMock(return_value=SimpleNamespace(id="task-1")),
+        get_status=AsyncMock(
+            return_value=SimpleNamespace(
+                status="completed", succeeded=True, message="done", output=None, steps=1
+            )
+        ),
+        stop=AsyncMock(return_value=SimpleNamespace(cancelled=False)),
+        with_streaming_response=SimpleNamespace(attach=attach),
+    )
+    if stage == "submit":
+        service.run.side_effect = asyncio.CancelledError()
+    elif stage == "stop-error":
+        service.stop.side_effect = RuntimeError("network")
+
+    @asynccontextmanager
+    async def client(*args):
+        yield SimpleNamespace(tasks=service)
+
+    monkeypatch.setattr(cli, "open_client", open_client)
+    monkeypatch.setattr(connection, "cloud_client", client)
+    result = CliRunner().invoke(cli.task, ["run", "phone", "go", "--yes", "--json"])
+    service.run.assert_awaited_once_with(device_id="phone", task="go")
+    if stage == "complete":
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["success"] is True
+    else:
+        assert not result.stdout
+        if stage == "submit":
+            assert "may have started" in result.stderr and "dashboard" in result.stderr
+        else:
+            assert "mobilerun task stop task-1" in result.stderr

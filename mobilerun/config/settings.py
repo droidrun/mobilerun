@@ -108,6 +108,12 @@ class Settings(BaseSettings):
 
     # ── Run recording
 
+    MOBILERUN_REMOTE_AGENT_RUN_TIMEOUT_SECONDS: float = Field(300.0, gt=0, allow_inf_nan=False)  # fmt: skip
+    """Maximum seconds for a remote agent decision loop by default."""
+
+    MOBILERUN_REMOTE_AGENT_REQUEST_TIMEOUT_SECONDS: float = Field(30.0, gt=0, allow_inf_nan=False)  # fmt: skip
+    """Maximum wall-clock seconds for one remote agent request by default."""
+
     MOBILERUN_RUNS_DIR: Path | None = None
     """Run directory override. Defaults to <MOBILERUN_USER_CONFIG_DIR>/runs."""
 

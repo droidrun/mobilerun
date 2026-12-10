@@ -18,7 +18,7 @@ from mobilerun.clients.cloud.resources.tasks import Tasks as TaskResource
 from mobilerun.core.credentials import CloudCredentials, DictCredentials
 from mobilerun.core.extensions import Extension, function
 from mobilerun.core.operator import Operator
-from mobilerun.core.operator.cloud import CloudTaskOperator
+from mobilerun.core.operator.cloud import CloudAgentOperator
 from mobilerun.errors import (
     CloudResourceNotFound,
     CloudTaskTimeout,
@@ -154,7 +154,7 @@ def test_cloud_operator_polls_and_validates_output(monkeypatch, cloud_phone):
 
     monkeypatch.setenv("MOBILERUN_CLOUD_TASK_POLL_INTERVAL_SECONDS", "0")
     result = asyncio.run(
-        CloudTaskOperator(client=SimpleNamespace(tasks=Tasks())).do(
+        CloudAgentOperator(client=SimpleNamespace(tasks=Tasks())).do(
             cloud_phone,
             "t",
             output=ExampleOutput,
@@ -189,11 +189,27 @@ def test_cloud_operator_timeout_is_typed(cloud_phone):
 
     with pytest.raises(CloudTaskTimeout, match="task-timeout.*did not finish"):
         asyncio.run(
-            CloudTaskOperator(client=SimpleNamespace(tasks=Tasks())).do(
+            CloudAgentOperator(client=SimpleNamespace(tasks=Tasks())).do(
                 cloud_phone,
                 "t",
                 timeout=0,
             )
+        )
+
+
+def test_cloud_warning_callback_cannot_replace_timeout(cloud_phone):
+    def warning(message):
+        raise RuntimeError("callback failed")
+
+    class Tasks(StreamedTasks):
+        async def run(self, **kwargs):
+            await asyncio.Event().wait()
+
+    with pytest.raises(CloudTaskTimeout):
+        asyncio.run(
+            CloudAgentOperator(
+                client=SimpleNamespace(tasks=Tasks()), on_task_warning=warning
+            ).do(cloud_phone, "t", timeout=0.01)
         )
 
 
@@ -214,7 +230,7 @@ def test_cloud_operator_timeout_bounds_submit_and_status(slow_phase, cloud_phone
 
     with pytest.raises(CloudTaskTimeout):
         asyncio.run(
-            CloudTaskOperator(client=SimpleNamespace(tasks=Tasks())).do(
+            CloudAgentOperator(client=SimpleNamespace(tasks=Tasks())).do(
                 cloud_phone,
                 "t",
                 timeout=0.01,
@@ -237,7 +253,7 @@ def test_cloud_invalid_output_returns_failed_typed_result(cloud_phone):
             )
 
     result = asyncio.run(
-        CloudTaskOperator(client=SimpleNamespace(tasks=Tasks())).do(
+        CloudAgentOperator(client=SimpleNamespace(tasks=Tasks())).do(
             cloud_phone,
             "t",
             output=ExampleOutput,
@@ -469,7 +485,7 @@ async def test_cloud_do_rejects_pairing_from_cloud_native_override(
 
     extension = BoundExtension("bound", ())
     client = cast(AsyncMobilerun, SimpleNamespace(tasks=Tasks()))
-    operator = CloudTaskOperator(client=client, extensions=[extension])
+    operator = CloudAgentOperator(client=client, extensions=[extension])
 
     with pytest.raises(ExtensionBindError, match="bound to another handle"):
         await operator.do(cloud_phone, "noop")
@@ -487,7 +503,7 @@ async def test_cloud_vault_preflight_ignores_only_native_verbs(
     monkeypatch.setattr(cloud_phone, "supports", supports)
     target = {"same": cloud_phone, "different": fake_device()}.get(binding)
     vault = CloudCredentials(api_key="fake-api-key", device=target)
-    operator = CloudTaskOperator(
+    operator = CloudAgentOperator(
         client=cast(AsyncMobilerun, object()), extensions=[vault]
     )
     try:
@@ -537,7 +553,7 @@ async def test_cloud_do_submits_only_explicit_reference_inputs(
             CloudCredentialReference("other", "work"),
         ),
     )
-    operator = CloudTaskOperator(
+    operator = CloudAgentOperator(
         client=client,
         extensions=[first, second],
         on_task_started=started.append,
@@ -575,11 +591,11 @@ async def test_cloud_rejects_local_target_or_extensions_before_reading_inputs(
     client = cast(AsyncMobilerun, object())
     async with fake_device() as phone:
         with pytest.raises(OperatorNotSupported, match="is not a cloud device"):
-            await CloudTaskOperator(client=client, extensions=[native]).do(
+            await CloudAgentOperator(client=client, extensions=[native]).do(
                 phone, "noop"
             )
     with pytest.raises(OperatorNotSupported, match="local_only"):
-        await CloudTaskOperator(
+        await CloudAgentOperator(
             client=client, extensions=[native, Extension(name="local_only")]
         ).do(cloud_phone, "noop")
     assert native.reads == 0

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import shlex
 from collections.abc import Callable, Sequence
 from contextlib import aclosing
 from functools import partial
@@ -33,19 +34,23 @@ T = TypeVar("T", bound=BaseModel)
 logger = logging.getLogger(__name__)
 
 
-class CloudTaskOperator(Operator):
+class CloudAgentOperator(Operator):
     """Submit tasks through a borrowed SDK client for an existing cloud phone."""
 
     def __init__(
         self,
         *,
-        client: AsyncMobilerun,
+        client: AsyncMobilerun | None = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
         extensions: Sequence[Extension] = (),
         on_task_started: Callable[[str], None] | None = None,
+        on_task_warning: Callable[[str], None] | None = None,
     ) -> None:
         super().__init__(extensions=extensions)
         self._on_task_started = on_task_started
-        self._tasks = Tasks(client=client)
+        self._on_task_warning = on_task_warning
+        self._tasks = Tasks(client=client, api_key=api_key, base_url=base_url)
 
     def preflight(self, device: AsyncDevice) -> None:
         """Check the pairing without requiring native verbs for the remote agent."""
@@ -78,6 +83,10 @@ class CloudTaskOperator(Operator):
         output: type[T] | None = None,
         max_steps: int | None = None,
         timeout: float | None = None,
+        llm_model: str | None = None,
+        vision: bool | None = None,
+        reasoning: bool | None = None,
+        execution_timeout: int | None = None,
     ) -> ExecutionResult[T]:
         """Validate the device and submit a task."""
         if timeout is not None and (
@@ -94,6 +103,10 @@ class CloudTaskOperator(Operator):
             output=output,
             max_steps=max_steps,
             timeout=timeout,
+            llm_model=llm_model,
+            vision=vision,
+            reasoning=reasoning,
+            execution_timeout=execution_timeout,
         )
 
     async def expect(
@@ -102,6 +115,10 @@ class CloudTaskOperator(Operator):
         condition: str,
         *,
         timeout: float | None = None,
+        llm_model: str | None = None,
+        vision: bool | None = None,
+        reasoning: bool | None = None,
+        execution_timeout: int | None = None,
     ) -> ExpectationResult:
         """Verify a condition using a cloud task."""
         return await self._expect(
@@ -111,6 +128,10 @@ class CloudTaskOperator(Operator):
                 device,
                 output=ExpectationVerdict,
                 timeout=timeout,
+                llm_model=llm_model,
+                vision=vision,
+                reasoning=reasoning,
+                execution_timeout=execution_timeout,
             ),
         )
 
@@ -122,6 +143,10 @@ class CloudTaskOperator(Operator):
         output: type[T] | None = None,
         max_steps: int | None = None,
         timeout: float | None = None,
+        llm_model: str | None = None,
+        vision: bool | None = None,
+        reasoning: bool | None = None,
+        execution_timeout: int | None = None,
     ) -> ExecutionResult[T]:
         references: dict[str, set[str]] = {}
         for extension in self.extensions:
@@ -137,6 +162,14 @@ class CloudTaskOperator(Operator):
             params["output_schema"] = output.model_json_schema()
         if max_steps is not None:
             params["max_steps"] = max_steps
+        if llm_model is not None:
+            params["llm_model"] = llm_model
+        if vision is not None:
+            params["vision"] = vision
+        if reasoning is not None:
+            params["reasoning"] = reasoning
+        if execution_timeout is not None:
+            params["execution_timeout"] = execution_timeout
         if credentials:
             params["credentials"] = credentials
 
@@ -146,6 +179,8 @@ class CloudTaskOperator(Operator):
             if timeout is None
             else timeout
         )
+        if type(execution_timeout) is int:
+            timeout = max(timeout, execution_timeout + 60)
         task_id = "unknown"
         deadline = asyncio.timeout(timeout)
         try:
@@ -227,6 +262,13 @@ class CloudTaskOperator(Operator):
 
     async def _stop(self, task_id: str) -> asyncio.CancelledError | None:
         if task_id == "unknown":
+            message = "A cloud task may have started; check the Mobilerun dashboard."
+            logger.warning("%s", message)
+            if self._on_task_warning is not None:
+                try:
+                    self._on_task_warning(message)
+                except Exception:
+                    logger.warning("Cloud task warning callback failed")
             return None
 
         async def stop_with_timeout() -> None:
@@ -234,10 +276,21 @@ class CloudTaskOperator(Operator):
                 async with asyncio.timeout(
                     get_settings().MOBILERUN_CLOUD_TASK_STOP_TIMEOUT_SECONDS
                 ):
-                    await self._tasks.stop(task_id)
+                    result = await self._tasks.stop(task_id)
+                    if result.cancelled:
+                        return
             except (Exception, asyncio.CancelledError):
-                # Best effort: cleanup must not mask the caller's outcome.
-                logger.warning("Could not stop cloud task %s", task_id)
+                pass
+            message = (
+                f"Could not confirm cloud task {task_id} stopped; "
+                f"run `mobilerun task stop {shlex.quote(task_id)}`."
+            )
+            logger.warning("%s", message)
+            if self._on_task_warning is not None:
+                try:
+                    self._on_task_warning(message)
+                except Exception:
+                    logger.warning("Cloud task warning callback failed")
 
         # Keep waiting for the bounded stop even if the caller is cancelled again.
         cleanup = asyncio.create_task(stop_with_timeout())

@@ -73,7 +73,7 @@ non-interactive shells. Destructive actions still require separate confirmation.
 | [`workspace.py`](#workspace) | Workspace files and apps |
 | [`webhook.py`](#webhook) | Cloud webhook endpoints and one-time signing secrets |
 | [`plugins.py`](#plugins) | Installed add-on entry points |
-| [`task.py`](#cloud-tasks) | Cloud task status and stop |
+| [`task.py`](#cloud-tasks) | Run, inspect and stop cloud tasks |
 | [macro/](../macro/cli/README.md), [skills/](../skills/cli/README.md) | Macro and skill commands |
 
 ## Credentials
@@ -216,14 +216,21 @@ See the [proxy extension](../core/proxy/README.md).
 
 ## Cloud tasks
 
-Inspect and stop existing Mobilerun Cloud tasks without the agent add-on.
+Run, inspect and stop Mobilerun Cloud tasks without the agent add-on.
 Sign in with `mobilerun account login` or set `MOBILERUN_API_KEY` first.
 
 ```sh
+mobilerun task run PHONE_ID "Open settings" --model MODEL --no-vision --timeout 120 --yes
 mobilerun task status TASK_ID --json
 mobilerun task stop TASK_ID
 mobilerun task stop TASK_ID --yes --json
 ```
+
+`run` may incur charges and requires confirmation or `--yes`. Omit the device
+in a terminal to select one. `--model`, `--vision/--no-vision`,
+`--reasoning/--no-reasoning`, `--timeout` (seconds), and `--max-steps` are
+optional; the API decides defaults and limits. The task ID goes to stderr;
+`--json` reserves stdout for the result.
 
 `status` shows the current state and available results. `stop` asks for
 confirmation in a terminal and requires `--yes` in automation. It reports

@@ -15,7 +15,7 @@ from mobilerun_core import CloudLifecycleError, ConnectProxyRef
 from mobilerun.clients.cloud.resources.api_keys import ApiKeys
 from mobilerun.clients.cloud.transport.client import cloud_client
 from mobilerun.core.credentials import DictCredentials
-from mobilerun.core.operator.cloud import CloudTaskOperator
+from mobilerun.core.operator.cloud import CloudAgentOperator
 from mobilerun.errors.cloud import CloudAuthenticationError
 from mobilerun.errors.operators import OperatorNotSupported
 from tests.support.smoke_settings import CLOUD_ID
@@ -39,7 +39,7 @@ def test_cloud_rejects_local_secrets(cloud_ready, cloud_run):
             async with await run.connect(CLOUD_ID, backend="cloud") as device:
                 vault = DictCredentials({"test": "not-a-real-secret"}, device=device)
                 try:
-                    operator = CloudTaskOperator(client=sdk, extensions=[vault])
+                    operator = CloudAgentOperator(client=sdk, extensions=[vault])
                     with pytest.raises(OperatorNotSupported, match="non-cloud-native"):
                         await operator.do(device, "This must never be submitted")
                 finally:

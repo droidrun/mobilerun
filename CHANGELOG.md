@@ -2,11 +2,14 @@
 
 ## 0.9.0 (unreleased)
 
+- Cloud task operators accept optional model, vision, reasoning, and server execution timeout settings; omitted values use API defaults. An SDK client is optional.
 - Anonymous telemetry plumbing is available as `mobilerun.telemetry`; set `DO_NOT_TRACK=1` to disable it. The framework sends no events on its own.
 - Screen views and recordings are raw by default. Set `mask=True` on `ScreenProvider` or `ScreenRecording` independently to replace password and held credential values in UI tree text, descriptions and hints with `***` and black out those regions in screenshots. Pass credential providers in `extensions=`.
+- `RemoteAgentOperator` lets a caller-configured HTTPS agent choose actions on an existing device, with optional screen masking and local recording.
 
 ### Breaking / Removed
 
+- Breaking: `CloudTaskOperator` is renamed `CloudAgentOperator`.
 - Number and mailbox creation replace `plan=` with `billing_preference=` using API values: `included` means included quota first, then rent; `included_only` never rents; `rent` always rents. Omission uses the server default. CLI `--plan auto` is gone; use `--plan included`. API-owned limits, formats, and enum values are validated by the API instead of a static client copy; country names come from API responses.
 - Diagnostic output omits secrets; recordings, screenshots, and UI trees may still contain sensitive values not covered by framework screen masking.
 - Client-side billing modes and policy tables were removed: `--billing`, `billing=`, `MOBILERUN_BILLING`, `Billing`, and `BillingRequired` are no longer available. Access comes from the API key scope chosen at key creation. Invalid parameters raise `InvalidParameter`; HTTP 400/422 errors can include a server-provided reason, truncated to 300 characters.
@@ -51,7 +54,7 @@ The framework uses `mobilerun-core[local]>=2.0.0,<3`. Import native devices, val
 | `CloudProxy`, `ExistingCloudProxy`, `LocalProxy` | Removed. Pass a core `ConnectProxyRef` for an existing Connect proxy or `HttpProxy` for an HTTP proxy to `device.set_proxy(...)` on a supported backend. |
 | `mobilerun.clients.cloud.apps`, `mobilerun.clients.cloud.files`, `mobilerun.clients.cloud.webhooks` | Use `Workspace` for account apps and files, and `CloudWebhooks` for organization webhooks. Use core device methods for on-device operations. |
 | New `CloudDevice(...)` or `mobilerun.clients.cloud.devices.create(...)` | Use `await run.create_cloud(...)` with an explicit `ConnectProxyRef`, plan and core approval gate. |
-| `MOBILERUN_CLOUD_DEVICE_TYPE` | Pass `device_type=` explicitly when provisioning. |
+| `MOBILERUN_CLOUD_DEVICE_TYPE` | Pass `device_type=` when provisioning a non-default type; core defaults to Android. |
 | `devices.list_devices`, `devices.retrieve`, `devices.set_name` and old cloud lifecycle calls | `await run.list_cloud_devices()` for records; use `run.cloud_device(id)` to `refresh`, `wait_ready`, `rename`, `stop`, `resume`, `reboot`, `reset` or `terminate` without a UI connection. |
 | Framework Portal ping, release lookup, setup and Android diagnostic adapters | Use `run.local` for `ping_portal()`, `latest_portal_release()`, setup and `diagnose_android()`. Portal recovery is explicit. |
 | `mobilerun.clients.portal.state_fetch.fetch_state_with_retry`, `mobilerun.clients.portal.errors_text.ACCESSIBILITY_SERVICE_NOT_AVAILABLE` | Use native `device.observe()` and handle typed core Portal errors instead of matching error strings. |
@@ -78,7 +81,7 @@ The framework uses `mobilerun-core[local]>=2.0.0,<3`. Import native devices, val
 - `vault.type_secret()` is now a decorated tool when called directly, including dispatch authorization and sanitized `ToolInvocationError` on typing failures.
 - Drive a recorded device from one task at a time and never call device actions from hooks. Concurrent actions can interleave, cancelled actions may not produce rows, and closing the device does not wait for in-flight actions.
 - New run and macro rows use schema 3: `key(name_or_code)`, `wait(seconds)` and explicit `extension_call` rows. Re-record older runs and macros before replaying them.
-- Sensitive macro mismatches raise `MacroHandoffRefused` with a step index and phase but no screen or action data.
+- Sensitive macro mismatches raise `MacroMismatch` with a step index and phase but no screen or action data.
 - Phones created by a run terminate on close unless `keep=True`. Automatic termination requires `plan="minute"`. Closing a phone connected by ID never terminates it.
 - `Workspace.push_file` needs a full destination filename, not a directory. `Workspace.pull_file` uploads bytes read from the device to the account library.
 - `Workspace.upload_app` delegates APK upload to `AsyncMobilerun.upload_app` without connecting a device and still returns a framework `App`.
@@ -93,6 +96,7 @@ The framework uses `mobilerun-core[local]>=2.0.0,<3`. Import native devices, val
 
 ### Added
 
+- `mobilerun task run` runs a cloud task on an existing device; charges may apply.
 - `mobilerun device cloud create --proxy PROXY_ID` creates a cloud phone. A Connect proxy is required; charges may apply.
 - `mobilerun proxy countries` lists Connect proxy countries.
 - `mobilerun workspace current` shows the current workspace.

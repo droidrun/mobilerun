@@ -20,7 +20,7 @@ from mobilerun.core.credentials import (
 from mobilerun.core.extensions import Extension
 from mobilerun.core.mailbox import CloudMailbox, Mailbox
 from mobilerun.core.operator import Operator
-from mobilerun.core.operator.cloud import CloudTaskOperator
+from mobilerun.core.operator.cloud import CloudAgentOperator
 from mobilerun.core.phone_number import CloudPhoneNumber, PhoneNumber
 from mobilerun.core.proxy import (
     CloudFixedProxy,
@@ -172,7 +172,7 @@ def test_proxy_conformance(implementation):
     ), drift
 
 
-@pytest.mark.parametrize("implementation", [CloudTaskOperator, MacroOperator])
+@pytest.mark.parametrize("implementation", [CloudAgentOperator, MacroOperator])
 def test_operator_conformance(implementation):
     assert issubclass(implementation, Operator)
     assert not (

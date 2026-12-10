@@ -229,7 +229,7 @@ def test_app_demo_runs_on_both_devices(monkeypatch, capsys, expect_fails):
         operators[1].expect.side_effect = RuntimeError("expectation unavailable")
     monkeypatch.setattr(app_demo, "local_operator", lambda: operators[0])
     cloud_operator = Mock(return_value=operators[1])
-    monkeypatch.setattr(app_demo, "CloudTaskOperator", cloud_operator)
+    monkeypatch.setattr(app_demo, "CloudAgentOperator", cloud_operator)
     asyncio.run(app_demo.main(yes=True, cloud_device="borrowed"))
 
     cloud_operator.assert_called_once_with(client=client)
@@ -337,7 +337,7 @@ def test_task_passes_phone_to_operator_and_closes_proxy_last(
         ),
     )
     operator_factory = Mock(return_value=operator)
-    monkeypatch.setattr(task_demo, "CloudTaskOperator", operator_factory)
+    monkeypatch.setattr(task_demo, "CloudAgentOperator", operator_factory)
     if fail:
         operator.do.side_effect = RuntimeError("task failed")
         with pytest.raises(RuntimeError, match="task failed"):

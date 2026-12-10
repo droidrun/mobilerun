@@ -7,6 +7,19 @@ from pathlib import Path
 import pytest
 
 
+def test_task_run_help_offline():
+    result = subprocess.run(
+        [sys.executable, "-m", "mobilerun", "task", "run", "--help"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "--model" in result.stdout
+    assert "--vision" in result.stdout
+    assert "--reasoning" in result.stdout
+
+
 @pytest.mark.parametrize(
     ("words", "index", "expected"),
     [
