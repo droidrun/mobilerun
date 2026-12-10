@@ -175,10 +175,10 @@ def sdk():
 
 
 @pytest.mark.parametrize("resource", [PhoneNumber, Mailbox])
-def test_create_uses_auto_plan(sdk, resource):
+def test_create_omits_default_billing_preference(sdk, resource):
     item = run(resource(client=sdk))
     adapter = sdk.numbers if resource is PhoneNumber else sdk.mailboxes
-    adapter.create.assert_awaited_once_with(billing_preference="included")
+    adapter.create.assert_awaited_once_with()
     assert item.id
 
 
@@ -199,7 +199,7 @@ def test_no_paid_fallback_and_actionable_error(sdk, resource):
     with pytest.raises(
         CloudAPIError,
     ):
-        run(resource(client=sdk, plan="included"))
+        run(resource(client=sdk, billing_preference="included_only"))
     assert adapter.create.await_count == 1
 
 
@@ -672,7 +672,7 @@ def test_number_create_without_country_reaches_api():
         )
     )
     asyncio.run(numbers.Numbers(client=NS(numbers=endpoint)).create())
-    endpoint.create.assert_awaited_once_with(billing_preference="included")
+    endpoint.create.assert_awaited_once_with()
 
 
 def test_known_validation_code_is_safe_and_actionable():

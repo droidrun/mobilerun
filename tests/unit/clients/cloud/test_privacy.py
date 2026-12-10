@@ -359,12 +359,10 @@ def test_invalid_field_rejected_before_any_write(monkeypatch):
             lambda *a, **kw: NS(credentials=fake),
         )
         vault = CloudCredentials(api_key="dummy", base_url="https://example.invalid")
-        with pytest.raises(ValueError, match="field type"):
-            await vault.save("app.test", "work", {"invalid": "secret"})
-        with pytest.raises(ValueError, match="field type"):
-            await vault.update("app.test", "work", "invalid", "secret")
-        with pytest.raises(ValueError, match="field type"):
-            await vault.delete("app.test", "work", "invalid")
+        with pytest.raises(ValueError):
+            await vault.save("app.test", "work", {"invalid": None})
+        with pytest.raises(ValueError):
+            await vault.update("app.test", "work", "invalid", None)
         assert fake.data == {}
 
     asyncio.run(run())

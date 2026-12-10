@@ -10,6 +10,7 @@ from mobilerun.core.extensions import Extension, function
 from mobilerun.core.runs import ActionRecording
 from mobilerun.macro import (
     MacroMismatch,
+    MacroMissingExtension,
     MacroPlayer,
     MacroPreflightError,
     MacroSecretError,
@@ -40,7 +41,7 @@ def _tap(*, before: Fingerprint | None = None) -> MacroStep:
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("case", ["no_vault", "missing", "lookup_error"])
+@pytest.mark.parametrize("case", ["missing", "lookup_error"])
 async def test_credential_preflight_stops_before_guard_or_action(case, caplog):
     canary = "synthetic-private-resolver-error"
 
@@ -53,7 +54,7 @@ async def test_credential_preflight_stops_before_guard_or_action(case, caplog):
     driver = FakeDriver()
     async with fake_device(driver=driver) as device:
         vault = Vault({"login": "sample-secret"}, device=device)
-        player = MacroPlayer(device, extensions=[] if case == "no_vault" else [vault])
+        player = MacroPlayer(device, extensions=[vault])
         with pytest.raises(MacroSecretError) as caught:
             await player.replay_macro(
                 [
@@ -66,6 +67,47 @@ async def test_credential_preflight_stops_before_guard_or_action(case, caplog):
     assert driver.calls == []
     assert canary not in "".join(traceback.format_exception(caught.value))
     assert canary not in caplog.text
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("name", ["vault.type_secret", "counter.add"])
+async def test_missing_extension_fails_the_selected_step(name):
+    driver = FakeDriver()
+    row = MacroStep(
+        schema_version=3,
+        i=2,
+        action="extension_call",
+        args={"name": name, "arguments": {}},
+    )
+    async with fake_device(driver=driver) as device:
+        player = MacroPlayer(device, delay_between_actions=0)
+        with pytest.raises(
+            MacroMissingExtension,
+            match=rf"Step 2 used extension .*\({name}\).*not provided",
+        ):
+            await player.replay_macro([_tap(), row, _tap().model_copy(update={"i": 3})])
+        assert player.executed_steps == 1
+    assert driver.calls == [("tap", (10, 20), {})]
+
+
+@pytest.mark.anyio
+async def test_replay_records_only_the_credential_reference(tmp_path):
+    secret = "synthetic-private-value"
+    driver = FakeDriver()
+    step = _secret(field="password")
+    async with fake_device(driver=driver) as device:
+        vault = DictCredentials({"login": secret}, device=device)
+        async with ActionRecording(device, runs_dir=tmp_path) as recorder:
+            player = MacroPlayer(device, extensions=[vault], recorder=recorder)
+            assert await player.replay_macro([step])
+            recorder.finish("succeeded")
+
+    assert driver.calls[0][0:2] == ("input_text", (secret,))
+    [line] = (recorder.run_dir / "steps.jsonl").read_text().splitlines()
+    assert secret not in line
+    row = json.loads(line)
+    assert row["action"] == "extension_call"
+    assert row["args"] == step.action.arguments
 
 
 @pytest.mark.anyio
@@ -205,7 +247,7 @@ class Counter(Extension):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    "name, amount", [("counter.add", 2), ("counter.add", "2"), ("missing.add", 2)]
+    "name, amount", [("counter.add", 2), ("counter.add", "2"), ("counter.missing", 2)]
 )
 async def test_canonical_extension_arguments_preflight(name, amount):
     driver = FakeDriver()

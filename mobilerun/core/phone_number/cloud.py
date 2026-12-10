@@ -37,7 +37,6 @@ from mobilerun.models.checkout import (
     PaymentSnapshot,
 )
 from mobilerun.models.context import ContextItem
-from mobilerun.models.resource_plan import ResourcePlan
 from mobilerun.models.tool_call import ToolCallInfo
 from mobilerun.utils.checkout.presentation import CheckoutMode, checkout_callback
 from mobilerun.utils.codes import extract_code, wait_for_code
@@ -53,7 +52,7 @@ class CloudPhoneNumber(PhoneNumber):
         number_id: str | None = None,
         *,
         country: str | None = None,
-        plan: ResourcePlan | str | None = None,
+        billing_preference: str | None = None,
         label: str | None = None,
         keep: bool = False,
         on_checkout: CheckoutCallback | None = None,
@@ -71,7 +70,7 @@ class CloudPhoneNumber(PhoneNumber):
         if number_id == "":
             raise ValueError("Resource id must not be empty")
         self._id = number_id
-        self._plan = plan
+        self._billing_preference = billing_preference
         self._sdk: AsyncMobilerun | None = connection.get("client")
         self._api_key: str | None = connection.get("api_key")
         self._base_url: str | None = connection.get("base_url")
@@ -120,7 +119,7 @@ class CloudPhoneNumber(PhoneNumber):
             if self._id is None:
                 try:
                     response = await self._numbers.create(
-                        plan=self._plan,
+                        billing_preference=self._billing_preference,
                         on_checkout=self._on_checkout,
                         payment_timeout=self._payment_timeout,
                         _on_created=self._remember_created,

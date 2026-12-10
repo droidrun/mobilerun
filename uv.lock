@@ -639,6 +639,7 @@ dependencies = [
     { name = "mobilerun-sdk" },
     { name = "pillow" },
     { name = "platformdirs" },
+    { name = "posthog" },
     { name = "prompt-toolkit" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
@@ -687,6 +688,7 @@ requires-dist = [
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.0.0" },
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "platformdirs", specifier = ">=4" },
+    { name = "posthog", specifier = ">=7.9.12" },
     { name = "prompt-toolkit", specifier = ">=3" },
     { name = "pydantic", specifier = ">=2.11.10" },
     { name = "pydantic-settings", specifier = ">=2.16.0" },
@@ -912,6 +914,21 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/f9/e2/3e91f31a7d2b083fe6ef3fa267035b518369d9511ffab804f839851d2779/pluggy-1.6.0.tar.gz", hash = "sha256:7dcc130b76258d33b90f61b658791dede3486c3e6bfb003ee5c9bfb396dd22f3", size = 69412, upload-time = "2025-05-15T12:30:07.975Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/54/20/4d324d65cc6d9205fabedc306948156824eb9f0ee1633355a8f7ec5c66bf/pluggy-1.6.0-py3-none-any.whl", hash = "sha256:e920276dd6813095e9377c0bc5566d94c932c33b27a3e3945d8389c374dd4746", size = 20538, upload-time = "2025-05-15T12:30:06.134Z" },
+]
+
+[[package]]
+name = "posthog"
+version = "8.15.5"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "distro" },
+    { name = "requests" },
+    { name = "typing-extensions" },
+    { name = "urllib3" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/2c/ef/e332ab9bf4da9ef270b64699cd86da3572cff2418588a3192f37aae7748b/posthog-8.15.5.tar.gz", hash = "sha256:d8659ef26db4cd51155e542a0f1f1635d9f07c91e9ca24bc46204e981724e301", size = 593747, upload-time = "2026-12-09T18:51:35.831Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/4c/8c/c5470d8253538da05f309375a957b47a98db8b78da376349ea4927403f26/posthog-8.15.5-py3-none-any.whl", hash = "sha256:5d1a2a2ac555eaa10409ffba27f286d2d78c2b7c18d6c1bfa594f285f2ff6d0b", size = 675673, upload-time = "2026-12-09T18:51:33.58Z" },
 ]
 
 [[package]]

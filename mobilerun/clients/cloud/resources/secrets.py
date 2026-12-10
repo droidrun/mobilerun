@@ -3,14 +3,13 @@
 import builtins
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from typing import Literal, cast, get_args, get_type_hints
+from typing import Literal, cast
 
 from mobilerun_sdk.types.credential_list_response import Item
 from mobilerun_sdk.types.credentials.package_create_response import (
     PackageCreateResponse,
 )
 from mobilerun_sdk.types.credentials.package_list_response import Data
-from mobilerun_sdk.types.credentials.packages.credential_create_params import Field
 from mobilerun_sdk.types.credentials.packages.credential_create_response import (
     CredentialCreateResponse,
 )
@@ -47,7 +46,6 @@ FieldType = Literal[
     "cc_csc",
     "cc_name",
 ]
-FIELD_TYPES = frozenset(get_args(get_type_hints(Field)["field_type"]))
 
 
 class Vault(CloudResource):
@@ -121,14 +119,10 @@ class Vault(CloudResource):
         validate_id(package, "package")
         validate_id(name, "name")
         if not isinstance(fields, Mapping) or any(
-            not isinstance(key, str)
-            or key not in FIELD_TYPES
-            or not isinstance(value, (str, SecretStr))
+            not isinstance(key, str) or not isinstance(value, (str, SecretStr))
             for key, value in fields.items()
         ):
-            raise InvalidParameter(
-                "fields", "use supported field types and string values"
-            )
+            raise InvalidParameter("fields", "use string field names and values")
 
     async def create_field(
         self,
@@ -195,7 +189,7 @@ class Vault(CloudResource):
         """Check a single field before opening a request."""
         validate_id(package, "package")
         validate_id(name, "name")
-        if not isinstance(field, str) or field not in FIELD_TYPES:
-            raise InvalidParameter("field", "use a supported field type")
+        if not isinstance(field, str):
+            raise InvalidParameter("field", "use a string")
         if not isinstance(value, (str, SecretStr)):
             raise InvalidParameter("value", "use a string")

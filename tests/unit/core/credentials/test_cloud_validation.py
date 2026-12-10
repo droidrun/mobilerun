@@ -15,7 +15,7 @@ def test_invalid_fields_never_write_or_expose_name():
     with pytest.raises(InvalidParameter) as error:
         asyncio.run(
             credentials.save(
-                "example.app", "login", {"password": "value", "secret-canary": "value"}
+                "example.app", "login", {"password": "value", "secret-canary": None}
             )
         )
     assert "secret-canary" not in str(error.value)
@@ -41,6 +41,7 @@ def test_invalid_update_rejected_before_io():
 
 def test_vault_validates_fields_without_a_request():
     with pytest.raises(InvalidParameter) as error:
-        Vault.validate_fields("example.app", "login", {"secret-canary": "value"})
+        Vault.validate_fields("example.app", "login", {"secret-canary": None})
     assert "secret-canary" not in str(error.value)
     Vault.validate_fields("example.app", "login", {"password": "value"})
+    Vault.validate_fields("example.app", "login", {"future-field": "value"})

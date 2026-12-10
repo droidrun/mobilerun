@@ -23,7 +23,6 @@ SIGNATURE = "test-signing-value"
 @pytest.mark.parametrize(
     ("value", "reason"),
     [
-        ("https://host.example/" + "x" * 2048 + "sentinel", "2048"),
         ("ftp://sentinel.example/", "http or https"),
         ("https://sentinel.example/a b", "whitespace"),
         ("https://sentinel.example/a\x7fb", "control"),
@@ -42,14 +41,12 @@ def test_url_validation_reasons_never_include_input(value, reason):
     assert "sentinel" not in str(error.value) and error.value.__context__ is None
 
 
-def test_url_rejects_percent_encoding_that_exceeds_length_limit():
+def test_url_accepts_percent_encoding_beyond_old_length_limit():
     from mobilerun.core.webhooks import validate_webhook_url
 
     # Each é becomes six characters; the canonical URL would be 2049 characters.
     value = "https://receiver.example/" + "é" * 337 + "ab"
-    with pytest.raises(InvalidParameter) as error:
-        validate_webhook_url(value)
-    assert "2048" in str(error.value)
+    assert len(validate_webhook_url(value)) > 2048
 
 
 def test_url_accepts_canonical_length_at_limit_after_trimming_slash():
@@ -290,16 +287,10 @@ async def test_list_uses_configured_page_size_for_every_page(service, monkeypatc
 @pytest.mark.anyio
 async def test_invalid_inputs_and_error_privacy(service):
     manager, requests, _ = service
-    for bad in [
-        URL + "#fragment",
-        "https://a:b@example.com",
-        "not-a-url",
-    ]:
-        with pytest.raises(InvalidParameter) as error:
-            await manager.register(bad, event_types=[])
-        assert bad not in str(error.value)
     with pytest.raises(InvalidParameter):
-        await manager.delete(URL)
+        await manager.register(None, event_types=[])
+    with pytest.raises(InvalidParameter):
+        await manager.delete(" ")
     assert not requests
     with pytest.raises(CloudResourceNotFound) as error:
         await manager.get(str(UUID(int=8)))
@@ -311,7 +302,7 @@ async def test_invalid_inputs_and_error_privacy(service):
 async def test_ping_uses_signed_backend_test_and_drops_receiver_error(service):
     manager, requests, clients = service
     with pytest.raises(InvalidParameter):
-        await manager.ping(URL)
+        await manager.ping(" ")
     assert not requests
     assert await manager.ping(ID) == (False, 503)
     assert [(r.method, r.url.path) for r in requests] == [

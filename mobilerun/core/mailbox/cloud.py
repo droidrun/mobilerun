@@ -25,7 +25,6 @@ from mobilerun.models.checkout import (
     PaymentSnapshot,
 )
 from mobilerun.models.context import ContextItem
-from mobilerun.models.resource_plan import ResourcePlan
 from mobilerun.utils.checkout.presentation import CheckoutMode, checkout_callback
 from mobilerun.utils.codes import wait_for_code
 from mobilerun.utils.timestamps import to_api_timestamp
@@ -36,7 +35,7 @@ class CloudMailbox(Mailbox):
         self,
         mailbox_id: str | None = None,
         *,
-        plan: ResourcePlan | str | None = None,
+        billing_preference: str | None = None,
         label: str | None = None,
         keep: bool = False,
         on_checkout: CheckoutCallback | None = None,
@@ -56,7 +55,7 @@ class CloudMailbox(Mailbox):
             raise ValueError("Resource id must not be empty")
         self._id = mailbox_id
         self._mailboxes = Mailboxes(**connection)
-        self._plan = plan
+        self._billing_preference = billing_preference
         self._label = label
         self._keep = keep
         self._on_checkout = checkout_callback(checkout, on_checkout)
@@ -89,7 +88,7 @@ class CloudMailbox(Mailbox):
                     params["label"] = self._label
                 try:
                     created = await self._mailboxes.create(
-                        plan=self._plan,
+                        billing_preference=self._billing_preference,
                         on_checkout=self._on_checkout,
                         payment_timeout=self._payment_timeout,
                         _on_created=self._remember_created,

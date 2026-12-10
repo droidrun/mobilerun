@@ -23,5 +23,8 @@ countries = await Numbers().countries()
 | `tasks.py` | Submits jobs and retrieves task results. |
 
 See [cloud clients](../README.md) and [clients](../../README.md).
-Cloud API keys determine access. Mailbox and number creation accept `plan=` to
-select included capacity or rental; checkout remains server-driven.
+Cloud API keys determine access. Mailbox and number creation accept
+`billing_preference="included"` (included quota first, then rent),
+`"included_only"` (never rent), or `"rent"` (always rent). When omitted, the
+server chooses the default. API-owned limits and values are validated by the API;
+HTTP 400/422 responses can include its reason.

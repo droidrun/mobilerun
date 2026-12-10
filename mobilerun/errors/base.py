@@ -229,8 +229,8 @@ class CloudError(MobilerunError):
             "payment_required": "Payment required. Complete checkout using error.checkout.url. Then call await error.wait_until_paid().",
             "number_unready": "Number cannot become ready; check its status in the dashboard.",
             "proxy_disconnect": "The backend could not disconnect the proxy. Check the phone state or contact support; no retry was attempted.",
-            "included_number_capacity": f'No included phone numbers left for {normalized_country or "the requested country"}. Use plan="auto" (included first, then rent) or plan="rent".',
-            "included_mailbox_capacity": 'No included mailboxes left. Use plan="auto" (included first, then rent) or plan="rent".',
+            "included_number_capacity": f'No included phone numbers left for {normalized_country or "the requested country"}. Use billing_preference="included" (included first, then rent) or billing_preference="rent".',
+            "included_mailbox_capacity": 'No included mailboxes left. Use billing_preference="included" (included first, then rent) or billing_preference="rent".',
             "unsupported_number_country": "The requested country is not available. Choose one from `mobilerun number countries`.",
             "device_type_unavailable": "The requested cloud phone type is unavailable.",
         }

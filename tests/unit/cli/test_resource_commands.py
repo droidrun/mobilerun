@@ -125,10 +125,12 @@ def test_included_creation_does_not_prompt(
     prompt = AsyncMock(side_effect=AssertionError("included plan never prompts"))
     monkeypatch.setattr(safety, "confirm_prompt_async", prompt)
     args = ["--country", "US"] if group == "number" else []
-    result = CliRunner().invoke(cli, [group, "create", "--plan", "included", *args])
+    result = CliRunner().invoke(
+        cli, [group, "create", "--plan", "included_only", *args]
+    )
     assert result.exit_code == 0
     prompt.assert_not_awaited()
-    assert create.await_args.kwargs["plan"] == "included"
+    assert create.await_args.kwargs["billing_preference"] == "included_only"
 
 
 @pytest.fixture

@@ -12,7 +12,19 @@ from mobilerun.clients.cloud.resources.numbers import Numbers
 from mobilerun.errors import InvalidParameter, PaymentRequired
 
 
-@pytest.mark.parametrize("country", ["us", " USA", "U", "U1", "ÜS", "", None, 1])
+def test_sms_and_country_values_are_forwarded_to_server():
+    send = AsyncMock(return_value="sent")
+    capacity = AsyncMock(return_value="capacity")
+    endpoint = NS(messages=NS(send=send), capacity=capacity)
+    adapter = Numbers(client=NS(numbers=endpoint))
+    message = "x" * 1700
+    assert asyncio.run(adapter.send("n", "+123", message)) == "sent"
+    send.assert_awaited_once_with("n", to="+123", body=message)
+    assert asyncio.run(adapter.capacity("NEW")) == "capacity"
+    capacity.assert_awaited_once_with(country="NEW")
+
+
+@pytest.mark.parametrize("country", [None, 1])
 @pytest.mark.parametrize("method", ["create", "capacity"])
 def test_invalid_country_does_not_reach_sdk(country, method):
     endpoint = NS(create=AsyncMock(), capacity=AsyncMock())
@@ -21,14 +33,6 @@ def test_invalid_country_does_not_reach_sdk(country, method):
         asyncio.run(getattr(adapter, method)(country=country))
     endpoint.create.assert_not_awaited()
     endpoint.capacity.assert_not_awaited()
-
-
-@pytest.mark.parametrize("plan", ["AUTO", "included ", "weekly", 1, False])
-def test_invalid_plan_does_not_reach_sdk(plan):
-    create = AsyncMock()
-    with pytest.raises(InvalidParameter):
-        asyncio.run(Numbers(client=NS(numbers=NS(create=create))).create(plan=plan))
-    create.assert_not_awaited()
 
 
 @pytest.mark.parametrize("method", ["retrieve", "delete", "messages", "send"])
@@ -52,11 +56,8 @@ def test_invalid_id_does_not_reach_sdk(method, number_id):
 @pytest.mark.parametrize(
     "to,text",
     [
-        ("", "hello"),
         (None, "hello"),
-        ("+123", " "),
         ("+123", None),
-        ("+123", "x" * 1601),
     ],
 )
 def test_invalid_sms_does_not_reach_sdk(to, text):
@@ -126,5 +127,5 @@ def test_payment_resume_opens_a_fresh_owned_client(monkeypatch, adapter_type):
         ("retrieve", "n"),
         ("close",),
     ]
-    create.assert_awaited_once_with(billing_preference="included")
+    create.assert_awaited_once_with()
     delete.assert_not_awaited()

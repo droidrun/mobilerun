@@ -125,7 +125,7 @@ def test_unsupported_number_capacity_reason(cloud_key):
 
 def test_paid_mailbox_auto_lifecycle(created_resource):
     async def run():
-        mailbox = CloudMailbox(plan="auto", ready_timeout=90, payment_timeout=30)
+        mailbox = CloudMailbox(ready_timeout=90, payment_timeout=30)
         async with asyncio.timeout(150):
             await mailbox
             assert (await Mailboxes().retrieve(mailbox.id)).data.id == mailbox.id
@@ -146,7 +146,9 @@ def test_paid_number_included_lifecycle(created_resource):
                 )
                 pytest.skip("No number countries in stock")
             number = CloudPhoneNumber(
-                country=country.lower(), plan="included", payment_timeout=30
+                country=country.lower(),
+                billing_preference="included_only",
+                payment_timeout=30,
             )
             try:
                 await number

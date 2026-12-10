@@ -169,7 +169,7 @@ def test_pending_purchase_requires_verifiable_identity(options):
     assert not isinstance(caught.value, PurchaseInProgress)
 
 
-@pytest.mark.parametrize("plan", ["auto", "included"])
+@pytest.mark.parametrize("plan", ["included", "included_only"])
 def test_pending_purchase_only_resumes_verified_rental(plan):
     response = httpx.Response(
         409, request=httpx.Request("POST", "https://example.test")
@@ -192,10 +192,10 @@ def test_pending_purchase_only_resumes_verified_rental(plan):
     with pytest.raises(CloudConflict) as caught:
         asyncio.run(
             numbers.Numbers(client=NS(numbers=endpoint)).create(
-                country="US", label="work", plan=plan
+                country="US", label="work", billing_preference=plan
             )
         )
-    if plan == "auto":
+    if plan == "included":
         assert isinstance(caught.value, PurchaseInProgress)
         assert caught.value.checkout.resource_id == "pending"
         endpoint.list.assert_awaited_once()
@@ -228,7 +228,7 @@ def test_number_wait_ready_uses_activation_seen_during_checkout_poll(
 
 @pytest.mark.parametrize(
     "plan,country",
-    [("included", "US"), ("rent", "GB")],
+    [("included_only", "US"), ("rent", "GB")],
 )
 def test_incompatible_pending_purchase_does_not_open_checkout(plan, country):
     response = httpx.Response(
@@ -259,7 +259,7 @@ def test_incompatible_pending_purchase_does_not_open_checkout(plan, country):
             await CloudPhoneNumber(
                 client=sdk,
                 country=country,
-                plan=plan,
+                billing_preference=plan,
                 on_checkout=callback,
             )
         assert (

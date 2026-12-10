@@ -1,10 +1,11 @@
 """Shared protocol constants, runtime tunables and credential paths."""
 
+from math import isfinite
 from pathlib import Path
 from typing import Literal
 
 import platformdirs
-from pydantic import BaseModel, Field, SecretStr, field_validator
+from pydantic import BaseModel, Field, SecretStr, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _APP_NAME = "droidrun"  # Preserve the existing user configuration directory.
@@ -75,6 +76,20 @@ class Settings(BaseSettings):
 
     MOBILERUN_LOG_LEVEL: Literal["quiet", "normal", "verbose", "debug"] | None = None
     """Log level."""
+
+    DO_NOT_TRACK: bool = False
+    """Disable anonymous telemetry."""
+
+    MOBILERUN_POSTHOG_HOST: str = "https://eu.i.posthog.com"
+    """PostHog telemetry ingestion host."""
+    MOBILERUN_POSTHOG_PROJECT_API_KEY: str = "phc_XyD3HKIsetZeRkmnfaBughs8fXWYArSUFc30C0HmRiO"  # fmt: skip
+    """Public PostHog project API key."""
+    MOBILERUN_TELEMETRY_EXIT_TIMEOUT: float = 2.0
+    """Maximum seconds to flush telemetry at process exit."""
+    MOBILERUN_TELEMETRY_REQUEST_TIMEOUT: float = 2.0
+    """Telemetry upload request timeout in seconds."""
+    MOBILERUN_TELEMETRY_FLUSH_INTERVAL: float = 0.5
+    """Telemetry upload interval in seconds."""
 
     MOBILERUN_AGENTS: dict[str, AgentPaths] = Field(default_factory=_default_agents)
     """Skill and MCP configuration paths by agent."""
@@ -160,6 +175,45 @@ class Settings(BaseSettings):
 
     MOBILERUN_SCREEN_DETAILED_MIN_VISIBILITY: float = 0.1
     """Minimum visible fraction for elements included in detailed screen output."""
+
+    @field_validator("DO_NOT_TRACK", mode="before")
+    @classmethod
+    def parse_do_not_track(cls, value: str | bool) -> bool:
+        """Parse the opt-out flag without loading shared settings."""
+        if isinstance(value, str):
+            return value.strip().lower() not in (
+                "",
+                "0",
+                "false",
+                "off",
+                "no",
+                "n",
+                "f",
+            )
+        return value
+
+    @field_validator(
+        "MOBILERUN_TELEMETRY_EXIT_TIMEOUT",
+        "MOBILERUN_TELEMETRY_REQUEST_TIMEOUT",
+        "MOBILERUN_TELEMETRY_FLUSH_INTERVAL",
+        mode="before",
+    )
+    @classmethod
+    def _telemetry_timing_or_default(
+        cls, value: str | float, info: ValidationInfo
+    ) -> float:
+        name = info.field_name
+        assert name is not None
+        default = cls.model_fields[name].default
+        try:
+            seconds = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return default
+        if isfinite(seconds) and (
+            seconds > 0 or (seconds == 0 and name == "MOBILERUN_TELEMETRY_EXIT_TIMEOUT")
+        ):
+            return seconds
+        return default
 
     @field_validator("MOBILERUN_AUTH_URL", "MOBILERUN_CLOUD_BASE_URL", mode="before")
     @classmethod

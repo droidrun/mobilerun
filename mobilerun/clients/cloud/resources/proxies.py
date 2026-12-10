@@ -2,27 +2,24 @@
 
 from __future__ import annotations
 
-import re
 from functools import partial
-from typing import TypedDict, Unpack, get_args
+from typing import TypedDict, Unpack
 
 from mobilerun_sdk import AsyncMobilerun
 from mobilerun_sdk.types.connect.country_list_response import Item as Country
 from mobilerun_sdk.types.connect.proxy_buy_response import ProxyBuyResponse
-from mobilerun_sdk.types.connect.proxy_list_params import ProxyListParams
 from mobilerun_sdk.types.connect.proxy_list_response import ProxyListResponse
 from mobilerun_sdk.types.connect.proxy_retrieve_response import ProxyRetrieveResponse
 
 from mobilerun.clients.cloud.billing.checkout import PaymentFlow
 from mobilerun.clients.cloud.resources.base import CloudResource
+from mobilerun.clients.cloud.transport.request_options import RequestOptions
 from mobilerun.errors.base import InvalidParameter
 from mobilerun.models.checkout import CheckoutCallback, PaymentSnapshot
 from mobilerun.models.proxy import ProxyProductType
 from mobilerun.utils.checkout.presentation import CheckoutMode, checkout_callback
 from mobilerun.utils.validation import (
     validate_id,
-    validate_literal,
-    validate_positive_int,
     validate_timeout,
 )
 
@@ -31,13 +28,20 @@ class BuyParams(TypedDict, total=False):
     name: str
 
 
+class ProxyListOptions(RequestOptions, total=False):
+    country: str
+    page: int
+    page_size: int
+    type: list[ProxyProductType]
+
+
 class Proxies(CloudResource):
     """Operate on the Connect proxies of one cloud account."""
 
     async def countries(self, type: ProxyProductType | None = None) -> list[Country]:
         """Read all pages of the Connect coverage catalogue."""
-        if type is not None:
-            validate_literal(type, "type", get_args(ProxyProductType))
+        if type is not None and not isinstance(type, str):
+            raise InvalidParameter("type", "use a string")
         items: list[Country] = []
         async with self._request("Proxies.countries") as sdk:
             page = 1
@@ -57,22 +61,22 @@ class Proxies(CloudResource):
         self,
         *,
         included_only: bool = False,
-        **params: Unpack[ProxyListParams],
+        **params: Unpack[ProxyListOptions],
     ) -> ProxyListResponse:
         """List one proxy page, optionally filtering items without changing pagination."""
+        if params.keys() - ProxyListOptions.__annotations__.keys():
+            raise InvalidParameter("list options", "use supported proxy options")
         if "country" in params:
             self._country(params["country"])
         if not isinstance(included_only, bool):
             raise InvalidParameter("included_only", "use a boolean")
         for key in ("page", "page_size"):
             if key in params:
-                validate_positive_int(params[key], key)
+                if type(params[key]) is not int:
+                    raise InvalidParameter(key, "use an integer")
         if "type" in params and (
             not isinstance(params["type"], list)
-            or any(
-                not isinstance(item, str) or item not in get_args(ProxyProductType)
-                for item in params["type"]
-            )
+            or any(not isinstance(item, str) for item in params["type"])
         ):
             raise InvalidParameter("type", "use a list of supported proxy types")
         async with self._request("Proxies.list") as sdk:
@@ -113,7 +117,8 @@ class Proxies(CloudResource):
     ) -> ProxyBuyResponse:
         """Purchase Connect proxy capacity or hand off checkout for the new proxy."""
         self._country(country)
-        validate_literal(type, "type", get_args(ProxyProductType))
+        if not isinstance(type, str):
+            raise InvalidParameter("type", "use a string")
         on_checkout = checkout_callback(checkout, on_checkout)
         validate_timeout(payment_timeout)
         if "name" in params and not isinstance(params["name"], str):
@@ -149,8 +154,8 @@ class Proxies(CloudResource):
 
     @staticmethod
     def _country(value: object) -> None:
-        if not isinstance(value, str) or not re.fullmatch(r"[a-z]{2}", value):
-            raise InvalidParameter("country", "use a two-letter lowercase country code")
+        if not isinstance(value, str):
+            raise InvalidParameter("country", "use a string")
 
     @staticmethod
     def _payment_flow(

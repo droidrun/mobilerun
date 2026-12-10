@@ -62,7 +62,7 @@ def test_create_forwards_plan(monkeypatch, group, module, name, fake_number_clie
     monkeypatch.setattr(client, "retrieve", AsyncMock(return_value=NS(data=data)))
     result = CliRunner().invoke(cli, [group, "create", "--yes", "--plan", "rent"])
     assert result.exit_code == 0, result.output
-    assert create.call_args.kwargs["plan"] == "rent"
+    assert create.call_args.kwargs["billing_preference"] == "rent"
 
 
 @pytest.mark.parametrize(
@@ -180,7 +180,7 @@ def test_number_create_picker_shows_included_counts_and_hides_out_of_stock(
     assert "United Kingdom" in choices[1].label and "0 included" in choices[1].label
 
 
-def test_number_picker_resolves_missing_country_name(monkeypatch, fake_number_client):
+def test_number_picker_uses_api_country_name(monkeypatch, fake_number_client):
     monkeypatch.setattr(number, "is_interactive", lambda: True)
     monkeypatch.setattr(
         number.Numbers,
@@ -195,7 +195,29 @@ def test_number_picker_resolves_missing_country_name(monkeypatch, fake_number_cl
     picker = AsyncMock(return_value=None)
     monkeypatch.setattr(number, "select_prompt", picker)
     CliRunner().invoke(cli, ["number", "create", "--yes"])
-    assert picker.await_args.args[1][0].label == "Netherlands (nl) · 0 included"
+    assert picker.await_args.args[1][0].label == "NL (nl) · 0 included"
+
+
+def test_country_label_falls_back_to_code():
+    from mobilerun.cli.base.choices import country_label
+
+    assert country_label("ZZ", "New Country") == "New Country (ZZ)"
+    assert country_label("ZZ", "") == "ZZ"
+
+
+def test_proxy_countries_displays_api_names(monkeypatch):
+    monkeypatch.setattr(
+        proxy.Proxies,
+        "countries",
+        AsyncMock(
+            return_value=[NS(code="zz", name="New Country", proxy_types=["mobile"])]
+        ),
+    )
+    result = CliRunner().invoke(proxy.proxy, ["countries", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == [
+        {"country": "zz", "name": "New Country", "types": ["mobile"]}
+    ]
 
 
 @pytest.mark.parametrize("command", ["included", "create"])
@@ -249,7 +271,9 @@ def test_country_capacity_partial_failure(monkeypatch, command, fake_number_clie
         ]
     else:
         assert result.exit_code == 0, result.output
-        assert created[0]["country"] == "gb" and created[0]["plan"] == "rent"
+        assert (
+            created[0]["country"] == "gb" and created[0]["billing_preference"] == "rent"
+        )
         choices = picker.call_args.args[1]
         assert (
             choices[1].value == "gb"
@@ -668,7 +692,7 @@ def test_number_messages_countries_and_send(monkeypatch):
     result = runner.invoke(number.number, ["countries", "--json"])
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout) == [
-        {"country": "nl", "name": "Netherlands", "in_stock": True}
+        {"country": "nl", "name": "NL", "in_stock": True}
     ]
     result = runner.invoke(number.number, ["send", "n1", "+123", "Hi", "--yes"])
     assert result.exit_code == 0, result.output

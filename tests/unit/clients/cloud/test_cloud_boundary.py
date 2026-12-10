@@ -17,7 +17,13 @@ from mobilerun_sdk import (
     AsyncMobilerun,
 )
 
-from mobilerun.clients.cloud.resources import mailboxes, numbers, secrets, tasks
+from mobilerun.clients.cloud.resources import (
+    mailboxes,
+    numbers,
+    proxies,
+    secrets,
+    tasks,
+)
 from mobilerun.clients.cloud.transport import client as cloud_connection
 from mobilerun.clients.local.login_store import LoginStore
 from mobilerun.core.workspace import Workspace
@@ -41,17 +47,42 @@ from mobilerun.errors.credentials import CredentialFormatError, CredentialReadEr
 from tests.support.paths import REPO_ROOT
 
 
+def test_task_api_owned_values_reach_sdk():
+    run = AsyncMock(return_value=object())
+    sdk = NS(tasks=NS(run=run))
+    asyncio.run(
+        tasks.Tasks(client=sdk).run(
+            device_id="device",
+            task="hello",
+            execution_timeout=3000,
+            humanize=True,
+            stealth=False,
+            vpn_country="NEW",
+        )
+    )
+    assert run.await_args.kwargs["execution_timeout"] == 3000
+    assert run.await_args.kwargs["vpn_country"] == "NEW"
+
+
+def test_proxy_api_owned_values_reach_sdk():
+    buy = AsyncMock(return_value=NS(id="id", status="active", payment_url=None))
+    sdk = NS(connect=NS(proxies=NS(buy=buy)))
+    asyncio.run(proxies.Proxies(client=sdk).buy("NEW", type="future"))
+    buy.assert_awaited_once_with(country="NEW", type="future")
+
+
 @pytest.mark.parametrize("adapter", [numbers.Numbers, mailboxes.Mailboxes])
 @pytest.mark.parametrize(
-    "plan,expected",
+    "plan",
     [
-        (None, "included"),
-        ("auto", "included"),
-        ("included", "included_only"),
-        ("rent", "rent"),
+        None,
+        "included",
+        "included_only",
+        "rent",
+        "future_value",
     ],
 )
-def test_plan_serialized_on_wire(adapter, plan, expected):
+def test_plan_serialized_on_wire(adapter, plan):
     bodies = []
 
     def handler(request):
@@ -65,10 +96,13 @@ def test_plan_serialized_on_wire(adapter, plan, expected):
             http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
         ) as client:
             with pytest.raises(CloudAPIError):
-                await adapter(client=client).create(plan=plan)
+                await adapter(client=client).create(billing_preference=plan)
 
     asyncio.run(run())
-    assert bodies[0]["billingPreference"] == expected
+    if plan is None:
+        assert "billingPreference" not in bodies[0]
+    else:
+        assert bodies[0]["billingPreference"] == plan
 
 
 @pytest.mark.parametrize(

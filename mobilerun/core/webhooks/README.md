@@ -38,7 +38,7 @@ reuse it. `register` does not adopt
 an existing endpoint on conflict. URLs and signing secrets are strings and are
 omitted from endpoint representations.
 
-`validate_webhook_url(url)` performs the same validation and canonicalization as registration, without a network request. Registration distinguishes a duplicate URL, an in-progress idempotent request, and a deleted registration on replay through the typed cloud error's `code`.
+`validate_webhook_url(url)` validates and canonicalizes a URL locally for lookup. Registration passes the URL through to the API for validation. Registration distinguishes a duplicate URL, an in-progress idempotent request, and a deleted registration on replay through the typed cloud error's `code`.
 
 | File | Purpose |
 | --- | --- |

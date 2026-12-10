@@ -51,9 +51,10 @@ verification codes. Cloud task inputs are unchanged.
 
 `await CloudMailbox.included_available()` returns remaining included mailboxes;
 it returns `None` for unlimited capacity and is a snapshot, not a reservation.
-Create with `plan="included"` to avoid renting, the default `plan="auto"` to
-use included quota first, or `plan="rent"` to always rent. The API key determines
-access. Import `ResourcePlan` from `mobilerun.models` for enum values.
+Create with `billing_preference="included_only"` to avoid renting,
+`billing_preference="included"` to use included quota first and then rent,
+or `billing_preference="rent"` to always rent. Omit it for the server default.
+The API key determines access.
 
 | File | Purpose |
 | --- | --- |

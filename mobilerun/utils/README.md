@@ -13,7 +13,6 @@ Standalone helpers for images, verification codes, timestamps and terminal check
 | `__init__.py` | Package marker |
 | `images.py` | Image helpers |
 | `codes.py` | Verification code extraction and polling |
-| [`countries/`](countries/README.md) | ISO country names for display |
 | [`credentials/`](credentials/README.md) | Private atomic credential file writes |
 | `timestamps.py` | API timestamp formatting |
 | `terminal.py` | `can_prompt(output)`: the one check for whether a prompt drawn on a stream can be answered from stdin |
@@ -21,7 +20,7 @@ Standalone helpers for images, verification codes, timestamps and terminal check
 | `screen/` | Typed observation projection and safe fingerprint generation and matching |
 | `checkout/`, `network/` | Checkout presentation and scoped transport log controls |
 | `tools/` | Task-local dispatch authorization |
-| [`validation/`](validation/README.md) | Shared resource input validation and allocation preferences |
+| [`validation/`](validation/README.md) | Shared resource input validation |
 | `webhooks/urls.py` | Validate and canonicalize HTTPS webhook destinations |
 | `paths.py`, `prompts.py` | Resolve package paths and load prompts. Legacy `config/prompts` paths can read `mobilerun_agents/assets/prompts` without importing the add-on. |
 

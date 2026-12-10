@@ -17,6 +17,7 @@ The framework adds operators, extensions, prompt-ready screens, recording, macro
 | [cli/](cli/) | Framework commands and shared CLI helpers. |
 | [macro/](macro/) | Build and replay schema-3 macros. |
 | [mcp/](mcp/) · [skills/](skills/) | MCP setup and coding-agent skills. |
+| [telemetry/](telemetry/) | Shared anonymous event plumbing; `DO_NOT_TRACK=1` disables capture. |
 | [addons/](addons/) | Discover installed add-ons. |
 | `__main__.py`, `version.py` | Module CLI entry point and package/plugin version. |
 | `mobilerun-agents` (separate package) | Local LLM operators, integrations and agent commands. |

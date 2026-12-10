@@ -25,7 +25,7 @@ from mobilerun.cli.base.prompts import (
 )
 from mobilerun.cli.base.run import coro
 from mobilerun.cli.base.safety import confirm_paid_action
-from mobilerun.clients.cloud.resources.numbers import Numbers
+from mobilerun.clients.cloud.resources.numbers import BILLING_PREFERENCES, Numbers
 from mobilerun.clients.cloud.transport.client import cloud_client
 from mobilerun.config.settings import get_settings
 from mobilerun.core.extensions import ToolInvocationError
@@ -37,7 +37,6 @@ from mobilerun.errors import (
 )
 from mobilerun.errors.base import MobilerunError
 from mobilerun.errors.cloud import NumberAttachmentConflict
-from mobilerun.utils.countries import country_name
 from mobilerun.utils.terminal import can_prompt
 
 
@@ -114,7 +113,7 @@ async def number_countries(as_json: bool) -> None:
     result = await Numbers().countries()
     entries = [item.model_dump(mode="json") for item in result.data.items]
     for entry in entries:
-        entry["name"] = country_name(entry["country"])
+        entry["name"] = entry.get("name") or entry["country"]
     if as_json:
         click.echo(json.dumps(entries, ensure_ascii=False))
     elif not entries:
@@ -211,10 +210,9 @@ async def number_list(as_json: bool) -> None:
 @click.option("--json", "as_json", is_flag=True)
 @click.option(
     "--plan",
-    type=click.Choice(["auto", "included", "rent"]),
-    default="auto",
-    show_default=True,
-    help="auto = included first, then rent; included = never rent; rent = always rent.",
+    type=click.Choice(BILLING_PREFERENCES),
+    default=None,
+    help="included: included quota first, then rent; included_only: never rent; rent: always rent.",
 )
 @click.option("--yes", "-y", is_flag=True, help="Confirm charges without prompting.")
 @click.option(
@@ -229,7 +227,7 @@ async def number_create(
     country: str | None,
     yes: bool,
     payment_timeout: float,
-    plan: str,
+    plan: str | None,
     as_json: bool,
 ) -> None:
     # With --json the picker draws on stderr, so stdout carries only the result.
@@ -241,7 +239,7 @@ async def number_create(
         choices = [
             SelectChoice(
                 item.country,
-                country_label(item.country)
+                country_label(item.country, item.name)
                 + " · "
                 + (
                     "included count unavailable"
@@ -259,12 +257,12 @@ async def number_create(
             country = await select_prompt("Choose a number country", choices)
         if country is None:
             raise click.Abort()
-    if plan != "included":
+    if plan != "included_only":
         await confirm_paid_action("Create number", yes=yes)
     item = await complete_checkout(
         PhoneNumber(
             country=country,
-            plan=plan,
+            billing_preference=plan,
             keep=True,
             checkout="browser",
             payment_timeout=payment_timeout,
@@ -310,7 +308,7 @@ async def number_included(country: str | None, as_json: bool) -> None:
             render.table(
                 [
                     [
-                        item.name,
+                        item.name or item.country,
                         item.country,
                         "unavailable" if count is None else f"{count} remaining",
                     ]

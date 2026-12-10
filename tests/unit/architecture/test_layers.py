@@ -23,6 +23,7 @@ SHARED = (
     "cli",
     "config",
     "logs",
+    "telemetry",
     "core",
     "clients",
 )
@@ -269,10 +270,6 @@ def test_utils_import_only_utils_from_mobilerun():
         "utils/tools/dispatch.py": ("mobilerun.models.tool_call", "ToolCallInfo"),
         "utils/webhooks/urls.py": ("mobilerun.errors.base", "InvalidParameter"),
         "utils/validation/resources.py": ("mobilerun.errors.base", "InvalidParameter"),
-        "utils/validation/allocation.py": (
-            "mobilerun.models.resource_plan",
-            "ResourcePlan",
-        ),
         "utils/checkout/presentation.py": (
             "mobilerun.models.checkout",
             "Checkout",
@@ -441,6 +438,7 @@ def test_shared_packages_do_not_import_features():
         "utils",
         "errors",
         "logs",
+        "telemetry",
         "models",
         "cli",
     ):

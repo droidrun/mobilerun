@@ -18,6 +18,7 @@ dependencies = [
     "filelock>=4.2.1",
     "tomlkit>=0.13",
     "requests>=2.0",
+    "posthog>=7.9.12",
     "aiofiles>=25.1.0",
     "mobilerun-sdk>=6.4.0,<7",
     "mobilerun-core[local]>=2.0.0,<3",

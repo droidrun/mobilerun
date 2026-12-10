@@ -9,8 +9,10 @@ from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
 import click
+import httpx
 import pytest
 from click.testing import CliRunner
+from mobilerun_sdk import APIStatusError
 
 import mobilerun.cli.phone_number as number_cli
 from mobilerun.cli.app import cli as app
@@ -35,17 +37,53 @@ class TTYRunner(CliRunner):
             yield streams
 
 
+@pytest.mark.parametrize("group", ["number", "mailbox"])
+def test_create_shows_api_422_reason(monkeypatch, group):
+    response = httpx.Response(
+        422, request=httpx.Request("POST", "https://example.test")
+    )
+    create = AsyncMock(
+        side_effect=APIStatusError(
+            "invalid", response=response, body={"detail": "Country not available"}
+        )
+    )
+
+    @asynccontextmanager
+    async def client(*args, **kwargs):
+        yield NS(numbers=NS(create=create), mailboxes=NS(create=create))
+
+    monkeypatch.setattr(cloud_connection, "cloud_client", client)
+    args = ["--country", "US"] if group == "number" else []
+    result = CliRunner().invoke(app, [group, "create", "--yes", *args])
+    assert result.exit_code == 1
+    assert "Country not available" in result.output
+    create.assert_awaited_once()
+
+
+@pytest.mark.parametrize("group", ["number", "mailbox"])
+def test_create_plan_choices_match_api_and_reject_auto(group):
+    runner = CliRunner()
+    help_result = runner.invoke(app, [group, "create", "--help"])
+    assert help_result.exit_code == 0
+    assert "included_only" in help_result.output
+    assert "included quota first, then rent" in help_result.output
+    result = runner.invoke(app, [group, "create", "--plan", "auto"])
+    assert result.exit_code != 0
+    assert "Invalid value for '--plan'" in result.output
+
+
 @pytest.mark.parametrize(
     "command,plan,interactive,yes,answer,runs,exit_code",
     [
-        (command, "included", interactive, False, None, 1, 0)
+        (command, "included_only", interactive, False, None, 1, 0)
         for command in ("number create", "mailbox create")
         for interactive in (True, False)
     ]
     + [
         (command, plan, interactive, yes, answer, runs, exit_code)
         for command, plan in (
-            ("number create", None),  # default auto can rent
+            ("number create", None),  # server default can rent
+            ("number create", "included"),
             ("number create", "rent"),
             ("mailbox create", None),
             ("mailbox create", "rent"),
@@ -142,7 +180,7 @@ def test_resource_cli_requires_charge_consent(
     assert len(prompts) == (answer is not None)
     assert mutate.await_count == runs
     assert len(client_entries) == runs + details.await_count
-    if plan == "included":
+    if plan == "included_only":
         assert mutate.await_args.kwargs["billing_preference"] == "included_only"
     if answer is False:
         assert "Cancelled" in result.stderr
@@ -167,7 +205,7 @@ def test_included_only_never_retries_with_rent(monkeypatch, command):
     monkeypatch.setattr(safety, "confirm_prompt_async", prompt)
     args = ["--country", "US"] if command.startswith("number") else []
     result = CliRunner().invoke(
-        app, [*command.split(), *args, "--plan", "included", "--yes"]
+        app, [*command.split(), *args, "--plan", "included_only", "--yes"]
     )
     assert result.exit_code == 1, result.output
     assert mutate.await_count == 1

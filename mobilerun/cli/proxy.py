@@ -31,7 +31,6 @@ from mobilerun.core.proxy import (
     release_connect_proxy,
 )
 from mobilerun.models.proxy import ProxyProductType
-from mobilerun.utils.countries import country_name
 from mobilerun.utils.terminal import can_prompt
 
 _PROXY_TYPES = get_args(ProxyProductType)
@@ -196,7 +195,7 @@ async def proxy_countries(proxy_type: ProxyProductType | None, as_json: bool) ->
                 [
                     {
                         "country": item.code,
-                        "name": country_name(item.code),
+                        "name": item.name or item.code,
                         "types": item.proxy_types,
                     }
                     for item in items
@@ -211,7 +210,7 @@ async def proxy_countries(proxy_type: ProxyProductType | None, as_json: bool) ->
         render.table(
             [
                 [
-                    country_label(item.code),
+                    country_label(item.code, item.name),
                     render.secondary(", ".join(item.proxy_types)),
                 ]
                 for item in items
@@ -297,7 +296,7 @@ async def proxy_buy(
             country = await select_prompt_async(
                 "Choose a proxy country",
                 [
-                    SelectChoice(item.code, country_label(item.code))
+                    SelectChoice(item.code, country_label(item.code, item.name))
                     for item in countries
                 ],
             )

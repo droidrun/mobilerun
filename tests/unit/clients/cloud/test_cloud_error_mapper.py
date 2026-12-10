@@ -11,27 +11,11 @@ from mobilerun.errors import CloudConflict, CloudResourceNotFound
 from mobilerun.errors.base import InvalidParameter
 
 
-def test_proxy_country_is_checked_before_transport() -> None:
-    from mobilerun.clients.cloud.resources.proxies import Proxies
-
-    with pytest.raises(InvalidParameter):
-        asyncio.run(Proxies().buy("DE"))
-
-
-def test_task_timeout_is_checked_before_transport() -> None:
-    from mobilerun.clients.cloud.resources.tasks import Tasks
-
-    with pytest.raises(InvalidParameter):
-        asyncio.run(
-            Tasks().run(device_id="device", task="task", execution_timeout=2701)
-        )
-
-
 def test_vault_rejects_bad_field_without_leaking_it() -> None:
     from mobilerun.clients.cloud.resources.secrets import Vault
 
     with pytest.raises(InvalidParameter) as error:
-        asyncio.run(Vault().save("package", "name", {"SECRET": "SECRET"}))
+        asyncio.run(Vault().save("package", "name", {"SECRET": None}))
     assert "SECRET" not in str(error.value)
 
 

@@ -2,7 +2,6 @@
 
 import asyncio
 from collections.abc import Sequence
-from uuid import UUID
 
 from mobilerun_sdk.types.webhook_create_response import Data as Created
 from mobilerun_sdk.types.webhook_list_response import Item
@@ -42,7 +41,8 @@ class CloudWebhooks(Webhooks):
             raise InvalidParameter("event_types", "use a sequence of strings")
         if idempotency_key is not None and not isinstance(idempotency_key, str):
             raise InvalidParameter("idempotency_key", "use a string")
-        url = validate_webhook_url(url)
+        if not isinstance(url, str):
+            raise InvalidParameter("url", "use a string")
         with quiet_transport_logs("mobilerun_sdk._base_client"):
             async with cloud_client() as client:
                 response = await request_webhook(
@@ -145,9 +145,6 @@ class CloudWebhooks(Webhooks):
 
     @staticmethod
     def _endpoint_id(value: str) -> str:
-        if isinstance(value, str):
-            try:
-                return str(UUID(value))
-            except ValueError:
-                pass
-        raise InvalidParameter("endpoint_id", "use a webhook endpoint UUID")
+        if not isinstance(value, str) or not value.strip():
+            raise InvalidParameter("endpoint_id", "use a non-empty ID")
+        return value

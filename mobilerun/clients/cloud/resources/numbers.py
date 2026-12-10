@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import builtins
-import re
 from collections.abc import Callable
 from datetime import datetime
 from functools import partial
-from typing import Literal, Unpack, cast, get_args
+from typing import Literal, Unpack, cast, get_args, get_type_hints
 
 from mobilerun_sdk import AsyncMobilerun
 from mobilerun_sdk.types import (
@@ -38,15 +37,18 @@ from mobilerun.models.checkout import (
     CheckoutCallback,
     PaymentSnapshot,
 )
-from mobilerun.models.resource_plan import ResourcePlan
 from mobilerun.utils.checkout.presentation import CheckoutMode, checkout_callback
 from mobilerun.utils.network.quiet import quiet_transport_logs
 from mobilerun.utils.timestamps import to_api_timestamp
 from mobilerun.utils.validation import (
-    allocation_preference,
     validate_id,
-    validate_literal,
     validate_timeout,
+)
+
+BILLING_PREFERENCES = get_args(
+    get_args(
+        get_type_hints(NumberCreateParams, include_extras=True)["billing_preference"]
+    )[0]
 )
 
 
@@ -70,7 +72,7 @@ class Numbers(CloudResource):
     async def create(
         self,
         *,
-        plan: ResourcePlan | str | None = None,
+        billing_preference: str | None = None,
         on_checkout: CheckoutCallback | None = None,
         checkout: CheckoutMode = "error",
         payment_timeout: float = 600,
@@ -80,7 +82,8 @@ class Numbers(CloudResource):
         """Provision a number or expose checkout without buying a duplicate."""
         validate_timeout(payment_timeout)
         on_checkout = checkout_callback(checkout, on_checkout)
-        preference = allocation_preference(plan, params)
+        if billing_preference is not None and not isinstance(billing_preference, str):
+            raise InvalidParameter("billing_preference", "use a string")
         if "country" in params:
             self._validate_country(params["country"])
         for key in ("label", "idempotency_key"):
@@ -94,7 +97,10 @@ class Numbers(CloudResource):
         if unknown:
             raise InvalidParameter("create options", "use supported number options")
         purchase = cast(NumberCreateParams, params)
-        purchase["billing_preference"] = preference
+        if billing_preference is not None:
+            purchase["billing_preference"] = cast(
+                Literal["included", "included_only", "rent"], billing_preference
+            )
         async with self._request("Numbers.create") as sdk:
             try:
                 with self._errors("Numbers.create"):
@@ -257,10 +263,8 @@ class Numbers(CloudResource):
         validate_id(number_id, "number_id")
         if params.keys() - MessageOptions.__annotations__.keys():
             raise InvalidParameter("message options", "use supported message options")
-        if "direction" in params:
-            validate_literal(
-                params["direction"], "direction", get_args(MessageDirection)
-            )
+        if "direction" in params and not isinstance(params["direction"], str):
+            raise InvalidParameter("direction", "use a string")
         if after is not None and not isinstance(after, (str, datetime)):
             raise InvalidParameter("after", "use a timestamp")
         if "since" in params and not isinstance(params["since"], (str, datetime)):
@@ -290,16 +294,15 @@ class Numbers(CloudResource):
     ) -> MessageSendResponse:
         """Send an SMS using an existing number."""
         validate_id(number_id, "number_id")
-        validate_id(to, "to")
-        if not isinstance(text, str) or not text.strip() or len(text) > 1600:
-            raise InvalidParameter("text", "use a message of 1 to 1600 characters")
+        if not isinstance(to, str):
+            raise InvalidParameter("to", "use a string")
+        if not isinstance(text, str):
+            raise InvalidParameter("text", "use a string")
         with quiet_transport_logs("mobilerun_sdk._base_client"):
             async with self._request("Numbers.send") as sdk:
                 return await sdk.numbers.messages.send(number_id, to=to, body=text)
 
     @staticmethod
     def _validate_country(value: object) -> None:
-        if not isinstance(value, str) or not re.fullmatch(r"[A-Z]{2}", value):
-            raise InvalidParameter(
-                "country", "use an uppercase two-letter country code"
-            )
+        if not isinstance(value, str):
+            raise InvalidParameter("country", "use a string")

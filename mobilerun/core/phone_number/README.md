@@ -52,7 +52,7 @@ abstract base to implement a number extension with your own resource context
 and cleanup. Only `CloudPhoneNumber` exposes the cloud `id` and `device_id`.
 
 `CloudPhoneNumber` creates an owned number
-when awaited, or retrieves an existing number by id. Creation accepts `plan`, `country` and `keep`.
+when awaited, or retrieves an existing number by id. Creation accepts `billing_preference`, `country` and `keep`.
 
 Use `await number.attach(phone)` and `await number.detach()`. Connect never
 adopts a number. `attach` requires a cloud phone with telephony; it uses the
@@ -81,10 +81,10 @@ dispatch guard can still deny a direct call, including one made by another tool.
 
 `await CloudPhoneNumber.included_available("US")` returns the remaining included
 numbers for a country. This is a snapshot, not a reservation.
-`await CloudPhoneNumber(country="US", plan="included")` uses only included
-quota. The default `plan="auto"` uses included quota first, then rents;
-`plan="rent"` always rents. The API key determines access. Import `ResourcePlan`
-from `mobilerun.models` to use enum values instead of strings.
+`await CloudPhoneNumber(country="US", billing_preference="included_only")` uses
+only included quota. `billing_preference="included"` uses included quota first,
+then rents; `billing_preference="rent"` always rents. Omit it for the server
+default. The API key determines access.
 
 | File | Purpose |
 | --- | --- |

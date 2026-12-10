@@ -1,7 +1,7 @@
 """Bound SDK operations for cloud tasks."""
 
 from collections.abc import AsyncGenerator, Iterable, Sequence
-from typing import Unpack, get_args, get_type_hints
+from typing import Unpack
 
 from mobilerun_sdk.types import (
     TaskGetStatusResponse,
@@ -77,32 +77,15 @@ class Tasks(CloudResource):
             or not isinstance(options["temperature"], (int, float))
         ):
             raise InvalidParameter("temperature", "use a number")
-        if (
-            "humanize" in options
-            and "stealth" in options
-            and options["humanize"] != options["stealth"]
-        ):
-            raise InvalidParameter("humanize", "use the same value as stealth")
         validate_id(params.get("device_id"), "device_id")
-        validate_id(params.get("task"), "task")
+        if not isinstance(params.get("task"), str):
+            raise InvalidParameter("task", "use a string")
         country = params.get("vpn_country")
-        country_type = get_type_hints(TaskRunParams)["vpn_country"]
-        choices = get_args(
-            next(item for item in get_args(country_type) if get_args(item))
-        )
-        if country is not None and (
-            not isinstance(country, str) or country not in choices
-        ):
-            raise InvalidParameter(
-                "vpn_country", "use a supported uppercase VPN country"
-            )
+        if country is not None and not isinstance(country, str):
+            raise InvalidParameter("vpn_country", "use a string")
         timeout = params.get("execution_timeout")
-        if "execution_timeout" in params and (
-            type(timeout) is not int or not 1 <= timeout <= 2700
-        ):
-            raise InvalidParameter(
-                "execution_timeout", "use an integer from 1 to 2700 seconds"
-            )
+        if "execution_timeout" in params and (type(timeout) is not int):
+            raise InvalidParameter("execution_timeout", "use an integer")
         if "credentials" in params and (
             not isinstance(params["credentials"], Iterable)
             or isinstance(params["credentials"], (str, bytes, dict))

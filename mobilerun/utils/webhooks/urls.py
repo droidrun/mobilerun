@@ -4,21 +4,11 @@ from pydantic import HttpUrl
 
 from mobilerun.errors.base import InvalidParameter
 
-_WEBHOOK_URL_MAX_LENGTH = 2048
-
-
-def _validate_webhook_url_length(value: str) -> None:
-    if len(value) > _WEBHOOK_URL_MAX_LENGTH:
-        raise InvalidParameter(
-            "url", f"use at most {_WEBHOOK_URL_MAX_LENGTH} characters"
-        )
-
 
 def validate_webhook_url(value: str) -> str:
     """Return the canonical HTTP(S) URL or raise a value-safe error."""
     if not isinstance(value, str):
         raise InvalidParameter("url", "use a string")
-    _validate_webhook_url_length(value)
     if any(
         c.isspace() or ord(c) < 32 or 127 <= ord(c) <= 159 or c == "\\" for c in value
     ):
@@ -47,5 +37,4 @@ def validate_webhook_url(value: str) -> str:
         if not parsed.path.rstrip("/"):
             base += "/"
     canonical = base + separator + query
-    _validate_webhook_url_length(canonical)
     return canonical

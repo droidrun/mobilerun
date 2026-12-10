@@ -12,6 +12,7 @@ from mobilerun.cli.base.menu import MenuGroup, PromptingArgument
 from mobilerun.cli.base.run import coro
 from mobilerun.cli.base.safety import confirm_paid_action
 from mobilerun.clients.cloud.resources.mailboxes import Mailboxes
+from mobilerun.clients.cloud.resources.numbers import BILLING_PREFERENCES
 from mobilerun.core.extensions import ToolInvocationError
 from mobilerun.core.mailbox import CloudMailbox as Mailbox
 from mobilerun.errors.base import MobilerunError
@@ -105,10 +106,9 @@ async def mailbox_list(as_json: bool) -> None:
 @click.option("--json", "as_json", is_flag=True)
 @click.option(
     "--plan",
-    type=click.Choice(["auto", "included", "rent"]),
-    default="auto",
-    show_default=True,
-    help="auto = included first, then rent; included = never rent; rent = always rent.",
+    type=click.Choice(BILLING_PREFERENCES),
+    default=None,
+    help="included: included quota first, then rent; included_only: never rent; rent: always rent.",
 )
 @click.option("--yes", "-y", is_flag=True, help="Confirm charges without prompting.")
 @click.option(
@@ -119,13 +119,13 @@ async def mailbox_list(as_json: bool) -> None:
 )
 @coro
 async def mailbox_create(
-    yes: bool, payment_timeout: float, plan: str, as_json: bool
+    yes: bool, payment_timeout: float, plan: str | None, as_json: bool
 ) -> None:
-    if plan != "included":
+    if plan != "included_only":
         await confirm_paid_action("Create mailbox", yes=yes)
     item = await complete_checkout(
         Mailbox(
-            plan=plan,
+            billing_preference=plan,
             keep=True,
             checkout="browser",
             payment_timeout=payment_timeout,

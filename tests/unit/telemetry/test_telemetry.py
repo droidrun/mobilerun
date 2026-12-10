@@ -1,0 +1,464 @@
+import json
+import os
+import select
+import signal
+import sys
+from pathlib import Path
+from threading import Event, Thread
+from types import SimpleNamespace
+from unittest.mock import MagicMock as Mock
+from uuid import UUID, uuid4
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def isolate_identity_file(monkeypatch, tmp_path):
+    monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path / "config"))
+
+
+def test_disabled_never_constructs_client_or_writes_id(monkeypatch, tmp_path):
+    monkeypatch.setenv("DO_NOT_TRACK", "1")
+    monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path / "config"))
+    factory = Mock()
+    monkeypatch.setitem(sys.modules, "posthog", SimpleNamespace(Posthog=factory))
+    from mobilerun.telemetry import Telemetry
+
+    start = Mock(side_effect=AssertionError("opt-out started a thread"))
+    monkeypatch.setattr("mobilerun.telemetry.tracker.Thread.start", start)
+    telemetry = Telemetry()
+    telemetry.capture("run_started")
+    telemetry.flush(0.1)
+    factory.assert_not_called()
+    start.assert_not_called()
+    assert not (tmp_path / "config").exists()
+
+
+def test_capture_and_id_reuse(monkeypatch, tmp_path):
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path / "config"))
+    client = Mock()
+    factory = Mock(return_value=client)
+    monkeypatch.setitem(sys.modules, "posthog", SimpleNamespace(Posthog=factory))
+    from mobilerun.telemetry import Telemetry
+
+    first_tracker = Telemetry()
+    first_tracker.capture("one", {"steps": 2})
+    first_tracker.flush(2)
+    first_tracker.capture("two")
+    other_tracker = Telemetry()
+    other_tracker.capture("three", {"run_id": "custom"})
+    other_tracker.flush(2)
+    first, second, third = client.capture.call_args_list
+    assert factory.call_count == 2
+    assert first.args == ("one",)
+    assert (
+        first.kwargs["distinct_id"]
+        == second.kwargs["distinct_id"]
+        == third.kwargs["distinct_id"]
+    )
+    UUID(first.kwargs["distinct_id"])
+    assert first.kwargs["properties"]["run_id"] == second.kwargs["properties"]["run_id"]
+    assert first.kwargs["properties"]["steps"] == 2
+    assert third.kwargs["properties"]["run_id"] == "custom"
+
+
+def test_migrates_legacy_identity(monkeypatch, tmp_path):
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path / "config"))
+    legacy = tmp_path / "home" / ".droidrun" / "user_id"
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    identity = str(uuid4())
+    legacy.write_text(identity)
+    client = Mock()
+    monkeypatch.setitem(
+        sys.modules, "posthog", SimpleNamespace(Posthog=Mock(return_value=client))
+    )
+    from mobilerun.telemetry import Telemetry
+
+    telemetry = Telemetry()
+    telemetry.capture("event")
+    telemetry.flush(2)
+    assert client.capture.call_args.kwargs["distinct_id"] == identity
+    assert (tmp_path / "config" / "user_id").read_text() == identity
+
+
+def test_capture_passes_nested_json_properties(monkeypatch: pytest.MonkeyPatch) -> None:
+    from mobilerun.models.context import JSONValue
+    from mobilerun.telemetry import Telemetry
+
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    client = Mock()
+    monkeypatch.setitem(
+        sys.modules, "posthog", SimpleNamespace(Posthog=Mock(return_value=client))
+    )
+    llms: list[JSONValue] = ["model"]
+    prompt: dict[str, JSONValue] = {
+        "custom": {"enabled": True, "tools": ["tap", "swipe"]}
+    }
+    telemetry = Telemetry()
+    telemetry.capture("run_started", {"llms": llms, "prompt": prompt})
+    telemetry.flush(2)
+
+    properties = client.capture.call_args.kwargs["properties"]
+    assert properties["llms"] == ["model"]
+    assert properties["prompt"] == {
+        "custom": {"enabled": True, "tools": ["tap", "swipe"]}
+    }
+
+
+def test_capture_swallows_errors_and_missing_dependency(monkeypatch, tmp_path):
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path / "config"))
+    from mobilerun.telemetry import Telemetry
+
+    monkeypatch.setitem(
+        sys.modules,
+        "posthog",
+        SimpleNamespace(Posthog=Mock(side_effect=RuntimeError())),
+    )
+    telemetry = Telemetry()
+    telemetry.capture("event")
+    telemetry.flush(2)
+    monkeypatch.setitem(sys.modules, "posthog", None)
+    telemetry.capture("event")
+    telemetry.flush(2)
+    assert not (tmp_path / "config").exists()
+
+
+def test_capture_swallows_send_errors(monkeypatch, tmp_path):
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path / "config"))
+    client = Mock()
+    client.capture.side_effect = RuntimeError("send failed")
+    monkeypatch.setitem(
+        sys.modules, "posthog", SimpleNamespace(Posthog=Mock(return_value=client))
+    )
+    from mobilerun.telemetry import Telemetry
+
+    telemetry = Telemetry()
+    telemetry.capture("event")
+    telemetry.flush(2)
+    client.capture.assert_called_once()
+
+
+def test_flush_respects_deadline(monkeypatch):
+    from time import monotonic
+
+    from posthog.consumer import Consumer
+
+    from mobilerun.telemetry import Telemetry
+
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    release = Event()
+    started = Event()
+    sent = Event()
+
+    def block(self, batch):
+        started.set()
+        release.wait(5)
+        sent.set()
+
+    monkeypatch.setattr(Consumer, "request", block)
+    tracker = Telemetry()
+    tracker.capture("event")
+    assert started.wait(2)
+    before = monotonic()
+    try:
+        tracker.flush(0.01)
+        assert not sent.is_set()
+        assert monotonic() - before < 1
+    finally:
+        release.set()
+    tracker.flush(1)
+    assert sent.is_set()
+
+
+@pytest.mark.parametrize("action", ["upload", "flush", "shutdown"])
+def test_queued_event_is_dropped_on_opt_out(monkeypatch, action):
+    from posthog.consumer import Consumer
+
+    from mobilerun.telemetry import Telemetry
+
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    consumers = []
+    monkeypatch.setattr(Consumer, "start", lambda consumer: consumers.append(consumer))
+    send = Mock()
+    monkeypatch.setattr(Consumer, "request", lambda _, batch: send(batch))
+
+    tracker = Telemetry()
+    tracker.capture("queued")
+    tracker.flush(0.1)  # Allow initialization; the fake consumer does not drain.
+    assert consumers[0].queue.qsize() == 1
+    monkeypatch.setenv("DO_NOT_TRACK", "1")
+    if action == "flush":
+        tracker.flush(0.01)
+        monkeypatch.delenv("DO_NOT_TRACK")
+    elif action == "shutdown":
+        load_settings = Mock(side_effect=RuntimeError)
+        monkeypatch.setattr("mobilerun.telemetry.tracker.get_settings", load_settings)
+        Telemetry._flush_at_exit()
+        load_settings.assert_not_called()
+        monkeypatch.delenv("DO_NOT_TRACK")
+    consumers[0].upload()
+    send.assert_not_called()
+
+
+def test_process_exit_does_not_wait_for_sdk_join():
+    import subprocess
+    from time import monotonic
+
+    start = monotonic()
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import os
+from threading import Event
+from posthog.consumer import Consumer
+from mobilerun.telemetry import capture
+
+os.environ.pop('DO_NOT_TRACK', None)
+started = Event()
+def hold_request(self, batch):
+    started.set()
+    Event().wait()
+Consumer.request = hold_request
+capture('queued')
+assert started.wait(3), 'fake upload never started'
+""",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=7,
+    )
+    assert result.returncode == 0, result.stderr
+    assert monotonic() - start >= 2.0
+
+
+def test_child_capture_resets_process_state(monkeypatch):
+    from mobilerun.telemetry import Telemetry
+
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    parent, child = Mock(), Mock()
+    factory = Mock(side_effect=[parent, child])
+    monkeypatch.setitem(sys.modules, "posthog", SimpleNamespace(Posthog=factory))
+    tracker = Telemetry()
+    tracker.capture("parent")
+    tracker.flush(2)
+
+    old_lock = tracker._lock
+    with old_lock:
+        Telemetry._after_fork()
+        tracker.flush(0)
+        tracker.capture("child")
+    tracker.flush(2)
+
+    parent.queue.all_tasks_done.acquire.assert_called_once()
+    assert child.capture.call_args.args == ("child",)
+    assert (
+        child.capture.call_args.kwargs["properties"]["run_id"]
+        != parent.capture.call_args.kwargs["properties"]["run_id"]
+    )
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="requires os.fork")
+@pytest.mark.filterwarnings(
+    "ignore:This process .* is multi-threaded:DeprecationWarning"
+)
+def test_first_capture_after_fork_uses_fresh_transport(monkeypatch, tmp_path):
+    from requests import Response, Session
+
+    from mobilerun.telemetry import Telemetry
+
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setenv("MOBILERUN_TELEMETRY_FLUSH_INTERVAL", "0.01")
+    parent_pid = os.getpid()
+    parent_session = []
+    lock_held, release = Event(), Event()
+    read_fd, write_fd = os.pipe()
+
+    def post(session, url, *, data, **kwargs):
+        if os.getpid() == parent_pid:
+            parent_session.append(session)
+            lock_held.set()
+            release.wait()
+        elif session is parent_session[0]:
+            release.wait()  # The parent upload thread cannot release this in the child.
+        else:
+            os.write(write_fd, json.loads(data)["batch"][0]["event"].encode())
+        response = Response()
+        response.status_code = 200
+        response._content = b'{"status": "ok", "errors": []}'
+        return response
+
+    close = Session.close
+
+    def close_session(session):
+        if os.getpid() != parent_pid and session is parent_session[0]:
+            release.wait()  # Closing the inherited pool can also take its lock.
+        close(session)
+
+    monkeypatch.setattr(Session, "post", post)
+    monkeypatch.setattr(Session, "close", close_session)
+    tracker = Telemetry()
+    pid = None
+    try:
+        tracker.capture("parent")
+        assert lock_held.wait(2), "parent did not reach fake transport"
+        pid = os.fork()
+        if pid == 0:
+            tracker.capture("child")
+            tracker.flush(4)
+            os._exit(0)
+        ready, _, _ = select.select([read_fd], [], [], 3)
+        assert ready, "child did not finish its first send with a fresh transport"
+        assert os.read(read_fd, 64) == b"child"
+        _, status = os.waitpid(pid, 0)
+        pid = None
+        assert os.waitstatus_to_exitcode(status) == 0
+    finally:
+        if pid:
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
+        release.set()
+        tracker.flush(1)
+        os.close(read_fd)
+        os.close(write_fd)
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="requires os.fork")
+@pytest.mark.filterwarnings(
+    "ignore:This process .* is multi-threaded:DeprecationWarning"
+)
+def test_fork_during_sdk_import_disables_child_telemetry(monkeypatch):
+    from mobilerun.telemetry import Telemetry
+
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    parent_pid = os.getpid()
+    importing, release = Event(), Event()
+    read_fd, write_fd = os.pipe()
+    client = Mock()
+
+    def slow_import(name):
+        assert name == "posthog"
+        if os.getpid() != parent_pid:
+            os.write(write_fd, b"retried SDK import")
+        importing.set()
+        release.wait()  # The parent can release its import; the child cannot.
+        return SimpleNamespace(Posthog=Mock(return_value=client))
+
+    monkeypatch.setattr("mobilerun.telemetry.tracker.import_module", slow_import)
+    tracker = Telemetry()
+    pid = None
+    try:
+        tracker.capture("parent")
+        assert importing.wait(2), "parent did not reach fake SDK import"
+        pid = os.fork()
+        if pid == 0:
+            tracker.capture("inherited")
+            tracker.flush(1)
+            new_tracker = Telemetry()
+            new_tracker.capture("new")
+            new_tracker.flush(1)
+            os.write(write_fd, b"done")
+            os._exit(0)
+        ready, _, _ = select.select([read_fd], [], [], 3)
+        assert ready, "child did not finish its telemetry calls"
+        assert os.read(read_fd, 64) == b"done"
+        _, status = os.waitpid(pid, 0)
+        pid = None
+        assert os.waitstatus_to_exitcode(status) == 0
+    finally:
+        if pid:
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
+        release.set()
+        tracker.flush(2)
+        os.close(read_fd)
+        os.close(write_fd)
+    client.capture.assert_called_once()
+
+
+def test_capture_drops_while_another_thread_initializes(monkeypatch):
+    from mobilerun.telemetry import Telemetry
+
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    started, release, returned = Event(), Event(), Event()
+    client = Mock()
+
+    def initialize(*args, **kwargs):
+        started.set()
+        release.wait(5)
+        return client
+
+    monkeypatch.setitem(sys.modules, "posthog", SimpleNamespace(Posthog=initialize))
+    tracker = Telemetry()
+    first = Thread(target=tracker.capture, args=("first",), daemon=True)
+    second = Thread(
+        target=lambda: (tracker.capture("drop"), returned.set()), daemon=True
+    )
+    first.start()
+    try:
+        assert started.wait(1)
+        second.start()
+        assert returned.wait(0.5)
+    finally:
+        release.set()
+        first.join(1)
+        if second.ident is not None:
+            second.join(1)
+        tracker.flush(2)
+
+    assert [call.args for call in client.capture.call_args_list] == [("first",)]
+
+
+def test_first_capture_returns_while_identity_file_is_blocked(monkeypatch, tmp_path):
+    from mobilerun.telemetry import Telemetry
+
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path))
+    client = Mock()
+    monkeypatch.setitem(
+        sys.modules, "posthog", SimpleNamespace(Posthog=Mock(return_value=client))
+    )
+    reading, release, returned = Event(), Event(), Event()
+    original = Path.read_text
+
+    def read_text(path, *args, **kwargs):
+        if path == tmp_path / "user_id":
+            reading.set()
+            release.wait(5)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    tracker = Telemetry()
+    caller = Thread(target=lambda: (tracker.capture("first"), returned.set()))
+    caller.start()
+    try:
+        assert reading.wait(2)
+        assert returned.wait(0.5), "first capture blocked on the identity file"
+    finally:
+        release.set()
+        caller.join(2)
+        tracker.flush(2)
+    assert client.capture.call_args.args == ("first",)
+
+
+def test_telemetry_destination_uses_shared_settings(monkeypatch, tmp_path):
+    from mobilerun.telemetry import Telemetry
+
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    monkeypatch.setenv("MOBILERUN_POSTHOG_HOST", "https://example.invalid")
+    monkeypatch.setenv("MOBILERUN_POSTHOG_PROJECT_API_KEY", "custom-key")
+    monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path))
+    factory = Mock()
+    monkeypatch.setitem(sys.modules, "posthog", SimpleNamespace(Posthog=factory))
+    telemetry = Telemetry()
+    telemetry.capture("event")
+    telemetry.flush(2)
+
+    assert factory.call_args.kwargs["host"] == "https://example.invalid"
+    assert factory.call_args.args[0] == "custom-key"

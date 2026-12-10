@@ -49,7 +49,9 @@ original row and failing phase (`before`, `action`, or `after`), including after
 credential input.
 
 Replay validates the entire file, including rows outside the requested slice,
-before observing or acting on the phone. Only `tap`, `swipe`, `drag`, `type`,
+before observing or acting on the phone. A missing extension fails with
+`MacroMissingExtension` only when replay reaches a selected row that needs it.
+Only `tap`, `swipe`, `drag`, `type`,
 `key`, `start_app`, `stop_app`, and `wait` are executable native verbs. Tools
 are resolved by canonical name from `MacroOperator(extensions=[...])`. For
 example, record `vault.type_secret` with `{"name":"login"}` as an extension

@@ -13,7 +13,7 @@ def test_bad_endpoint_id_rejected_before_client(monkeypatch, method):
 
     monkeypatch.setattr("mobilerun.core.webhooks.cloud.cloud_client", unexpected_client)
     with pytest.raises(InvalidParameter):
-        asyncio.run(getattr(CloudWebhooks(), method)("not-a-uuid"))
+        asyncio.run(getattr(CloudWebhooks(), method)(" "))
 
 
 @pytest.mark.parametrize("events", [None, "event", ["event", 1]])

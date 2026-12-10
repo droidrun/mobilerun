@@ -93,3 +93,18 @@ def test_catalogue_forwards_filters_across_pages(
         {"page": 1, "page_size": 100, "country": "de", "type": ["residential"]},
         {"page": 2, "page_size": 100, "country": "de", "type": ["residential"]},
     ]
+
+
+def test_proxy_list_forwards_sdk_request_options():
+    response = SimpleNamespace(items=[])
+    list_page = AsyncMock(return_value=response)
+    client = SimpleNamespace(
+        connect=SimpleNamespace(proxies=SimpleNamespace(list=list_page))
+    )
+
+    result = asyncio.run(
+        Proxies(client=client).list(extra_query={"cursor": "next"}, timeout=1.5)
+    )
+
+    assert result is response
+    list_page.assert_awaited_once_with(extra_query={"cursor": "next"}, timeout=1.5)

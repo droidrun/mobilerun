@@ -2,8 +2,11 @@
 
 ## 0.9.0 (unreleased)
 
+- Anonymous telemetry plumbing is available as `mobilerun.telemetry`; set `DO_NOT_TRACK=1` to disable it. The framework sends no events on its own.
+
 ### Breaking / Removed
 
+- Number and mailbox creation replace `plan=` with `billing_preference=` using API values: `included` means included quota first, then rent; `included_only` never rents; `rent` always rents. Omission uses the server default. CLI `--plan auto` is gone; use `--plan included`. API-owned limits, formats, and enum values are validated by the API instead of a static client copy; country names come from API responses.
 - Credential masking and redaction temporarily removed. Diagnostic output (errors, logs, SDK debug payloads for vault writes and SMS, and account status) omits secrets; recordings, screenshots, and UI trees may contain typed values.
 - Client-side billing modes and policy tables were removed: `--billing`, `billing=`, `MOBILERUN_BILLING`, `Billing`, and `BillingRequired` are no longer available. Access comes from the API key scope chosen at key creation. Invalid parameters raise `InvalidParameter`; HTTP 400/422 errors can include a server-provided reason, truncated to 300 characters.
 

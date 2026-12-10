@@ -99,7 +99,7 @@ def test_workspace_operations_use_bound_connection_settings():
         ), name
 
 
-@pytest.mark.parametrize("suffix", ["telemetry", "credential_manager"])
+@pytest.mark.parametrize("suffix", ["credential_manager"])
 def test_unadvertised_module_path_is_absent(suffix):
     assert importlib.util.find_spec("mobilerun." + suffix) is None
 

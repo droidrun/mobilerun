@@ -16,7 +16,6 @@ from mobilerun.errors import (
     CloudServiceUnavailable,
     ExpectationInconclusive,
     IncludedCapacityUnavailable,
-    InvalidParameter,
 )
 from mobilerun.errors.base import CloudError, DeviceError, MobilerunError
 from tests.support.paths import REPO_ROOT
@@ -180,9 +179,8 @@ def test_create_capacity_conflict(module, resource, plural, code):
         assert f"No included {plural} left" in str(caught.value)
         if resource == "numbers":
             assert "No included phone numbers left for US." in str(caught.value)
-        assert 'plan="auto"' in str(caught.value)
-        assert 'plan="rent"' in str(caught.value)
-        assert "billing" not in str(caught.value)
+        assert 'billing_preference="included"' in str(caught.value)
+        assert 'billing_preference="rent"' in str(caught.value)
     else:
         assert "Wait for the current operation" in str(caught.value)
 
@@ -213,11 +211,20 @@ def test_capacity_country_is_validated_before_rendering(country, expected):
 
 
 def test_capacity_country_from_client_never_renders_arbitrary_text():
-    create = AsyncMock()
+    response = httpx.Response(
+        409, request=httpx.Request("POST", "https://example.test")
+    )
+    create = AsyncMock(
+        side_effect=APIStatusError(
+            "conflict",
+            response=response,
+            body={"code": "included_capacity_unavailable"},
+        )
+    )
     sdk = SimpleNamespace(numbers=SimpleNamespace(create=create))
-    with pytest.raises(InvalidParameter) as caught:
+    with pytest.raises(IncludedCapacityUnavailable) as caught:
         asyncio.run(numbers.Numbers(client=sdk).create(country="PRIVATE-COUNTRY"))
-    create.assert_not_awaited()
+    create.assert_awaited_once()
     assert "PRIVATE" not in str(caught.value)
 
 

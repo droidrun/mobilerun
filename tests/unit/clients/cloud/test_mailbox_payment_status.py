@@ -10,16 +10,10 @@ from mobilerun.errors import InvalidParameter, PaymentRequired
 from mobilerun.models.checkout import Checkout
 
 
-@pytest.mark.parametrize("country", ["us", "USA", " U", 12])
+@pytest.mark.parametrize("country", [12])
 def test_number_country_rejected_before_transport(country):
     with pytest.raises(InvalidParameter):
         asyncio.run(Numbers().capacity(country))
-
-
-@pytest.mark.parametrize("adapter", [Numbers, Mailboxes])
-def test_allocation_override_rejected_before_transport(adapter):
-    with pytest.raises(InvalidParameter):
-        asyncio.run(adapter().create(extra_body={"billingPreference": "rent"}))
 
 
 @pytest.mark.parametrize("status", ["pending_payment", "provisioning", "active"])

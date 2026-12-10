@@ -32,6 +32,22 @@ class MacroSecretError(MacroPreflightError):
     """Replay cannot resolve a safe credential reference."""
 
 
+class MacroMissingExtension(MacroError):
+    """A selected step needs an extension the caller did not supply."""
+
+    def __init__(self, step_id: int, tool_name: str) -> None:
+        extension, _, method = tool_name.partition(".")
+        required = (
+            "credentials extension"
+            if method == "type_secret"
+            else f"'{extension}' extension"
+        )
+        super().__init__(
+            f"Step {step_id} used extension '{extension}' ({tool_name}), which was not provided; "
+            f"cannot replay. Pass the {required} to replay it."
+        )
+
+
 class MacroMismatch(MacroError, RuntimeError):
     """Replay stopped at a guard or action for an original macro row."""
 

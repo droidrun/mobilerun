@@ -18,7 +18,6 @@ from mobilerun.core.mailbox.cloud import CloudMailbox
 from mobilerun.core.phone_number.cloud import CloudPhoneNumber
 from mobilerun.errors import (
     IncludedCapacityUnavailable,
-    InvalidParameter,
     PaymentRequired,
 )
 from mobilerun.models.checkout import PaymentSnapshot
@@ -35,16 +34,18 @@ def _creator(resource, client=None):
 
 
 @pytest.mark.parametrize("resource", [numbers, mailboxes])
-@pytest.mark.parametrize(
-    "plan,expected",
-    [
-        (None, "included"),
-        ("auto", "included"),
-        ("included", "included_only"),
-        ("rent", "rent"),
-    ],
-)
-def test_create_preference(resource, plan, expected):
+@pytest.mark.parametrize("value", ["included", "included_only", "rent", "future_value"])
+def test_billing_preference_is_forwarded_unchanged(resource, value):
+    data = NS(
+        number_id="num", state="active", checkout_url=None, id="box", status="active"
+    )
+    create = AsyncMock(return_value=NS(data=data))
+    asyncio.run(_creator(resource, _plan_client(create))(billing_preference=value))
+    assert create.await_args.kwargs["billing_preference"] == value
+
+
+@pytest.mark.parametrize("resource", [numbers, mailboxes])
+def test_default_preference_is_omitted(resource):
     data = NS(
         number_id="num",
         state="active",
@@ -55,9 +56,20 @@ def test_create_preference(resource, plan, expected):
     )
     create = AsyncMock(return_value=NS(data=data))
     client = _plan_client(create)
-    kwargs = {} if plan is None else {"plan": plan}
-    asyncio.run(_creator(resource, client)(**kwargs))
-    assert create.await_args.kwargs["billing_preference"] == expected
+    asyncio.run(_creator(resource, client)())
+    assert "billing_preference" not in create.await_args.kwargs
+
+
+@pytest.mark.parametrize("resource", [numbers, mailboxes])
+@pytest.mark.parametrize("field", ["extra_body", "extra_query"])
+def test_transport_override_is_forwarded(resource, field):
+    data = NS(
+        number_id="num", state="active", checkout_url=None, id="box", status="active"
+    )
+    create = AsyncMock(return_value=NS(data=data))
+    override = {"billingPreference": "future_value"}
+    asyncio.run(_creator(resource, _plan_client(create))(**{field: override}))
+    assert create.await_args.kwargs[field] == override
 
 
 @pytest.mark.parametrize("resource", [numbers, mailboxes])
@@ -68,7 +80,7 @@ def test_authorized_rent_reaches_transport_only_once(resource):
     create = AsyncMock(return_value=NS(data=data))
     client = _plan_client(create)
 
-    result = asyncio.run(_creator(resource, client)(plan="rent"))
+    result = asyncio.run(_creator(resource, client)(billing_preference="rent"))
     assert result.data is data
     create.assert_awaited_once_with(billing_preference="rent")
 
@@ -84,7 +96,7 @@ def test_included_capacity_failure_never_replays_transport(resource):
     )
     client = _plan_client(create)
     with pytest.raises(IncludedCapacityUnavailable):
-        asyncio.run(_creator(resource, client)(plan="included"))
+        asyncio.run(_creator(resource, client)(billing_preference="included_only"))
     create.assert_awaited_once_with(billing_preference="included_only")
 
 
@@ -102,35 +114,11 @@ def test_authorized_proxy_purchase_reaches_transport_only_once(monkeypatch):
     buy.assert_awaited_once_with(country="us", type="residential")
 
 
-@pytest.mark.parametrize("resource", [numbers, mailboxes])
-def test_invalid_plan_rejected_before_sdk(resource):
-    create = AsyncMock()
-    client = _plan_client(create)
-    with pytest.raises(ValueError):
-        asyncio.run(_creator(resource, client)(plan="invalid"))
-    create.assert_not_awaited()
-
-
-@pytest.mark.parametrize("resource", [numbers, mailboxes])
-@pytest.mark.parametrize("field", ["extra_body", "extra_query"])
-def test_billing_preference_cannot_be_smuggled(resource, field):
-    create = AsyncMock()
-    client = _plan_client(create)
-    with pytest.raises(InvalidParameter):
-        asyncio.run(
-            _creator(resource, client)(
-                plan="rent",
-                **{field: {"billing_preference": "included"}},
-            )
-        )
-    create.assert_not_awaited()
-
-
 @pytest.mark.parametrize(
     "cls,resource",
     [(CloudPhoneNumber, numbers.Numbers), (CloudMailbox, mailboxes.Mailboxes)],
 )
-@pytest.mark.parametrize("plan", ["auto", "included", "rent"])
+@pytest.mark.parametrize("plan", ["included_only", "included", "rent"])
 def test_core_forwards_plan(monkeypatch, cls, resource, plan):
     data = NS(
         number_id="num",
@@ -144,10 +132,10 @@ def test_core_forwards_plan(monkeypatch, cls, resource, plan):
     monkeypatch.setattr(resource, "create", create)
 
     async def run():
-        return await cls(plan=plan)
+        return await cls(billing_preference=plan)
 
     asyncio.run(run())
-    assert create.await_args.kwargs["plan"] == plan
+    assert create.await_args.kwargs["billing_preference"] == plan
 
 
 @pytest.mark.parametrize(
@@ -171,21 +159,6 @@ def test_included_available(monkeypatch, cls, resource, status, expected):
     capacity.assert_awaited_once_with(*args)
 
 
-def test_resource_plan_public_export():
-    from mobilerun.models import ResourcePlan
-
-    assert [p.value for p in ResourcePlan] == ["auto", "included", "rent"]
-
-
-@pytest.mark.parametrize("cls", [CloudPhoneNumber, CloudMailbox])
-def test_invalid_plan_rejected_before_transport(cls):
-    create = AsyncMock()
-    sdk = NS(numbers=NS(create=create), mailboxes=NS(create=create))
-    with pytest.raises(InvalidParameter):
-        asyncio.run(cls(plan="invalid", client=sdk)._ready())
-    create.assert_not_awaited()
-
-
 @pytest.mark.parametrize(
     "cls,resource",
     [(CloudPhoneNumber, numbers.Numbers), (CloudMailbox, mailboxes.Mailboxes)],
@@ -205,7 +178,7 @@ def test_existing_resource_does_not_create(monkeypatch, cls, resource):
     monkeypatch.setattr(resource, "create", create)
 
     async def run():
-        return await cls("existing", plan="rent")
+        return await cls("existing", billing_preference="rent")
 
     asyncio.run(run())
     create.assert_not_awaited()

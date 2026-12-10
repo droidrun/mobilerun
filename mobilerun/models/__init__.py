@@ -7,7 +7,6 @@ from .checkout import Checkout, PaymentSnapshot
 from .cloud_task import CloudCredentialReference, CloudTaskInputs
 from .credentials import Credential, CredentialMetadata
 from .files import WorkspaceFile
-from .resource_plan import ResourcePlan
 from .results import ExecutionResult, ExpectationResult, ExpectationVerdict
 from .sms import SmsMessage
 from .webhooks import WebhookEndpoint
@@ -44,7 +43,6 @@ def __getattr__(name: str) -> object:
 
 __all__ = [
     "App",
-    "ResourcePlan",
     "Credential",
     "Checkout",
     "CloudCredentialReference",

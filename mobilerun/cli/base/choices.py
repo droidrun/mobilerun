@@ -9,12 +9,11 @@ from mobilerun.cli.base.prompts import SelectChoice
 from mobilerun.clients.cloud.resources.mailboxes import Mailboxes
 from mobilerun.clients.cloud.resources.numbers import Numbers
 from mobilerun.clients.cloud.resources.proxies import Proxies
-from mobilerun.utils.countries import country_name
 
 
-def country_label(code: str) -> str:
+def country_label(code: str, name: str | None) -> str:
     """Format the country name and API code consistently."""
-    return f"{country_name(code)} ({code})"
+    return f"{name} ({code})" if name else code
 
 
 def cloud_devices(ctx: click.Context) -> list[SelectChoice]:

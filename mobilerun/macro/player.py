@@ -3,8 +3,9 @@
 import asyncio
 import logging
 import time
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from typing import cast
 
 from mobilerun_core import AsyncDevice, DeviceDisconnectedError
@@ -18,6 +19,7 @@ from mobilerun.errors.tools import ToolArgumentsError, ToolCompilationError
 from mobilerun.macro.errors import (
     MacroError,
     MacroMismatch,
+    MacroMissingExtension,
     MacroPreflightError,
     MacroSecretError,
 )
@@ -35,6 +37,7 @@ class _PreparedAction:
     step: MacroStep
     arguments: dict[str, object] = field(repr=False)
     tool: Tool | None = None
+    missing_extension: MacroMissingExtension | None = None
 
 
 class MacroPlayer:
@@ -118,6 +121,7 @@ class MacroPlayer:
             for extension in self.extensions
             if isinstance(extension, CredentialProvider)
         }
+        extension_names = {extension.name for extension in self.extensions}
         prepared = []
         for step, args in parsed:
             if not isinstance(args, ExtensionCall):
@@ -125,6 +129,15 @@ class MacroPlayer:
                 continue
             tool = tools.get(args.name)
             if tool is None:
+                if args.name.partition(".")[0] not in extension_names:
+                    prepared.append(
+                        _PreparedAction(
+                            step,
+                            {},
+                            missing_extension=MacroMissingExtension(step.i, args.name),
+                        )
+                    )
+                    continue
                 error = (
                     MacroSecretError
                     if args.name.endswith(".type_secret")
@@ -195,7 +208,12 @@ class MacroPlayer:
         # Resolver errors can include values: do not attach an exception chain.
         raise MacroSecretError(f"Could not resolve the credential at step {index}")
 
-    async def _play_step(self, action: _PreparedAction) -> None:
+    async def _play_step(self, action: _PreparedAction, *, delay: bool = False) -> None:
+        if delay:
+            # Only explicit macro waits are recorded as device actions.
+            await asyncio.sleep(self.delay_between_actions)
+        if action.missing_extension is not None:
+            raise action.missing_extension
         step = action.step
         before = None
         if step.before is not None:
@@ -240,19 +258,28 @@ class MacroPlayer:
         steps: Sequence[MacroStep],
         start_from_step: int = 0,
         max_steps: int | None = None,
+        *,
+        run_step: (
+            Callable[[MacroStep, Callable[[], Awaitable[None]]], Awaitable[bool]] | None
+        ) = None,
     ) -> bool:
-        """Preflight the entire file, then replay the requested positional slice."""
+        """Preflight the file, then replay the requested positional slice.
+
+        If supplied, ``run_step`` wraps each prepared action. It awaits the
+        provided playback callable once, may handle its errors, and returns
+        whether replay should continue.
+        """
         self.executed_steps = 0
         if start_from_step < 0 or (max_steps is not None and max_steps < 0):
             raise MacroError("Step limits must not be negative")
         end = None if max_steps is None else start_from_step + max_steps
         selected = (await self._preflight(steps))[start_from_step:end]
-        if not selected:
-            return True
         for index, action in enumerate(selected):
-            if index:
-                # Only explicit macro waits are recorded as device actions.
-                await asyncio.sleep(self.delay_between_actions)
             logger.info("Replaying macro step %s", action.step.i)
-            await self._play_step(action)
+            if run_step is None:
+                await self._play_step(action, delay=index > 0)
+            elif not await run_step(
+                action.step, partial(self._play_step, action, delay=index > 0)
+            ):
+                return False
         return True

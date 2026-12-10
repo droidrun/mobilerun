@@ -181,3 +181,51 @@ def test_saved_portal_token_is_platform_scoped_until_environment_override(monkey
     monkeypatch.setenv("MOBILERUN_DEVICE_TOKEN", "override-placeholder")
     assert device.resolve_auth_token("android") == "override-placeholder"
     assert device.resolve_auth_token("ios") == "override-placeholder"
+
+
+def test_do_not_track_is_read_from_unprefixed_environment(monkeypatch):
+    from mobilerun.config.settings import get_settings
+
+    monkeypatch.setenv("DO_NOT_TRACK", "1")
+    assert get_settings().DO_NOT_TRACK is True
+    monkeypatch.setenv("DO_NOT_TRACK", "0")
+    assert get_settings().DO_NOT_TRACK is False
+
+
+@pytest.mark.parametrize("value", ["", " false ", "OFF", "no", "n", "f"])
+def test_do_not_track_false_values_remain_supported(monkeypatch, value):
+    from mobilerun.config.settings import get_settings
+
+    monkeypatch.setenv("DO_NOT_TRACK", value)
+    assert get_settings().DO_NOT_TRACK is False
+
+
+def test_do_not_track_unknown_value_disables_tracking(monkeypatch):
+    from mobilerun.config.settings import get_settings
+
+    monkeypatch.setenv("DO_NOT_TRACK", "anything")
+    assert get_settings().DO_NOT_TRACK is True
+
+
+@pytest.mark.parametrize("value", ["typo", "nan", "inf", "-1"])
+def test_invalid_telemetry_timings_use_defaults(monkeypatch, value):
+    monkeypatch.setenv("DO_NOT_TRACK", "1")
+    monkeypatch.setenv("MOBILERUN_TELEMETRY_EXIT_TIMEOUT", value)
+    monkeypatch.setenv("MOBILERUN_TELEMETRY_REQUEST_TIMEOUT", value)
+    monkeypatch.setenv("MOBILERUN_TELEMETRY_FLUSH_INTERVAL", value)
+
+    current = settings.get_settings()
+    assert current.MOBILERUN_TELEMETRY_EXIT_TIMEOUT == 2.0
+    assert current.MOBILERUN_TELEMETRY_REQUEST_TIMEOUT == 2.0
+    assert current.MOBILERUN_TELEMETRY_FLUSH_INTERVAL == 0.5
+
+
+def test_valid_telemetry_timings_override_defaults(monkeypatch):
+    monkeypatch.setenv("MOBILERUN_TELEMETRY_EXIT_TIMEOUT", "0")
+    monkeypatch.setenv("MOBILERUN_TELEMETRY_REQUEST_TIMEOUT", "1.5")
+    monkeypatch.setenv("MOBILERUN_TELEMETRY_FLUSH_INTERVAL", "0.25")
+
+    current = settings.get_settings()
+    assert current.MOBILERUN_TELEMETRY_EXIT_TIMEOUT == 0.0
+    assert current.MOBILERUN_TELEMETRY_REQUEST_TIMEOUT == 1.5
+    assert current.MOBILERUN_TELEMETRY_FLUSH_INTERVAL == 0.25

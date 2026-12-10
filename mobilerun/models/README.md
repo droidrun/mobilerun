@@ -10,7 +10,7 @@ Feature packages keep their own models. Get phone values such as `Element`,
 | File | Purpose |
 | --- | --- |
 | `apps.py`, `files.py` | Account library apps and files, not phone-side values. |
-| `resource_plan.py`, `checkout.py` | Number and mailbox allocation preferences, and checkout state. For cloud phone plans use `mobilerun_core.CloudPlan`. |
+| `checkout.py` | Checkout state. For cloud phone plans use `mobilerun_core.CloudPlan`. |
 | `cloud_task.py`, `context.py`, `results.py` | Cloud task inputs and references, extension context and typed results. |
 | `credentials.py` | Credential records and public metadata. |
 | `proxy.py` | Account proxy product metadata. |
@@ -19,12 +19,6 @@ Feature packages keep their own models. Get phone values such as `Element`,
 | `sms.py` | Immutable SMS message data returned by phone-number services. |
 | `tool_call.py` | Extension call metadata. |
 | `webhooks.py` | Endpoint metadata, URLs and signing secrets. |
-
-```python
-from mobilerun.models import ResourcePlan
-
-plan = ResourcePlan.INCLUDED  # Use included inventory only; never rent.
-```
 
 See [configuration](../config/README.md).
 

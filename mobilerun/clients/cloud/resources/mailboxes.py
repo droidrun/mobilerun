@@ -6,7 +6,7 @@ import builtins
 from collections.abc import Callable
 from datetime import datetime
 from functools import partial
-from typing import Unpack
+from typing import Literal, Unpack, cast
 
 from mobilerun_sdk import AsyncMobilerun, omit
 from mobilerun_sdk.types.mailbox_capacity_response import MailboxCapacityResponse
@@ -25,6 +25,7 @@ from mobilerun_sdk.types.mailboxes.message_list_response import Item as MessageI
 
 from mobilerun.clients.cloud.billing.checkout import PaymentFlow
 from mobilerun.clients.cloud.resources.base import CloudResource
+from mobilerun.clients.cloud.transport.request_options import RequestOptions
 from mobilerun.errors import (
     CloudConflict,
     CloudResourceNotFound,
@@ -36,12 +37,9 @@ from mobilerun.models.checkout import (
     CheckoutCallback,
     PaymentSnapshot,
 )
-from mobilerun.models.resource_plan import ResourcePlan
 from mobilerun.utils.checkout.presentation import CheckoutMode, checkout_callback
 from mobilerun.utils.validation import (
-    allocation_preference,
     validate_id,
-    validate_positive_int,
     validate_timeout,
 )
 
@@ -52,7 +50,7 @@ class Mailboxes(CloudResource):
     async def create(
         self,
         *,
-        plan: ResourcePlan | str | None = None,
+        billing_preference: str | None = None,
         on_checkout: CheckoutCallback | None = None,
         checkout: CheckoutMode = "error",
         payment_timeout: float = 600,
@@ -62,18 +60,21 @@ class Mailboxes(CloudResource):
         """Provision a mailbox or hand off checkout for the new mailbox."""
         validate_timeout(payment_timeout)
         on_checkout = checkout_callback(checkout, on_checkout)
-        preference = allocation_preference(plan, params)
+        if billing_preference is not None and not isinstance(billing_preference, str):
+            raise InvalidParameter("billing_preference", "use a string")
         for key in ("domain_id", "label", "local_part"):
             if key in params and not isinstance(params[key], str):
                 raise InvalidParameter(key, "use a string")
-        unknown = params.keys() - MailboxCreateParams.__annotations__.keys()
+        unknown = params.keys() - (
+            MailboxCreateParams.__annotations__.keys()
+            | RequestOptions.__annotations__.keys()
+        )
         if unknown:
             raise InvalidParameter("create options", "use supported mailbox options")
-        if "billing_preference" in params:
-            raise InvalidParameter(
-                "billing_preference", "use plan to select an allocation preference"
+        if billing_preference is not None:
+            params["billing_preference"] = cast(
+                Literal["included", "included_only", "rent"], billing_preference
             )
-        params["billing_preference"] = preference
         try:
             async with self._request("Mailboxes.create") as sdk:
                 response = await sdk.mailboxes.create(**params)
@@ -158,7 +159,8 @@ class Mailboxes(CloudResource):
             raise InvalidParameter("OTP options", "use supported mailbox OTP options")
         for key in ("min_length", "max_length"):
             if key in params:
-                validate_positive_int(params[key], key)
+                if type(params[key]) is not int:
+                    raise InvalidParameter(key, "use an integer")
         if "sender" in params and not isinstance(params["sender"], str):
             raise InvalidParameter("sender", "use a string")
         if "after" in params and not isinstance(params["after"], (str, datetime)):

@@ -55,7 +55,7 @@ Overwriting an existing credential requires an interactive confirmation.
 The CLI asks before buying a proxy (`proxy buy`), creating
 a number or mailbox that may rent (`number create`, `mailbox create`), sending SMS
 (`number send`), or resuming a metered device
-(`device cloud resume`). Explicit `--plan included` skips paid confirmation
+(`device cloud resume`). Explicit `--plan included_only` skips paid confirmation
 because it cannot rent. The prompt defaults to No, which cancels with exit
 status 1. API key permissions are selected when the key is created. `--yes` skips
 the confirmation prompt and is required for these chargeable operations in
