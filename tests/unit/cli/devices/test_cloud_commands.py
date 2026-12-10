@@ -101,7 +101,6 @@ def run(monkeypatch: pytest.MonkeyPatch) -> FakeRun:
         cloud_transport.LoginStore, "resolve_api_key", lambda self: "test-bearer"
     )
     monkeypatch.setattr(device.ConfigLoader, "load", lambda _: MobileConfig())
-    monkeypatch.setenv("MOBILERUN_BILLING", "paid")
     return fake
 
 
@@ -176,7 +175,6 @@ def test_mutation_without_yes_refuses_noninteractively(run: FakeRun, verb: str) 
 def test_stop_remains_nonbillable_and_uses_core_approval(
     run: FakeRun, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("MOBILERUN_BILLING", "no_commerce")
     prompt = interactive(monkeypatch, accepted=True)
     result = invoke("stop", CLOUD)
     assert result.exit_code == 0 and f"Stopped {CLOUD}" in result.stdout

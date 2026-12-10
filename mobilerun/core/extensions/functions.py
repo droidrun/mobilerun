@@ -160,16 +160,21 @@ def function(
                             raise
                         outcome.set_result(result)
                     return result
-                except Exception:
+                except Exception as error:
                     if not method_failed:
                         raise
-                raise ToolInvocationError(f"Tool '{label}' failed") from None
+                    failure = ToolInvocationError.from_exception(
+                        f"Tool '{label}' failed", error
+                    )
+                raise failure from None
             try:
                 return await method(*args, **kwargs)
-            except Exception:
-                pass
+            except Exception as error:
+                failure = ToolInvocationError.from_exception(
+                    f"Tool '{label}' failed", error
+                )
             # Raise outside the handler so raw provider errors are not chained.
-            raise ToolInvocationError(f"Tool '{label}' failed") from None
+            raise failure from None
 
         guarded.__dict__["__mobilerun_function__"] = declaration
         return guarded

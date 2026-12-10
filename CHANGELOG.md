@@ -2,9 +2,15 @@
 
 ## 0.9.0 (unreleased)
 
+### Added
+
+- `mobilerun task trajectory TASK_ID` displays task events and can download screenshots with `--out DIR`.
+
 - Cloud task operators accept optional model, vision, reasoning, and server execution timeout settings; omitted values use API defaults. An SDK client is optional.
 - Anonymous telemetry plumbing is available as `mobilerun.telemetry`; set `DO_NOT_TRACK=1` to disable it. The framework sends no events on its own.
 - Screen views and recordings are raw by default. Set `mask=True` on `ScreenProvider` or `ScreenRecording` independently to replace password and held credential values in UI tree text, descriptions and hints with `***` and black out those regions in screenshots. Pass credential providers in `extensions=`.
+- Password-flagged fields are stored unmasked in recordings unless `mask=True`.
+- `ToolInvocationError.code` identifies a failure using its stable cloud error code when available, otherwise its exception class name; it never includes the exception message.
 - `RemoteAgentOperator` lets a caller-configured HTTPS agent choose actions on an existing device, with optional screen masking and local recording.
 
 ### Breaking / Removed

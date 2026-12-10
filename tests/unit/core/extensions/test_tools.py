@@ -146,6 +146,64 @@ def test_wrong_output_is_a_safe_invocation_error():
     assert captured.value.__context__ is None
 
 
+@pytest.mark.parametrize("cloud", [False, True])
+def test_invocation_error_exposes_safe_failure_code(cloud):
+    from mobilerun.errors.cloud import CloudAPIError
+
+    class Bad(extensions.Extension):
+        @extensions.function
+        async def fail(self) -> None:
+            if cloud:
+                raise CloudAPIError("sensitive-canary", code="payment_required")
+            raise ValueError("sensitive-canary")
+
+    (tool,) = extensions.compile_tools([Bad()])
+    with pytest.raises(extensions.ToolInvocationError) as caught:
+        asyncio.run(tool.invoke({}))
+    assert caught.value.code == ("payment_required" if cloud else "ValueError")
+    assert "sensitive-canary" not in str(caught.value)
+    assert "sensitive-canary" not in caught.value.code
+
+
+def test_invocation_error_never_trusts_caller_supplied_code():
+    class Bad(extensions.Extension):
+        @extensions.function
+        async def fail(self) -> None:
+            raise extensions.ToolInvocationError("secret-message", code="secret-canary")
+
+    (tool,) = extensions.compile_tools([Bad()])
+    with pytest.raises(extensions.ToolInvocationError) as caught:
+        asyncio.run(tool.invoke({}))
+    assert caught.value.code == "ToolInvocationError"
+    assert "secret-canary" not in str(caught.value)
+
+
+@pytest.mark.parametrize("caller_error", [False, True])
+def test_atomic_tool_preserves_only_normalized_error_code(caller_error):
+    from mobilerun.errors.cloud import CloudAPIError
+
+    def aliases(bound):
+        async def invoke() -> None:
+            await bound()
+
+        return (invoke,)
+
+    class Bad(extensions.Extension):
+        @extensions.function(to_atomic=aliases)
+        async def fail(self) -> None:
+            if caller_error:
+                raise extensions.ToolInvocationError("sensitive", code="secret-canary")
+            raise CloudAPIError("sensitive", code="payment_required")
+
+    (tool,) = extensions.compile_tools([Bad()])
+    with pytest.raises(extensions.ToolInvocationError) as caught:
+        asyncio.run(tool.invoke({}))
+    assert caught.value.code == (
+        "ToolInvocationError" if caller_error else "payment_required"
+    )
+    assert "secret-canary" not in str(caught.value)
+
+
 def test_validate_arguments_returns_typed_values_without_dispatch():
     class Counter(extensions.Extension):
         @extensions.function

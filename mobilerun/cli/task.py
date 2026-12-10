@@ -5,6 +5,7 @@ import json
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, nullcontext, redirect_stdout
+from pathlib import Path
 from typing import Any
 
 import click
@@ -18,6 +19,7 @@ from mobilerun.cli.devices.utils.approval import cli_hitl_gate
 from mobilerun.cli.devices.utils.connection.device import pick_device
 from mobilerun.clients.cloud.resources.tasks import Tasks
 from mobilerun.clients.cloud.transport import client as connection
+from mobilerun.clients.cloud.transport.presigned_transfer import SignedHTTP
 from mobilerun.core.operator.cloud import CloudAgentOperator
 from mobilerun.errors.cloud import (
     CloudAPIError,
@@ -154,6 +156,41 @@ async def status(task_id: str, as_json: bool) -> None:
             )
             for key, value in data.items()
         )
+
+
+@task.command()
+@click.argument("task_id")
+@click.option(
+    "--out",
+    type=click.Path(path_type=Path, file_okay=False),
+    help="Save screenshots to DIR.",
+)
+@click.option("--json", "as_json", is_flag=True, help="Output JSON.")
+@coro
+async def trajectory(task_id: str, out: Path | None, as_json: bool) -> None:
+    """Show TASK_ID's trajectory and optionally download screenshots."""
+    async with _task_errors(task_id):
+        result = await Tasks().trajectory(task_id)
+    if out is not None:
+        try:
+            screenshots = []
+            for event in result.trajectory:
+                if getattr(event, "event", None) == "ScreenshotEvent":
+                    info = event.model_dump(mode="json", warnings=False)["data"]
+                    if type(info["index"]) is not int or not isinstance(
+                        info["url"], str
+                    ):
+                        raise ValueError("Invalid screenshot data")
+                    screenshots.append((info["index"], info["url"]))
+            out.mkdir(parents=True, exist_ok=True)
+            for index, url in screenshots:
+                content = await SignedHTTP.download(url)
+                with (out / f"screenshot-{index}.png").open("xb") as file:
+                    file.write(content)
+        except Exception:
+            raise click.ClickException("Could not save task screenshots.") from None
+    data = result.model_dump(mode="json", exclude_none=True)
+    click.echo(json.dumps(data, indent=None if as_json else 2))
 
 
 @task.command()

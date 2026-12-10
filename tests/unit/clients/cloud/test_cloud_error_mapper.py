@@ -100,7 +100,24 @@ def test_long_validation_reason_is_bounded() -> None:
         APIStatusError("ignored", response=response, body={"detail": "x" * 500}),
         "Proxies.buy",
     )
-    assert error.server_reason is not None and len(error.server_reason) <= 300
+    assert error.server_reason == "x" * 299 + "…"
+
+
+def test_validation_reason_exactly_300_characters_is_not_truncated() -> None:
+    response = httpx.Response(400, request=httpx.Request("POST", "https://sdk.test"))
+    error = CloudErrorMapper.from_exception(
+        APIStatusError("ignored", response=response, body={"detail": "x" * 300}),
+        "Proxies.buy",
+    )
+    assert error.server_reason == "x" * 300
+
+
+def test_permission_denied_hint_does_not_assume_key_management_location() -> None:
+    from mobilerun.errors.cloud import CloudPermissionDenied
+
+    assert "This API key isn't allowed to do this; check its permissions." in str(
+        CloudPermissionDenied(status=403)
+    )
 
 
 def test_number_messages_failure_retains_operation_label() -> None:

@@ -5,10 +5,8 @@ import shutil
 from pathlib import Path
 
 
-def adb_missing(error: BaseException | None = None) -> bool:
-    """Identify a missing executable, optionally from core's discovery error."""
-    if error is not None:
-        return isinstance(error, RuntimeError) and str(error) == "adb not on PATH"
+def adb_missing() -> bool:
+    """Identify a missing executable on PATH."""
     return shutil.which("adb") is None
 
 

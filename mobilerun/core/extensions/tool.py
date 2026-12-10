@@ -79,9 +79,11 @@ class Tool:
         authorize_tool(ToolCallInfo(self.name, self.canonical_name))
         try:
             return await self._call()
-        except Exception:
-            pass
-        raise ToolInvocationError(f"Tool '{self.name}' failed") from None
+        except Exception as error:
+            failure = ToolInvocationError.from_exception(
+                f"Tool '{self.name}' failed", error
+            )
+        raise failure from None
 
     def _serialize(self, result: object) -> JSONValue:
         try:
@@ -90,6 +92,8 @@ class Tool:
                 JSONValue,
                 json.loads(self._returns.dump_json(validated, warnings="error")),
             )
-        except Exception:
-            pass
-        raise ToolInvocationError(f"Invalid result from '{self.name}'") from None
+        except Exception as error:
+            failure = ToolInvocationError.from_exception(
+                f"Invalid result from '{self.name}'", error
+            )
+        raise failure from None

@@ -23,8 +23,7 @@ class CloudPermissionDenied(CloudAPIError):
     """The caller lacks permission for the operation."""
 
     _hint: ClassVar[str] = (
-        "This API key isn't allowed to do this; check its permissions in the "
-        "dashboard or use a key with access."
+        "This API key isn't allowed to do this; check its permissions."
     )
 
 

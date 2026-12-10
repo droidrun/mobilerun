@@ -86,6 +86,7 @@ def test_create_plan_choices_match_api_and_reject_auto(group):
             ("number create", "included"),
             ("number create", "rent"),
             ("mailbox create", None),
+            ("mailbox create", "included"),
             ("mailbox create", "rent"),
             ("proxy buy", None),
             ("number send", None),
@@ -180,8 +181,11 @@ def test_resource_cli_requires_charge_consent(
     assert len(prompts) == (answer is not None)
     assert mutate.await_count == runs
     assert len(client_entries) == runs + details.await_count
-    if plan == "included_only":
-        assert mutate.await_args.kwargs["billing_preference"] == "included_only"
+    if runs and command in {"number create", "mailbox create"}:
+        if plan is None:
+            assert "billing_preference" not in mutate.await_args.kwargs
+        else:
+            assert mutate.await_args.kwargs["billing_preference"] == plan
     if answer is False:
         assert "Cancelled" in result.stderr
     elif exit_code:

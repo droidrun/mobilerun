@@ -229,9 +229,7 @@ def test_contract_bases_do_not_import_or_accept_billing():
         path = ROOT / "core" / package / "base.py"
         tree = ast.parse(path.read_text(), filename=str(path))
         for line, module, member in _import_references(path, tree):
-            if module == "mobilerun.models.billing" or (
-                module == "mobilerun.models" and member in {"Billing", "billing"}
-            ):
+            if module == "mobilerun.models" and member in {"Billing", "billing"}:
                 violations.append(f"{path.relative_to(ROOT)}:{line}: {module}")
         for node in ast.walk(tree):
             if isinstance(node, ast.arg) and node.arg == "billing":

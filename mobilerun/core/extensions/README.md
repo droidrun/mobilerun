@@ -45,6 +45,9 @@ failed; failed calls are not replayed. Close owned resources with `await labels.
 An extension exposes typed async methods and public `ContextItem` metadata.
 Operators borrow explicit extension instances. Only `@function` methods become
 tools; calling an undecorated method remains ordinary Python.
+When a tool fails, `ToolInvocationError.code` exposes the stable cloud error
+code when available (for example `payment_required`), otherwise the exception
+class name. Neither the code nor the error message includes the original message.
 
 ```python
 from mobilerun.core.extensions import Extension, function

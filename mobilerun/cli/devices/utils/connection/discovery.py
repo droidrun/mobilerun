@@ -42,7 +42,7 @@ async def discover_devices(
                 else:
                     inventory = await owner.local.list_android_devices()
         except Exception as exc:
-            if adb_missing(exc):
+            if adb_missing():
                 reason = adb_missing_message()
             else:
                 reason = f"Local inventory unavailable: {safe_error_message(exc)}"

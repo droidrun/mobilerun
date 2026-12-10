@@ -26,6 +26,29 @@ from mobilerun.errors import (
 )
 
 
+def test_unguarded_sdk_emits_debug_logs(caplog):
+    caplog.set_level(logging.DEBUG, logger="mobilerun_sdk._base_client")
+    sdk = AsyncMobilerun(
+        api_key="default-key-canary",
+        base_url="https://example.test",
+        max_retries=0,
+        http_client=httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda request: httpx.Response(200, json={}))
+        ),
+    )
+
+    async def run():
+        try:
+            await sdk.numbers.retrieve(
+                "id", extra_headers={"Authorization": "Bearer control-canary"}
+            )
+        finally:
+            await sdk.close()
+
+    asyncio.run(run())
+    assert "control-canary" in caplog.text
+
+
 def test_resource_boundary_hides_explicit_authorization_in_sdk_debug_logs(caplog):
     caplog.set_level(logging.DEBUG, logger="mobilerun_sdk._base_client")
     sdk = AsyncMobilerun(

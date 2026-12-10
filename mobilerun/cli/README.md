@@ -41,7 +41,7 @@ mobilerun
 ├── plugins: list
 ├── proxy: bind, buy, included, list, release, status
 ├── skills: install, list, show, uninstall
-├── task: status, stop
+├── task: run, status, stop, trajectory
 ├── webhook: delete, get, list, ping, register
 └── workspace: current, apps (list, remove, upload), files (download, list, rm, upload)
 ```
@@ -222,6 +222,7 @@ Sign in with `mobilerun account login` or set `MOBILERUN_API_KEY` first.
 ```sh
 mobilerun task run PHONE_ID "Open settings" --model MODEL --no-vision --timeout 120 --yes
 mobilerun task status TASK_ID --json
+mobilerun task trajectory TASK_ID --out screenshots --json
 mobilerun task stop TASK_ID
 mobilerun task stop TASK_ID --yes --json
 ```
@@ -234,8 +235,10 @@ optional; the API decides defaults and limits. The task ID goes to stderr;
 
 `status` shows the current state and available results. `stop` asks for
 confirmation in a terminal and requires `--yes` in automation. It reports
-whether a stop was requested or the task was already finished. Both commands
-support `--json` and do not make purchases.
+whether a stop was requested or the task was already finished. `trajectory`
+shows recorded events and optionally downloads screenshots to `--out DIR`.
+These commands support `--json` and do not make purchases. Trajectories and
+screenshots may contain sensitive data.
 
 The commands use the bound `Tasks` adapter from the [cloud clients](../clients/cloud/) and [CLI helpers](base/README.md).
 

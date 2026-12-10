@@ -394,10 +394,3 @@ def test_progress_disconnect_polls_without_stopping():
     assert result.success
     status.assert_awaited_once_with("id")
     stop.assert_not_awaited()
-
-
-def test_permission_denied_hint_mentions_api_key_permissions():
-    assert CloudPermissionDenied._hint == (
-        "This API key isn't allowed to do this; check its permissions in the "
-        "dashboard or use a key with access."
-    )

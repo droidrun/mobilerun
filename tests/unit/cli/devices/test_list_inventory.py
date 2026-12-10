@@ -145,7 +145,8 @@ def test_command_without_target_does_not_auto_select_non_ready_android(
     assert result.stdout.strip() == "online"
 
 
-def test_list_explains_missing_adb(inventory: AsyncMock) -> None:
+def test_list_explains_missing_adb(inventory: AsyncMock, monkeypatch) -> None:
+    monkeypatch.setattr("shutil.which", lambda name: None)
     inventory.side_effect = RuntimeError("adb not on PATH")
     result = CliRunner().invoke(device, ["list"])
     assert "`adb` not found on PATH" in result.output
@@ -158,6 +159,7 @@ def test_list_points_to_installed_sdk_adb(
     adb.parent.mkdir()
     adb.touch()
     monkeypatch.setenv("ANDROID_HOME", str(tmp_path))
+    monkeypatch.setattr("shutil.which", lambda name: None)
     inventory.side_effect = RuntimeError("adb not on PATH")
     result = CliRunner().invoke(device, ["list"])
     assert str(adb) in result.output
