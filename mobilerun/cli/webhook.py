@@ -87,9 +87,13 @@ def register(url: str | None, event_types: tuple[str, ...], as_json: bool) -> No
     hooks = CloudWebhooks()
     endpoint = asyncio.run(hooks.find_by_url(destination))
     created = endpoint is None
+    secret = None
     if endpoint is None:
         try:
-            endpoint = asyncio.run(hooks.register(destination, event_types=event_types))
+            registration = asyncio.run(
+                hooks.register(destination, event_types=event_types)
+            )
+            endpoint, secret = registration.endpoint, registration.secret
         except CloudConflict as exc:
             if exc.status != 409 or exc.code != "request_failed":
                 raise
@@ -126,13 +130,13 @@ def register(url: str | None, event_types: tuple[str, ...], as_json: bool) -> No
             if as_json:
                 click.echo(json.dumps({**data, "error": message}, ensure_ascii=False))
             raise click.exceptions.Exit(1)
-    if created and endpoint.secret is not None:
+    if created and secret is not None:
         notice = "Signing secret (shown once, store it now)"
         if as_json:
             click.echo(notice, err=True)
-            data["secret"] = endpoint.secret
+            data["secret"] = secret
         else:
-            click.echo(f"{notice}: {endpoint.secret}")
+            click.echo(f"{notice}: {secret}")
     elif created:
         click.echo(
             f'Signing secret unavailable (already issued); use client.webhooks.rotate_secret("{endpoint.id}") and update your receiver with the new secret.',

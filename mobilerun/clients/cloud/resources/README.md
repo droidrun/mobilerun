@@ -16,6 +16,7 @@ countries = await Numbers().countries()
 | --- | --- |
 | `base.py` | `CloudResource` binds connection settings and maps SDK errors. |
 | `api_keys.py` | Validates account API keys. |
+| `identity.py` | Resolves the current credential's workspace identity. |
 | `mailboxes.py` | Manages account mailboxes and messages. |
 | `numbers.py` | Manages phone numbers and SMS. |
 | `proxies.py` | Manages account Connect proxies. |

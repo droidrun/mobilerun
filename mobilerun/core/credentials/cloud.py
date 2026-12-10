@@ -6,8 +6,7 @@ import asyncio
 from collections.abc import Iterable, Mapping
 from typing import get_args
 
-from mobilerun_core import AsyncDevice
-from pydantic import SecretStr
+from mobilerun_core import AsyncDevice, Secret
 
 from mobilerun.clients.cloud.resources.secrets import FieldType, Vault
 from mobilerun.clients.cloud.transport.client import cloud_client
@@ -53,6 +52,11 @@ class CloudCredentials(DictCredentials):
         self._package_names: dict[str, str] = {}
         self._sources: dict[tuple[str, str], str] = {}
         self._lock = asyncio.Lock()
+        self._fetched_secrets: list[Secret] = []
+
+    def secrets(self) -> tuple[Secret, ...]:
+        """Return values fetched during this provider's lifetime."""
+        return tuple(self._fetched_secrets)
 
     def _invalidate_cache(self) -> None:
         self._loaded = False
@@ -86,6 +90,12 @@ class CloudCredentials(DictCredentials):
                         )
                         for item in response
                     ]
+                    self._fetched_secrets.extend(
+                        value
+                        for item in self._package_cache[package]
+                        for value in item.fields.values()
+                        if value not in self._fetched_secrets
+                    )
                 return list(self._package_cache[package])
             if not self._loaded:
                 items = await self._vault.list()
@@ -107,6 +117,10 @@ class CloudCredentials(DictCredentials):
                     )
                     for item in items
                 ]
+                for item in self._credentials:
+                    for value in item.fields.values():
+                        if value not in self._fetched_secrets:
+                            self._fetched_secrets.append(value)
                 self._loaded = True
         return await super()._list_credentials(package)
 
@@ -133,7 +147,7 @@ class CloudCredentials(DictCredentials):
         return result
 
     async def save(
-        self, package: str, name: str, fields: Mapping[str, str | SecretStr]
+        self, package: str, name: str, fields: Mapping[str, str | Secret]
     ) -> None:
         self._vault.validate_fields(package, name, fields)
         if "." in package:
@@ -166,7 +180,7 @@ class CloudCredentials(DictCredentials):
                 self._invalidate_cache()
 
     async def update(
-        self, package: str, name: str, field: str, value: str | SecretStr
+        self, package: str, name: str, field: str, value: str | Secret
     ) -> None:
         self._vault.validate_field(package, name, field, value)
         async with self._lock:

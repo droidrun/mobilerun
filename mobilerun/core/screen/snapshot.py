@@ -22,6 +22,7 @@ class ScreenSnapshot:
     _targets: tuple[Element, ...] = field(repr=False)
     _first_index: int = field(repr=False)
     _fingerprint: Fingerprint | None = field(repr=False)
+    has_password_fields: bool = False
 
     @property
     def screenshot(self) -> bytes | None:

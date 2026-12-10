@@ -97,12 +97,14 @@ async def test_replay_records_only_the_credential_reference(tmp_path):
     step = _secret(field="password")
     async with fake_device(driver=driver) as device:
         vault = DictCredentials({"login": secret}, device=device)
-        async with ActionRecording(device, runs_dir=tmp_path) as recorder:
-            player = MacroPlayer(device, extensions=[vault], recorder=recorder)
+        async with ActionRecording(
+            device, runs_dir=tmp_path, extensions=[vault]
+        ) as recorder:
+            player = MacroPlayer(device, extensions=[vault])
             assert await player.replay_macro([step])
             recorder.finish("succeeded")
 
-    assert driver.calls[0][0:2] == ("input_text", (secret,))
+    assert any(call[0:2] == ("input_text", (secret,)) for call in driver.calls)
     [line] = (recorder.run_dir / "steps.jsonl").read_text().splitlines()
     assert secret not in line
     row = json.loads(line)
@@ -281,8 +283,10 @@ async def test_replay_records_extension_only_step(tmp_path):
         args={"name": "counter.add", "arguments": {"amount": 3}},
     )
     async with fake_device() as device:
-        async with ActionRecording(device, runs_dir=tmp_path) as recorder:
-            player = MacroPlayer(device, extensions=[counter], recorder=recorder)
+        async with ActionRecording(
+            device, runs_dir=tmp_path, extensions=[counter]
+        ) as recorder:
+            player = MacroPlayer(device, extensions=[counter])
             assert await player.replay_macro([step])
             recorder.finish("succeeded")
 
@@ -338,10 +342,10 @@ async def test_replay_does_not_record_an_extension_blocked_before_dispatch(
         before=Fingerprint(app="wrong", activity=None, elements=()),
     )
     async with fake_device() as device:
-        async with ActionRecording(device, runs_dir=tmp_path) as recorder:
-            player = MacroPlayer(
-                device, extensions=[counter], recorder=recorder, state_timeout=0
-            )
+        async with ActionRecording(
+            device, runs_dir=tmp_path, extensions=[counter]
+        ) as recorder:
+            player = MacroPlayer(device, extensions=[counter], state_timeout=0)
             expected = (
                 MacroPreflightError if blocked_by == "preflight" else MacroMismatch
             )
@@ -349,11 +353,3 @@ async def test_replay_does_not_record_an_extension_blocked_before_dispatch(
                 await player.play_step(step)
             assert recorder.step_index == 0
     assert counter.count == 0
-
-
-@pytest.mark.anyio
-async def test_replay_rejects_a_recorder_bound_to_a_different_device(tmp_path):
-    async with fake_device() as device, fake_device() as other_device:
-        recorder = ActionRecording(other_device, runs_dir=tmp_path)
-        with pytest.raises(ValueError, match="recorder belongs to a different device"):
-            MacroPlayer(device, recorder=recorder)

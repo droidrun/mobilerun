@@ -19,6 +19,7 @@ Feature packages keep their own models. Get phone values such as `Element`,
 | `sms.py` | Immutable SMS message data returned by phone-number services. |
 | `tool_call.py` | Extension call metadata. |
 | `webhooks.py` | Endpoint metadata, URLs and signing secrets. |
+| `workspace_info.py` | Current credential's workspace identity. |
 
 See [configuration](../config/README.md).
 

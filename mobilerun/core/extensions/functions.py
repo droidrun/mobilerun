@@ -7,9 +7,14 @@ import re
 from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import wraps
+from types import MethodType
 from typing import Any, ParamSpec, TypeAlias, TypeVar, overload
 
+from pydantic import BaseModel
+
 from mobilerun.core.extensions.base import Extension
+from mobilerun.core.extensions.helpers.arguments import argument_model, wire_arguments
+from mobilerun.core.extensions.helpers.tool_input import tool_input_context
 from mobilerun.errors.tools import ToolInvocationError
 from mobilerun.models.context import JSONValue
 from mobilerun.models.tool_call import ToolCallInfo
@@ -104,15 +109,61 @@ def function(
             function_description(method) if description is None else description,
             to_atomic,
         )
+        argument_schema: type[BaseModel] | None = None
 
         @wraps(method)
         async def guarded(*args: P.args, **kwargs: P.kwargs) -> R:
+            nonlocal argument_schema
             bound = signature.bind(*args, **kwargs)
-            receiver = next(iter(bound.arguments.values()), None)
+            receiver_parameter = next(iter(signature.parameters), None)
+            receiver = (
+                bound.arguments.get(receiver_parameter) if receiver_parameter else None
+            )
             label = declaration.name
+            recorder = None
+            arguments: Mapping[str, object] | None = None
             if isinstance(receiver, Extension):
                 label = f"{receiver.name}.{declaration.name}"
                 authorize_tool(ToolCallInfo(label, label))
+                recorder = receiver.recorder
+                tool_input = tool_input_context.get()
+                if tool_input is not None and tool_input[0] == MethodType(
+                    guarded, receiver
+                ):
+                    arguments = tool_input[1]
+                    # The input belongs only to this dispatch, not to calls it spawns.
+                    tool_input_context.set(None)
+            if recorder is not None:
+                if arguments is None:
+                    arguments = {
+                        name: value
+                        for name, value in bound.arguments.items()
+                        if name != receiver_parameter
+                    }
+                    # Typed calls still work without a compilable tool schema.
+                    try:
+                        if arguments:
+                            if argument_schema is None:
+                                argument_schema = argument_model(
+                                    MethodType(guarded, receiver), label
+                                )
+                            arguments = wire_arguments(argument_schema, arguments)
+                    except Exception:
+                        pass
+                method_failed = False
+                try:
+                    async with recorder.record_extension(label, arguments) as outcome:
+                        try:
+                            result = await method(*args, **kwargs)
+                        except Exception:
+                            method_failed = True
+                            raise
+                        outcome.set_result(result)
+                    return result
+                except Exception:
+                    if not method_failed:
+                        raise
+                raise ToolInvocationError(f"Tool '{label}' failed") from None
             try:
                 return await method(*args, **kwargs)
             except Exception:

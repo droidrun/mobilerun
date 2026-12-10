@@ -9,6 +9,8 @@ with its original step ID, core arguments, the time the action was recorded
 reading only: replay ignores it and keeps its own delay. Finish times, actors,
 results, errors, and evidence files are not part of the macro. Failed actions and successful actions outside the replay vocabulary are
 omitted; unknown actions in saved macros still fail replay validation.
+Rows with unserializable arguments are also omitted, with a warning listing their
+step IDs. Argument values are not included in the warning.
 Review omissions before replaying a routine. Build with `step_ids=` to select only the
 actions you intend to replay.
 
@@ -54,10 +56,14 @@ before observing or acting on the phone. A missing extension fails with
 Only `tap`, `swipe`, `drag`, `type`,
 `key`, `start_app`, `stop_app`, and `wait` are executable native verbs. Tools
 are resolved by canonical name from `MacroOperator(extensions=[...])`. For
-example, record `vault.type_secret` with `{"name":"login"}` as an extension
-call and supply the corresponding credentials extension constructed with the
-exact device handle used for replay. A missing or different handle is rejected
-before any steps run. The row keeps the name, not the value. Literal `type`
+example, call `await vault.type_secret("login")` inside
+`ActionRecording(device, extensions=[vault])`. The recorder stores the
+credential name, not the value. Supply the corresponding vault to
+`MacroPlayer(device, extensions=[vault])` or `MacroOperator(extensions=[vault])`,
+constructed with the exact device handle used for replay. A missing or
+different handle is rejected before any steps run. To record the replay itself,
+enter a recorder with the same extension instances before playing the macro.
+Literal `type`
 arguments are replayed as recorded; review recordings before sharing them.
 
 `run_replay()` and the agent replay handoff ask for consent if the selected

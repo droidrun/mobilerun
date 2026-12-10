@@ -9,7 +9,6 @@ Runtime settings, user configuration loading, migrations, and secrets access.
 | Path | Purpose |
 | --- | --- |
 | `__init__.py` | Package marker |
-| `env.py` | Environment-backed secrets access |
 | `file.py` | Generic typed YAML persistence and migration lifecycle |
 | `loader.py` | Shared `config.yaml` loading and migrations |
 | [migrations/](migrations/README.md) | Versioned configuration migrations |
@@ -138,7 +137,10 @@ they do not configure shared authenticated clients.
 | Screen presentation | `MOBILERUN_MODEL_SCREENSHOT_MAX_SIDE`, `MOBILERUN_SCREEN_CONCISE_MIN_ELEMENT_SIZE`, `MOBILERUN_SCREEN_DETAILED_MIN_VISIBILITY` |
 
 Choose `ActionRecording` for actions only or `ScreenRecording` for actions with
-UI state and screenshots. Screenshots are stored as taken, without redaction.
+UI state and screenshots, raw by default. Set `mask=True` and pass
+`extensions=[vault]` to replace password and held credential values in UI tree
+text, descriptions and hints with `***` and black out those regions in screenshots.
+See [masking limits](../core/credentials/README.md#limits).
 
 `MOBILERUN_AGENTS` overrides the agent registry as a JSON object. Each agent has `skills` and `mcp` user/project path pairs and can supply an `mcp_format` override. Hints can use `{server_name}`. Set an unsupported integration to `null`. MCP-specific environment settings are documented in [mcp/](../mcp/README.md).
 

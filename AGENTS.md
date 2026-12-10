@@ -162,8 +162,8 @@ security checks (`bandit -r mobilerun`, `safety scan`) and external docs updates
 - Use `async with` for core handles or `aclose()` when managing them manually.
   Close framework resources through their own APIs. Release resources created
   in this run, not resources supplied by ID; preserve ownership on reuse.
-- Masking and redaction are temporarily removed. Omit secrets from diagnostic
-  output rather than masking them. Cloud tasks
+- Omit secrets from diagnostic output. Pass credentials to screen providers and
+  recordings for masking; see the credential README for its limits. Cloud tasks
   use vault references from `CloudCredentials`, not local credential values.
 - CLI commands should prompt for missing values when interactive, confirm paid
   or destructive actions, and support `--yes` and non-interactive operation.

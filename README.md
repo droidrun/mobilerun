@@ -4,6 +4,12 @@
   <img src="./assets/static-images/mobilerun.png"  width="full">
 </picture>
 
+## Extend Mobilerun
+
+- [Build an operator](mobilerun/core/operator/README.md#build-your-own-operator)
+- [Build an extension](mobilerun/core/extensions/README.md#build-and-record-an-extension)
+- [Build a CLI plugin](mobilerun/addons/README.md#write-a-plugin)
+
 <p align="center">
   <strong>Mobilerun is an open-source framework for mobile app testing, QA, and running AI agents on real Android and iOS devices.</strong><br>
   It gives agents mobile-native tools to inspect UI state, understand screenshots, tap, swipe, type, plan multi-step workflows, and return results through a CLI or Python API.
@@ -207,7 +213,21 @@ async def replay(path: Path):
         await MacroPlayer(phone).replay_macro(load_macro(path))
 ```
 
-Use `ScreenRecording` if you also need before/after screenshots and UI state. Recordings and screen evidence are not redacted and may contain sensitive data. Recordings and macros use schema 3; re-record older macros.
+Use `ScreenRecording` if you also need before/after screenshots and UI state. Recordings and macros use schema 3; re-record older macros. Screen evidence can still contain sensitive data.
+
+### Secrets and recordings
+
+Credential values travel as core `Secret` objects. `vault.type_secret` uses core's protected `type_secret` action: native hooks see `***`, and the phone needs a focused editable field. Pass `extensions=[vault]` to `ActionRecording` or `ScreenRecording` to record `await vault.type_secret("login")` as one replayable credential reference, not a value. Pass the vault in `extensions=` when replaying, too. Screen views and recordings are raw by default. Set `mask=True` on `ScreenProvider` or `ScreenRecording` independently to replace password and held credential values in UI tree text, descriptions and hints with `***` and black out those regions in screenshots. Pass credential providers in `extensions=`.
+
+Direct core `observe()` and `screenshot_bytes()` are not masked; they are intended for your own use. `CloudCredentials` masks values fetched during its current session. Matching uses exact strings, so partial or reformatted text in non-password fields is not caught. See [credential masking limits](mobilerun/core/credentials/README.md#limits), including screenshot bounds.
+
+Tool arguments are recorded. Take vault references or `Secret`, never raw passwords; a `Secret` argument is never written, and that call is left out of the macro.
+
+Anything your code reads from the screen yourself — screenshots, UI trees, element text — can contain secrets. That’s a known limit and sometimes what you need. Before you store, log, send or otherwise pass on screen content, make sure it contains no secrets. See [Limits](mobilerun/core/credentials/README.md#limits). When masking is enabled, screenshots are withheld if the tree is unavailable or a sensitive region has unusable bounds. The tree and screenshot are separate device reads, so other sensitive content can still appear. Raw tap targets (for example `snapshot.element(i).text`) are not masked.
+
+### Telemetry
+
+The framework itself sends nothing. The agent add-on uses shared [telemetry](mobilerun/telemetry/README.md) (PostHog, with an anonymous ID stored as `user_id` in the config directory). It sends `run_started` (including the raw task goal and run settings), `app_visited` (package, activity and step), and `run_finished` (success, steps and counts). Set `DO_NOT_TRACK=1` to opt out. See [telemetry settings](mobilerun/config/README.md#settings-overview).
 
 ### Credentials and vault
 

@@ -1,31 +1,28 @@
 import json
+from io import BytesIO
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
+from mobilerun.core.credentials import DictCredentials
 from mobilerun.core.runs import ScreenRecording, observation_fingerprint
 from mobilerun.core.runs.evidence import ScreenSample
 from mobilerun.core.screen import ScreenProvider
+from mobilerun.macro.player import MacroPlayer
 from tests.support.devices import FakeDriver, fake_device
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("failed_read", ["get_ui_tree", "screenshot"])
-async def test_capture_keeps_successful_channel_in_observation(tmp_path, failed_read):
+async def test_capture_requires_tree_for_masked_pixels(tmp_path, failed_read):
     driver = FakeDriver(failures={failed_read: RuntimeError("read failed")})
     async with fake_device(driver=driver) as device:
-        sample = await ScreenSample.capture(device)
-        assert sample.observation is not None
-        assert sample.observation.device_id == device.observation_device_id
-        assert sample.observation.observation_id
-        assert sample.observation.tree_present is (failed_read == "screenshot")
-        expected_screenshot = (
-            driver.screenshot_bytes if failed_read == "get_ui_tree" else None
-        )
-        assert sample.observation.screenshot == expected_screenshot
+        sample = await ScreenSample.capture(device, mask=True)
 
     files = sample.save(tmp_path, 1, "before")
-    assert set(files) == ({"png"} if failed_read == "get_ui_tree" else {"json"})
+    expected_files = set() if failed_read == "get_ui_tree" else {"json"}
+    assert set(files) == expected_files
 
 
 @pytest.mark.anyio
@@ -41,6 +38,22 @@ async def test_prompt_and_replay_share_fingerprint(app: str | None) -> None:
 
 
 @pytest.mark.anyio
+async def test_replay_guards_mask_password_and_vault_values_in_fingerprint():
+    driver = FakeDriver()
+    driver.ui_tree["a11y_tree"][0].update(
+        text="private-password", resourceId="field-private-password", isPassword=True
+    )
+    driver.ui_tree["a11y_tree"].append(
+        {"className": "TextView", "resourceId": "with-vault-value"}
+    )
+    async with fake_device(driver=driver) as phone:
+        vault = DictCredentials({"login": "vault-value"})
+        guard = await MacroPlayer(phone, extensions=[vault]).get_current_fingerprint()
+    assert guard is not None
+    assert guard.elements == ("id:***",)
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     "marker",
     [
@@ -49,26 +62,31 @@ async def test_prompt_and_replay_share_fingerprint(app: str | None) -> None:
         {"inputType": "0xe1"},
         {"inputType": 0x1012},
         {"isPassword": True},
-        {"inputType": 0x11},
     ],
-    ids=["text", "visible", "web", "number", "flag", "text-uri"],
+    ids=["text", "visible", "web", "number", "flag"],
 )
-async def test_recording_keeps_native_evidence(
+async def test_recording_masks_password_and_its_visible_copy(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     marker: dict[str, object],
 ) -> None:
     monkeypatch.setenv("MOBILERUN_RUN_SETTLE_SECONDS", "0")
     canary = "synthetic-password-canary"
-    driver = FakeDriver()
+    image = BytesIO()
+    Image.new("RGB", (100, 200), "white").save(image, format="PNG")
+    driver = FakeDriver(screenshot_bytes=image.getvalue())
     driver.ui_tree["a11y_tree"][0].update(text=canary, **marker)
     driver.ui_tree["a11y_tree"].append(
-        {"className": "TextView", "text": f"Copy: {canary}"}
+        {
+            "className": "TextView",
+            "text": f"Copy: {canary}",
+            "boundsInScreen": {"left": 30, "top": 40, "right": 70, "bottom": 75},
+        }
     )
 
     async with fake_device(driver=driver) as phone:
         observation = await phone.observe(screenshot=False)
-        async with ScreenRecording(phone, runs_dir=tmp_path) as rec:
+        async with ScreenRecording(phone, runs_dir=tmp_path, mask=True) as rec:
             await phone.tap(50, 60)
 
     (row,) = [
@@ -78,10 +96,9 @@ async def test_recording_keeps_native_evidence(
     assert row["action"] == "tap"
     for phase in ("before", "after"):
         state = (rec.run_dir / f"screens/1.{phase}.json").read_text()
-        assert canary in state
+        assert canary not in state and "***" in state
         assert row[phase] is not None
         assert "inputType" not in state and "a11y_tree" not in state
-        assert (rec.run_dir / f"screens/1.{phase}.png").read_bytes() == (
-            driver.screenshot_bytes
-        )
+        with Image.open(rec.run_dir / f"screens/1.{phase}.png") as pixels:
+            assert pixels.getpixel((15, 25)) == pixels.getpixel((40, 50)) == (0, 0, 0)
     assert observation_fingerprint(observation) is not None

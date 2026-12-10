@@ -1,6 +1,7 @@
 """Build and read versioned macro JSONL files."""
 
 import json
+import logging
 import os
 import re
 from collections.abc import Collection
@@ -19,6 +20,7 @@ from mobilerun.models import RunStep
 from mobilerun.models.recording import RECORDING_SCHEMA_VERSION
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+logger = logging.getLogger(__name__)
 _VERSION = re.compile(r"v([1-9][0-9]*)\.jsonl")
 _Row = TypeVar("_Row", bound=BaseModel)
 _replay_snapshot: ContextVar[tuple[Path, list[MacroStep]] | None] = ContextVar(
@@ -95,10 +97,21 @@ def build_macro(
     folder = _named_folder(name)
     if type(after_version) is not int or after_version < 0:
         raise MacroError("after_version must be a nonnegative integer")
+    source_rows = _read_rows(steps_path, RunStep)
+    omitted = [
+        row.i
+        for row in source_rows
+        if row.ok
+        and row.unserializable_args
+        and (step_ids is None or row.i in step_ids)
+    ]
+    if omitted:
+        logger.warning("Omitting run steps with unserializable arguments: %s", omitted)
     rows = [
         MacroStep.from_run_step(row)
-        for row in _read_rows(steps_path, RunStep)
+        for row in source_rows
         if row.ok
+        and not row.unserializable_args
         and is_replay_action(row.action.name)
         and (step_ids is None or row.i in step_ids)
     ]

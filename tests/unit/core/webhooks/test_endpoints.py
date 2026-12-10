@@ -6,8 +6,8 @@ from uuid import UUID
 
 import httpx
 import pytest
-from mobilerun_sdk import AsyncMobilerun
 
+from mobilerun.clients.cloud.transport.client import _GuardedCloudClient
 from mobilerun.errors.base import InvalidParameter
 from mobilerun.errors.cloud import (
     CloudConflict,
@@ -115,7 +115,7 @@ def service(monkeypatch, request):
         return httpx.Response(200, json={"data": row})
 
     def factory():
-        client = AsyncMobilerun(
+        client = _GuardedCloudClient(
             api_key="offline",
             base_url="https://api.example/v1",
             max_retries=0,
@@ -251,8 +251,11 @@ async def test_register_lookup_delete(service, caplog):
     created = await manager.register(
         URL, event_types=[DEFAULT_WEBHOOK_EVENT], idempotency_key="stable"
     )
-    assert created.id == ID and created.secret == SIGNATURE
-    assert created.url == URL
+    from dataclasses import asdict
+
+    assert created.endpoint.id == ID and created.secret == SIGNATURE
+    assert created.endpoint.url == URL
+    assert "secret" not in asdict(created.endpoint)
     assert URL not in repr(created) and SIGNATURE not in repr(created)
     assert URL not in caplog.text and SIGNATURE not in caplog.text
     assert requests[0].headers["Idempotency-Key"] == "stable"
@@ -260,7 +263,7 @@ async def test_register_lookup_delete(service, caplog):
         "url": URL,
         "eventTypes": ["workflow.step.emit"],
     }
-    assert (await manager.get(ID)).secret is None
+    assert "secret" not in asdict(await manager.get(ID))
     assert len(await manager.list()) == 2
     found = await manager.find_by_url(
         URL.replace("receiver.example", "RECEIVER.example:443").replace(

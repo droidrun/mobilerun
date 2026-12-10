@@ -16,7 +16,11 @@ def plugins() -> None:
 
 
 @plugins.command("list")
-@click.option("--check", is_flag=True, help="Load plugins to check their status.")
+@click.option(
+    "--check",
+    is_flag=True,
+    help="Imports and runs installed plugin code — use with trusted plugins only.",
+)
 @click.option("--json", "as_json", is_flag=True, help="Output machine-readable JSON.")
 def list_plugins(check: bool, as_json: bool) -> None:
     """List installed plugin entry points and their distributions."""

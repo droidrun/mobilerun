@@ -29,6 +29,7 @@ def test_vault_local_demo_runs_offline(monkeypatch, capsys) -> None:
                     "className": "android.widget.EditText",
                     "resourceId": "com.android.chrome:id/url_bar",
                     "isEditable": True,
+                    "isFocused": True,
                     "boundsInScreen": {
                         "left": 240,
                         "top": 160,
@@ -59,10 +60,6 @@ def test_vault_local_demo_runs_offline(monkeypatch, capsys) -> None:
             events.append("load")
             return await self._credential_metadata(package)
 
-        async def type_secret(self, *args, **kwargs):
-            await super().type_secret(*args, **kwargs)
-            events.append("typed")
-
         async def delete(self, package, name):
             events.append("delete")
             del entries[(package, name)]
@@ -89,7 +86,6 @@ def test_vault_local_demo_runs_offline(monkeypatch, capsys) -> None:
 
     asyncio.run(run())
     assert events[0] == "load"
-    assert "typed" in events
     assert "save" not in events
     assert "delete" not in events
     assert ("input_text", (secret,)) in [(name, args) for name, args, _ in driver.calls]

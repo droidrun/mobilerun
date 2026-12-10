@@ -10,6 +10,7 @@ from typing import Any, cast
 
 from pydantic import BaseModel, TypeAdapter
 
+from mobilerun.core.extensions.helpers.tool_input import tool_input_context
 from mobilerun.errors.tools import ToolArgumentsError, ToolInvocationError
 from mobilerun.models.context import JSONValue
 from mobilerun.models.tool_call import ToolCallInfo
@@ -48,7 +49,17 @@ class Tool:
     async def invoke(self, arguments: Mapping[str, object]) -> JSONValue:
         """Validate JSON arguments, call once, and return a JSON-safe result."""
         parsed = self.validate_arguments(arguments)
-        return self._serialize(await self._invoke(parsed))
+        if not self._atomic:
+            # Keep the original wire keys and omit defaults in recordings,
+            # without changing the validated values delivered to Python.
+            token = tool_input_context.set((self._call, arguments))
+            try:
+                result = await self._call(**dict(parsed))
+            finally:
+                tool_input_context.reset(token)
+        else:
+            result = await self._invoke_atomic()
+        return self._serialize(result)
 
     def validate_arguments(self, arguments: Mapping[str, object]) -> BaseModel:
         """Validate JSON inputs without dispatch."""
@@ -64,9 +75,7 @@ class Tool:
             pass
         raise ToolArgumentsError(f"Invalid arguments for '{self.name}'") from None
 
-    async def _invoke(self, parsed: BaseModel) -> object:
-        if not self._atomic:
-            return await self._call(**dict(parsed))
+    async def _invoke_atomic(self) -> object:
         authorize_tool(ToolCallInfo(self.name, self.canonical_name))
         try:
             return await self._call()

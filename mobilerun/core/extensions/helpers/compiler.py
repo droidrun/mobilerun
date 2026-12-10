@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence, Se
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, get_type_hints
 
-from pydantic import ConfigDict, TypeAdapter, create_model
+from pydantic import TypeAdapter
 
 from mobilerun.core.extensions.functions import (
     FunctionDeclaration,
@@ -17,6 +17,7 @@ from mobilerun.core.extensions.functions import (
     function_name,
     get_function_declaration,
 )
+from mobilerun.core.extensions.helpers.arguments import argument_model
 from mobilerun.core.extensions.tool import Tool
 from mobilerun.errors.tools import ToolCompilationError
 
@@ -32,25 +33,8 @@ def _build_tool(
     *,
     atomic: bool = False,
 ) -> Tool:
-    fields: dict[str, Any] = {}
     annotations = get_type_hints(inspect.unwrap(call), include_extras=True)
-    for key, parameter in inspect.signature(call).parameters.items():
-        if parameter.kind not in (
-            inspect.Parameter.POSITIONAL_OR_KEYWORD,
-            inspect.Parameter.KEYWORD_ONLY,
-        ):
-            raise TypeError("Tool parameters must be callable by keyword")
-        default = (
-            ... if parameter.default is inspect.Parameter.empty else parameter.default
-        )
-        fields[key] = (annotations[key], default)
-    arguments = create_model(
-        name,
-        __config__=ConfigDict(
-            extra="forbid", hide_input_in_errors=True, validate_default=True
-        ),
-        **fields,
-    )
+    arguments = argument_model(call, name, annotations)
     returns = TypeAdapter(annotations["return"])
     input_schema = arguments.model_json_schema()
     return Tool(

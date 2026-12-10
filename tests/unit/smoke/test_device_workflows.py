@@ -188,7 +188,7 @@ def test_cloud_counter_install_and_uninstall(cloud_ready, cloud_run):
 
 @pytest.mark.smoke_device
 def test_record_named_home_then_replay_wait(local_ready, tmp_path, monkeypatch):
-    from mobilerun.core.extensions import Extension, compile_tools, function
+    from mobilerun.core.extensions import Extension, function
     from mobilerun.macro import MacroPlayer, build_macro, load_macro
 
     monkeypatch.setenv("MOBILERUN_MACRO_DIRECTORY", str(tmp_path / "macros"))
@@ -210,19 +210,20 @@ def test_record_named_home_then_replay_wait(local_ready, tmp_path, monkeypatch):
             ) as device:
                 navigation = Navigation(device)
                 try:
-                    (home_tool,) = compile_tools([navigation])
-                    async with ActionRecording(device, runs_dir=tmp_path) as recording:
-                        async with recording.extension_call(
-                            home_tool.name, {}
-                        ) as outcome:
-                            outcome.set_result(await home_tool.invoke({}))
+                    async with ActionRecording(
+                        device, runs_dir=tmp_path, extensions=[navigation]
+                    ) as recording:
+                        await navigation.home()
                         await device.wait(0.01)
                         recording.finish("succeeded")
                     home, wait = read_run_steps(recording.run_dir)
-                    assert home.ok and home.action == "extension_call"
-                    assert home.args == {"name": "navigation.home", "arguments": {}}
-                    assert wait.ok and wait.action == "wait"
-                    assert wait.args == {"seconds": 0.01}
+                    assert home.ok and home.action.name == "extension_call"
+                    assert home.action.arguments == {
+                        "name": "navigation.home",
+                        "arguments": {},
+                    }
+                    assert wait.ok and wait.action.name == "wait"
+                    assert wait.action.arguments == {"seconds": 0.01}
                     path = build_macro(
                         recording.run_dir / "steps.jsonl", "home", step_ids={2}
                     )

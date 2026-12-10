@@ -4,16 +4,20 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import Sequence
 
 from mobilerun_core import AsyncDevice, Observation
 from pydantic import JsonValue
 
 from mobilerun.config.settings import get_settings
+from mobilerun.core.credentials.base import CredentialProvider
+from mobilerun.core.extensions import Extension
 from mobilerun.models.screen import ModelGeometry, ProjectedElement, ScreenView
 from mobilerun.utils.images import fit_dimensions_to_max_side
 from mobilerun.utils.prompts import load_prompt_text
 from mobilerun.utils.screen.fingerprint import observation_fingerprint
 from mobilerun.utils.screen.labels import element_label
+from mobilerun.utils.screen.masking import mask_observation
 
 from .filters import filter_elements, legacy_elements
 from .formatter import format_screen, format_screenshot_only
@@ -26,15 +30,28 @@ _IOS_CLOCK = re.compile(r"\d{1,2}:\d{2}")
 
 
 class ScreenProvider:
-    """Project observations without replacing the device's read-only provider."""
+    """Project observations without replacing the device's read-only provider.
+
+    Set mask=True to replace password and credential values in UI tree text,
+    descriptions and hints with "***" and black out their screenshot areas.
+    By default screens are raw and may send secrets to the LLM.
+    """
 
     def __init__(
         self,
         device: AsyncDevice,
         *,
         options: ScreenOptions | None = None,
+        extensions: Sequence[Extension] = (),
+        mask: bool = False,
     ) -> None:
         self._device = device
+        self._mask = mask
+        self._credentials = tuple(
+            extension
+            for extension in extensions
+            if isinstance(extension, CredentialProvider)
+        )
         self._options = options if options is not None else ScreenOptions()
         self._current: ScreenSnapshot | None = None
 
@@ -47,12 +64,25 @@ class ScreenProvider:
         """Read once; default to an image only for a screenshot-only provider."""
         if screenshot is None:
             screenshot = not self._device.state_provider.tree_supported
-        observation = await self._device.observe(screenshot=screenshot)
-        state = await asyncio.to_thread(self._project, observation)
+        native_observation = await self._device.observe(screenshot=screenshot)
+        observation = native_observation
+        if self._mask:
+            observation = await asyncio.to_thread(
+                mask_observation,
+                native_observation,
+                tuple(
+                    secret
+                    for provider in self._credentials
+                    for secret in provider.secrets()
+                ),
+            )
+        state = await asyncio.to_thread(self._project, observation, native_observation)
         self._current = state
         return state
 
-    def _project(self, observation: Observation) -> ScreenSnapshot:
+    def _project(
+        self, observation: Observation, native_observation: Observation
+    ) -> ScreenSnapshot:
         input_size = observation.geometry.input_size
         if input_size is not None and min(input_size) <= 0:
             input_size = None
@@ -87,6 +117,9 @@ class ScreenProvider:
                 native_elements, input_size, concise=self._options.detail == "concise"
             )
         )
+        native_targets = {
+            node.node_id: node for node in native_observation.elements or ()
+        }
         first_index = 0 if legacy_ios else 1
         indices = {
             node.node_id: index for index, node in enumerate(targets, first_index)
@@ -113,7 +146,7 @@ class ScreenProvider:
         if phone is not None:
             current_app, package_name = phone.current_app, phone.package_name
             if self._device.info().platform == "ios":
-                raw_tree = (observation.raw_state or {}).get("raw_a11y_tree")
+                raw_tree = (native_observation.raw_state or {}).get("raw_a11y_tree")
                 if package_name == _IOS_SPRINGBOARD or (
                     isinstance(raw_tree, str) and "Home screen icons" in raw_tree
                 ):
@@ -157,7 +190,8 @@ class ScreenProvider:
             at=observation.timestamp,
             ui=ui.model_copy(update={"formatted_text": formatted}),
             _pixels=image,
-            _targets=tuple(targets),
+            _targets=tuple(native_targets[node.node_id] for node in targets),
             _first_index=first_index,
             _fingerprint=observation_fingerprint(observation),
+            has_password_fields=any(node.password for node in observation.all_elements),
         )

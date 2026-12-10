@@ -28,6 +28,49 @@ from tests.support.paths import REPO_ROOT
 PLUGIN_API_VERSION = 1
 
 
+def test_plugin_check_help_warns_that_plugin_code_runs():
+    result = CliRunner().invoke(cli, ["plugins", "list", "--help"])
+    assert result.exit_code == 0
+    assert "Imports and runs installed plugin code" in result.output
+    assert "trusted plugins only" in " ".join(result.output.split())
+
+
+def test_plain_plugin_list_does_not_import_plugin(monkeypatch, tmp_path):
+    marker = tmp_path / "imported"
+    (tmp_path / "list_probe.py").write_text(
+        f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
+        "PLUGIN_API_VERSION = 1\ncommand = None\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    entry = EntryPoint("probe", "list_probe:command", "mobilerun.cli")._for(
+        SimpleNamespace(metadata={"Name": "probe"}, version="1")
+    )
+    monkeypatch.setattr(
+        plugins.metadata,
+        "entry_points",
+        lambda *, group: [entry] if group == "mobilerun.cli" else [],
+    )
+    result = CliRunner().invoke(cli, ["plugins", "list"])
+    assert result.exit_code == 0, result.output
+    assert not marker.exists()
+    assert "list_probe" not in sys.modules
+
+
+def test_version_is_checked_after_import(monkeypatch, tmp_path):
+    marker = tmp_path / "executed"
+    (tmp_path / "runtime_plugin.py").write_text(
+        f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
+        "PLUGIN_API_VERSION = int('1')\ncommand = 'works'\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    entry = EntryPoint("example", "runtime_plugin:command", "mobilerun.cli")
+    try:
+        assert plugins.load_entry(entry) == "works"
+        assert marker.exists()
+    finally:
+        sys.modules.pop("runtime_plugin", None)
+
+
 @dataclass
 class Entry:
     name: str
@@ -110,187 +153,6 @@ def test_load_checks_version_before_resolving_missing_export(
     assert type(caught.value) is error_type
 
 
-@pytest.mark.parametrize(
-    "declaration,error_type,message",
-    [
-        ("2", PluginAPIVersionError, "declared 2; supported version: 1"),
-        ("1", click.ClickException, "failed to load"),
-        ("int('1')", PluginAPIVersionError, "declared not an integer"),
-    ],
-)
-def test_load_validates_source_before_module_execution(
-    monkeypatch, tmp_path, declaration, error_type, message
-):
-    marker = tmp_path / "executed"
-    (tmp_path / "source_plugin.py").write_text(
-        f"PLUGIN_API_VERSION = {declaration}\n"
-        f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
-        "raise RuntimeError('broken plugin')\n"
-    )
-    monkeypatch.syspath_prepend(str(tmp_path))
-    entry = EntryPoint("example", "source_plugin:command", "mobilerun.cli")
-    monkeypatch.setattr(plugins.metadata, "entry_points", lambda *, group: [entry])
-    with pytest.raises(error_type, match=message):
-        plugins.load("mobilerun.cli", "example")
-    assert marker.exists() is (error_type is click.ClickException)
-
-
-@pytest.mark.parametrize(
-    "rebind",
-    [
-        "PLUGIN_API_VERSION = 1",
-        "if False:\n    PLUGIN_API_VERSION = 2",
-        "PLUGIN_API_VERSION += 1",
-        "del PLUGIN_API_VERSION",
-        "PLUGIN_API_VERSION: int = 2",
-        "for PLUGIN_API_VERSION in ():\n    pass",
-        "with object() as PLUGIN_API_VERSION:\n    pass",
-        "try:\n    pass\nexcept Exception as PLUGIN_API_VERSION:\n    pass",
-        "import sys as PLUGIN_API_VERSION",
-        "def update():\n    global PLUGIN_API_VERSION\n    PLUGIN_API_VERSION = 2",
-        "match None:\n    case PLUGIN_API_VERSION:\n        pass",
-    ],
-)
-def test_source_rejects_rebinding_declared_plugin_version(
-    monkeypatch, tmp_path, rebind
-):
-    module = "rebinding_plugin"
-    source = tmp_path / f"{module}.py"
-    declaration = "PLUGIN_API_VERSION = 1\ncommand = object()\n"
-    monkeypatch.syspath_prepend(str(tmp_path))
-    entry = EntryPoint("example", f"{module}:command", "mobilerun.cli")
-    source.write_text(declaration + rebind + "\n")
-    try:
-        with pytest.raises(PluginAPIVersionError, match="declared more than once"):
-            plugins.load_entry(entry)
-        assert module not in sys.modules
-        source.write_text(declaration)
-        assert plugins.load_entry(entry) is sys.modules[module].command
-    finally:
-        sys.modules.pop(module, None)
-
-
-@pytest.mark.parametrize("package_module", [False, True])
-def test_source_is_checked_before_dotted_parent_import(
-    monkeypatch, tmp_path, package_module
-):
-    package = tmp_path / "dotted_plugin"
-    package.mkdir()
-    parent = package / "__init__.py"
-    parent.write_text("raise AssertionError('parent executed')\n")
-    source = package / "commands.py"
-    if package_module:
-        source = package / "commands" / "__init__.py"
-        source.parent.mkdir()
-    source.write_text("PLUGIN_API_VERSION = 2\ncommand = 'works'\n")
-    monkeypatch.syspath_prepend(str(tmp_path))
-    entry = EntryPoint("example", "dotted_plugin.commands:command", "mobilerun.cli")
-    try:
-        with pytest.raises(PluginAPIVersionError, match="declared 2"):
-            plugins.load_entry(entry)
-        assert "dotted_plugin" not in sys.modules
-        parent.write_text("# Compatible parent\n")
-        source.write_text("PLUGIN_API_VERSION = 1\ncommand = 'works'\n")
-        assert plugins.load_entry(entry) == "works"
-    finally:
-        sys.modules.pop("dotted_plugin.commands", None)
-        sys.modules.pop("dotted_plugin", None)
-
-
-@pytest.mark.parametrize("loaded", [False, True])
-def test_version_is_read_from_the_resolved_module_not_distribution(
-    monkeypatch, tmp_path, loaded
-):
-    name = "shadowed_plugin"
-    installed = tmp_path / "installed"
-    installed.mkdir()
-    (installed / f"{name}.py").write_text(
-        "PLUGIN_API_VERSION = 1\ncommand = 'installed'\n"
-    )
-    shadow = tmp_path / f"{name}.py"
-    shadow.write_text("PLUGIN_API_VERSION = 2\ncommand = 'shadow'\n")
-    monkeypatch.syspath_prepend(str(installed))
-    if loaded:
-        module = ModuleType(name)
-        module.__file__ = str(shadow)
-        module.PLUGIN_API_VERSION = 2
-        module.command = "shadow"
-        monkeypatch.setitem(sys.modules, name, module)
-    else:
-        monkeypatch.syspath_prepend(str(tmp_path))
-    entry = EntryPoint("example", f"{name}:command", "mobilerun.cli")._for(
-        SimpleNamespace(
-            files=[shadow.name],
-            locate_file=installed.joinpath,
-            metadata={"Name": "example"},
-        )
-    )
-    try:
-        with pytest.raises(PluginAPIVersionError, match="declared 2"):
-            plugins.load_entry(entry)
-        if not loaded:
-            assert name not in sys.modules
-        else:
-            shadow.write_text("PLUGIN_API_VERSION = 1\n")
-            module.PLUGIN_API_VERSION = 1
-            assert plugins.load_entry(entry) == "shadow"
-    finally:
-        sys.modules.pop(name, None)
-
-
-def test_nested_namespace_is_checked_before_any_module_executes(monkeypatch, tmp_path):
-    package = tmp_path / "namespace_host"
-    namespace = package / "nested" / "deeper"
-    namespace.mkdir(parents=True)
-    (package / "__init__.py").write_text("raise AssertionError('parent executed')\n")
-    (namespace / "commands.py").write_text(
-        "PLUGIN_API_VERSION = 2\nraise AssertionError('entry executed')\n"
-    )
-    monkeypatch.syspath_prepend(str(tmp_path))
-    name = "namespace_host.nested.deeper.commands"
-    entry = EntryPoint("example", f"{name}:command", "mobilerun.cli")
-    try:
-        with pytest.raises(PluginAPIVersionError, match="declared 2"):
-            plugins.load_entry(entry)
-        assert "namespace_host" not in sys.modules
-        assert name not in sys.modules
-    finally:
-        for module in (
-            name,
-            "namespace_host.nested.deeper",
-            "namespace_host.nested",
-            "namespace_host",
-        ):
-            sys.modules.pop(module, None)
-
-
-@pytest.mark.parametrize("runtime_version", [1, 2])
-def test_parent_cannot_swap_validated_entry_origin(
-    monkeypatch, tmp_path, runtime_version
-):
-    parent = tmp_path / "swapping_plugin"
-    parent.mkdir()
-    other = tmp_path / "other"
-    other.mkdir()
-    (parent / "__init__.py").write_text(f"__path__ = [{str(other)!r}]\n")
-    (parent / "commands.py").write_text(
-        "PLUGIN_API_VERSION = 1\ncommand = 'original'\n"
-    )
-    (other / "commands.py").write_text(
-        f"PLUGIN_API_VERSION = {runtime_version}\ncommand = 'swapped'\n"
-    )
-    monkeypatch.syspath_prepend(str(tmp_path))
-    name = "swapping_plugin.commands"
-    try:
-        with pytest.raises(PluginAPIVersionError):
-            plugins.load_entry(
-                EntryPoint("example", f"{name}:command", "mobilerun.cli")
-            )
-    finally:
-        sys.modules.pop(name, None)
-        sys.modules.pop("swapping_plugin", None)
-
-
 def test_runtime_version_must_match_static_declaration(monkeypatch, tmp_path):
     name = "mutating_plugin"
     (tmp_path / f"{name}.py").write_text(
@@ -302,31 +164,6 @@ def test_runtime_version_must_match_static_declaration(monkeypatch, tmp_path):
             plugins.load_entry(
                 EntryPoint("example", f"{name}:command", "mobilerun.cli")
             )
-    finally:
-        sys.modules.pop(name, None)
-
-
-def test_export_is_resolved_on_validated_module_even_if_cache_changes(
-    monkeypatch, tmp_path
-):
-    name = "cache_swapping_plugin"
-    (tmp_path / f"{name}.py").write_text(
-        "import sys\nfrom types import ModuleType\n"
-        "PLUGIN_API_VERSION = 1\ncommand = 'validated'\n"
-        "replacement = ModuleType(__name__)\n"
-        "replacement.PLUGIN_API_VERSION = 2\nreplacement.command = 'swapped'\n"
-        "class Swapper(ModuleType):\n"
-        "    def __getattribute__(self, attr):\n"
-        "        if attr == '__file__':\n"
-        "            sys.modules[__name__] = replacement\n"
-        "        return super().__getattribute__(attr)\n"
-        "sys.modules[__name__].__class__ = Swapper\n"
-    )
-    monkeypatch.syspath_prepend(str(tmp_path))
-    try:
-        entry = EntryPoint("example", f"{name}:command", "mobilerun.cli")
-        assert plugins.load_entry(entry) == "validated"
-        assert sys.modules[name].command == "swapped"
     finally:
         sys.modules.pop(name, None)
 
@@ -344,33 +181,6 @@ def test_entry_resolves_dotted_attribute_without_loading_again(monkeypatch):
         "example", f"{module.__name__}:Command.method", "mobilerun.cli"
     )
     assert plugins.load_entry(entry) is module.Command.method
-
-
-def test_unreadable_source_path_falls_back_to_loader(monkeypatch, tmp_path):
-    from pathlib import Path
-
-    source = tmp_path / "unreadable_plugin.py"
-    source.write_text(
-        "PLUGIN_API_VERSION = 2\nraise AssertionError('module executed')\n"
-    )
-    monkeypatch.syspath_prepend(str(tmp_path))
-    entry = EntryPoint("example", "unreadable_plugin:command", "mobilerun.cli")._for(
-        SimpleNamespace(
-            files=[source.name],
-            locate_file=tmp_path.joinpath,
-            metadata={"Name": "example"},
-        )
-    )
-    read_bytes = Path.read_bytes
-
-    def unreadable(path):
-        if path == source:
-            raise OSError("read failed")
-        return read_bytes(path)
-
-    monkeypatch.setattr(Path, "read_bytes", unreadable)
-    with pytest.raises(PluginAPIVersionError, match="declared 2"):
-        plugins.load_entry(entry)
 
 
 def test_help_discovers_plugins_without_loading(monkeypatch, make_entry):
@@ -403,6 +213,28 @@ def test_missing_and_broken_plugins(monkeypatch, make_entry):
     assert result.exit_code != 0
     assert "secret-value" not in result.output
     assert "plugin" in result.output.lower()
+
+
+@pytest.mark.parametrize("error", ["SystemExit", "KeyboardInterrupt"])
+def test_plugin_import_exit_is_reported_but_interrupt_propagates(
+    monkeypatch, tmp_path, error
+):
+    (tmp_path / "exiting_plugin.py").write_text(f"raise {error}('private-canary')\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    entry = EntryPoint("exiting", "exiting_plugin:command", "mobilerun.cli")
+    monkeypatch.setattr(
+        plugins.metadata,
+        "entry_points",
+        lambda *, group: [entry] if group == "mobilerun.cli" else [],
+    )
+    if error == "KeyboardInterrupt":
+        with pytest.raises(KeyboardInterrupt):
+            plugins.load("mobilerun.cli", "exiting")
+    else:
+        result = CliRunner().invoke(cli, ["plugins", "list", "--check", "--json"])
+        assert result.exit_code == 0
+        assert json.loads(result.output)[0]["status"] == "broken"
+        assert "private-canary" not in result.output
 
 
 @pytest.mark.parametrize(

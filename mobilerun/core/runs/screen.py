@@ -1,19 +1,55 @@
 """Record screen evidence alongside native actions."""
 
 import asyncio
+from collections.abc import Sequence
+from pathlib import Path
 
 from mobilerun_core import ActionCall, ActionEvent, AsyncDevice
 
 from mobilerun.config.settings import get_settings
+from mobilerun.core.credentials.base import CredentialProvider
+from mobilerun.core.extensions import Extension
+from mobilerun.models import Actor, RunKind
 
 from .evidence import ScreenSample
 from .recording import ActionRecording
 
 
 class ScreenRecording(ActionRecording):
-    """Add fresh UI and original PNG evidence before and after each action."""
+    """Capture before/after evidence on the caller's device.
+
+    Set mask=True to replace password and credential values in UI tree text,
+    descriptions and hints with "***" and black out their screenshot areas.
+    By default screens are raw and may store secrets in recordings.
+    """
 
     _before: ScreenSample | None = None
+
+    def __init__(
+        self,
+        device: AsyncDevice,
+        *,
+        runs_dir: Path | None = None,
+        kind: RunKind = "recording",
+        source_macro: str | None = None,
+        by: Actor = "script",
+        extensions: Sequence[Extension] = (),
+        mask: bool = False,
+    ) -> None:
+        super().__init__(
+            device,
+            runs_dir=runs_dir,
+            kind=kind,
+            source_macro=source_macro,
+            by=by,
+            extensions=extensions,
+        )
+        self._mask = mask
+
+    @property
+    def mask(self) -> bool:
+        """Whether this recorder masks UI tree fields and screenshot regions."""
+        return self._mask
 
     async def before_action(self, device: AsyncDevice, call: ActionCall) -> None:
         """Read pre-action evidence from the same device outside its transport lock."""
@@ -36,4 +72,17 @@ class ScreenRecording(ActionRecording):
         # Settling is recorder-only: a host timer avoids recording another action.
         if after and (settle := get_settings().MOBILERUN_RUN_SETTLE_SECONDS):
             await asyncio.sleep(settle)
-        return await ScreenSample.capture(self.device)
+        return await ScreenSample.capture(
+            self.device,
+            (
+                tuple(
+                    secret
+                    for provider in self._extensions
+                    if isinstance(provider, CredentialProvider)
+                    for secret in provider.secrets()
+                )
+                if self._mask
+                else ()
+            ),
+            mask=self._mask,
+        )

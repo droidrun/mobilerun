@@ -38,7 +38,6 @@ from mobilerun.models.checkout import (
     PaymentSnapshot,
 )
 from mobilerun.utils.checkout.presentation import CheckoutMode, checkout_callback
-from mobilerun.utils.network.quiet import quiet_transport_logs
 from mobilerun.utils.timestamps import to_api_timestamp
 from mobilerun.utils.validation import (
     validate_id,
@@ -298,9 +297,8 @@ class Numbers(CloudResource):
             raise InvalidParameter("to", "use a string")
         if not isinstance(text, str):
             raise InvalidParameter("text", "use a string")
-        with quiet_transport_logs("mobilerun_sdk._base_client"):
-            async with self._request("Numbers.send") as sdk:
-                return await sdk.numbers.messages.send(number_id, to=to, body=text)
+        async with self._request("Numbers.send") as sdk:
+            return await sdk.numbers.messages.send(number_id, to=to, body=text)
 
     @staticmethod
     def _validate_country(value: object) -> None:

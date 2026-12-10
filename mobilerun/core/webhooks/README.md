@@ -10,10 +10,12 @@ registration. Replaying a create with the same idempotency key does not return i
 from mobilerun.core.webhooks import DEFAULT_WEBHOOK_EVENT, CloudWebhooks
 
 hooks = CloudWebhooks()
-endpoint = await hooks.register(
+registration = await hooks.register(
     "https://receiver.example/results",
     event_types=[DEFAULT_WEBHOOK_EVENT],
 )
+endpoint = registration.endpoint
+# Store registration.secret securely; it is available only on creation.
 try:
     # Explicitly send one signed test POST to the receiver.
     delivered, http_status = await hooks.ping(endpoint.id)
@@ -24,7 +26,7 @@ finally:
 `register` requires an explicit filter. `DEFAULT_WEBHOOK_EVENT` is the flow
 results event (`workflow.step.emit`). Passing `event_types=[]` subscribes the
 endpoint to **every** deliverable platform event. An optional `idempotency_key`
-lets you retry the same registration intent. Store the returned secret securely
+lets you retry the same registration intent. Store `registration.secret` securely
 when keeping the endpoint; never log it. Endpoint management does not purchase
 resources. Registration does not run a flow or send a test delivery; call `ping`
 explicitly to send one.
@@ -35,8 +37,8 @@ explicitly to send one.
 URL without sending it as a search query. Finding an endpoint does not grant
 ownership: inspect its `state`, `health`, and `event_types` before deciding to
 reuse it. `register` does not adopt
-an existing endpoint on conflict. URLs and signing secrets are strings and are
-omitted from endpoint representations.
+an existing endpoint on conflict. Endpoint objects never contain signing secrets.
+URLs are omitted from endpoint representations.
 
 `validate_webhook_url(url)` validates and canonicalizes a URL locally for lookup. Registration passes the URL through to the API for validation. Registration distinguishes a duplicate URL, an in-progress idempotent request, and a deleted registration on replay through the typed cloud error's `code`.
 

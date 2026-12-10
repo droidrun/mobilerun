@@ -6,19 +6,38 @@ and skills commands use the same mechanism in the `mobilerun` distribution.
 
 ## Write a plugin
 
+To add a CLI command, install a distribution with this entry point:
+
+```toml
+[project.entry-points."mobilerun.cli"]
+hello = "example_plugin.cli:hello"
+```
+
+```python
+# example_plugin/cli.py
+import click
+
+PLUGIN_API_VERSION = 1
+
+@click.command()
+def hello():
+    click.echo("Hello from a plugin")
+```
+
+`mobilerun hello` prints the greeting. `mobilerun plugins list` reads metadata;
+`mobilerun plugins list --check` imports plugin code, so check trusted plugins
+only. Install the package in the same environment as Mobilerun first.
+
 Declare `mobilerun>=0.9.0,<0.10` as a dependency. Define the literal integer
 `PLUGIN_API_VERSION = 1` at module level in each module named before `:` in
-your entry points. Multiple entries in one module share that declaration. Do not
-assign it again, including from a function that declares it `global`. The static
-check detects explicit bindings, including augmented assignments and `del`, not
-runtime mutations through `exec`, `globals()[...]`, or star imports.
-The framework reads it from source before importing the entry module and requires an
+your entry points. Multiple entries in one module share that declaration.
+The framework imports the entry module before checking its version, so plugin
+import-time code runs. It requires an
 exact match with `mobilerun.PLUGIN_API_VERSION` (currently `1`). Use the version the add-on
 was tested against; do not copy it from the running framework. Missing or
 incompatible declarations raise `mobilerun.errors.PluginAPIVersionError`.
-Discovery does not check the version or import the plugin. The check resolves the
-source on the import path without running parent initializers. If source is
-unavailable, the framework checks the imported module before resolving the export.
+Discovery does not check the version or import the plugin. Loading checks the
+imported module before resolving the export.
 The same check applies to bundled plugins.
 
 Declare entry points in your add-on's `pyproject.toml`:
@@ -68,7 +87,7 @@ warning, rather than selected arbitrarily.
 `--check` loads unshadowed entries, checks their API version, and reports `ok`
 or `broken` (without printing the import exception). Shadowed entries are
 reported as `shadowed`.
-Loading during `--check` can execute plugin import code.
+`--check` imports and runs installed plugin code — use with trusted plugins only.
 
 Test your installed distribution without devices or network calls. For example,
 with a fake `run_replay` and configuration loader:

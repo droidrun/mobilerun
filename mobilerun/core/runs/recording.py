@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Mapping
+import logging
+from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import (
     AbstractAsyncContextManager,
     AbstractContextManager,
@@ -14,7 +15,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
-from typing import Self
+from typing import TYPE_CHECKING, Self
 from uuid import uuid4
 
 from mobilerun_core import Action, ActionCall, ActionEvent, AsyncDevice
@@ -37,6 +38,11 @@ from .evidence import Phase, ScreenFiles, ScreenSample
 from .outcome import ExtensionOutcome
 from .writer import RunWriter
 
+if TYPE_CHECKING:
+    from mobilerun.core.extensions import Extension
+
+logger = logging.getLogger(__name__)
+
 
 @dataclass
 class _ExtensionScope:
@@ -54,8 +60,10 @@ class ActionRecording:
         kind: RunKind = "recording",
         source_macro: str | None = None,
         by: Actor = "script",
+        extensions: Sequence[Extension] = (),
     ) -> None:
         self.device = device
+        self._extensions = tuple(extensions)
         self._by = by
         self._start: datetime | None = None
         self._run_id = uuid4().hex
@@ -91,11 +99,18 @@ class ActionRecording:
     async def __aenter__(self) -> Self:
         if self._finished:
             raise RuntimeError("A finished recording cannot be reopened")
+        for extension in self._extensions:
+            if extension.recorder is not None:
+                raise RuntimeError(
+                    f"Extension '{extension.name}' is already being recorded"
+                )
         hooks = self.device.use_action_hooks(
             before=self.before_action, after=self.after_action
         )
         await hooks.__aenter__()
         self._hooks = hooks
+        for extension in self._extensions:
+            extension.recorder = self
         return self
 
     async def __aexit__(
@@ -111,6 +126,9 @@ class ActionRecording:
                 finally:
                     self._hooks = None
         finally:
+            for extension in self._extensions:
+                if extension.recorder is self:
+                    extension.recorder = None
             status: RunStatus = "cancelled"
             if exc is not None and not isinstance(exc, asyncio.CancelledError):
                 status = "failed"
@@ -120,6 +138,11 @@ class ActionRecording:
                 if exc is None:
                     raise
                 exc.add_note("Recording cleanup also failed.")
+
+    @property
+    def extensions(self) -> tuple[Extension, ...]:
+        """Extension instances covered by this recording."""
+        return self._extensions
 
     @property
     def run_dir(self) -> Path:
@@ -171,14 +194,28 @@ class ActionRecording:
             return
         action = event.action
         args = {}
+        unserializable_args = []
         for name, value in action.arguments.items():
+            if (
+                action.name == "tap_element"
+                and name == "element"
+                and (event.exception is not None or event.result is False)
+            ):
+                continue
             try:
                 args[name] = to_jsonable_python(value)
             except Exception:
-                continue
+                unserializable_args.append(name)
+        if unserializable_args:
+            logger.warning(
+                "Action %s has unserializable arguments: %s",
+                action.name,
+                ", ".join(unserializable_args),
+            )
         await self._write(
             replace(event, action=Action(action.name, args, action.scope)),
             self._before_sample(),
+            unserializable_args=unserializable_args,
         )
 
     def _before_sample(self) -> ScreenSample | None:
@@ -191,6 +228,8 @@ class ActionRecording:
         self,
         event: ActionEvent,
         before: ScreenSample | None,
+        *,
+        unserializable_args: list[str] | None = None,
     ) -> None:
         try:
             after = (
@@ -232,6 +271,7 @@ class ActionRecording:
                     action=action,
                     ok=error is None,
                     error=self._safe_text(error) if error is not None else None,
+                    unserializable_args=unserializable_args or [],
                     result=result,
                     before=(before.fingerprint() if before is not None else None),
                     after=(after.fingerprint() if after is not None else None),
@@ -248,7 +288,7 @@ class ActionRecording:
         raise RuntimeError("Recording sink failed")
 
     @asynccontextmanager
-    async def extension_call(
+    async def record_extension(
         self, name: str, arguments: Mapping[str, object]
     ) -> AsyncIterator[ExtensionOutcome]:
         """Group one authorized, validated tool call; await all its child work inside."""
@@ -258,11 +298,23 @@ class ActionRecording:
             return
         if self._faulted:
             raise RuntimeError("Recording sink failed; finish the run")
+        unserializable_args = []
         try:
             projected = to_jsonable_python(dict(arguments))
         except Exception:
             # A snapshot is evidence, not a prerequisite for executing the tool.
             projected = None
+            for key, value in arguments.items():
+                try:
+                    to_jsonable_python(value)
+                except Exception:
+                    unserializable_args.append(key)
+            if not unserializable_args:
+                unserializable_args.append("arguments")
+            logger.warning(
+                "Action extension_call has unserializable arguments: %s",
+                ", ".join(unserializable_args),
+            )
         before = await self._sample()
         started = datetime.now(UTC)
         scope = _ExtensionScope()
@@ -291,6 +343,7 @@ class ActionRecording:
                     await self._write(
                         ActionEvent(action, started, finished, result, failure),
                         before,
+                        unserializable_args=unserializable_args,
                     )
                 except BaseException:
                     if failure is None:

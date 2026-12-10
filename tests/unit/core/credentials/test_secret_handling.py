@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from pydantic import SecretStr
+from mobilerun_core import Secret
 
 from mobilerun.core.credentials import (
     CloudCredentials,
@@ -39,8 +39,8 @@ def test_local_fields_are_not_plain_strings(kind, tmp_path):
     else:
         vault = DictCredentials({"login": "password-canary"})
     (record,) = asyncio.run(vault._list_credentials())
-    assert record.fields == {"password": SecretStr("password-canary")}
-    assert str(record.fields["password"]) == "**********"
+    assert record.fields == {"password": Secret("password-canary")}
+    assert "password-canary" not in str(record.fields["password"])
     assert "password-canary" not in repr(record.fields)
     with pytest.raises(TypeError):
         json.dumps(record.fields)
@@ -93,7 +93,7 @@ def test_cloud_paginated_cached_and_login_key(monkeypatch):
 
     from mobilerun.clients.cloud.transport import client as transport
 
-    monkeypatch.setattr(transport, "AsyncMobilerun", make_client)
+    monkeypatch.setattr(transport, "_GuardedCloudClient", make_client)
     monkeypatch.setattr(
         transport.LoginStore, "resolve_api_key", lambda self: "fake-login-key"
     )
@@ -104,11 +104,16 @@ def test_cloud_paginated_cached_and_login_key(monkeypatch):
         assert (await provider.list("com.app2"))[0]["name"] == "work"
         for package in (None, "com.app2"):
             for record in await provider._list_credentials(package):
-                assert record.fields == {"password": SecretStr("private-value")}
+                assert record.fields == {"password": Secret("private-value")}
+        provider._invalidate_cache()
+        assert Secret("private-value") in provider.secrets()
+        await provider._list_credentials()
+        await provider._list_credentials("com.app2")
+        assert len(provider.secrets()) == 1
         await provider.close()
 
     asyncio.run(run())
-    assert calls == [1, 2]
+    assert calls == [1, 2, 1, 2]
     assert constructor == [
         {"api_key": "fake-login-key", "base_url": "https://fake.invalid"}
     ]

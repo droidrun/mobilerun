@@ -139,6 +139,7 @@ class RunStep(RecordedAction):
     before: Fingerprint | None = None
     after: Fingerprint | None = None
     note: str | None = None
+    unserializable_args: list[str] = Field(default_factory=list)
     target: str | None = None
     by: Actor
     screens: (

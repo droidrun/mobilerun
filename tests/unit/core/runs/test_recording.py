@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from mobilerun_core import (
+    Action,
     ActionEvent,
     ActionHookError,
     ActionHooksAlreadyInstalledError,
@@ -31,6 +32,7 @@ from mobilerun.core.runs import (
     screen,
 )
 from mobilerun.core.runs import recording as recording_module
+from mobilerun.errors.tools import ToolInvocationError
 from mobilerun.macro import build_macro
 from mobilerun.macro.builder import load_macro
 from mobilerun.macro.errors import MacroError
@@ -63,36 +65,140 @@ def assert_absent_from_run(directory: Path, canary: str) -> None:
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("via_tool", [False, True])
-async def test_vault_typing_records_only_outer_tool_reference(tmp_path, via_tool):
+async def test_unserializable_action_argument_is_marked_and_omitted(
+    tmp_path, monkeypatch, caplog
+):
+    monkeypatch.setenv("MOBILERUN_MACRO_DIRECTORY", str(tmp_path / "macros"))
+    monkeypatch.setattr(recording_module.logger, "propagate", True)
+    from mobilerun.macro import builder
+
+    monkeypatch.setattr(builder.logger, "propagate", True)
+    monkeypatch.setattr(
+        recording_module.logger,
+        "handlers",
+        [*recording_module.logger.handlers, caplog.handler],
+    )
+    monkeypatch.setattr(
+        builder.logger, "handlers", [*builder.logger.handlers, caplog.handler]
+    )
+
+    class Unserializable:
+        def __repr__(self):
+            return "private-value-canary"
+
+    phone = fake_device()
+    now = datetime.now(UTC)
+    async with ActionRecording(phone, runs_dir=tmp_path) as rec:
+        await rec.after_action(
+            phone,
+            ActionEvent(
+                Action("tap", {"x": Unserializable(), "y": 2}, "device"),
+                now,
+                now,
+                True,
+                None,
+            ),
+        )
+        await phone.tap(3, 4)
+    bad, good = rows(rec.run_dir)
+    assert bad["unserializable_args"] == ["x"]
+    assert good["args"] == {"x": 3, "y": 4}
+    assert "tap" in caplog.text and "x" in caplog.text
+    assert "private-value-canary" not in caplog.text
+    caplog.clear()
+    macro = build_macro(rec.run_dir / "steps.jsonl", "safe")
+    assert [step.i for step in load_macro(macro)] == [2]
+    assert "1" in caplog.text and "omitt" in caplog.text.lower()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["unregistered", "direct", "replay", "veto"])
+async def test_vault_typing_records_only_outer_tool_reference(tmp_path, mode):
     canary = "vault-recording-canary"
     driver = FakeDriver()
     phone = fake_device(driver=driver)
     vault = DictCredentials({"login": canary}, device=phone)
     reference = {
         "name": "vault.type_secret",
-        "arguments": {"name": "login", "field": "password"},
+        "arguments": {"name": "login"},
     }
-    async with ActionRecording(phone, runs_dir=tmp_path) as rec:
-        if via_tool:
-            await MacroPlayer(phone, extensions=[vault], recorder=rec).play_step(
+    extensions = [] if mode == "unregistered" else [vault]
+    async with ActionRecording(phone, runs_dir=tmp_path, extensions=extensions) as rec:
+        if mode == "replay":
+            await MacroPlayer(phone, extensions=[vault]).play_step(
                 MacroStep(
                     schema_version=3, i=1, action="extension_call", args=reference
                 )
             )
         else:
-            await vault.type_secret("login", field="password")
+            with recording_scope(enabled=mode != "veto"):
+                await vault.type_secret("login")
         await phone.tap(1, 2)
-    assert any(
-        name == "input_text" and args == (canary,) for name, args, _ in driver.calls
-    )
+    await vault.type_secret("login")
+    assert vault.recorder is None
+    assert [args for name, args, _ in driver.calls if name == "input_text"] == [
+        (canary,),
+        (canary,),
+    ]
     assert_absent_from_run(rec.run_dir, canary)
     written = rows(rec.run_dir)
-    assert [row["action"] for row in written] == (
-        ["extension_call", "tap"] if via_tool else ["tap"]
-    )
-    if via_tool:
+    expected = {
+        "unregistered": ["type_secret", "tap"],
+        "direct": ["extension_call", "tap"],
+        "replay": ["extension_call", "tap"],
+        "veto": ["tap"],
+    }
+    assert [row["action"] for row in written] == expected[mode]
+    if mode in {"direct", "replay"}:
         assert written[0]["args"] == reference
+
+
+@pytest.mark.anyio
+async def test_recorders_reject_shared_extension_before_installing_anything(tmp_path):
+    phone, other_phone = fake_device(), fake_device()
+    shared, free = Extension(name="shared"), Extension(name="free")
+    async with ActionRecording(phone, runs_dir=tmp_path, extensions=[shared]) as first:
+        second = ActionRecording(
+            other_phone, runs_dir=tmp_path, extensions=[free, shared]
+        )
+        with pytest.raises(
+            RuntimeError, match="Extension 'shared' is already being recorded"
+        ):
+            async with second:
+                pytest.fail("Entered a conflicting recording")
+        assert free.recorder is None
+        assert shared.recorder is first
+        async with ActionRecording(other_phone, runs_dir=tmp_path, extensions=[free]):
+            await other_phone.tap(1, 2)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("raises", [False, True])
+async def test_decorated_extension_records_failed_outcome(tmp_path, raises):
+    phone = fake_device()
+
+    class Example(Extension):
+        @function
+        async def run(self) -> bool:
+            if raises:
+                raise ValueError("private error details")
+            return False
+
+    extension = Example()
+    rec = ActionRecording(phone, runs_dir=tmp_path, extensions=[extension])
+    if raises:
+        with pytest.raises(ToolInvocationError, match="Tool 'extension.run' failed"):
+            async with rec:
+                await extension.run()
+    else:
+        async with rec:
+            assert await extension.run() is False
+    assert extension.recorder is None
+    (row,) = rows(rec.run_dir)
+    assert row["ok"] is False
+    assert row["error"] == ("ValueError" if raises else "returned_false")
+    assert row["result"] is (None if raises else False)
+    assert_absent_from_run(rec.run_dir, "private error details")
 
 
 @pytest.fixture
@@ -286,10 +392,12 @@ async def test_only_successful_element_taps_are_replayable(
 ) -> None:
     monkeypatch.setenv("MOBILERUN_MACRO_DIRECTORY", str(tmp_path / "macros"))
     driver = FakeDriver()
+    driver.ui_tree["a11y_tree"][0]["text"] = "password-element-canary"
     async with fake_device(driver=driver, hitl_gate=lambda *_: approved) as phone:
         observation = await phone.observe()
         assert observation.elements is not None
         (element,) = observation.elements
+        assert element.text == "password-element-canary"
         async with ActionRecording(phone, runs_dir=tmp_path) as rec:
             if approved:
                 await phone.tap_element(element)
@@ -304,7 +412,9 @@ async def test_only_successful_element_taps_are_replayable(
     assert row["result"] is None
     if not approved:
         assert row["action"] == "tap_element"
-        assert row["args"]["element"]["bounds"] == [10, 20, 30, 40]
+        assert "element" not in row["args"]
+        assert "password-element-canary" not in steps_path.read_text()
+        assert not row.get("unserializable_args")
         assert row["ok"] is False and row["error"] == "HitlDenied"
         assert taps == []
         with pytest.raises(MacroError, match="No replayable steps"):
@@ -374,7 +484,7 @@ async def test_suppressed_action_does_not_convert_arguments(
                 await phone.type("secret")
                 convert.assert_not_called()
         else:
-            async with rec.extension_call("example", {}):
+            async with rec.record_extension("example", {}):
                 convert.reset_mock()
                 await phone.type("secret")
                 convert.assert_not_called()
@@ -385,17 +495,21 @@ async def test_extension_call_suppresses_nested_rows_and_keeps_args(
     tmp_path: Path,
 ) -> None:
     phone = fake_device()
-    async with ActionRecording(phone, runs_dir=tmp_path) as rec:
-        async with rec.extension_call(
-            "mail.confirm", {"text": "code: 482 913"}
-        ) as outcome:
+
+    class Mail(Extension):
+        @function
+        async def confirm(self, text: str) -> str:
             await asyncio.create_task(phone.tap(1, 2))
-            async with rec.extension_call("mail.helper", {}):
-                await phone.wait(0)
-            outcome.set_result("do not persist this service response")
-        with pytest.raises(ValueError), recording_scope(enabled=False):
-            async with rec.extension_call("mail.suppressed", {}):
-                raise ValueError("not persisted")
+            await self.helper()
+            return "do not persist this service response"
+
+        @function
+        async def helper(self) -> None:
+            await phone.wait(0)
+
+    mail = Mail(name="mail")
+    async with ActionRecording(phone, runs_dir=tmp_path, extensions=[mail]) as rec:
+        await mail.confirm("code: 482 913")
         await phone.tap(3, 4)
     written = rows(rec.run_dir)
     assert [row["action"] for row in written] == ["extension_call", "tap"]
@@ -416,11 +530,11 @@ async def test_tool_records_no_nested_input(tmp_path):
             await phone.type(text)
             await phone.tap(1, 2)
 
-    (tool,) = compile_tools([Form(name="form")])
+    form = Form(name="form")
+    (tool,) = compile_tools([form])
     canary = "sensitive-tool-input"
-    async with ActionRecording(phone, runs_dir=tmp_path) as rec:
-        async with rec.extension_call(tool.canonical_name, {"text": canary}):
-            await tool.invoke({"text": canary})
+    async with ActionRecording(phone, runs_dir=tmp_path, extensions=[form]) as rec:
+        await tool.invoke({"text": canary})
     (row,) = rows(rec.run_dir)
     assert row["action"] == "extension_call"
     assert row["args"]["arguments"] == {"text": canary}
@@ -436,7 +550,7 @@ async def test_extension_call_snapshots_typed_arguments_before_execution(tmp_pat
 
     options = Options(names=["before"])
     async with ActionRecording(fake_device(), runs_dir=tmp_path) as rec:
-        async with rec.extension_call(
+        async with rec.record_extension(
             "example.run", {"mode": Mode.FAST, "options": options}
         ):
             options.names.append("after")
@@ -452,8 +566,18 @@ async def test_extension_call_snapshots_typed_arguments_before_execution(tmp_pat
     "circular", [False, True], ids=["non-utf8-bytes", "circular-list"]
 )
 async def test_unserializable_extension_args_do_not_block_call_or_enter_macro(
-    tmp_path, monkeypatch, circular
+    tmp_path, monkeypatch, circular, caplog
 ):
+    from mobilerun.macro import builder
+
+    monkeypatch.setattr(
+        builder.logger, "handlers", [*builder.logger.handlers, caplog.handler]
+    )
+    monkeypatch.setattr(
+        recording_module.logger,
+        "handlers",
+        [*recording_module.logger.handlers, caplog.handler],
+    )
     monkeypatch.setenv("MOBILERUN_MACRO_DIRECTORY", str(tmp_path / "macros"))
     driver = FakeDriver()
     phone = fake_device(driver=driver)
@@ -464,15 +588,23 @@ async def test_unserializable_extension_args_do_not_block_call_or_enter_macro(
         value = b"\xff"
 
     async with ActionRecording(phone, runs_dir=tmp_path) as rec:
-        async with rec.extension_call("example.run", {"value": value, "label": "keep"}):
+        async with rec.record_extension(
+            "example.run", {"value": value, "label": "keep"}
+        ):
             await phone.tap(1, 2)
+        await phone.tap(3, 4)
 
-    assert driver.calls == [("tap", (1, 2), {})]
-    (row,) = rows(rec.run_dir)
+    assert driver.calls == [("tap", (1, 2), {}), ("tap", (3, 4), {})]
+    row, tap = rows(rec.run_dir)
     assert row["action"] == "extension_call" and row["ok"]
     assert row["args"]["arguments"] is None
-    with pytest.raises(MacroError, match="Invalid macro arguments"):
-        build_macro(rec.run_dir / "steps.jsonl", "unserializable")
+    assert row["unserializable_args"] == ["value"]
+    assert "extension_call" in caplog.text and "value" in caplog.text
+    assert "keep" not in caplog.text and repr(value) not in caplog.text
+    caplog.clear()
+    macro = build_macro(rec.run_dir / "steps.jsonl", "unserializable")
+    assert [step.i for step in load_macro(macro)] == [tap["i"]]
+    assert "1" in caplog.text and "omitt" in caplog.text.lower()
 
 
 @pytest.mark.anyio
@@ -483,11 +615,13 @@ async def test_failed_extension_call_keeps_pre_execution_snapshot(tmp_path, rais
     async with ActionRecording(phone, runs_dir=tmp_path) as rec:
         if raises:
             with pytest.raises(ValueError):
-                async with rec.extension_call("example.run", {"values": values}):
+                async with rec.record_extension("example.run", {"values": values}):
                     values.append("after")
                     raise ValueError("failed")
         else:
-            async with rec.extension_call("example.run", {"values": values}) as outcome:
+            async with rec.record_extension(
+                "example.run", {"values": values}
+            ) as outcome:
                 values.append("after")
                 outcome.set_result(False)
     (row,) = rows(rec.run_dir)
@@ -666,4 +800,4 @@ async def test_screen_json_captures_native_values(
     for evidence in row["screens"].values():
         state = (rec.run_dir / evidence["json"]).read_text()
         assert "prefilled-pass" in state and "482 913" in state
-        assert (rec.run_dir / evidence["png"]).read_bytes() == driver.screenshot_bytes
+        assert "png" in evidence

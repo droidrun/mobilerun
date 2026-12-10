@@ -12,7 +12,7 @@ python -m tests.demos.macro_demo --fake
 
 The demo records a short Settings sequence, builds a versioned `settings-demo` macro, and replays it. Use `--device ID` for a connected Android device, or omit both flags to use `ANDROID_SERIAL`, the saved device, or the interactive picker. Without a configured target in a noninteractive terminal, it runs offline. It makes no LLM calls.
 
-For a cloud vault credential on a local device, use `vault_demo --live` (cloud account required). To provision a temporary cloud phone and run tasks, use `task_demo --live`; **phone, proxy and tasks can cost money**.
+For a cloud vault credential on a local device, use `vault_demo --live` (cloud account required). Live credential typing needs a focused editable field on the device. To provision a temporary cloud phone and run tasks, use `task_demo --live`; **phone, proxy and tasks can cost money**.
 
 ## Demos
 

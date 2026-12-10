@@ -52,6 +52,39 @@ and `await operator.context()` to collect extension context in caller-provided
 order. Cloud submission does not compile tools. For local LLM execution, use
 `AgentOperator` from the separate `mobilerun-agents` package.
 
+## Build your own operator
+
+Implement `_execute`; callers use `do`, which checks the device and extensions first.
+This minimal operator observes the screen and taps a fixed point:
+
+```python
+from mobilerun.core.operator import Operator
+from mobilerun.core.screen import ScreenProvider
+from mobilerun.models.results import ExecutionResult
+
+class TapOperator(Operator):
+    async def _execute(self, device, instruction, *, output=None, max_steps=None, timeout=None):
+        screen = ScreenProvider(device, extensions=self.extensions, mask=True)
+        await screen.observe()
+        await device.tap(10, 20)
+        return ExecutionResult(success=True, answer=instruction, device=device.info().device_id)
+```
+
+Call `await TapOperator(extensions=[extension]).do(phone, "tap")` with a
+caller-owned device. Compile `self.tools()` and collect `await self.context()`
+to supply extension tools and context to an agent. This example ignores
+`output`, `max_steps`, and `timeout`; a real agent must honor supported options.
+
+Wrap the call in `async with ActionRecording(phone, extensions=[extension]) as rec:`
+and call `rec.finish("succeeded")` after success. Import it from
+`mobilerun.core.runs`. `ScreenRecording` adds screen evidence; set `mask=True`
+on it independently. Masking is opt-in and not complete secret protection: see
+[limits](../credentials/README.md#limits). Register the class below to expose it
+to the add-on CLI.
+
+An extension instance can be recorded by only one run at a time. Use a separate
+instance for each concurrent recorded run, or disable recording on all but one.
+
 ## Installed operators
 
 Register a concrete `Operator` subclass under `mobilerun.operators`. The class

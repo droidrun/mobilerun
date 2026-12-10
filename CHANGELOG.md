@@ -3,11 +3,12 @@
 ## 0.9.0 (unreleased)
 
 - Anonymous telemetry plumbing is available as `mobilerun.telemetry`; set `DO_NOT_TRACK=1` to disable it. The framework sends no events on its own.
+- Screen views and recordings are raw by default. Set `mask=True` on `ScreenProvider` or `ScreenRecording` independently to replace password and held credential values in UI tree text, descriptions and hints with `***` and black out those regions in screenshots. Pass credential providers in `extensions=`.
 
 ### Breaking / Removed
 
 - Number and mailbox creation replace `plan=` with `billing_preference=` using API values: `included` means included quota first, then rent; `included_only` never rents; `rent` always rents. Omission uses the server default. CLI `--plan auto` is gone; use `--plan included`. API-owned limits, formats, and enum values are validated by the API instead of a static client copy; country names come from API responses.
-- Credential masking and redaction temporarily removed. Diagnostic output (errors, logs, SDK debug payloads for vault writes and SMS, and account status) omits secrets; recordings, screenshots, and UI trees may contain typed values.
+- Diagnostic output omits secrets; recordings, screenshots, and UI trees may still contain sensitive values not covered by framework screen masking.
 - Client-side billing modes and policy tables were removed: `--billing`, `billing=`, `MOBILERUN_BILLING`, `Billing`, and `BillingRequired` are no longer available. Access comes from the API key scope chosen at key creation. Invalid parameters raise `InvalidParameter`; HTTP 400/422 errors can include a server-provided reason, truncated to 300 characters.
 
 - Each plugin entry-point module, bundled or external, must declare the exact integer `PLUGIN_API_VERSION` it targets. The loader rejects missing or incompatible declarations.
@@ -55,6 +56,8 @@ The framework uses `mobilerun-core[local]>=2.0.0,<3`. Import native devices, val
 | Framework Portal ping, release lookup, setup and Android diagnostic adapters | Use `run.local` for `ping_portal()`, `latest_portal_release()`, setup and `diagnose_android()`. Portal recovery is explicit. |
 | `mobilerun.clients.portal.state_fetch.fetch_state_with_retry`, `mobilerun.clients.portal.errors_text.ACCESSIBILITY_SERVICE_NOT_AVAILABLE` | Use native `device.observe()` and handle typed core Portal errors instead of matching error strings. |
 | `mobilerun.core.runs.capture.FingerprintCapture`, `mobilerun.core.runs.session.RecordingSession` | Use `ActionRecording` or `ScreenRecording`. They install `device.use_action_hooks(before=..., after=...)`; `ScreenRecording` captures screen evidence. |
+| `rec.extension_call(name, args)` and `MacroPlayer(..., recorder=rec)` | Pass `extensions=[...]` to the recorder. Authorized `@function` calls are recorded automatically, including during replay. The low-level recorder method is now `record_extension`. |
+| `ScreenProvider(..., credentials=...)` and `ScreenRecording(..., credentials=...)` | Use `mask=True` and `extensions=` to replace password and held credential values in UI tree text, descriptions and hints with `***` and black out their screenshot regions. |
 | Device extension registry and `mobilerun.core.extensions.registry.Binding`; `@action` and `@device_action` | Supply `extensions=[...]` to the operator and declare tools with `@function`. |
 | `mobilerun.core.extensions.Action`, `ActionSet`, `ActionInfo`, `dispatch_guard`, `BillingRetry`, `iter_sensitive_values` | Use `Tool` and `operator.tools()` for the tool list. `ToolCallInfo` and `tool_dispatch_guard` cover tool dispatch. There is no public extension billing-retry or sensitive-value iterator. |
 | `device.do(...)`, `device.expect(...)`, `Tasks.execute(...)`; `Credentials.type_field(...)` | Call `operator.do(device, ...)` or `operator.expect(device, ...)`. For credentials, pass `device=` to the provider and call `type_secret(name, package=..., field=...)`. |
@@ -67,11 +70,12 @@ The framework uses `mobilerun-core[local]>=2.0.0,<3`. Import native devices, val
 
 ### Changed
 
-- Credential values and API keys are wrapped in SecretStr; type_secret does not record typed values.
+- Credential values use core `Secret`; `type_secret` records a protected placeholder. API keys use `SecretStr` in settings.
 - An operator takes a device on every call: `await operator.do(device, instruction)` or `await operator.expect(device, condition)`. Choose the operator explicitly, including for hosted tasks.
 - Pass extensions to the operator with `extensions=[...]`. Only methods declared with `@function` become tools. `to_atomic` can replace a method with named, zero-argument async tools. Pass `device=` to credentials for typing, use `number.attach(device)` / `number.detach()`, and call mailboxes directly. Hosted tasks receive vault references, not secret values.
 - Vault provider provenance (`source`) is optional. Import `CredentialMetadata` from `mobilerun.models`.
-- Record native calls on the original device through action hooks. Use `rec.extension_call(name, arguments)` for one explicit tool row instead of its nested device actions. The screen recorder settles on a host timer, not a replayable wait.
+- Record native calls on the original device through action hooks. Registered extension calls produce one tool row instead of their nested device actions. The screen recorder settles on a host timer, not a replayable wait.
+- `vault.type_secret()` is now a decorated tool when called directly, including dispatch authorization and sanitized `ToolInvocationError` on typing failures.
 - Drive a recorded device from one task at a time and never call device actions from hooks. Concurrent actions can interleave, cancelled actions may not produce rows, and closing the device does not wait for in-flight actions.
 - New run and macro rows use schema 3: `key(name_or_code)`, `wait(seconds)` and explicit `extension_call` rows. Re-record older runs and macros before replaying them.
 - Sensitive macro mismatches raise `MacroHandoffRefused` with a step index and phase but no screen or action data.

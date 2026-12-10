@@ -6,14 +6,13 @@ import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from functools import partial
-from typing import cast
 
 from mobilerun_core import AsyncDevice, DeviceDisconnectedError
-from pydantic import JsonValue
 
 from mobilerun.core.credentials import CredentialProvider
 from mobilerun.core.extensions import Extension, Tool, compile_tools
-from mobilerun.core.runs import ActionRecording, observation_fingerprint
+from mobilerun.core.runs import recording_scope
+from mobilerun.core.screen import ScreenProvider
 from mobilerun.errors.operators import ExtensionBindError, ExtensionClosed
 from mobilerun.errors.tools import ToolArgumentsError, ToolCompilationError
 from mobilerun.macro.errors import (
@@ -52,14 +51,11 @@ class MacroPlayer:
         state_poll_interval: float | None = None,
         *,
         extensions: Sequence[Extension] = (),
-        recorder: ActionRecording | None = None,
     ) -> None:
-        if recorder is not None and recorder.device is not device:
-            raise ValueError("Macro recorder belongs to a different device")
         settings = get_macro_settings()
         self.device = device
         self.extensions = tuple(extensions)
-        self._recorder = recorder
+        self._screen = ScreenProvider(device, extensions=self.extensions, mask=True)
         self.delay_between_actions = (
             settings.MOBILERUN_MACRO_DELAY
             if delay_between_actions is None
@@ -85,7 +81,7 @@ class MacroPlayer:
     async def get_current_fingerprint(self) -> Fingerprint | None:
         """Read the same structural guard as the screen recorder."""
         try:
-            return observation_fingerprint(await self.device.observe())
+            return (await self._screen.observe(screenshot=False)).fingerprint
         except (DeviceDisconnectedError, OSError, NotImplementedError):
             return None
 
@@ -183,7 +179,9 @@ class MacroPlayer:
         ):
             raise MacroSecretError(f"Invalid credential reference at step {index}")
         try:
-            metadata = await vault.list(package)
+            # Inventory lookup is preflight, not a replayed tool action.
+            with recording_scope(enabled=False):
+                metadata = await vault.list(package)
         except Exception:
             metadata = None
         if metadata is not None:
@@ -222,16 +220,7 @@ class MacroPlayer:
                 raise MacroMismatch(step, "before", before)
         try:
             if action.tool is not None:
-                if self._recorder is None:
-                    result = await action.tool.invoke(action.arguments)
-                else:
-                    # Preflight validated these source JSON arguments. Keep omitted defaults omitted.
-                    arguments = cast(dict[str, JsonValue], action.arguments)
-                    async with self._recorder.extension_call(
-                        action.tool.canonical_name, arguments
-                    ) as outcome:
-                        result = await action.tool.invoke(action.arguments)
-                        outcome.set_result(result)
+                result = await action.tool.invoke(action.arguments)
             else:
                 # Only names admitted by the closed argument-model table reach here.
                 result = await getattr(self.device, step.action.name)(

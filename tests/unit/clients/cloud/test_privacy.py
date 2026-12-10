@@ -9,9 +9,10 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from mobilerun_core import Secret
 from mobilerun_sdk import APIStatusError, AsyncMobilerun, BadRequestError, NotFoundError
-from pydantic import SecretStr
 
+from mobilerun.clients.cloud.resources.base import CloudResource
 from mobilerun.clients.cloud.resources.numbers import Numbers
 from mobilerun.clients.cloud.resources.secrets import Vault
 from mobilerun.clients.cloud.transport import client as cloud_connection
@@ -23,6 +24,94 @@ from mobilerun.errors import (
     CloudPermissionDenied,
     CloudValidationError,
 )
+
+
+def test_resource_boundary_hides_explicit_authorization_in_sdk_debug_logs(caplog):
+    caplog.set_level(logging.DEBUG, logger="mobilerun_sdk._base_client")
+    sdk = AsyncMobilerun(
+        api_key="default-key-canary",
+        base_url="https://example.test",
+        max_retries=0,
+        http_client=httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda request: httpx.Response(200, json={}))
+        ),
+    )
+
+    async def run():
+        try:
+            async with CloudResource(client=sdk)._request("test") as client:
+                await client.numbers.retrieve(
+                    "id", extra_headers={"Authorization": "Bearer explicit-canary"}
+                )
+        finally:
+            await sdk.close()
+
+    asyncio.run(run())
+    assert "explicit-canary" not in caplog.text
+    assert "default-key-canary" not in caplog.text
+
+
+def test_borrowed_client_is_guarded_without_being_closed(caplog):
+    caplog.set_level(logging.DEBUG, logger="mobilerun_sdk._base_client")
+    sdk = AsyncMobilerun(
+        api_key="default-key-canary",
+        base_url="https://example.test",
+        max_retries=0,
+        http_client=httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda request: httpx.Response(200, json={}))
+        ),
+    )
+
+    async def run():
+        async with cloud_connection.use_cloud_client(sdk, None, None) as borrowed:
+            await borrowed.devices.number.retrieve(
+                "id", extra_headers={"Authorization": "Bearer borrowed-canary"}
+            )
+        assert not sdk.is_closed()
+        await sdk.close()
+
+    asyncio.run(run())
+    assert "borrowed-canary" not in caplog.text
+    assert "default-key-canary" not in caplog.text
+
+
+@pytest.mark.parametrize("resource", ["webhooks", "numbers"])
+def test_factory_client_hides_explicit_authorization_for_all_resources(
+    monkeypatch, caplog, resource
+):
+    caplog.set_level(logging.DEBUG, logger="mobilerun_sdk._base_client")
+    original = httpx.AsyncClient.__init__
+    seen = []
+
+    def respond(request):
+        seen.append(request.headers.get("Authorization"))
+        return httpx.Response(200, json={})
+
+    def init(client, *args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(respond)
+        original(client, *args, **kwargs)
+
+    monkeypatch.setattr(httpx.AsyncClient, "__init__", init)
+
+    async def run():
+        async with cloud_connection.cloud_client(
+            "default-key-canary", "https://example.test"
+        ) as sdk:
+            if resource == "webhooks":
+                await sdk.webhooks.list(
+                    extra_headers={"Authorization": "Bearer explicit-canary"}
+                )
+                await sdk.webhooks.list()
+            else:
+                await sdk.devices.number.retrieve(
+                    "id", extra_headers={"Authorization": "Bearer explicit-canary"}
+                )
+                await sdk.devices.number.retrieve("id")
+
+    asyncio.run(run())
+    assert seen == ["Bearer explicit-canary", "Bearer default-key-canary"]
+    assert "explicit-canary" not in caplog.text
+    assert "default-key-canary" not in caplog.text
 
 
 def test_number_retrieve_forwards_id():
@@ -180,7 +269,11 @@ def test_credentials_writes_preserve_typed_status(monkeypatch, action):
     sdk = AsyncMock()
     packages = sdk.credentials.packages
     packages.list.return_value = NS(
-        data=[] if action == "save" else [NS(credential_name="name", fields=[])]
+        data=(
+            []
+            if action == "save"
+            else [NS(package_name="pkg", credential_name="name", fields=[])]
+        )
     )
     method = {
         "save": packages.credentials.create,
@@ -265,6 +358,15 @@ class FakeVault:
             self.data[package_name][credential_name] = {
                 f["field_type"]: f["value"] for f in fields
             }
+            return NS(
+                data=self.item(
+                    package_name,
+                    credential_name,
+                    self.data[package_name][credential_name],
+                ),
+                message="ok",
+                success=True,
+            )
 
     async def delete(self, credential_name, *, package_name):
         package_name = package_name.replace(".", "-")
@@ -280,16 +382,44 @@ class Fields:
         fields = self.vault.data[package_name][credential_name]
         assert field_type not in fields
         fields[field_type] = value
+        return NS(
+            data=self.vault.item(package_name, credential_name, fields),
+            message="ok",
+            success=True,
+        )
 
     async def update(self, field_type, *, package_name, credential_name, value):
         package_name = package_name.replace(".", "-")
         fields = self.vault.data[package_name][credential_name]
         assert field_type in fields
         fields[field_type] = value
+        return NS(
+            data=self.vault.item(package_name, credential_name, fields),
+            message="ok",
+            success=True,
+        )
 
     async def delete(self, field_type, *, package_name, credential_name):
         package_name = package_name.replace(".", "-")
         del self.vault.data[package_name][credential_name][field_type]
+
+
+def test_empty_credential_values_reach_sdk(monkeypatch):
+    async def run():
+        fake = FakeVault()
+        monkeypatch.setattr(
+            "mobilerun.core.credentials.cloud.cloud_client",
+            lambda *a, **kw: NS(credentials=fake),
+        )
+        vault = CloudCredentials(api_key="dummy", base_url="https://example.invalid")
+        await vault.save("app.test", "work", {"password": ""})
+        assert fake.data["app-test"]["work"]["password"] == ""
+        await vault.save("app.test", "work", {"email": ""})
+        assert fake.data["app-test"]["work"]["email"] == ""
+        await vault.update("app.test", "work", "password", "")
+        assert fake.data["app-test"]["work"]["password"] == ""
+
+    asyncio.run(run())
 
 
 def test_writes_create_update_delete_and_invalidate_cache(caplog, monkeypatch):
@@ -301,7 +431,7 @@ def test_writes_create_update_delete_and_invalidate_cache(caplog, monkeypatch):
         )
         vault = CloudCredentials(api_key="dummy", base_url="https://example.invalid")
         assert await vault.list() == []
-        await vault.save("app.test", "work", {"password": SecretStr("hidden-value")})
+        await vault.save("app.test", "work", {"password": Secret("hidden-value")})
         assert (await vault.list())[0] == {
             "package": "app.test",
             "name": "work",
@@ -311,8 +441,8 @@ def test_writes_create_update_delete_and_invalidate_cache(caplog, monkeypatch):
             "app.test",
             "work",
             {
-                "password": SecretStr("changed-value"),
-                "email": SecretStr("a@example.com"),
+                "password": Secret("changed-value"),
+                "email": Secret("a@example.com"),
             },
         )
         await vault.update("app.test", "work", "password", "last-value")

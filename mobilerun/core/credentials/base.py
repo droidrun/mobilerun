@@ -7,10 +7,9 @@ from collections.abc import Awaitable, Callable, Iterable
 from re import fullmatch
 from typing import cast
 
-from mobilerun_core import AsyncDevice
+from mobilerun_core import AsyncDevice, Secret
 
 from mobilerun.core.extensions import Extension, bind_atomic, function
-from mobilerun.errors import CredentialError
 from mobilerun.errors.credentials import (
     CredentialDeviceRequired,
     CredentialFieldNotFound,
@@ -22,7 +21,6 @@ from mobilerun.models.credentials import (
     Credential,
     CredentialMetadata,
 )
-from mobilerun.utils.recording.policy import recording_scope
 
 
 def _secret_tools(
@@ -77,7 +75,7 @@ def _secret_tools(
 
 class CredentialProvider(Extension):
     default_name = "vault"
-    requires = frozenset({"type"})
+    requires = frozenset({"type_secret"})
 
     def __init__(
         self, *, device: AsyncDevice | None = None, name: str | None = None
@@ -104,6 +102,12 @@ class CredentialProvider(Extension):
         """Return public (name, package) pairs already available without I/O."""
         return ((item.name, item.package) for item in self._credentials)
 
+    def secrets(self) -> tuple[Secret, ...]:
+        """Return the credential values currently held by this provider."""
+        return tuple(
+            value for item in self._credentials for value in item.fields.values()
+        )
+
     async def _list_credentials(self, package: str | None = None) -> list[Credential]:
         """Read credentials internally."""
         return [
@@ -125,8 +129,8 @@ class CredentialProvider(Extension):
         """List available credential names and fields without their values."""
         return await self._credential_metadata(package)
 
-    @function(name="type_secret", to_atomic=_secret_tools)
-    async def _type_secret_tool(
+    @function(to_atomic=_secret_tools)
+    async def type_secret(
         self,
         name: str,
         *,
@@ -134,28 +138,9 @@ class CredentialProvider(Extension):
         field: str | None = None,
         unscoped: bool = False,
     ) -> None:
-        """Type a stored credential into the focused field."""
-        if unscoped:
-            if package is not None:
-                raise CredentialFieldNotFound("An unscoped credential has no package")
-            await self._type_matching_secret(name, package, field, unscoped=True)
-        else:
-            await self.type_secret(name, package=package, field=field)
-
-    async def type_secret(
-        self, name: str, *, package: str | None = None, field: str | None = None
-    ) -> None:
         """Type a password or sole field, or select a field explicitly."""
-        await self._type_matching_secret(name, package, field)
-
-    async def _type_matching_secret(
-        self,
-        name: str,
-        package: str | None,
-        field: str | None,
-        *,
-        unscoped: bool = False,
-    ) -> None:
+        if unscoped and package is not None:
+            raise CredentialFieldNotFound("An unscoped credential has no package")
         device = self._target
         if device is None:
             raise CredentialDeviceRequired("Pass device= when constructing the vault")
@@ -185,15 +170,7 @@ class CredentialProvider(Extension):
                 field = next(iter(credential.fields))
             else:
                 raise CredentialFieldNotFound("Specify the credential field to type")
-        try:
-            with recording_scope(enabled=False):
-                succeeded = await device.type(
-                    credential.fields[field].get_secret_value()
-                )
-        except Exception:
-            succeeded = False
-        if not succeeded:
-            raise CredentialError("Credential input failed")
+        await device.type_secret(credential.fields[field])
 
     async def context(self) -> tuple[ContextItem, ...]:
         return (

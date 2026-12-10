@@ -10,6 +10,7 @@ from mobilerun_sdk import BadRequestError
 from mobilerun.cli.app import cli
 from mobilerun.errors.cloud import CloudConflict, CloudServiceUnavailable
 from mobilerun.models import WebhookEndpoint
+from mobilerun.models.webhooks import WebhookRegistration
 
 URL = (
     "https://example.invalid:8443/path?token=private-token&opaque-sentinel&other=value"
@@ -41,11 +42,11 @@ def hooks(monkeypatch):
         "ACTIVE",
         "healthy",
         (DEFAULT_WEBHOOK_EVENT,),
-        SECRET,
     )
     fake = AsyncMock()
     fake.find_by_url.return_value = None
-    fake.register.return_value = fake.get.return_value = endpoint
+    fake.get.return_value = endpoint
+    fake.register.return_value = WebhookRegistration(endpoint, SECRET)
     fake.list.return_value = [endpoint]
     fake.ping.return_value = (True, 200)
     monkeypatch.setattr(group, "CloudWebhooks", lambda: fake)
@@ -54,8 +55,11 @@ def hooks(monkeypatch):
 
 @pytest.mark.parametrize("flags", [[], ["--json"]])
 def test_register_then_duplicate(hooks, flags):
-    hooks.register.return_value = replace(
-        hooks.get.return_value, event_types=("workflow.step.emit", "sms.received")
+    hooks.register.return_value = WebhookRegistration(
+        replace(
+            hooks.get.return_value, event_types=("workflow.step.emit", "sms.received")
+        ),
+        SECRET,
     )
     args = [
         "register",
@@ -76,7 +80,7 @@ def test_register_then_duplicate(hooks, flags):
     hooks.register.assert_awaited_once_with(
         URL, event_types=("workflow.step.emit", "sms.received")
     )
-    hooks.find_by_url.return_value = hooks.register.return_value
+    hooks.find_by_url.return_value = hooks.register.return_value.endpoint
     result = invoke(*args)
     assert result.exit_code == 0 and ID in result.output
     assert "already" in result.output.lower()
@@ -231,7 +235,7 @@ def test_other_conflict_still_fails(hooks):
 
 @pytest.mark.parametrize("flags", [[], ["--json"]])
 def test_replay_without_secret(hooks, flags):
-    hooks.register.return_value = replace(hooks.get.return_value, secret=None)
+    hooks.register.return_value = WebhookRegistration(hooks.get.return_value, None)
     result = invoke("register", URL, *flags)
     assert result.exit_code == 0
     lines = (result.stderr if flags else result.stdout).splitlines()
@@ -247,7 +251,7 @@ def test_replay_without_secret(hooks, flags):
 @pytest.mark.parametrize("existing_events", [("sms.received",), ()])
 def test_custom_filter_retry_reuses_covering_endpoint(hooks, flags, existing_events):
     endpoint = replace(hooks.get.return_value, event_types=("sms.received",))
-    hooks.register.return_value = endpoint
+    hooks.register.return_value = WebhookRegistration(endpoint, SECRET)
     args = ("register", URL, "--event-type", "sms.received", *flags)
     created = invoke(*args)
     assert created.exit_code == 0 and "@cloud" not in created.output
@@ -370,7 +374,7 @@ def test_smoke_cleans_up_before_failing_on_missing_secret(hooks, monkeypatch, ca
         return httpx.Response(200, json={"uuid": token})
 
     monkeypatch.setattr(httpx.Client, "request", receiver)
-    hooks.register.return_value = replace(hooks.get.return_value, secret=None)
+    hooks.register.return_value = WebhookRegistration(hooks.get.return_value, None)
     with pytest.raises(pytest.fail.Exception, match="signing secret"):
         test_webhook_cli_lifecycle(real_env=None)
     hooks.delete.assert_awaited_once_with(ID)

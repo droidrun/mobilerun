@@ -5,13 +5,16 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Sequence
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 from mobilerun_core import AsyncDevice
 
 from mobilerun.errors.operators import ExtensionBindError, ExtensionClosed
 from mobilerun.models.cloud_task import CloudTaskInputs
 from mobilerun.models.context import ContextItem
+
+if TYPE_CHECKING:
+    from mobilerun.core.runs import ActionRecording
 
 
 class Extension:
@@ -27,6 +30,7 @@ class Extension:
             raise ValueError("Extension names must match [a-z][a-z0-9_]{0,31}")
         self._lifecycle_lock = asyncio.Lock()
         self._closed = False
+        self.recorder: ActionRecording | None = None
 
     @property
     def name(self) -> str:

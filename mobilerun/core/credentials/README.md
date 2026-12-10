@@ -31,7 +31,8 @@ If the same name appears in multiple packages, each entry gets an alias:
 `vault.type_secret__encoded_p<package-hex>_n<name-hex>`, or
 `vault.type_secret__encoded_u_n<name-hex>` for an entry without a package.
 Each hex component encodes the public name as UTF-8 bytes. The description
-shows the original package and name. Record a packaged alias as the canonical
+shows the original package and name. A recorder with `extensions=[vault]`
+automatically records a packaged alias as the canonical
 `vault.type_secret` call with the `name` and `package` arguments for replay.
 
 Tool compilation is synchronous: for a cloud vault, `await vault.list()` first
@@ -46,17 +47,34 @@ YAML/JSON dictionaries map a name to a password. Nested dictionaries map app
 package → credential name → fields. `Credential.from_mapping()` converts both
 forms to credential records. `EnvCredentials` uses a flat mapping from variables
 with the `MOBILERUN_SECRET_` prefix by default.
-Plain strings are accepted on input. In memory, field values are Pydantic
-`SecretStr` objects: their display hides the value and `json.dumps()` rejects them.
+Plain strings are accepted on input. In memory, field values are
+`mobilerun_core.Secret` objects: their display hides the value and `json.dumps()` rejects them.
+`secrets()` returns held values for framework screen masking. Cloud providers
+return values fetched during the current provider session.
 
-`type_secret(name, *, package=None, field=None)` selects the password or sole
+`type_secret(name, *, package=None, field=None, unscoped=False)` selects the password or sole
 field by default. Specify `package` for duplicate names and `field` for another
-field. `vault.device` exposes the bound handle read-only, or `None` if unbound.
-Missing `device=` raises `CredentialDeviceRequired`; listing still works.
-The provider uses the device’s ordinary `type` action and does not probe focus.
-A false return raises `CredentialError`. The inner typing action is not recorded;
-an enclosing recorded tool call keeps the credential reference only. Screen
-observations may still show entered values; do not capture or share sensitive sessions.
+field. Use `unscoped=True` to select an entry without a package.
+`vault.device` exposes the bound handle read-only, or `None` if unbound.
+Typing requires `device=` and reports failures as `ToolInvocationError`; listing
+still works without a device. Overrides of `type_secret` must use `@function`
+to stay discoverable as tools and record automatically.
+The provider uses the device's protected `type_secret` action, which requires a
+focused editable field. Action hooks see a masked value; a recorder registered
+with `extensions=[vault]` keeps only the credential reference. Screen views and recordings are raw by default. Set `mask=True` on `ScreenProvider` or `ScreenRecording` independently to replace password and held credential values in UI tree text, descriptions and hints with `***` and black out those regions in screenshots. Pass credential providers in `extensions=`.
+
+## Limits
+
+Anything your code reads from the screen yourself — screenshots, UI trees, element text — can contain secrets. That’s a known limit and sometimes what you need. Before you store, log, send or otherwise pass on screen content, make sure it contains no secrets.
+
+- Tool arguments are recorded. Take vault references or `Secret`, never raw passwords; a `Secret` argument is never written, and that call is left out of the macro.
+- Direct core `observe()` and `screenshot_bytes()` calls are not masked. This is
+  intended for your own use; framework screen views and recordings mask separately.
+- `CloudCredentials` supplies only values fetched during this provider session.
+  An unfetched value has not been typed through that provider.
+- Matching uses the exact secret string. Partial or reformatted displays in
+  non-password fields are not caught.
+- When masking is enabled, screenshots are withheld if the tree is unavailable or a sensitive region has unusable bounds. The tree and screenshot are separate device reads, so other sensitive content can still appear. Raw tap targets (for example `snapshot.element(i).text`) are not masked.
 
 ## Files
 

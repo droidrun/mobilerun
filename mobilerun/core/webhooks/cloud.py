@@ -11,8 +11,7 @@ from mobilerun.clients.cloud.transport.client import cloud_client
 from mobilerun.config.settings import get_settings
 from mobilerun.errors.base import InvalidParameter
 from mobilerun.errors.cloud import CloudTimeout
-from mobilerun.models.webhooks import WebhookEndpoint
-from mobilerun.utils.network.quiet import quiet_transport_logs
+from mobilerun.models.webhooks import WebhookEndpoint, WebhookRegistration
 from mobilerun.utils.webhooks.urls import validate_webhook_url
 
 from .base import Webhooks
@@ -30,7 +29,7 @@ class CloudWebhooks(Webhooks):
         *,
         event_types: Sequence[str],
         idempotency_key: str | None = None,
-    ) -> WebhookEndpoint:
+    ) -> WebhookRegistration:
         """Register a destination. An empty filter subscribes to all events."""
         key = "CloudWebhooks.register"
         if (
@@ -43,17 +42,18 @@ class CloudWebhooks(Webhooks):
             raise InvalidParameter("idempotency_key", "use a string")
         if not isinstance(url, str):
             raise InvalidParameter("url", "use a string")
-        with quiet_transport_logs("mobilerun_sdk._base_client"):
-            async with cloud_client() as client:
-                response = await request_webhook(
-                    client.webhooks.create(
-                        url=url,
-                        event_types=list(event_types),
-                        idempotency_key=idempotency_key,
-                    ),
-                    key,
-                )
-                return self._endpoint(response.data, response.data.secret)
+        async with cloud_client() as client:
+            response = await request_webhook(
+                client.webhooks.create(
+                    url=url,
+                    event_types=list(event_types),
+                    idempotency_key=idempotency_key,
+                ),
+                key,
+            )
+            return WebhookRegistration(
+                self._endpoint(response.data), response.data.secret or None
+            )
 
     async def get(self, endpoint_id: str) -> WebhookEndpoint:
         """Get endpoint metadata by UUID."""
@@ -130,9 +130,7 @@ class CloudWebhooks(Webhooks):
             )
 
     @staticmethod
-    def _endpoint(
-        data: Created | Retrieved | Item, secret: str | None = None
-    ) -> WebhookEndpoint:
+    def _endpoint(data: Created | Retrieved | Item) -> WebhookEndpoint:
         return WebhookEndpoint(
             data.id,
             data.kind,
@@ -140,7 +138,6 @@ class CloudWebhooks(Webhooks):
             data.state,
             data.health,
             tuple(data.event_types),
-            secret or None,
         )
 
     @staticmethod

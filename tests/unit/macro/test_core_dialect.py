@@ -1,12 +1,13 @@
 """Schema-3 recording and replay against the real core device facade."""
 
 from pathlib import Path
+from typing import Annotated
 
 import pytest
-from mobilerun_core import Secret
-from pydantic import BaseModel, JsonValue
+from pydantic import BaseModel, Field, JsonValue
 
 from mobilerun.core.credentials import DictCredentials
+from mobilerun.core.extensions import Extension, compile_tools, function
 from mobilerun.core.runs import ActionRecording
 from mobilerun.macro import (
     MacroError,
@@ -16,6 +17,7 @@ from mobilerun.macro import (
     build_macro,
     load_macro,
 )
+from mobilerun.macro.errors import MacroMissingExtension
 from mobilerun.models.results import ExecutionResult
 from tests.support.devices import FakeDriver, fake_device
 from tests.support.macro import read_run_steps
@@ -96,19 +98,57 @@ async def test_recorded_secret_reference_resolves_without_persisting_value(
     canary = "synthetic-password-canary"
     driver = FakeDriver()
     async with fake_device() as phone:
-        async with ActionRecording(phone, runs_dir=tmp_path) as rec:
-            async with rec.extension_call("vault.type_secret", {"name": "login"}):
-                await phone.type_secret(Secret(canary))
+        vault = DictCredentials({"login": canary}, device=phone)
+        async with ActionRecording(phone, runs_dir=tmp_path, extensions=[vault]) as rec:
+            await vault.type_secret("login")
             rec.finish("succeeded")
     macro = build_macro(rec.run_dir / "steps.jsonl", "credential")
     assert canary not in macro.read_text()
+    steps = load_macro(macro)
     async with fake_device(driver=driver) as phone:
         vault = DictCredentials({"login": canary}, device=phone)
-        result: ExecutionResult[BaseModel] = await MacroOperator(
-            macro, extensions=[vault]
-        ).do(phone, "ignored")
-    assert result.success
+        with pytest.raises(MacroMissingExtension):
+            await MacroPlayer(phone).replay_macro(steps)
+        assert driver.calls == []
+        assert await MacroPlayer(phone, extensions=[vault]).replay_macro(steps)
     assert any(
         name == "input_text" and args == (canary,) for name, args, _ in driver.calls
     )
     assert canary not in caplog.text
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("via_tool", [False, True])
+async def test_recorded_aliased_extension_argument_replays(
+    tmp_path, monkeypatch, via_tool
+):
+    monkeypatch.setenv("MOBILERUN_MACRO_DIRECTORY", str(tmp_path / "macros"))
+    seen = []
+
+    class Service(Extension):
+        @function
+        async def send(
+            self,
+            text: Annotated[
+                str, Field(validation_alias="wireText", serialization_alias="outText")
+            ],
+            suffix: str = "!",
+        ) -> None:
+            seen.append(text + suffix)
+
+    service = Service(name="service")
+    async with fake_device() as phone:
+        async with ActionRecording(
+            phone, runs_dir=tmp_path, extensions=[service]
+        ) as rec:
+            if via_tool:
+                (tool,) = compile_tools([service])
+                await tool.invoke({"wireText": "ready"})
+            else:
+                await service.send("ready")
+        steps = load_macro(build_macro(rec.run_dir / "steps.jsonl", "alias"))
+        assert await MacroPlayer(phone, extensions=[service]).replay_macro(steps)
+    assert [step.action.arguments for step in steps] == [
+        {"name": "service.send", "arguments": {"wireText": "ready"}}
+    ]
+    assert seen == ["ready!", "ready!"]

@@ -3,6 +3,12 @@
 Record an existing core phone without wrapping its device methods or taking
 ownership of its connection.
 
+If an action argument cannot be serialized, the run keeps the row and lists its
+name in `unserializable_args`. A warning names the action and argument names,
+not their values. Macro building omits these rows and warns about their step IDs.
+Failed `tap_element` rows omit the original element, which can contain sensitive
+screen text; successful taps record coordinates instead.
+
 ```python
 from pathlib import Path
 
@@ -18,7 +24,7 @@ async with ScreenRecording(phone, runs_dir=Path("runs")) as rec:
 ```
 
 `ActionRecording` installs exclusive core action hooks and writes action rows.
-`ScreenRecording` adds fresh UI state and original PNG bytes before
+`ScreenRecording` adds fresh UI state and PNG evidence before
 and after each action; ordinary reads generate no rows. Post-action capture uses an
 unrecorded host timer set by `MOBILERUN_RUN_SETTLE_SECONDS` (`0` disables it).
 
@@ -41,22 +47,38 @@ super().after_action(device, event)` to keep standard rows. A post-hook error
 can mean the action already happened. Do not retry it. For a custom sink
 failure, catch core's `ActionHookError` and finalize with `rec.finish("failed")`.
 
-Operators and add-ons can use `async with rec.extension_call(name, args) as
-outcome` around a validated, authorized tool invocation. Call
-`outcome.set_result(value)`; only literal `False` is kept, not the response
-payload. Nested actions on this recorder's phone are grouped into the tool row.
-Await all spawned work before leaving the scope and do not interleave unrelated
-phone actions with it.
+Pass the same extension instances to the recorder and the caller:
+
+```python
+async with ActionRecording(phone, extensions=[vault]) as rec:
+    await vault.type_secret("login")
+    rec.finish("succeeded")
+```
+
+Authorized `@function` calls, invoked directly or through a tool, produce one
+`extension_call` row. Nested tool calls and actions on the recorder's phone
+are folded into that row. The recorder keeps literal `False` as a failed
+outcome, not other response payloads. An extension can belong to only one
+active recorder and is detached on context exit. Await all spawned work inside
+the tool call and do not interleave unrelated phone actions with it.
 Arguments are snapshotted as JSON before dispatch, including enum values and
 Pydantic models. Failed rows keep the snapshot for audit, but macro
 building only includes successful, replayable rows.
 Unsupported argument values are omitted instead of blocking the tool call;
 such rows are not replayable.
 
+Tool arguments are recorded. Take vault references or `Secret`, never raw passwords; a `Secret` argument is never written, and that call is left out of the macro.
+
 `recording_scope(enabled=False)` suppresses rows in the current task and its
 children. A nested scope cannot lift an ancestor's veto. `recording_scope(by="agent")`
 overrides attribution. `rec.collect_steps()` collects committed row indices from
 the current context and children awaited within it.
+
+Screen views and recordings are raw by default. Set `mask=True` on `ScreenProvider` or `ScreenRecording` independently to replace password and held credential values in UI tree text, descriptions and hints with `***` and black out those regions in screenshots. Pass credential providers in `extensions=`.
+When masking is enabled, screenshots are withheld if the tree is unavailable or a sensitive region has unusable bounds. The tree and screenshot are separate device reads, so other sensitive content can still appear. Raw tap targets (for example `snapshot.element(i).text`) are not masked.
+See [credential masking limits](../credentials/README.md#limits).
+
+Anything your code reads from the screen yourself — screenshots, UI trees, element text — can contain secrets. That’s a known limit and sometimes what you need. Before you store, log, send or otherwise pass on screen content, make sure it contains no secrets. See [Limits](../credentials/README.md#limits).
 
 Each row has `schema_version: 3`, `i`, `action`, `args`, UTC `started_at` and
 `finished_at`, `ok`, `result`, `error`, `by`, `before`, `after`, `note`, `target`,

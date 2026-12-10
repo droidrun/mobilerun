@@ -41,4 +41,4 @@ The base `Operator` can compile tools but does not execute tasks. Use `CloudTask
 
 ## Recording
 
-Recorders install scoped core action hooks without replacing or closing the device. `ActionRecording` writes actions, timestamps and outcomes. `ScreenRecording` also captures before/after screenshots and UI state. Screenshots are stored as taken. Run metadata goes to `run.json`; action rows go to `steps.jsonl`. Use `rec.extension_call(name, arguments)` around an extension tool dispatch if you want a single extension row instead of its nested device actions.
+Recorders install scoped core action hooks without replacing or closing the device. `ActionRecording` writes actions, timestamps and outcomes. `ScreenRecording` also captures before/after screenshots and UI state. Run metadata goes to `run.json`; action rows go to `steps.jsonl`. Pass `extensions=[...]` to the recorder to automatically record each `@function` call as one extension row instead of its nested device actions.

@@ -251,7 +251,7 @@ def test_typed_sms_records_one_explicit_outcome(tmp_path, allowed):
         async with ActionRecording(phone, runs_dir=tmp_path) as rec:
             async with CloudPhoneNumber("number-id", client=sdk) as number:
                 with nullcontext() if allowed else pytest.raises(CloudPermissionDenied):
-                    async with rec.extension_call(
+                    async with rec.record_extension(
                         "sms.send", {"to": "5550100", "text": "hello"}
                     ):
                         await number.send("5550100", "hello")

@@ -5,15 +5,13 @@ from pathlib import Path
 import pytest
 
 from mobilerun.core.credentials import (
-    CredentialDeviceRequired,
     CredentialProvider,
     DictCredentials,
     EnvCredentials,
     FileCredentials,
 )
 from mobilerun.core.extensions import compile_tools
-from mobilerun.errors import CredentialError
-from mobilerun.errors.credentials import CredentialReadError
+from mobilerun.errors.tools import ToolInvocationError
 from mobilerun.macro.models import MacroStep
 from mobilerun.macro.player import MacroPlayer
 from tests.support.devices import FakeDriver, fake_device
@@ -52,20 +50,27 @@ def test_local_providers_type_resolved_value(kind, tmp_path: Path, monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_secret_uses_normal_typing_without_focus_and_reports_failure() -> None:
+async def test_secret_requires_focused_editable_input() -> None:
     driver = FakeDriver()
     driver.ui_tree["a11y_tree"][0]["isFocused"] = False
     async with fake_device(driver=driver) as device:
         vault = DictCredentials({"login": CANARY}, device=device)
-        await vault.type_secret("login")
-        assert [call[0] for call in driver.calls] == ["input_text"]
-
-        async def reject(text: str, **kwargs: object) -> bool:
-            return False
-
-        driver.input_text = reject
-        with pytest.raises(CredentialError, match="input failed"):
+        with pytest.raises(ToolInvocationError, match="vault.type_secret"):
             await vault.type_secret("login")
+
+
+@pytest.mark.anyio
+async def test_secret_action_hook_receives_masked_argument() -> None:
+    calls = []
+    async with fake_device() as device:
+
+        async def before(device, call):
+            calls.append(call)
+
+        async with device.use_action_hooks(before=before):
+            await DictCredentials({"login": CANARY}, device=device).type_secret("login")
+    assert calls[-1].action.arguments["secret"] == "***"
+    assert CANARY not in repr(calls)
 
 
 def test_provider_needs_no_private_hooks_for_an_empty_vault() -> None:
@@ -85,7 +90,7 @@ def test_vault_exposes_read_only_device_binding() -> None:
 
 def test_type_secret_requires_explicit_device() -> None:
     vault = DictCredentials({"github": "private-canary"})
-    with pytest.raises(CredentialDeviceRequired, match="device=") as caught:
+    with pytest.raises(ToolInvocationError, match="vault.type_secret") as caught:
         asyncio.run(vault.type_secret("github"))
     assert "private-canary" not in str(caught.value)
     assert "private-canary" not in repr(caught.value)
@@ -220,7 +225,7 @@ def test_lookup_failure_discards_unsafe_exception(
         async with fake_device() as device:
             vault = DictCredentials({"github": CANARY}, device=device)
             monkeypatch.setattr(vault, "_list_credentials", fail)
-            with pytest.raises(CredentialReadError) as caught:
+            with pytest.raises(ToolInvocationError) as caught:
                 await vault.type_secret("github")
             assert CANARY not in str(caught.value)
             assert CANARY not in repr(caught.value)

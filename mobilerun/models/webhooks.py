@@ -14,4 +14,11 @@ class WebhookEndpoint:
     state: Literal["ACTIVE", "DISABLED", "DELETED"]
     health: Literal["healthy", "failing", "blocked"]
     event_types: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class WebhookRegistration:
+    """One-time registration result; the endpoint never contains the secret."""
+
+    endpoint: WebhookEndpoint
     secret: str | None = field(default=None, repr=False)
