@@ -165,7 +165,10 @@ def test_list_points_to_installed_sdk_adb(
     assert str(adb) in result.output
 
 
-def test_list_explains_other_inventory_failure(inventory: AsyncMock) -> None:
+def test_list_explains_other_inventory_failure(
+    inventory: AsyncMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/adb")
     inventory.side_effect = TimeoutError("inventory broke")
     result = CliRunner().invoke(device, ["list"])
     assert "inventory broke" in result.output
