@@ -149,23 +149,17 @@ Set [`MOBILERUN_API_KEY`](https://docs.mobilerun.ai/api-keys), then connect by I
 ```python
 from mobilerun_core import Mobilerun
 
-run = Mobilerun()
-try:
+with Mobilerun() as run:
     phone = run.connect("DEVICE_ID")
     phone.tap_text("Settings")
-finally:
-    run.close()
 ```
 
 To drive several phones, connect to each ID:
 
 ```python
-run = Mobilerun()
-try:
+with Mobilerun() as run:
     for device_id in ["DEVICE_1", "DEVICE_2", "DEVICE_3"]:
         run.connect(device_id).tap_text("Settings")
-finally:
-    run.close()
 ```
 
 The CLI takes the same ID: `mobilerun device input tap 100 200 DEVICE_ID`.
@@ -223,7 +217,7 @@ mobilerun device screen ui DEVICE
 `tap_text` finds an element by its visible label, so scripts keep working across screen sizes. Full list in the [SDK reference](https://docs.mobilerun.ai/framework/sdk/reference) and the [CLI guide](mobilerun/cli/README.md).
 
 > [!NOTE]
-> Recordings, macros, credentials, and masking use the async API. The examples below use top-level `await`: run them in a notebook or with `python -m asyncio`. For fragments that use `phone`, keep an async connection open and close it in `finally`, as shown below under hosted resources.
+> Recordings, macros, credentials, and masking use the async API. The examples below use top-level `await`: run them in a notebook or with `python -m asyncio`. For fragments that use `phone`, keep an async connection open with `async with`, as shown below under hosted resources.
 
 ### Recordings
 
@@ -233,15 +227,12 @@ Record device actions once to build a reusable [macro](#macros). The recorder ca
 from mobilerun_core import AsyncMobilerun
 from mobilerun.core.runs import ScreenRecording
 
-run = AsyncMobilerun()
-try:
+async with AsyncMobilerun() as run:
     phone = await run.connect("DEVICE")
     async with ScreenRecording(phone) as recorded:
         await phone.start_app("com.android.settings")  # Android
         recorded.finish("succeeded")
     print(recorded.run_dir)
-finally:
-    await run.aclose()
 ```
 
 `ScreenRecording` stores each action with the screen before and after it. `ActionRecording` stores the actions only. See [runs](mobilerun/core/runs/README.md).
@@ -272,10 +263,7 @@ Store a login in a [private `credentials.yaml`](mobilerun/core/credentials/READM
 from mobilerun.core.credentials import FileCredentials
 
 vault = FileCredentials("credentials.yaml", device=phone)
-try:
-    await vault.type_secret("login")
-finally:
-    await vault.close()
+await vault.type_secret("login")
 ```
 
 For app logins, use `FileCredentials` for a private local YAML/JSON file (`chmod 600` on POSIX), or `EnvCredentials` for environment variables prefixed `MOBILERUN_SECRET_`. Use [CloudCredentials](#credential-vault) for hosted agent tasks: they receive vault references, not local file or environment values. These app credentials are separate from proxy authentication.
@@ -289,26 +277,20 @@ from mobilerun.core.credentials import FileCredentials
 from mobilerun.core.screen import ScreenProvider
 
 vault = FileCredentials("credentials.yaml", device=phone)
-try:
-    screen = ScreenProvider(phone, extensions=[vault], mask=True)
-    snapshot = await screen.observe(screenshot=True)
-finally:
-    await vault.close()
+screen = ScreenProvider(phone, extensions=[vault], mask=True)
+snapshot = await screen.observe(screenshot=True)
 ```
 
 Masking is opt-in and has [limits](mobilerun/core/credentials/README.md#limits); `phone.screenshot()` always returns the raw screen.
 
-The local agent add-on does not need a Mobilerun Cloud account. Hosted tasks and cloud resources do. Included allowances are used first; paid rentals require checkout and usage may incur permitted overage. Python fragments that use `phone` assume a connected async phone. Wrap the fragments in a `try` block and close the handle even on errors:
+The local agent add-on does not need a Mobilerun Cloud account. Hosted tasks and cloud resources do. Included allowances are used first; paid rentals require checkout and usage may incur permitted overage. Python fragments that use `phone` assume a connected async phone. Run the fragments inside an async context to close the handle even on errors:
 
 ```python
 from mobilerun_core import AsyncMobilerun
 
-run = AsyncMobilerun()
-try:
+async with AsyncMobilerun() as run:
     phone = await run.connect("DEVICE_ID")
     # Run async phone examples here.
-finally:
-    await run.aclose()
 ```
 
 ### Agent tasks
@@ -352,12 +334,10 @@ mobilerun number release NUMBER_ID  # only a number created for this example
 ```python
 from mobilerun.core.phone_number import CloudPhoneNumber
 
-number = await CloudPhoneNumber(country="US")
-try:
+async with CloudPhoneNumber(country="US") as number:
     print(number.phone_number)
     code = await number.wait_for_code()
-finally:
-    await number.close()   # releases the owned number
+# The owned number is released on exit.
 ```
 
 | Option | Python / CLI | What it does |
@@ -382,12 +362,10 @@ mobilerun mailbox release MAILBOX_ID  # only a mailbox created for this example
 ```python
 from mobilerun.core.mailbox import CloudMailbox
 
-mailbox = await CloudMailbox()
-try:
+async with CloudMailbox() as mailbox:
     print(mailbox.address)
     code = await mailbox.wait_for_code()
-finally:
-    await mailbox.close()   # releases the owned mailbox
+# The owned mailbox is released on exit.
 ```
 
 | Option | Python / CLI | What it does |
@@ -419,11 +397,8 @@ Create a standard residential proxy from Python. The returned Connect ID can be 
 from mobilerun.core.proxy import CloudRotatingProxy
 
 proxy = await CloudRotatingProxy(country="US")
-try:
-    print(proxy.id)
-    # Use the proxy while it is needed.
-finally:
-    await proxy.close()  # releases the owned proxy
+print(proxy.id)
+# Use the proxy while it is needed.
 ```
 
 | Option | Create with | Runs on |
@@ -490,11 +465,8 @@ from mobilerun.core.credentials import CloudCredentials
 from mobilerun.core.operator.cloud import CloudAgentOperator
 
 vault = CloudCredentials()
-try:
-    agent = CloudAgentOperator(extensions=[vault])
-    await agent.do(phone, "Sign in to the Shop app")
-finally:
-    await vault.close()
+agent = CloudAgentOperator(extensions=[vault])
+await agent.do(phone, "Sign in to the Shop app")
 ```
 
 | Source | Class / CLI | Works with | When to pick |
@@ -526,8 +498,7 @@ from mobilerun import Workspace
 from mobilerun_core import AsyncMobilerun
 from mobilerun.core.operator.cloud import CloudAgentOperator
 
-run = AsyncMobilerun(hitl_gate=lambda action, args: action == "device.install_app")
-try:
+async with AsyncMobilerun(hitl_gate=lambda action, args: action == "device.install_app") as run:
     phone = await run.connect("DEVICE_ID")
     app = await Workspace().upload_app("app.apk")
     await phone.install_app(app.identity)
@@ -535,8 +506,6 @@ try:
     result = await agent.do(phone, "Open Shop, sign in, add a T-shirt to the cart")
     print(result.success)
     await agent.expect(phone, "The cart shows 1 item")
-finally:
-    await run.aclose()
 ```
 
 Task and storage use included allowances first; prepaid AI credits and permitted paid overage may follow; remove the uploaded app when no longer needed.
@@ -566,17 +535,14 @@ class Price(BaseModel):
     currency: str
 
 proxy = await CloudRotatingProxy(country="DE")
-run = AsyncMobilerun(hitl_gate=lambda action, args: action == "device.create_cloud")
-try:
+async with AsyncMobilerun(hitl_gate=lambda action, args: action == "device.create_cloud") as run:
     phone = await run.create_cloud(country="DE", plan="minute", proxy=proxy.as_device_proxy())
     result = await CloudAgentOperator().do(phone, "Find the price of a T-shirt on Amazon Germany", output=Price)
     print(result.output)
-finally:
-    await run.aclose()  # terminates the owned phone
-    await proxy.close()  # releases the owned proxy
+# The owned phone is terminated on exit.
 ```
 
-Phone time, residential traffic and AI usage use included allowances first, then prepaid balances and permitted paid overage; terminate the phone before releasing its proxy.
+Phone time, residential traffic and AI usage use included allowances first, then prepaid balances and permitted paid overage.
 
 ### Sign up with a fresh phone number
 
@@ -606,15 +572,12 @@ from datetime import datetime, timezone
 from mobilerun.core.operator.cloud import CloudAgentOperator
 from mobilerun.core.phone_number import CloudPhoneNumber
 
-number = await CloudPhoneNumber(country="US")
-try:
+async with CloudPhoneNumber(country="US") as number:
     agent = CloudAgentOperator()
     since = datetime.now(timezone.utc)
     await agent.do(phone, f"Sign up in the Shop app with {number.phone_number} and stop at the code screen")
     code = await number.wait_for_code(after=since)
     await agent.do(phone, f"Enter the code {code}")
-finally:
-    await number.close()
 ```
 
 Numbers use included capacity first or require paid checkout; tasks use included AI credits, then prepaid credits and permitted paid overage; attaching is not needed to read the SMS code.
