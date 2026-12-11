@@ -11,6 +11,7 @@
 - Screen views and recordings are raw by default. Set `mask=True` on `ScreenProvider` or `ScreenRecording` independently to replace password and held credential values in UI tree text, descriptions and hints with `***` and black out those regions in screenshots. Pass credential providers in `extensions=`.
 - Password-flagged fields are stored unmasked in recordings unless `mask=True`.
 - `ToolInvocationError.code` identifies a failure using its stable cloud error code when available, otherwise its exception class name; it never includes the exception message.
+- `RemoteAgentOperator` runs actions chosen by a trusted HTTPS agent; transmitted screens are masked by default and responses are size-limited.
 
 ### Breaking / Removed
 

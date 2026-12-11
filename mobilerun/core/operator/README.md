@@ -2,7 +2,7 @@
 
 **Purpose:** Execute tasks on a `mobilerun_core.AsyncDevice` with caller-owned extensions.
 
-**What belongs here / what doesn't:** Put the operator interface here, not concrete agent implementations.
+**What belongs here / what doesn't:** Put the operator interface and framework operators here; local LLM implementations belong in the agents add-on.
 
 **Contents:**
 
@@ -11,6 +11,7 @@
 | `__init__.py` | Operator and plugin loader exports. |
 | `base.py` | Operator interface, borrowed extensions, tool compilation and context. |
 | `cloud.py` | Server-side task operator. |
+| `remote.py` | HTTPS decision agent operator for an existing device. |
 | `helpers/plugins.py` | Lazy loader for installed operator classes. |
 
 **Examples:**
@@ -115,3 +116,71 @@ operators; import failures retain the original exception as their cause.
 See [add-on registration](../../addons/README.md#write-a-plugin) and
 `mobilerun plugins list --check` to inspect installed entries.
 
+## Remote agent (`remote.py`)
+
+`RemoteAgentOperator` uses your HTTPS endpoint for decisions and executes the
+chosen actions on your existing device. Only use an endpoint you trust with
+both the observation data and control of the device. The endpoint may incur
+charges. Pass authentication via `headers=` (values can be `Secret` objects).
+Full methods are used by default; `atomic_tools=True` exposes atomic aliases instead.
+Screens sent to the agent are masked by default; `mask=False` opts out. Masking
+has limits and does not make an untrusted endpoint safe.
+Screenshot-only devices require `mask=False` when screenshots are included.
+
+```python
+from mobilerun.core.operator import RemoteAgentOperator
+
+operator = RemoteAgentOperator(endpoint_url, headers=headers, extensions=[vault], mask=True)
+result = await operator.do(phone, "Open the inventory screen")
+```
+
+Requests include `protocol: 1` to identify this wire format.
+Each decision is a JSON `POST` to the exact URL (no redirects or retries):
+
+```json
+{
+  "protocol": 1,
+  "run_id": "10f9fd707c0740a784e36d15fa3b33c7",
+  "step": 2,
+  "task": "Open the inventory screen",
+  "tools": [{"name": "tap", "description": "Tap at the given screen coordinates.", "input_schema": {"type": "object", "properties": {"x": {"type": "integer"}, "y": {"type": "integer"}}, "required": ["x", "y"]}}],
+  "screen": {"ui_tree": "Current UI elements…", "screenshot": null, "focused_app": "example.app"},
+  "context": [],
+  "last_result": {"action": "tap", "ok": true, "error": null, "result": null}
+}
+```
+
+Steps start at 1 with `last_result: null`. Use `include=` to omit any of
+`tools`, `ui_tree`, `screenshot` or `context`. An included screenshot is a
+base64 PNG string or `null` when unavailable. The UI tree is formatted text;
+coordinate arguments use the displayed screen, and `tap_element` takes a
+displayed `index`. `focused_app` is the package or app name, if known. Context
+contains public extension entries (`source`, `kind`, `data`), not vault values.
+
+Reply with `{"action":"tap","arguments":{"x":12,"y":34}}` (use `{}` for
+no arguments) or `{"done":true,"success":true,"answer":"Inventory opened"}`.
+Unknown actions and bad arguments are reported in the next `last_result`.
+Successful tool results appear in `last_result.result` when JSON-serializable;
+tools returning non-JSON values, including `Secret`, are reported as failed steps.
+Decisions must contain
+exactly the fields shown above with the indicated types; malformed decisions end
+the run without dispatching an action.
+Non-2xx replies end the run with the HTTP status and standard reason phrase;
+response bodies are not copied into errors. A malformed decision, timeout, or
+exhausted step budget also ends the run. `request_timeout` (default 30 seconds)
+caps each request's wall-clock time; `run_timeout` defaults to 300 seconds and
+`do(timeout=...)` overrides it for the decision loop. For
+`do(output=...)` and `expect(...)`, the request also has `output_schema` and a
+successful `answer` must be a string containing JSON that matches that schema.
+Responses are limited to 1 MiB by default; set `max_response_bytes` or
+`MOBILERUN_REMOTE_AGENT_MAX_RESPONSE_BYTES` to change the limit. Requests send
+`Accept-Encoding: identity`; compressed responses are not accepted.
+
+Owned recordings default to actions in the configured runs directory.
+`full_evidence=True` saves before/after screens; `mask_recording=True` masks
+those screens independently of `mask=True` for the agent. Neither masks
+instructions or arbitrary tool arguments. See [masking limits](../credentials/README.md#limits).
+To reuse a recording, pass an already-entered `recorder=` on the same device,
+created with the same extensions. The caller owns that recorder and any
+passed `client=`; the operator does not close either. `record=False` and an
+enclosing recording veto suppress new rows, including on borrowed recordings.
