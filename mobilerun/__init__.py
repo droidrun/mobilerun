@@ -1,111 +1,57 @@
-"""
-Mobilerun - A framework for controlling Android devices through LLM agents.
-"""
+"""Shared Mobilerun device framework; LLM APIs live in the agents package."""
 
-import logging
-from importlib.metadata import version
+from importlib import import_module
+from typing import TYPE_CHECKING, Any
 
-__version__ = version("mobilerun")
+if TYPE_CHECKING:
+    from mobilerun.core import (
+        CloudFixedProxy as CloudFixedProxy,
+    )
+    from mobilerun.core import (
+        CloudRotatingProxy as CloudRotatingProxy,
+    )
+    from mobilerun.core import (
+        CloudSocks5Proxy as CloudSocks5Proxy,
+    )
+    from mobilerun.core import (
+        Workspace as Workspace,
+    )
 
-# Attach a default CLILogHandler so that every consumer (CLI, SDK,
-# tools-only) gets visible output without explicit setup.  CLI flows can
-# replace this with their own handler via ``configure_logging()``.
-from mobilerun.log_handlers import CLILogHandler
-
-_logger = logging.getLogger("mobilerun")
-_logger.addHandler(CLILogHandler())
-_logger.setLevel(logging.INFO)
-_logger.propagate = False
-
-# Import main classes for easier access
-from mobilerun.agent import ResultEvent  # noqa: E402
-from mobilerun.agent.droid import MobileAgent, MobileAgentState  # noqa: E402
-from mobilerun.agent.utils.errors import HtmlErrorPageFilter  # noqa: E402
-from mobilerun.agent.utils.llm_picker import load_llm  # noqa: E402
-
-# llama-index's retry warnings include provider error bodies verbatim.
-for _retry_logger in (
-    "llama_index.llms.openai.utils",
-    "llama_index.llms.google_genai.utils",
-):
-    logging.getLogger(_retry_logger).addFilter(HtmlErrorPageFilter())
-
-# Import configuration classes
-from mobilerun.config_manager import (  # noqa: E402
-    # Agent configs
-    AgentConfig,
-    AppCardConfig,
-    CredentialsConfig,
-    # Feature configs
-    DeviceConfig,
-    ExecutorConfig,
-    FastAgentConfig,
-    LLMProfile,
-    LoggingConfig,
-    ManagerConfig,
-    MobileConfig,
-    TelemetryConfig,
-    ToolsConfig,
-    TracingConfig,
+from mobilerun.config.user_config import (
+    DeviceConfig as DeviceConfig,
 )
-
-# Import macro functionality
-from mobilerun.macro import (  # noqa: E402
-    MacroPlayer,
-    replay_macro_file,
-    replay_macro_folder,
+from mobilerun.config.user_config import (
+    LoggingConfig as LoggingConfig,
 )
-from mobilerun.tools import AndroidDriver, DeviceDriver, RecordingDriver  # noqa: E402
+from mobilerun.config.user_config import (
+    MobileConfig as MobileConfig,
+)
+from mobilerun.version import PLUGIN_API_VERSION as PLUGIN_API_VERSION
+from mobilerun.version import __version__ as __version__
 
-# Make main components available at package level
-__all__ = [
-    # Agent
-    "MobileAgent",
-    "MobileAgentState",
-    "load_llm",
-    "ResultEvent",
-    # Tools / Drivers
-    "DeviceDriver",
-    "AndroidDriver",
-    "RecordingDriver",
-    # Macro
-    "MacroPlayer",
-    "replay_macro_file",
-    "replay_macro_folder",
-    # Configuration
-    "MobileConfig",
-    "AgentConfig",
-    "FastAgentConfig",
-    "ManagerConfig",
-    "ExecutorConfig",
-    "AppCardConfig",
+_EAGER_EXPORTS = (
+    "__version__",
     "DeviceConfig",
     "LoggingConfig",
-    "TracingConfig",
-    "TelemetryConfig",
-    "ToolsConfig",
-    "CredentialsConfig",
-    "LLMProfile",
-]
+    "MobileConfig",
+    "PLUGIN_API_VERSION",
+)
 
-# Legacy aliases — deprecated, will be removed in v0.8.0
-_LEGACY_ALIASES = {
-    "DroidAgent": "MobileAgent",
-    "DroidAgentState": "MobileAgentState",
-    "DroidConfig": "MobileConfig",
-}
+_CORE_EXPORTS = (
+    "Workspace",
+    "CloudFixedProxy",
+    "CloudRotatingProxy",
+    "CloudSocks5Proxy",
+)
+
+__all__ = [*_EAGER_EXPORTS, *_CORE_EXPORTS]
 
 
-def __getattr__(name):
-    if name in _LEGACY_ALIASES:
-        import warnings
-
-        new_name = _LEGACY_ALIASES[name]
-        warnings.warn(
-            f"{name} has been renamed to {new_name}. "
-            f"Update your code to use {new_name}.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return globals()[new_name]
+def __getattr__(name: str) -> Any:
+    if name in _CORE_EXPORTS:
+        return getattr(import_module("mobilerun.core"), name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))

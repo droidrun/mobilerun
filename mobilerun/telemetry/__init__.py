@@ -1,19 +1,5 @@
-from mobilerun.telemetry.events import (
-    DroidAgentFinalizeEvent,  # Legacy alias
-    DroidAgentInitEvent,  # Legacy alias
-    MobileAgentFinalizeEvent,
-    MobileAgentInitEvent,
-    PackageVisitEvent,
-)
-from mobilerun.telemetry.tracker import capture, flush, print_telemetry_message
+"""Optional anonymous usage telemetry."""
 
-__all__ = [
-    "capture",
-    "flush",
-    "MobileAgentInitEvent",
-    "MobileAgentFinalizeEvent",
-    "DroidAgentInitEvent",
-    "DroidAgentFinalizeEvent",
-    "PackageVisitEvent",
-    "print_telemetry_message",
-]
+from mobilerun.telemetry.tracker import Telemetry, capture, flush
+
+__all__ = ["Telemetry", "capture", "flush"]

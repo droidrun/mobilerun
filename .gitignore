@@ -1,5 +1,9 @@
 dist/
+.DS_Store
 build/
+/cloud-screenshot.png
+/local-screenshot.png
+/SKILLS-RECORD
 # Python bytecode files
 __pycache__/
 *.py[cod]
@@ -22,6 +26,7 @@ messages_log.json
 patch_apis.py
 .git
 .arize-phoenix
+docs/superpowers/
 
 todo.txt
 
@@ -41,5 +46,5 @@ frontend/
 reddit_python_posts.json
 
 test/
-# agent-test-flows generated run reports
-agent-test-flows/reports/
+# tests/agent-test-flows generated run reports
+tests/agent-test-flows/reports/

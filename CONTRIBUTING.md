@@ -51,9 +51,16 @@ Thank you for your interest in contributing to Mobilerun! This document provides
 
 5. Open a Pull Request
 
+## Device boundary
+
+- Implement native actions, observation and lifecycle in [mobilerun-core](https://github.com/droidrun/mobilerun-core). Use its public async API from this repository; do not import driver packages or `adbutils` directly.
+- Keep operators, extensions, prompt screens, recording, macro replay and CLI wiring here. See the [package map](mobilerun/README.md) and [agent guide](AGENTS.md).
+- Use `AsyncDevice.from_driver()` with a fake driver for framework unit tests. Test native behavior in the core repository. The [architecture tests](tests/unit/architecture/test_layers.py) enforce the public core import boundary in both framework code and tests.
+
 ## Documentation
 
 - Update the README.md if you change functionality
+- Update [CHANGELOG.md](CHANGELOG.md) with user-visible changes and migration steps
 - Add docstrings to new functions and classes
 - Update the documentation in [droidrun/mobilerun-docs](https://github.com/droidrun/mobilerun-docs)
 
@@ -111,3 +118,18 @@ English is the preferred language for all contributions, including:
 - Pull requests
 - Issue reports
 - Community discussions
+
+## Tests and formatting
+
+Initialize the skills submodule after cloning: `git submodule update --init`.
+The project requires Python 3.11–3.13. With the development environment above:
+
+```bash
+pytest tests/unit
+pytest --smoke tests/unit/smoke/test_00_requirements.py -s
+black --check --diff .
+black .
+ruff check .
+```
+
+The normal unit run skips opt-in smoke tests. The requirements check is read-only; the full `pytest --smoke tests/unit/smoke` suite exercises real devices, cloud tasks and LLMs and can incur charges. Read [smoke setup and cleanup](tests/unit/smoke/README.md) before opting in. CI checks Black 26.10.1 using `--check --diff --verbose`; Ruff is an additional local check, not the Black CI job.

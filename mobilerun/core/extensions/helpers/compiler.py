@@ -1,0 +1,151 @@
+"""Compile ordered tool descriptors from explicitly decorated extensions."""
+
+from __future__ import annotations
+
+import inspect
+import json
+import re
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence, Set
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any, get_type_hints
+
+from pydantic import TypeAdapter
+
+from mobilerun.core.extensions.functions import (
+    FunctionDeclaration,
+    function_description,
+    function_name,
+    get_function_declaration,
+)
+from mobilerun.core.extensions.helpers.arguments import argument_model
+from mobilerun.core.extensions.tool import Tool
+from mobilerun.errors.tools import ToolCompilationError
+
+if TYPE_CHECKING:
+    from mobilerun.core.extensions.base import Extension
+
+
+def _build_tool(
+    call: Callable[..., Awaitable[Any]],
+    declaration: FunctionDeclaration,
+    name: str,
+    canonical_name: str,
+    *,
+    atomic: bool = False,
+) -> Tool:
+    annotations = get_type_hints(inspect.unwrap(call), include_extras=True)
+    arguments = argument_model(call, name, annotations)
+    returns = TypeAdapter(annotations["return"])
+    input_schema = arguments.model_json_schema()
+    return Tool(
+        name,
+        canonical_name,
+        declaration.description,
+        input_schema,
+        returns.json_schema(mode="serialization"),
+        arguments,
+        returns,
+        call,
+        atomic,
+    )
+
+
+def _tools_for_function(
+    bound: Callable[..., Awaitable[Any]],
+    extension_name: str,
+    declaration: FunctionDeclaration,
+    expand_atomics: bool,
+) -> Iterable[Tool]:
+    canonical_name = f"{extension_name}.{declaration.name}"
+    factory = declaration.to_atomic if expand_atomics else None
+    issue = "Invalid atomic expansion" if factory is not None else "Invalid tool"
+    try:
+        parent = _build_tool(
+            bound,
+            declaration,
+            canonical_name,
+            canonical_name,
+        )
+        if factory is None:
+            return (parent,)
+        aliases = factory(bound)
+        if inspect.iscoroutine(aliases):
+            aliases.close()
+            raise TypeError("Atomic factories must be synchronous")
+        if isinstance(aliases, (str, bytes, Mapping, Set)):
+            raise TypeError("Atomic factories must return an ordered iterable")
+        tools = []
+        for alias in aliases:
+            if (
+                not inspect.iscoroutinefunction(alias)
+                or inspect.signature(alias).parameters
+            ):
+                raise TypeError(
+                    "Atomic tools must be async functions without parameters"
+                )
+            metadata = get_function_declaration(alias)
+            if metadata is None:
+                metadata = FunctionDeclaration(
+                    function_name(alias), function_description(alias), None
+                )
+            if metadata.to_atomic is not None:
+                raise TypeError("An atomic tool cannot expand recursively")
+            name = f"{extension_name}.{metadata.name}"
+            binding = getattr(alias, "__mobilerun_atomic_binding__", None)
+            tool = _build_tool(
+                alias if binding is None else binding[0],
+                metadata,
+                name,
+                canonical_name,
+                atomic=True,
+            )
+            if binding is not None:
+                arguments = binding[1]
+                parent.validate_arguments(arguments)
+                bound_json = json.dumps(arguments, allow_nan=False)
+                tool = replace(tool, _bound_json=bound_json)
+            tools.append(tool)
+        return tools
+    except Exception:
+        pass
+    raise ToolCompilationError(f"{issue} for '{canonical_name}'") from None
+
+
+def compile_tools(
+    extensions: Sequence[Extension], *, expand_atomics: bool = True
+) -> tuple[Tool, ...]:
+    """Compile in extension and declaration order; replay can use canonical names."""
+    compiled: list[Tool] = []
+    owners: dict[str, str] = {}
+    canonical_owners: dict[str, str] = {}
+    for extension in extensions:
+        extension_name = extension.name
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", extension_name):
+            raise ToolCompilationError("Invalid extension namespace")
+        attributes: dict[str, object] = {}
+        for cls in reversed(type(extension).__mro__):
+            attributes.update(vars(cls))
+        for attribute, method in attributes.items():
+            if not inspect.isfunction(method):
+                continue
+            declaration = get_function_declaration(method)
+            if declaration is None:
+                continue
+            bound = method.__get__(extension)
+            owner = f"{type(extension).__qualname__}.{attribute}"
+            canonical_name = f"{extension_name}.{declaration.name}"
+            if canonical_name in canonical_owners:
+                raise ToolCompilationError(
+                    f"Duplicate tool '{canonical_name}' from {canonical_owners[canonical_name]} and {owner}"
+                )
+            canonical_owners[canonical_name] = owner
+            for tool in _tools_for_function(
+                bound, extension_name, declaration, expand_atomics
+            ):
+                if tool.name in owners:
+                    raise ToolCompilationError(
+                        f"Duplicate tool '{tool.name}' from {owners[tool.name]} and {owner}"
+                    )
+                owners[tool.name] = owner
+                compiled.append(tool)
+    return tuple(compiled)

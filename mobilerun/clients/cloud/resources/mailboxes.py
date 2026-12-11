@@ -1,0 +1,187 @@
+"""SDK operations for cloud mailboxes and their messages."""
+
+from __future__ import annotations
+
+import builtins
+from collections.abc import Callable
+from datetime import datetime
+from functools import partial
+from typing import Literal, Unpack, cast
+
+from mobilerun_sdk import AsyncMobilerun, omit
+from mobilerun_sdk.types.mailbox_capacity_response import MailboxCapacityResponse
+from mobilerun_sdk.types.mailbox_create_params import (
+    MailboxCreateParams as MailboxCreateParams,
+)
+from mobilerun_sdk.types.mailbox_create_response import MailboxCreateResponse
+from mobilerun_sdk.types.mailbox_delete_response import (
+    MailboxDeleteResponse as MailboxDeleteResponse,
+)
+from mobilerun_sdk.types.mailbox_list_response import Item
+from mobilerun_sdk.types.mailbox_otp_params import MailboxOtpParams
+from mobilerun_sdk.types.mailbox_otp_response import MailboxOtpResponse
+from mobilerun_sdk.types.mailbox_retrieve_response import MailboxRetrieveResponse
+from mobilerun_sdk.types.mailboxes.message_list_response import Item as MessageItem
+
+from mobilerun.clients.cloud.billing.checkout import PaymentFlow
+from mobilerun.clients.cloud.resources.base import CloudResource
+from mobilerun.clients.cloud.transport.request_options import RequestOptions
+from mobilerun.errors import (
+    CloudConflict,
+    CloudResourceNotFound,
+    IncludedCapacityUnavailable,
+)
+from mobilerun.errors.base import InvalidParameter
+from mobilerun.models.checkout import (
+    AWAITING_PAYMENT_STATUSES,
+    CheckoutCallback,
+    PaymentSnapshot,
+)
+from mobilerun.utils.checkout.presentation import CheckoutMode, checkout_callback
+from mobilerun.utils.validation import (
+    validate_id,
+    validate_timeout,
+)
+
+
+class Mailboxes(CloudResource):
+    """Operate on the mailboxes of one cloud account."""
+
+    async def create(
+        self,
+        *,
+        billing_preference: str | None = None,
+        on_checkout: CheckoutCallback | None = None,
+        checkout: CheckoutMode = "error",
+        payment_timeout: float = 600,
+        _on_created: Callable[[str], None] | None = None,
+        **params: Unpack[MailboxCreateParams],
+    ) -> MailboxCreateResponse:
+        """Provision a mailbox or hand off checkout for the new mailbox."""
+        validate_timeout(payment_timeout)
+        on_checkout = checkout_callback(checkout, on_checkout)
+        if billing_preference is not None and not isinstance(billing_preference, str):
+            raise InvalidParameter("billing_preference", "use a string")
+        for key in ("domain_id", "label", "local_part"):
+            if key in params and not isinstance(params[key], str):
+                raise InvalidParameter(key, "use a string")
+        unknown = params.keys() - (
+            MailboxCreateParams.__annotations__.keys()
+            | RequestOptions.__annotations__.keys()
+        )
+        if unknown:
+            raise InvalidParameter("create options", "use supported mailbox options")
+        if billing_preference is not None:
+            params["billing_preference"] = cast(
+                Literal["included", "included_only", "rent"], billing_preference
+            )
+        try:
+            async with self._request("Mailboxes.create") as sdk:
+                response = await sdk.mailboxes.create(**params)
+                data = response.data
+                if _on_created is not None:
+                    _on_created(data.id)
+                if data.status not in AWAITING_PAYMENT_STATUSES:
+                    return response
+                mailbox_id = data.id
+                await PaymentFlow(
+                    "mailbox",
+                    mailbox_id,
+                    partial(self._payment_snapshot, sdk, mailbox_id),
+                ).wait_for_payment(
+                    PaymentSnapshot(
+                        data.status, data.checkout_url, data.checkout_expires_at
+                    ),
+                    resume=partial(self._resume_checkout, mailbox_id),
+                    on_checkout=on_checkout,
+                    timeout=payment_timeout,
+                )
+                return response
+        except CloudConflict as exc:
+            if exc.code == "included_mailbox_capacity":
+                raise IncludedCapacityUnavailable("mailbox") from None
+            raise
+
+    @staticmethod
+    async def _payment_snapshot(
+        sdk: AsyncMobilerun, mailbox_id: str
+    ) -> PaymentSnapshot:
+        data = (await sdk.mailboxes.retrieve(mailbox_id)).data
+        return PaymentSnapshot(data.status, data.checkout_url, data.checkout_expires_at)
+
+    async def _resume_checkout(
+        self, mailbox_id: str, timeout: float
+    ) -> MailboxRetrieveResponse:
+        async with self._request("Mailboxes.resume_checkout") as sdk:
+            await PaymentFlow(
+                "mailbox",
+                mailbox_id,
+                partial(self._payment_snapshot, sdk, mailbox_id),
+            ).wait_until_active(timeout=timeout)
+            return await sdk.mailboxes.retrieve(mailbox_id)
+
+    async def list(self) -> builtins.list[Item]:
+        """List every mailbox page."""
+        async with self._request("Mailboxes.list") as sdk:
+            items, page = [], 1
+            while True:
+                response = await sdk.mailboxes.list(page=page, page_size=100)
+                items.extend(response.items)
+                if not response.pagination.has_next:
+                    return items
+                page += 1
+
+    async def retrieve(self, mailbox_id: str) -> MailboxRetrieveResponse:
+        """Retrieve a mailbox."""
+        validate_id(mailbox_id, "mailbox_id")
+        async with self._request("Mailboxes.retrieve") as sdk:
+            return await sdk.mailboxes.retrieve(mailbox_id)
+
+    async def delete(self, mailbox_id: str) -> MailboxDeleteResponse:
+        """Release a mailbox."""
+        validate_id(mailbox_id, "mailbox_id")
+        async with self._request("Mailboxes.delete") as sdk:
+            return await sdk.mailboxes.delete(mailbox_id)
+
+    async def capacity(self) -> MailboxCapacityResponse:
+        """Retrieve mailbox capacity."""
+        async with self._request("Mailboxes.capacity") as sdk:
+            return await sdk.mailboxes.capacity()
+
+    async def otp(
+        self,
+        mailbox_id: str,
+        **params: Unpack[MailboxOtpParams],
+    ) -> MailboxOtpResponse | None:
+        """Retrieve an OTP; no matching message returns None."""
+        validate_id(mailbox_id, "mailbox_id")
+        if params.keys() - MailboxOtpParams.__annotations__.keys():
+            raise InvalidParameter("OTP options", "use supported mailbox OTP options")
+        for key in ("min_length", "max_length"):
+            if key in params:
+                if type(params[key]) is not int:
+                    raise InvalidParameter(key, "use an integer")
+        if "sender" in params and not isinstance(params["sender"], str):
+            raise InvalidParameter("sender", "use a string")
+        if "after" in params and not isinstance(params["after"], (str, datetime)):
+            raise InvalidParameter("after", "use a timestamp")
+        try:
+            async with self._request("Mailboxes.otp") as sdk:
+                return await sdk.mailboxes.otp(mailbox_id, **params)
+        except CloudResourceNotFound:
+            return None
+
+    async def messages(self, mailbox_id: str) -> builtins.list[MessageItem]:
+        """List all mailbox message pages."""
+        validate_id(mailbox_id, "mailbox_id")
+        async with self._request("Mailboxes.messages") as sdk:
+            items: list[MessageItem] = []
+            cursor = None
+            while True:
+                response = await sdk.mailboxes.messages.list(
+                    mailbox_id, cursor=cursor or omit
+                )
+                items.extend(response.items)
+                cursor = response.next_cursor
+                if not cursor:
+                    return items

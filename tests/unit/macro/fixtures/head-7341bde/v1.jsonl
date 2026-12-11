@@ -1,0 +1,10 @@
+{"i":1,"action":"tap","args":{"x":10,"y":20}}
+{"i":2,"action":"button_press","args":{"button":"back"}}
+{"i":3,"action":"press_key_code","args":{"key_code":3}}
+{"i":4,"action":"swipe","args":{"start_x":1,"start_y":2,"end_x":3,"end_y":4,"duration_ms":500}}
+{"i":5,"action":"drag","args":{"start_x":1,"start_y":2,"end_x":3,"end_y":4,"duration":1.25}}
+{"i":6,"action":"wait","args":{"duration":0.25}}
+{"i":7,"action":"input_text","args":{"text":"hello","clear":true,"stealth":false,"wpm":0}}
+{"i":8,"action":"start_app","args":{"package":"org.example","activity":null}}
+{"i":9,"action":"stop_app","args":{"package":"org.example"}}
+{"i":10,"action":"extension_call","args":{"name":"vault.type_field","arguments":{"package":null,"field":"password","name":"fixture"}}}
