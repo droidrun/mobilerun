@@ -273,8 +273,8 @@ class ActionRecording:
                     error=self._safe_text(error) if error is not None else None,
                     unserializable_args=unserializable_args or [],
                     result=result,
-                    before=(before.fingerprint() if before is not None else None),
-                    after=(after.fingerprint() if after is not None else None),
+                    before=before.fingerprint if before is not None else None,
+                    after=after.fingerprint if after is not None else None,
                     by=recording_policy()[1] or self._by,
                     screens=screens or None,
                 )

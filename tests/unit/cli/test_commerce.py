@@ -186,7 +186,9 @@ def test_number_picker_uses_api_country_name(monkeypatch, fake_number_client):
         number.Numbers,
         "countries",
         AsyncMock(
-            return_value=NS(data=NS(items=[NS(country="nl", name="NL", in_stock=True)]))
+            return_value=NS(
+                data=NS(items=[NS(country="nl", name="Netherlands", in_stock=True)])
+            )
         ),
     )
     monkeypatch.setattr(
@@ -195,7 +197,7 @@ def test_number_picker_uses_api_country_name(monkeypatch, fake_number_client):
     picker = AsyncMock(return_value=None)
     monkeypatch.setattr(number, "select_prompt", picker)
     CliRunner().invoke(cli, ["number", "create", "--yes"])
-    assert picker.await_args.args[1][0].label == "NL (nl) · 0 included"
+    assert picker.await_args.args[1][0].label == "Netherlands (nl) · 0 included"
 
 
 def test_country_label_falls_back_to_code():
@@ -678,7 +680,7 @@ def test_number_messages_countries_and_send(monkeypatch):
 
     countries = AsyncMock(
         return_value=NS(
-            data=NS(items=[Country(country="nl", name="NL", in_stock=True)])
+            data=NS(items=[Country(country="nl", name="Netherlands", in_stock=True)])
         )
     )
     send = AsyncMock()
@@ -692,7 +694,7 @@ def test_number_messages_countries_and_send(monkeypatch):
     result = runner.invoke(number.number, ["countries", "--json"])
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout) == [
-        {"country": "nl", "name": "NL", "in_stock": True}
+        {"country": "nl", "name": "Netherlands", "in_stock": True}
     ]
     result = runner.invoke(number.number, ["send", "n1", "+123", "Hi", "--yes"])
     assert result.exit_code == 0, result.output

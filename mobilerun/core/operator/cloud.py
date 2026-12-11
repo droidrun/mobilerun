@@ -216,7 +216,7 @@ class CloudAgentOperator(Operator):
                     logger.warning("Cloud task progress unavailable; polling status")
                 while True:
                     state = await self._tasks.status(task_id)
-                    if state.status in {"completed", "failed", "cancelled"}:
+                    if state.terminal:
                         break
                     await asyncio.sleep(
                         settings.MOBILERUN_CLOUD_TASK_POLL_INTERVAL_SECONDS

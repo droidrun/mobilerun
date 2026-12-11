@@ -55,8 +55,29 @@ async def test_secret_requires_focused_editable_input() -> None:
     driver.ui_tree["a11y_tree"][0]["isFocused"] = False
     async with fake_device(driver=driver) as device:
         vault = DictCredentials({"login": CANARY}, device=device)
-        with pytest.raises(ToolInvocationError, match="vault.type_secret"):
+        with pytest.raises(ToolInvocationError, match="vault.type_secret") as caught:
             await vault.type_secret("login")
+        assert caught.value.code == "NoFocusedInput"
+        assert not any(call[0] == "input_text" for call in driver.calls)
+
+
+@pytest.mark.anyio
+async def test_file_credentials_skip_empty_fields(tmp_path: Path) -> None:
+    path = tmp_path / "credentials.json"
+    path.write_text(
+        json.dumps({"app.test": {"login": {"email": "", "password": CANARY}}})
+    )
+    path.chmod(0o600)
+    driver = FakeDriver()
+    async with fake_device(driver=driver) as device:
+        vault = FileCredentials(path, device=device)
+        assert await vault.list() == [
+            {"package": "app.test", "name": "login", "fields": ["password"]}
+        ]
+        await vault.type_secret("login", package="app.test")
+        assert any(
+            call[0] == "input_text" and call[1] == (CANARY,) for call in driver.calls
+        )
 
 
 @pytest.mark.anyio

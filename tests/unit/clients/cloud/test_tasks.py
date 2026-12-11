@@ -255,6 +255,7 @@ class Tasks:
         self.get_status = AsyncMock(
             return_value=SimpleNamespace(
                 status="completed",
+                terminal=True,
                 succeeded=True,
                 message="done",
                 output={"ok": True},
@@ -731,6 +732,7 @@ def test_real_sdk_stream_and_wire_credentials():
             200,
             json={
                 "status": "completed",
+                "terminal": True,
                 "succeeded": True,
                 "message": "done",
                 "output": {"ok": True},

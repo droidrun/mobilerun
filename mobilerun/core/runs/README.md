@@ -27,6 +27,9 @@ async with ScreenRecording(phone, runs_dir=Path("runs")) as rec:
 `ScreenRecording` adds fresh UI state and PNG evidence before
 and after each action; ordinary reads generate no rows. Post-action capture uses an
 unrecorded host timer set by `MOBILERUN_RUN_SETTLE_SECONDS` (`0` disables it).
+Persisted screen guards redact detected password values and credentials supplied
+via `extensions=`, even when `mask=False` leaves the screen files unmasked.
+Supply the same credential providers when replaying the macro.
 
 Drive each device from only one task at a time while recording. Core does not
 queue actions; concurrent actions can interleave. Hooks must not call device

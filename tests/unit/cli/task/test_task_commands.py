@@ -77,6 +77,7 @@ def test_run_json_missing_instruction_prompt_does_not_write_stdout(cli, monkeypa
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
 
     def prompt(label):
+        assert label == "Instruction"
         print("instruction prompt")
         return ""
 
@@ -160,6 +161,16 @@ def test_stop_skips_finished_tasks(cli, remote, state):
     service.stop.assert_not_awaited()
 
 
+def test_stop_uses_api_terminal_flag(cli, remote):
+    service, _ = remote
+    service.get_status.return_value = TaskGetStatusResponse(
+        status="running", terminal=True
+    )
+    result = CliRunner().invoke(cli.task, ["stop", "abc", "--yes"])
+    assert result.exit_code == 0, result.output
+    service.stop.assert_not_awaited()
+
+
 def test_stop_json_sends_confirmation_to_stderr(cli, remote, monkeypatch):
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
     monkeypatch.setattr(safety, "confirm_prompt_async", AsyncMock(return_value=True))
@@ -203,6 +214,7 @@ def test_run_forwards_options_and_keeps_json_stdout_clean(cli, monkeypatch):
         cli.task,
         [
             "run",
+            "--device",
             "phone",
             "go",
             "--model",
@@ -258,12 +270,12 @@ def test_run_omitted_options_and_picker(cli, monkeypatch):
     monkeypatch.setattr(
         cli, "pick_device", AsyncMock(return_value=SimpleNamespace(device_id="picked"))
     )
-    result = CliRunner().invoke(cli.task, ["run", "go", "--yes"])
+    result = CliRunner().invoke(cli.task, ["run", "open", "settings", "--yes"])
     assert result.exit_code == 0, result.output
     assert calls == [
         (
             "picked",
-            "go",
+            "open settings",
             {
                 "llm_model": None,
                 "vision": None,
@@ -277,7 +289,7 @@ def test_run_omitted_options_and_picker(cli, monkeypatch):
 
 def test_run_requires_confirmation_noninteractively(cli, monkeypatch):
     monkeypatch.setattr(safety, "can_prompt", lambda stream: False)
-    result = CliRunner().invoke(cli.task, ["run", "phone", "go"])
+    result = CliRunner().invoke(cli.task, ["run", "--device", "phone", "go"])
     assert result.exit_code != 0
     assert "pass --yes" in str(result.exception) or "pass --yes" in result.output
 
@@ -301,7 +313,7 @@ def test_run_unsuccessful_task_exits_one_after_output(cli, monkeypatch, as_json)
 
     monkeypatch.setattr(cli, "open_client", open_client)
     monkeypatch.setattr(cli, "CloudAgentOperator", Operator)
-    args = ["run", "phone", "go", "--yes"]
+    args = ["run", "--device", "phone", "go", "--yes"]
     if as_json:
         args.append("--json")
     result = CliRunner().invoke(cli.task, args)
@@ -313,7 +325,7 @@ def test_run_confirms_before_start(cli, monkeypatch):
     prompt = AsyncMock(return_value=False)
     monkeypatch.setattr(safety, "can_prompt", lambda stream: True)
     monkeypatch.setattr(safety, "confirm_prompt_async", prompt)
-    result = CliRunner().invoke(cli.task, ["run", "phone", "go"])
+    result = CliRunner().invoke(cli.task, ["run", "--device", "phone", "go"])
     assert result.exit_code != 0
     prompt.assert_awaited_once_with(
         "Run cloud task on phone: go (charges may apply)?", default=False
@@ -382,7 +394,12 @@ def test_run_real_operator_with_fake_sdk(cli, monkeypatch, stage):
         run=AsyncMock(return_value=SimpleNamespace(id="task-1")),
         get_status=AsyncMock(
             return_value=SimpleNamespace(
-                status="completed", succeeded=True, message="done", output=None, steps=1
+                status="completed",
+                terminal=True,
+                succeeded=True,
+                message="done",
+                output=None,
+                steps=1,
             )
         ),
         stop=AsyncMock(return_value=SimpleNamespace(cancelled=False)),
@@ -399,10 +416,12 @@ def test_run_real_operator_with_fake_sdk(cli, monkeypatch, stage):
 
     monkeypatch.setattr(cli, "open_client", open_client)
     monkeypatch.setattr(connection, "cloud_client", client)
-    result = CliRunner().invoke(cli.task, ["run", "phone", "go", "--yes", "--json"])
+    result = CliRunner().invoke(
+        cli.task, ["run", "--device", "phone", "go", "--yes", "--json"]
+    )
     service.run.assert_awaited_once_with(device_id="phone", task="go")
+    assert result.exit_code == (0 if stage == "complete" else 130), result.output
     if stage == "complete":
-        assert result.exit_code == 0, result.output
         assert json.loads(result.stdout)["success"] is True
     else:
         assert not result.stdout

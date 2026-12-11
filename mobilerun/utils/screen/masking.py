@@ -8,7 +8,8 @@ from mobilerun_core import Element, Observation, Secret
 from PIL import Image, ImageDraw
 
 
-def _password(node: Element) -> bool:
+def is_password_field(node: Element) -> bool:
+    """Detect native password flags, iOS secure fields and Android input types."""
     if node.password or "securetextfield" in (node.class_name or "").lower():
         return True
     native = (getattr(node, "raw", None) or {}).get("inputType")
@@ -32,7 +33,7 @@ def mask_observation(
     password_ids = {
         node.node_id
         for node in (*nodes, *((focus,) if focus is not None else ()))
-        if _password(node)
+        if is_password_field(node)
     }
     secure_ids = {
         node.node_id

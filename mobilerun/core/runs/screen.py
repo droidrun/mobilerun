@@ -74,15 +74,11 @@ class ScreenRecording(ActionRecording):
             await asyncio.sleep(settle)
         return await ScreenSample.capture(
             self.device,
-            (
-                tuple(
-                    secret
-                    for provider in self._extensions
-                    if isinstance(provider, CredentialProvider)
-                    for secret in provider.secrets()
-                )
-                if self._mask
-                else ()
+            tuple(
+                secret
+                for provider in self._extensions
+                if isinstance(provider, CredentialProvider)
+                for secret in provider.secrets()
             ),
             mask=self._mask,
         )

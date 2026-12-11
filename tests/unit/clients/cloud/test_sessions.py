@@ -376,7 +376,7 @@ def test_progress_disconnect_polls_without_stopping():
 
     status = AsyncMock(
         return_value=SimpleNamespace(
-            status="completed", succeeded=True, message="ok", steps=1
+            status="completed", terminal=True, succeeded=True, message="ok", steps=1
         )
     )
     stop = AsyncMock()

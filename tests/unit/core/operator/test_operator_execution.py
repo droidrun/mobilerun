@@ -132,9 +132,10 @@ def test_cloud_operator_polls_and_validates_output(monkeypatch, cloud_phone):
     calls = []
     statuses = iter(
         [
-            SimpleNamespace(status="running"),
+            SimpleNamespace(status="completed", terminal=False),
             SimpleNamespace(
-                status="completed",
+                status="running",
+                terminal=True,
                 succeeded=True,
                 message="done",
                 output={"ok": True},
@@ -185,7 +186,7 @@ def test_cloud_operator_timeout_is_typed(cloud_phone):
             return SimpleNamespace(id="task-timeout")
 
         async def get_status(self, task_id):
-            return SimpleNamespace(status="running")
+            return SimpleNamespace(status="running", terminal=False)
 
     with pytest.raises(CloudTaskTimeout, match="task-timeout.*did not finish"):
         asyncio.run(
@@ -225,7 +226,11 @@ def test_cloud_operator_timeout_bounds_submit_and_status(slow_phase, cloud_phone
             if slow_phase == "status":
                 await asyncio.sleep(0.05)
             return SimpleNamespace(
-                status="completed", succeeded=True, message="done", steps=1
+                status="completed",
+                terminal=True,
+                succeeded=True,
+                message="done",
+                steps=1,
             )
 
     with pytest.raises(CloudTaskTimeout):
@@ -246,6 +251,7 @@ def test_cloud_invalid_output_returns_failed_typed_result(cloud_phone):
         async def get_status(self, task_id):
             return SimpleNamespace(
                 status="completed",
+                terminal=True,
                 succeeded=True,
                 message="done",
                 output={"ok": "not-a-bool"},
@@ -537,6 +543,7 @@ async def test_cloud_do_submits_only_explicit_reference_inputs(
             assert task_id == "task-x"
             return SimpleNamespace(
                 status="completed",
+                terminal=True,
                 succeeded=True,
                 message="done",
                 output={"ok": True},

@@ -9,6 +9,7 @@ from mobilerun.core.credentials import DictCredentials
 from mobilerun.core.runs import ScreenRecording, observation_fingerprint
 from mobilerun.core.runs.evidence import ScreenSample
 from mobilerun.core.screen import ScreenProvider
+from mobilerun.macro import build_macro, load_macro
 from mobilerun.macro.player import MacroPlayer
 from tests.support.devices import FakeDriver, fake_device
 
@@ -51,6 +52,42 @@ async def test_replay_guards_mask_password_and_vault_values_in_fingerprint():
         guard = await MacroPlayer(phone, extensions=[vault]).get_current_fingerprint()
     assert guard is not None
     assert guard.elements == ("id:***",)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mask", [False, True], ids=["raw-evidence", "masked-evidence"])
+async def test_recorded_guards_match_replay_without_persisting_secret_ids(
+    tmp_path, monkeypatch, mask
+):
+    monkeypatch.setenv("MOBILERUN_RUN_SETTLE_SECONDS", "0")
+    monkeypatch.setenv("MOBILERUN_MACRO_DIRECTORY", str(tmp_path / "macros"))
+    driver = FakeDriver()
+    driver.ui_tree["a11y_tree"][0].update(
+        text="private-password", resourceId="field-private-password", isPassword=True
+    )
+    driver.ui_tree["a11y_tree"].append(
+        {"className": "TextView", "resourceId": "with-vault-value"}
+    )
+    async with fake_device(driver=driver) as phone:
+        vault = DictCredentials({"login": "vault-value"})
+        async with ScreenRecording(
+            phone, runs_dir=tmp_path, extensions=[vault], mask=mask
+        ) as rec:
+            await phone.tap(50, 60)
+            rec.finish("succeeded")
+
+        steps_path = rec.run_dir / "steps.jsonl"
+        macro = build_macro(steps_path, "secret-id")
+        player = MacroPlayer(phone, extensions=[vault], state_timeout=0)
+        assert await player.replay_macro(load_macro(macro))
+
+    for path in (steps_path, macro):
+        content = path.read_text()
+        assert "private-password" not in content
+        assert "vault-value" not in content
+    assert [call for call in driver.calls if call[0] == "tap"] == [
+        ("tap", (50, 60), {})
+    ] * 2
 
 
 @pytest.mark.anyio

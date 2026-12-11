@@ -40,8 +40,7 @@ class CloudWebhooks(Webhooks):
             raise InvalidParameter("event_types", "use a sequence of strings")
         if idempotency_key is not None and not isinstance(idempotency_key, str):
             raise InvalidParameter("idempotency_key", "use a string")
-        if not isinstance(url, str):
-            raise InvalidParameter("url", "use a string")
+        url = validate_webhook_url(url)
         async with cloud_client() as client:
             response = await request_webhook(
                 client.webhooks.create(

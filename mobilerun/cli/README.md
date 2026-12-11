@@ -220,14 +220,14 @@ Run, inspect and stop Mobilerun Cloud tasks without the agent add-on.
 Sign in with `mobilerun account login` or set `MOBILERUN_API_KEY` first.
 
 ```sh
-mobilerun task run PHONE_ID "Open settings" --model MODEL --no-vision --timeout 120 --yes
+mobilerun task run open settings --device PHONE_ID --model MODEL --no-vision --timeout 120 --yes
 mobilerun task status TASK_ID --json
 mobilerun task trajectory TASK_ID --out screenshots --json
 mobilerun task stop TASK_ID
 mobilerun task stop TASK_ID --yes --json
 ```
 
-`run` may incur charges and requires confirmation or `--yes`. Omit the device
+`run` may incur charges and requires confirmation or `--yes`. Omit `--device`
 in a terminal to select one. `--model`, `--vision/--no-vision`,
 `--reasoning/--no-reasoning`, `--timeout` (seconds), and `--max-steps` are
 optional; the API decides defaults and limits. The task ID goes to stderr;

@@ -55,7 +55,7 @@ class MacroPlayer:
         settings = get_macro_settings()
         self.device = device
         self.extensions = tuple(extensions)
-        self._screen = ScreenProvider(device, extensions=self.extensions, mask=True)
+        self._screen = ScreenProvider(device, extensions=self.extensions)
         self.delay_between_actions = (
             settings.MOBILERUN_MACRO_DELAY
             if delay_between_actions is None
@@ -99,7 +99,9 @@ class MacroPlayer:
             # Engine polling is not an authored device wait.
             await asyncio.sleep(min(remaining, self.state_poll_interval))
 
-    async def _preflight(self, steps: Sequence[MacroStep]) -> list[_PreparedAction]:
+    async def _preflight(
+        self, steps: Sequence[MacroStep], *, defer_missing_extensions: bool = False
+    ) -> list[_PreparedAction]:
         parsed = [(step, validate_action(step)) for step in steps]
         tools: dict[str, Tool] = {}
         if any(isinstance(args, ExtensionCall) for _, args in parsed):
@@ -126,12 +128,11 @@ class MacroPlayer:
             tool = tools.get(args.name)
             if tool is None:
                 if args.name.partition(".")[0] not in extension_names:
+                    missing = MacroMissingExtension(step.i, args.name)
+                    if not defer_missing_extensions:
+                        raise missing
                     prepared.append(
-                        _PreparedAction(
-                            step,
-                            {},
-                            missing_extension=MacroMissingExtension(step.i, args.name),
-                        )
+                        _PreparedAction(step, {}, missing_extension=missing)
                     )
                     continue
                 error = (
@@ -262,7 +263,10 @@ class MacroPlayer:
         if start_from_step < 0 or (max_steps is not None and max_steps < 0):
             raise MacroError("Step limits must not be negative")
         end = None if max_steps is None else start_from_step + max_steps
-        selected = (await self._preflight(steps))[start_from_step:end]
+        prepared = await self._preflight(
+            steps, defer_missing_extensions=run_step is not None
+        )
+        selected = prepared[start_from_step:end]
         for index, action in enumerate(selected):
             logger.info("Replaying macro step %s", action.step.i)
             if run_step is None:

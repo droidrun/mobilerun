@@ -71,23 +71,41 @@ async def test_credential_preflight_stops_before_guard_or_action(case, caplog):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("name", ["vault.type_secret", "counter.add"])
-async def test_missing_extension_fails_the_selected_step(name):
+@pytest.mark.parametrize("wrapped", [False, True], ids=["preflight", "handoff"])
+async def test_missing_extension_never_partially_replays_without_handler(name, wrapped):
     driver = FakeDriver()
     row = MacroStep(
         schema_version=3,
-        i=2,
+        i=3,
         action="extension_call",
         args={"name": name, "arguments": {}},
     )
+    handed_off = []
+
+    async def run_step(step, play):
+        try:
+            await play()
+        except MacroMissingExtension as exc:
+            handed_off.append((step.i, str(exc)))
+            return False
+        return True
+
+    steps = [_tap(), _tap().model_copy(update={"i": 2}), row]
     async with fake_device(driver=driver) as device:
         player = MacroPlayer(device, delay_between_actions=0)
-        with pytest.raises(
-            MacroMissingExtension,
-            match=rf"Step 2 used extension .*\({name}\).*not provided",
-        ):
-            await player.replay_macro([_tap(), row, _tap().model_copy(update={"i": 3})])
-        assert player.executed_steps == 1
-    assert driver.calls == [("tap", (10, 20), {})]
+        if wrapped:
+            assert not await player.replay_macro(steps, run_step=run_step)
+            [(index, message)] = handed_off
+            assert index == 3 and name in message
+            assert player.executed_steps == 2
+        else:
+            with pytest.raises(
+                MacroMissingExtension,
+                match=rf"Step 3 used extension .*\({name}\).*not provided",
+            ):
+                await player.replay_macro(steps)
+            assert player.executed_steps == 0
+    assert driver.calls == [("tap", (10, 20), {})] * (2 if wrapped else 0)
 
 
 @pytest.mark.anyio

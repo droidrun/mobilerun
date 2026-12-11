@@ -38,7 +38,9 @@ owns its event schemas and sends:
 - `app_visited` when the package or activity changes.
 - `run_finished` at the end of the run.
 
-Set `DO_NOT_TRACK=1` to opt out of these events.
+Set `DO_NOT_TRACK=1` to opt out of these events. The legacy
+`MOBILERUN_TELEMETRY_ENABLED=false` and `DROIDRUN_TELEMETRY_ENABLED=false`
+opt-outs are also honored.
 
 | File | Purpose |
 | --- | --- |

@@ -51,8 +51,10 @@ original row and failing phase (`before`, `action`, or `after`), including after
 credential input.
 
 Replay validates the entire file, including rows outside the requested slice,
-before observing or acting on the phone. A missing extension fails with
-`MacroMissingExtension` only when replay reaches a selected row that needs it.
+before observing or acting on the phone. A missing extension raises
+`MacroMissingExtension` during preflight unless a `run_step` handler was
+supplied. With a handler, the error is raised by the playback callable for the
+step that needs the extension so the handler can decide how to proceed.
 Only `tap`, `swipe`, `drag`, `type`,
 `key`, `start_app`, `stop_app`, and `wait` are executable native verbs. Tools
 are resolved by canonical name from `MacroOperator(extensions=[...])`. For

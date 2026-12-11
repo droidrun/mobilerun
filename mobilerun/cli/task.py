@@ -35,7 +35,8 @@ def task() -> None:
 
 
 @task.command()
-@click.argument("args", nargs=-1, required=True, metavar="[DEVICE] INSTRUCTION")
+@click.argument("instruction", nargs=-1, required=True, metavar="INSTRUCTION...")
+@click.option("--device", "device_id", help="Cloud device ID.")
 @click.option("--model", help="Model (default: decided by the API).")
 @click.option(
     "--vision/--no-vision", default=None, help="Vision (default: decided by the API)."
@@ -58,7 +59,8 @@ def task() -> None:
 @click.option("--base-url", help="Cloud API base URL.")
 @coro
 async def run(
-    args: tuple[str, ...],
+    instruction: tuple[str, ...],
+    device_id: str | None,
     model: str | None,
     vision: bool | None,
     reasoning: bool | None,
@@ -69,19 +71,14 @@ async def run(
     base_url: str | None,
 ) -> None:
     """Run INSTRUCTION on an existing cloud device; charges may apply."""
-    if len(args) > 2:
-        raise click.UsageError(
-            "Pass [DEVICE] INSTRUCTION; quote instructions with spaces."
-        )
-    device_id = args[0] if len(args) == 2 else None
-    instruction = args[-1]
+    task_instruction = " ".join(instruction)
     if device_id is None:
         with redirect_stdout(sys.stderr) if as_json else nullcontext():
             if not is_interactive():
-                raise click.UsageError("Pass DEVICE in non-interactive mode.")
+                raise click.UsageError("Pass --device in non-interactive mode.")
     if device_id is not None:
         await confirm_paid_action(
-            f"Run cloud task on {device_id}: {instruction}", yes=yes
+            f"Run cloud task on {device_id}: {task_instruction}", yes=yes
         )
     async with open_client(
         base_url=base_url, cloud=True, hitl_gate=cli_hitl_gate(yes=yes)
@@ -90,7 +87,7 @@ async def run(
             with redirect_stdout(sys.stderr) if as_json else nullcontext():
                 device_id = (await pick_device(session, "cloud")).device_id
             await confirm_paid_action(
-                f"Run cloud task on {device_id}: {instruction}", yes=yes
+                f"Run cloud task on {device_id}: {task_instruction}", yes=yes
             )
         device = await session.connect(device_id, backend="cloud")
         operator = CloudAgentOperator(
@@ -101,7 +98,7 @@ async def run(
         try:
             result: ExecutionResult[Any] = await operator.do(
                 device,
-                instruction,
+                task_instruction,
                 llm_model=model,
                 vision=vision,
                 reasoning=reasoning,
@@ -209,7 +206,7 @@ async def stop(task_id: str, yes: bool, as_json: bool) -> None:
     ):
         tasks = Tasks(client=client)
         state = await tasks.status(task_id)
-        if state.status in {"completed", "failed", "cancelled"}:
+        if state.terminal:
             if as_json:
                 click.echo(json.dumps({"task_id": task_id, "status": state.status}))
             else:

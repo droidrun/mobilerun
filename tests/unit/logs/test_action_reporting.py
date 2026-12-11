@@ -63,7 +63,11 @@ def test_cloud_progress_reports_only_safe_actions(
             with_streaming_response=SimpleNamespace(attach=lambda *a, **kw: Stream()),
             get_status=AsyncMock(
                 return_value=SimpleNamespace(
-                    status="completed", succeeded=True, message=None, steps=1
+                    status="completed",
+                    terminal=True,
+                    succeeded=True,
+                    message=None,
+                    steps=1,
                 )
             ),
         )

@@ -6,7 +6,7 @@ import asyncio
 import re
 from collections.abc import Sequence
 
-from mobilerun_core import AsyncDevice, Observation
+from mobilerun_core import AsyncDevice, Observation, Secret
 from pydantic import JsonValue
 
 from mobilerun.config.settings import get_settings
@@ -17,7 +17,7 @@ from mobilerun.utils.images import fit_dimensions_to_max_side
 from mobilerun.utils.prompts import load_prompt_text
 from mobilerun.utils.screen.fingerprint import observation_fingerprint
 from mobilerun.utils.screen.labels import element_label
-from mobilerun.utils.screen.masking import mask_observation
+from mobilerun.utils.screen.masking import is_password_field, mask_observation
 
 from .filters import filter_elements, legacy_elements
 from .formatter import format_screen, format_screenshot_only
@@ -65,23 +65,25 @@ class ScreenProvider:
         if screenshot is None:
             screenshot = not self._device.state_provider.tree_supported
         native_observation = await self._device.observe(screenshot=screenshot)
+        secrets = tuple(
+            secret for provider in self._credentials for secret in provider.secrets()
+        )
         observation = native_observation
         if self._mask:
             observation = await asyncio.to_thread(
-                mask_observation,
-                native_observation,
-                tuple(
-                    secret
-                    for provider in self._credentials
-                    for secret in provider.secrets()
-                ),
+                mask_observation, native_observation, secrets
             )
-        state = await asyncio.to_thread(self._project, observation, native_observation)
+        state = await asyncio.to_thread(
+            self._project, observation, native_observation, secrets
+        )
         self._current = state
         return state
 
     def _project(
-        self, observation: Observation, native_observation: Observation
+        self,
+        observation: Observation,
+        native_observation: Observation,
+        secrets: tuple[Secret, ...],
     ) -> ScreenSnapshot:
         input_size = observation.geometry.input_size
         if input_size is not None and min(input_size) <= 0:
@@ -192,6 +194,14 @@ class ScreenProvider:
             _pixels=image,
             _targets=tuple(native_targets[node.node_id] for node in targets),
             _first_index=first_index,
-            _fingerprint=observation_fingerprint(observation),
-            has_password_fields=any(node.password for node in observation.all_elements),
+            _fingerprint=observation_fingerprint(native_observation, secrets=secrets),
+            has_password_fields=(
+                (
+                    native_observation.focused_input is not None
+                    and is_password_field(native_observation.focused_input)
+                )
+                or any(
+                    is_password_field(node) for node in native_observation.all_elements
+                )
+            ),
         )

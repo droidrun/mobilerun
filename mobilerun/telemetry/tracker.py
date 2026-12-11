@@ -42,8 +42,17 @@ class Telemetry:
 
     @classmethod
     def _disabled(cls) -> bool:
-        return cls._disabled_after_fork or Settings.parse_do_not_track(
-            os.environ.get("DO_NOT_TRACK", "")
+        return (
+            cls._disabled_after_fork
+            or Settings.parse_do_not_track(os.environ.get("DO_NOT_TRACK", ""))
+            or any(
+                (value := os.environ.get(name)) is not None
+                and value.strip().lower() not in {"true", "1", "yes", "y"}
+                for name in (
+                    "MOBILERUN_TELEMETRY_ENABLED",
+                    "DROIDRUN_TELEMETRY_ENABLED",
+                )
+            )
         )
 
     def capture(

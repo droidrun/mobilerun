@@ -7,15 +7,16 @@
 - `mobilerun task trajectory TASK_ID` displays task events and can download screenshots with `--out DIR`.
 
 - Cloud task operators accept optional model, vision, reasoning, and server execution timeout settings; omitted values use API defaults. An SDK client is optional.
-- Anonymous telemetry plumbing is available as `mobilerun.telemetry`; set `DO_NOT_TRACK=1` to disable it. The framework sends no events on its own.
+- Anonymous telemetry plumbing is available as `mobilerun.telemetry`; set `DO_NOT_TRACK=1` to disable it. The legacy `MOBILERUN_TELEMETRY_ENABLED=false` and `DROIDRUN_TELEMETRY_ENABLED=false` opt-outs are still honored. The framework sends no events on its own.
 - Screen views and recordings are raw by default. Set `mask=True` on `ScreenProvider` or `ScreenRecording` independently to replace password and held credential values in UI tree text, descriptions and hints with `***` and black out those regions in screenshots. Pass credential providers in `extensions=`.
 - Password-flagged fields are stored unmasked in recordings unless `mask=True`.
 - `ToolInvocationError.code` identifies a failure using its stable cloud error code when available, otherwise its exception class name; it never includes the exception message.
-- `RemoteAgentOperator` lets a caller-configured HTTPS agent choose actions on an existing device, with optional screen masking and local recording.
 
 ### Breaking / Removed
 
+- Config-file `telemetry.enabled` is no longer read; use `DO_NOT_TRACK=1` or a legacy telemetry environment variable to disable telemetry.
 - Breaking: `CloudTaskOperator` is renamed `CloudAgentOperator`.
+- Vault typing requires a device that supports `type_secret`. In mobilerun-core 2.0.0, this means Android Portal devices only. For a device-bound vault, `check_bind` rejects iOS and screenshot-only devices when native checks are enabled.
 - Number and mailbox creation replace `plan=` with `billing_preference=` using API values: `included` means included quota first, then rent; `included_only` never rents; `rent` always rents. Omission uses the server default. CLI `--plan auto` is gone; use `--plan included`. API-owned limits, formats, and enum values are validated by the API instead of a static client copy; country names come from API responses.
 - Diagnostic output omits secrets; recordings, screenshots, and UI trees may still contain sensitive values not covered by framework screen masking.
 - Client-side billing modes and policy tables were removed: `--billing`, `billing=`, `MOBILERUN_BILLING`, `Billing`, and `BillingRequired` are no longer available. Access comes from the API key scope chosen at key creation. Invalid parameters raise `InvalidParameter`; HTTP 400/422 errors can include a server-provided reason, truncated to 300 characters.

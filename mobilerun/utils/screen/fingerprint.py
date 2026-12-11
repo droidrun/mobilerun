@@ -1,8 +1,11 @@
 """Build, validate, and compare structural screen fingerprints."""
 
-from mobilerun_core import Observation
+from dataclasses import replace
+
+from mobilerun_core import Observation, Secret
 
 from mobilerun.models.recording import Fingerprint
+from mobilerun.utils.screen.masking import mask_observation
 
 
 def fingerprint_matches(
@@ -19,11 +22,15 @@ def fingerprint_matches(
     return score >= threshold
 
 
-def observation_fingerprint(observation: Observation) -> Fingerprint | None:
-    """Build a native structural guard."""
+def observation_fingerprint(
+    observation: Observation, *, secrets: tuple[Secret, ...] = ()
+) -> Fingerprint | None:
+    """Build a structural guard without exposing recognized secrets in its metadata."""
     if not observation.tree_present:
         return None
 
+    # Guards can be persisted even when raw screen evidence was requested.
+    observation = mask_observation(replace(observation, screenshot=None), secrets)
     app = activity = None
     if phone := observation.phone_state:
         app = (phone.package_name or "").strip() or None

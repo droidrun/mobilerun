@@ -15,6 +15,41 @@ import pytest
 @pytest.fixture(autouse=True)
 def isolate_identity_file(monkeypatch, tmp_path):
     monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.delenv("MOBILERUN_TELEMETRY_ENABLED", raising=False)
+    monkeypatch.delenv("DROIDRUN_TELEMETRY_ENABLED", raising=False)
+
+
+@pytest.mark.parametrize(
+    "variable", ["MOBILERUN_TELEMETRY_ENABLED", "DROIDRUN_TELEMETRY_ENABLED"]
+)
+@pytest.mark.parametrize(
+    "value", ["false", "0", "no", "off", "FaLsE", "disabled", "none", "", "on"]
+)
+def test_legacy_opt_out_blocks_capture(monkeypatch, variable, value):
+    from mobilerun.telemetry import Telemetry
+
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    monkeypatch.setenv(variable, value)
+    start = Mock(side_effect=AssertionError("opt-out started a thread"))
+    monkeypatch.setattr("mobilerun.telemetry.tracker.Thread.start", start)
+    Telemetry().capture("event")
+    start.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "variable", ["MOBILERUN_TELEMETRY_ENABLED", "DROIDRUN_TELEMETRY_ENABLED"]
+)
+@pytest.mark.parametrize("value", ["true", "1", "yes", " y ", None])
+def test_legacy_enabled_or_unset_allows_capture(monkeypatch, variable, value):
+    from mobilerun.telemetry import Telemetry
+
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    if value is not None:
+        monkeypatch.setenv(variable, value)
+    start = Mock()
+    monkeypatch.setattr("mobilerun.telemetry.tracker.Thread.start", start)
+    Telemetry().capture("event")
+    start.assert_called_once()
 
 
 def test_disabled_never_constructs_client_or_writes_id(monkeypatch, tmp_path):

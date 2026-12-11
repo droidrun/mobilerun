@@ -77,6 +77,7 @@ class Credential:
         self.fields = {
             key: value if isinstance(value, Secret) else Secret(value)
             for key, value in fields.items()
+            if value != ""
         }
 
     @classmethod

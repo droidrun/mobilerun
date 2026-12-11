@@ -34,6 +34,7 @@ class ScreenSample:
 
     observation: Observation | None = field(repr=False)
     state_captured: bool
+    fingerprint: Fingerprint | None
 
     @classmethod
     async def capture(
@@ -65,16 +66,20 @@ class ScreenSample:
                     device_id=device.observation_device_id,
                     observation_id=uuid4().hex,
                 )
-        if mask and observation is not None:
-            observation = await asyncio.to_thread(
-                mask_observation, observation, secrets
+        fingerprint = None
+        if observation is not None:
+            fingerprint = await asyncio.to_thread(
+                observation_fingerprint, observation, secrets=secrets
             )
-        return cls(observation, observation is not None and observation.tree_present)
-
-    def fingerprint(self) -> Fingerprint | None:
-        if self.observation is None:
-            return None
-        return observation_fingerprint(self.observation)
+            if mask:
+                observation = await asyncio.to_thread(
+                    mask_observation, observation, secrets
+                )
+        return cls(
+            observation,
+            observation is not None and observation.tree_present,
+            fingerprint,
+        )
 
     def save(self, run_dir: Path, index: int, phase: Phase) -> ScreenFiles:
         """Write captured files before publishing their row links."""

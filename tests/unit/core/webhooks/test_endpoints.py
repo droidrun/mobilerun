@@ -93,6 +93,7 @@ def service(monkeypatch, request):
                 },
             )
         if req.method == "POST":
+            row["url"] = json.loads(req.content)["url"]
             return getattr(request, "param", None) or httpx.Response(
                 201, json={"data": {**row, "secret": SIGNATURE}}
             )
@@ -249,7 +250,9 @@ async def test_register_lookup_delete(service, caplog):
     caplog.set_level(logging.DEBUG, logger="mobilerun_sdk")
     manager, requests, clients = service
     created = await manager.register(
-        URL, event_types=[DEFAULT_WEBHOOK_EVENT], idempotency_key="stable"
+        URL.replace("receiver.example", "RECEIVER.example:443"),
+        event_types=[DEFAULT_WEBHOOK_EVENT],
+        idempotency_key="stable",
     )
     from dataclasses import asdict
 

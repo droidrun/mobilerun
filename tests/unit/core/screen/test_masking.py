@@ -164,7 +164,21 @@ async def test_password_masked_without_credentials():
 
 
 @pytest.mark.anyio
-async def test_default_keeps_password_and_vault_value():
+@pytest.mark.parametrize("mask", [False, True])
+@pytest.mark.parametrize("input_type, expected", [(0x81, True), (1, False)])
+async def test_password_field_detection_does_not_depend_on_mask(
+    mask, input_type, expected
+):
+    driver = FakeDriver()
+    driver.ui_tree["a11y_tree"][0].update(text="private", inputType=input_type)
+    async with fake_device(driver=driver) as phone:
+        snapshot = await ScreenProvider(phone, mask=mask).observe()
+    assert snapshot.has_password_fields is expected
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mask", [False, True])
+async def test_screen_masks_password_and_vault_value_only_when_requested(mask):
     driver = FakeDriver()
     driver.ui_tree["a11y_tree"][0].update(text="private", isPassword=True)
     driver.ui_tree["a11y_tree"].append(
@@ -176,11 +190,15 @@ async def test_default_keeps_password_and_vault_value():
     )
     async with fake_device(driver=driver) as phone:
         snapshot = await ScreenProvider(
-            phone, extensions=[DictCredentials({"login": "vault-value"})]
+            phone, extensions=[DictCredentials({"login": "vault-value"})], mask=mask
         ).observe(screenshot=True)
-    assert "private" in snapshot.ui.formatted_text
-    assert "vault-value" in snapshot.ui.formatted_text
-    assert snapshot._pixels == driver.screenshot_bytes
+    if mask:
+        assert "private" not in snapshot.ui.formatted_text
+        assert "vault-value" not in snapshot.ui.formatted_text
+        assert [row.label for row in snapshot.ui.elements] == ["***", "***"]
+    else:
+        assert "vault-value" in snapshot.ui.formatted_text
+        assert snapshot._pixels == driver.screenshot_bytes
 
 
 @pytest.mark.anyio

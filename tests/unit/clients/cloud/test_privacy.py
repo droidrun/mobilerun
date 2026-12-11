@@ -24,6 +24,7 @@ from mobilerun.errors import (
     CloudPermissionDenied,
     CloudValidationError,
 )
+from tests.support.devices import FakeDriver, fake_device
 
 
 def test_unguarded_sdk_emits_debug_logs(caplog):
@@ -441,6 +442,30 @@ def test_empty_credential_values_reach_sdk(monkeypatch):
         assert fake.data["app-test"]["work"]["email"] == ""
         await vault.update("app.test", "work", "password", "")
         assert fake.data["app-test"]["work"]["password"] == ""
+
+    asyncio.run(run())
+
+
+def test_empty_vault_field_does_not_break_list_or_type_secret(monkeypatch):
+    async def run():
+        fake = FakeVault()
+        monkeypatch.setattr(
+            "mobilerun.core.credentials.cloud.cloud_client",
+            lambda *a, **kw: NS(credentials=fake),
+        )
+        driver = FakeDriver()
+        async with fake_device(driver=driver) as device:
+            vault = CloudCredentials(api_key="dummy", device=device)
+            await vault.save("app.test", "work", {"email": "", "password": "canary"})
+            assert await vault.list() == [
+                {"package": "app.test", "name": "work", "fields": ["password"]}
+            ]
+            assert len(vault.secrets()) == 1
+            await vault.type_secret("work", package="app.test")
+            assert any(
+                call[0] == "input_text" and call[1] == ("canary",)
+                for call in driver.calls
+            )
 
     asyncio.run(run())
 

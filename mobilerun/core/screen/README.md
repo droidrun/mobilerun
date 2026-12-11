@@ -27,6 +27,8 @@ Screen views and recordings are raw by default. Set `mask=True` on `ScreenProvid
 When masking is enabled, screenshots are withheld if the tree is unavailable or a sensitive region has unusable bounds. The tree and screenshot are separate device reads, so other sensitive content can still appear. Raw tap targets (for example `snapshot.element(i).text`) are not masked.
 Direct core `observe()` and `screenshot_bytes()` calls are not masked.
 See [credential masking limits](../credentials/README.md#limits).
+The structural fingerprint always redacts detected secrets from its metadata,
+and `has_password_fields` detects native password markers regardless of `mask`.
 
 Anything your code reads from the screen yourself — screenshots, UI trees, element text — can contain secrets. That’s a known limit and sometimes what you need. Before you store, log, send or otherwise pass on screen content, make sure it contains no secrets. See [Limits](../credentials/README.md#limits).
 A tree and screenshot are
