@@ -28,7 +28,7 @@ def hello():
 `mobilerun plugins list --check` imports plugin code, so check trusted plugins
 only. Install the package in the same environment as Mobilerun first.
 
-Declare `mobilerun>=0.9.0,<0.10` as a dependency. Define the literal integer
+Declare `mobilerun>=1.0.0,<2` as a dependency. Define the literal integer
 `PLUGIN_API_VERSION = 1` at module level in each module named before `:` in
 your entry points. Multiple entries in one module share that declaration.
 The framework imports the entry module before checking its version, so plugin
