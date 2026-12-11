@@ -15,7 +15,7 @@ dependencies = [
     "httpx>=0.27.0",
     "click>=8.1",
     "PyYAML>=6.0.3",
-    "filelock>=4.2.1",
+    "filelock>=4.3.0",
     "tomlkit>=0.13",
     "requests>=2.0",
     "posthog>=7.9.12",
@@ -94,7 +94,7 @@ skills = "mobilerun.skills.cli.group:skills"
 mobilerun = "mobilerun.cli.app:cli"
 
 [tool.uv]
-override-dependencies = ["filelock>=4.2.1"]
+override-dependencies = ["filelock>=4.3.0"]
 
 [tool.black]
 # The skills submodule is formatted in droidrun/skills; tmp/ is local-only.
