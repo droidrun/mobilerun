@@ -4,6 +4,10 @@
 
 ### Added
 
+- Paid-action confirmations default to Yes in interactive shells; destructive confirmations default to No.
+
+- `mobilerun task list` lists cloud tasks with status filtering, a limit and JSON output.
+
 - `mobilerun task trajectory TASK_ID` displays task events and can download screenshots with `--out DIR`.
 
 - Cloud task operators accept optional model, vision, reasoning, and server execution timeout settings; omitted values use API defaults. An SDK client is optional.
@@ -14,6 +18,10 @@
 
 ### Breaking / Removed
 
+- `number create` and `mailbox create` with `--plan included_only` now require `--yes` in non-interactive shells.
+
+- Create owned proxy extensions with `await CloudRotatingProxy(country="US")` or `await CloudFixedProxy(country="US")` instead of `.purchase()`; wrapping an existing ID remains borrowed.
+- The CLI command `mobilerun proxy buy` is renamed to `mobilerun proxy create`; creating a proxy can still incur charges.
 - Breaking: `CloudTaskOperator` is renamed `CloudAgentOperator`.
 - Vault typing requires a device that supports `type_secret`. In mobilerun-core 2.0.0, this means Android Portal devices only. For a device-bound vault, `check_bind` rejects iOS and screenshot-only devices when native checks are enabled.
 - Number and mailbox creation replace `plan=` with `billing_preference=` using API values: `included` means included quota first, then rent; `included_only` never rents; `rent` always rents. Omission uses the server default. CLI `--plan auto` is gone; use `--plan included`. API-owned limits, formats, and enum values are validated by the API instead of a static client copy; country names come from API responses.

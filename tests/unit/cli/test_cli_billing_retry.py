@@ -75,20 +75,17 @@ def test_create_plan_choices_match_api_and_reject_auto(group):
 @pytest.mark.parametrize(
     "command,plan,interactive,yes,answer,runs,exit_code",
     [
-        (command, "included_only", interactive, False, None, 1, 0)
-        for command in ("number create", "mailbox create")
-        for interactive in (True, False)
-    ]
-    + [
         (command, plan, interactive, yes, answer, runs, exit_code)
         for command, plan in (
             ("number create", None),  # server default can rent
             ("number create", "included"),
+            ("number create", "included_only"),
             ("number create", "rent"),
             ("mailbox create", None),
             ("mailbox create", "included"),
+            ("mailbox create", "included_only"),
             ("mailbox create", "rent"),
-            ("proxy buy", None),
+            ("proxy create", None),
             ("number send", None),
         )
         for interactive, yes, answer, runs, exit_code in (
@@ -138,7 +135,16 @@ def test_resource_cli_requires_charge_consent(
         mutate.assert_not_awaited()
         assert not client_entries
         assert answer is not None, "unexpected charge prompt"
-        assert "charges may apply" in message and default is False
+        assert "?\n" in message and default is True
+        if command in {"number create", "mailbox create"}:
+            noun = "phone number" if command == "number create" else "mailbox"
+            if plan == "included_only":
+                expected = f"Create a {noun}?\nIt uses only your plan's included allowance; creation fails if none is left."
+            elif plan == "rent":
+                expected = f"Rent a {noun}?\nThis skips the included allowance; a payment link opens to complete the purchase."
+            else:
+                expected = f"Create a {noun}?\nIt uses your plan's included allowance. If it exceeds the allowance, a payment link opens to complete the purchase."
+            assert message == expected
         prompts.append(message)
         return answer
 
@@ -147,7 +153,7 @@ def test_resource_cli_requires_charge_consent(
     args = command.split()
     if command == "number create":
         args += ["--country", "US"]
-    elif command == "proxy buy":
+    elif command == "proxy create":
         mutate.return_value = NS(
             id="proxy",
             status="active",

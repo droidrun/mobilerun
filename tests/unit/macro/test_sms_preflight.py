@@ -204,7 +204,10 @@ def test_declining_paid_sms_replays_nothing(replay_sms):
 
     assert result.exit_code == 1, result.output
     assert "Cancelled." in result.output
-    confirm.assert_awaited_once_with("Send 2 SMS (charges may apply)?", default=False)
+    confirm.assert_awaited_once_with(
+        "Send 2 SMS?\nSMS pricing depends on your account; sending may incur charges.",
+        default=True,
+    )
     assert device.calls == []
     assert outbox.messages == []
 
@@ -221,7 +224,10 @@ def test_accepting_paid_sms_replays_with_one_prompt(replay_sms):
     result = invoke()
 
     assert result.exit_code == 0, result.output
-    confirm.assert_awaited_once_with("Send 2 SMS (charges may apply)?", default=False)
+    confirm.assert_awaited_once_with(
+        "Send 2 SMS?\nSMS pricing depends on your account; sending may incur charges.",
+        default=True,
+    )
     assert device.calls == [("tap", (10, 20), {})]
     assert outbox.messages == [("+15550100000", "first"), ("+15550100000", "second")]
 
@@ -350,7 +356,10 @@ def test_paid_sms_confirmation_counts_only_selected_steps(replay_sms):
     result = invoke("--start-from", "3", "--max-steps", "1")
 
     assert result.exit_code == 0, result.output
-    confirm.assert_awaited_once_with("Send 1 SMS (charges may apply)?", default=False)
+    confirm.assert_awaited_once_with(
+        "Send 1 SMS?\nSMS pricing depends on your account; sending may incur charges.",
+        default=True,
+    )
     assert device.calls == []
     assert outbox.messages == [("+15550100000", "second")]
 
@@ -437,7 +446,10 @@ def test_direct_replay_prompts_for_selected_sms_only(direct_replay, accept):
             invoke(start_from=3, max_steps=1)
         assert opened == []
         assert outbox.messages == []
-    confirm.assert_awaited_once_with("Send 1 SMS (charges may apply)?", default=False)
+    confirm.assert_awaited_once_with(
+        "Send 1 SMS?\nSMS pricing depends on your account; sending may incur charges.",
+        default=True,
+    )
 
 
 @pytest.mark.parametrize("max_steps", [0, 1])

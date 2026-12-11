@@ -1,5 +1,6 @@
 """Cloud CLI contract at the core factory seam; no SDK or phone connection."""
 
+import asyncio
 import json
 from typing import Any
 from unittest.mock import AsyncMock, Mock
@@ -220,7 +221,8 @@ def test_paid_resume_warns_about_charges(
     run.refresh.assert_not_awaited()
     run.dispatch.assert_awaited_once_with("resume")
     prompt.assert_awaited_once_with(
-        "Approve device resume (charges may apply)?", default=False
+        "Approve device resume?\nPhone time uses included credits first, then prepaid credits and permitted paid overage.",
+        default=True,
     )
 
 
@@ -363,3 +365,17 @@ def test_cloud_choices_order_labels_country_and_read_only(run: FakeRun) -> None:
     run.cloud_device.assert_not_called()
     assert run.open.call_args.kwargs["base_url"] == "https://example.invalid"
     run.closed.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    "action",
+    ["device.terminate", "device.delete", "device.release", "device.replace_proxy"],
+)
+def test_destructive_approval_stays_default_no_even_if_chargeable(monkeypatch, action):
+    from mobilerun.cli.devices.utils import approval
+
+    monkeypatch.setattr(approval, "is_interactive", lambda: True)
+    prompt = AsyncMock(return_value=True)
+    monkeypatch.setattr(approval, "confirm_prompt_async", prompt)
+    asyncio.run(approval.cli_hitl_gate()(action, {"may_be_charged": True}))
+    assert prompt.await_args.kwargs["default"] is False

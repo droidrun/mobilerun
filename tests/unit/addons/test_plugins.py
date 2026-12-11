@@ -256,7 +256,7 @@ def test_missing_plugin_message_names_plugin_and_only_agent_has_hint(
     message = str(caught.value)
     assert f"Command '{name}' is not installed." in message
     assert (
-        "Install the mobilerun-agents add-on (see README: Agent add-on)." in message
+        "Install the mobilerun-agents add-on (see README: Agent tasks)." in message
     ) == (name == "agent")
     assert "pip install" not in message
 
@@ -721,7 +721,7 @@ try:
         importlib.import_module(operation[7:])
 except ModuleNotFoundError as error:
     message = str(error)
-assert "Install the mobilerun-agents add-on (see README: Agent add-on)." in message, message
+assert "Install the mobilerun-agents add-on (see README: Agent tasks)." in message, message
 assert "pip install" not in message, message
 """
     result = subprocess.run(

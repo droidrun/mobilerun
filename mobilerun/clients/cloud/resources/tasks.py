@@ -1,7 +1,7 @@
 """Bound SDK operations for cloud tasks."""
 
 from collections.abc import AsyncGenerator, Iterable, Sequence
-from typing import Unpack
+from typing import Any, Unpack, cast, get_args, get_type_hints
 
 from mobilerun_sdk.types import (
     TaskGetStatusResponse,
@@ -10,6 +10,8 @@ from mobilerun_sdk.types import (
     TaskStopResponse,
 )
 from mobilerun_sdk.types import TaskRunParams as TaskRunParams
+from mobilerun_sdk.types.task_list_params import TaskListParams
+from mobilerun_sdk.types.task_list_response import Item as TaskItem
 from mobilerun_sdk.types.task_run_params import Credential as Credential
 from mobilerun_sdk.types.tasks import ScreenshotListResponse
 
@@ -18,9 +20,30 @@ from mobilerun.clients.cloud.transport.request_options import RequestOptions
 from mobilerun.errors.base import InvalidParameter
 from mobilerun.utils.validation import validate_id
 
+TASK_STATUSES = get_args(get_args(get_type_hints(TaskListParams)["status"])[0])
+
 
 class Tasks(CloudResource):
     """Operate on the cloud tasks of one account."""
+
+    async def list(
+        self, *, status: str | None = None, limit: int = 50
+    ) -> list[TaskItem]:
+        """List up to limit tasks across API pages."""
+        if type(limit) is not int or limit < 1:
+            raise InvalidParameter("limit", "use a positive integer")
+        items: list[TaskItem] = []
+        page = 1
+        async with self._request("Tasks.list") as sdk:
+            while len(items) < limit:
+                result = await sdk.tasks.list(
+                    page=page, page_size=min(limit, 100), status=cast(Any, status)
+                )
+                items.extend(result.items)
+                if not result.pagination.has_next or not result.items:
+                    break
+                page += 1
+        return items[:limit]
 
     async def run(
         self,

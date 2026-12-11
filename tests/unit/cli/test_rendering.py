@@ -237,8 +237,8 @@ def test_proxy_menu_dispatches_included_list(monkeypatch, fake_proxy_pages):
         assert message == "cli proxy: select a command"
         assert [choice.label for choice in choices] == [
             "bind",
-            "buy",
             "countries",
+            "create",
             "included",
             "list",
             "release",
@@ -267,7 +267,7 @@ def test_proxy_list_included_empty(fake_proxy_pages, as_json):
         assert json.loads(result.stdout) == []
     else:
         assert "No included proxies" in result.stdout
-        assert "proxy buy" not in result.stdout
+        assert "proxy create" not in result.stdout
 
 
 def test_number_and_mailbox_lists_show_metadata_and_json(monkeypatch):

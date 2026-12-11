@@ -71,7 +71,7 @@ _HIDDEN_COMMANDS: frozenset[str] = frozenset()
 def _retired_run() -> None:
     raise click.UsageError(
         "`mobilerun run` moved to `mobilerun agent run`. "
-        "Install the mobilerun-agents add-on (see README: Agent add-on)."
+        "Install the mobilerun-agents add-on (see README: Agent tasks)."
     )
 
 
@@ -84,7 +84,7 @@ def _run_agent_macro(provider: str | None, model: str | None, **options: Any) ->
     except plugins.MissingPlugin as error:
         raise plugins.MissingPlugin(
             f"{error.format_message()} "
-            "Install the mobilerun-agents add-on (see README: Agent add-on)."
+            "Install the mobilerun-agents add-on (see README: Agent tasks)."
         ) from None
     if not callable(handoff):
         raise click.ClickException(

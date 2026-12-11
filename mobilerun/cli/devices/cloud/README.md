@@ -11,20 +11,20 @@ Missing IDs offer the cloud-device picker on a terminal.
 
 | Goal | Command |
 | --- | --- |
-| Create a new phone | `create` (requires a Connect proxy; charges may apply) |
+| Create a new phone | `create` (requires a Connect proxy; uses phone credits) |
 | Check whether a phone is running | `status` |
-| Start a stopped phone | `resume` (charges may apply) |
+| Start a stopped phone | `resume` (uses phone credits) |
 | Restart a running phone | `reboot` (does not start a stopped phone) |
 | Turn a phone off and keep its data | `stop` |
 | Permanently delete a phone and its data | `terminate` |
 
 Create requires `--proxy PROXY_ID` in non-interactive use. On a terminal,
-omitting it opens a picker of existing Connect proxies. If you have none, buy
-one first with `mobilerun proxy buy --country de`. Creation keeps the phone
+omitting it opens a picker of existing Connect proxies. If you have none, create
+one first with `mobilerun proxy create --country de`. Creation keeps the phone
 after the command exits and requires confirmation or `--yes`.
 
-`resume` may incur charges because the backend
-does not offer an included-only resume. Core warns that charges may apply.
+Phone time uses included credits first, then prepaid credits and permitted paid overage.
+The backend does not offer an included-only resume.
 `--yes` approves the resume without prompting.
 
 ```sh

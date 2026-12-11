@@ -16,7 +16,7 @@ from mobilerun.cli.base.prompts import select_prompt_async
 from mobilerun.cli.devices.base.device import run_command
 
 
-@click.command(short_help="Create phone (charges may apply).")
+@click.command(short_help="Create a cloud phone.")
 @click.option("--name", help="Name for the new phone.")
 @click.option("--plan", type=click.Choice(get_args(CloudPlan)))
 @click.option("--device-type", type=click.Choice(get_args(DeviceType)))
@@ -50,7 +50,7 @@ async def create(
     ready_timeout: float,
     as_json: bool,
 ) -> None:
-    """Create a new cloud phone (charges may apply)."""
+    """Create a new cloud phone (included phone credits first; then prepaid credits and permitted overage)."""
     if not proxy:
         if not is_interactive():
             raise click.UsageError("Missing required option '--proxy'.")
@@ -58,7 +58,7 @@ async def create(
         proxy_choices = await asyncio.to_thread(choices.proxies, ctx, usable_only=True)
         if not proxy_choices:
             raise click.ClickException(
-                "No Connect proxy found. Buy one first: mobilerun proxy buy --country de"
+                "No Connect proxy found. Create one first: mobilerun proxy create --country de"
             )
         with redirect_stdout(sys.stderr):
             proxy = await select_prompt_async("Connect proxy", proxy_choices)

@@ -52,7 +52,7 @@ def test_account_help_and_commands():
     if importlib.util.find_spec("mobilerun_agents") is None:
         assert agent.exit_code != 0
         assert (
-            "Install the mobilerun-agents add-on (see README: Agent add-on)."
+            "Install the mobilerun-agents add-on (see README: Agent tasks)."
             in agent.output
         )
         return

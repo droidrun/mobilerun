@@ -35,11 +35,13 @@ class PromptingParameter(click.Parameter):
         choices: ChoicesProvider | None = None,
         prompt_label: str | None = None,
         empty_hint: str | None = None,
+        prompt_once: bool = False,
         **kwargs: Any,
     ) -> None:
         self.choices = choices
         self.prompt_label = prompt_label
         self.empty_hint = empty_hint
+        self.prompt_once = prompt_once
         super().__init__(*args, **kwargs)
 
     def process_value(self, ctx: click.Context, value: Any) -> Any:
@@ -79,6 +81,13 @@ class PromptingParameter(click.Parameter):
                         value = tuple(selected) if selected else None
                     else:
                         value = select_prompt(label, choices)
+                elif self.nargs == -1 and self.prompt_once:
+                    with redirect_stdout(sys.stderr):
+                        item = text_prompt(label).strip()
+                    if not item:
+                        click.echo("Cancelled.", err=True)
+                        ctx.exit(0)
+                    value = (item,)
                 elif self.nargs == -1:
                     entries = []
                     while True:
@@ -132,6 +141,7 @@ def prepare_command(command: click.Command) -> click.Command:
             adapted.choices = None
             adapted.prompt_label = None
             adapted.empty_hint = None
+            adapted.prompt_once = False
             params.append(adapted)
         else:
             params.append(param)

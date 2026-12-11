@@ -54,7 +54,7 @@ async def main(yes: bool = False, plan: str | None = None) -> None:
     try:
         proxy = await CloudRotatingProxy.select("US")
     except LookupError:
-        proxy = await CloudRotatingProxy.purchase("US")
+        proxy = await CloudRotatingProxy(country="US")
     try:
         async with (
             core_session(

@@ -1,4 +1,4 @@
-"""Choose existing rotating residential Connect capacity."""
+"""Create or select rotating residential Connect capacity."""
 
 from typing import ClassVar, Self
 
@@ -10,7 +10,7 @@ from mobilerun.models.proxy import ProxyProductType
 
 
 class CloudRotatingProxy(CloudFixedProxy):
-    """Choose a residential proxy by country, without making a purchase."""
+    """Await creation or select existing residential proxy capacity."""
 
     _purchase_type: ClassVar[ProxyProductType] = "residential"
 

@@ -518,7 +518,7 @@ def test_paid_proxy_json_requires_yes_without_a_terminal(monkeypatch):
     monkeypatch.setattr(connection, "cloud_client", client)
     monkeypatch.setattr(safety, "confirm_prompt_async", AsyncMock(return_value=True))
 
-    result = CliRunner().invoke(group.proxy, ["buy", "--country", "US", "--json"])
+    result = CliRunner().invoke(group.proxy, ["create", "--country", "US", "--json"])
     assert result.exit_code != 0
     assert "without confirmation; pass --yes" in result.stderr
     assert not result.stdout
@@ -806,3 +806,22 @@ def test_release_warns_and_yes_skips_confirmation(
     assert accepted.exit_code == 0, accepted.output
     assert "✓ Mailbox id1: cancel_scheduled" in accepted.output
     release.assert_awaited_once()
+
+
+def test_required_variadic_text_still_accepts_multiple_entries(monkeypatch):
+    monkeypatch.setattr(menu, "is_interactive", lambda: True)
+    replies = iter(["first", "second", ""])
+    monkeypatch.setattr(menu, "text_prompt", lambda _: next(replies))
+
+    @click.group(cls=menu.MenuGroup)
+    def group():
+        pass
+
+    @group.command()
+    @click.argument("values", nargs=-1, required=True)
+    def collect(values):
+        click.echo(",".join(values))
+
+    result = CliRunner().invoke(group, ["collect"])
+    assert result.exit_code == 0, result.output
+    assert "first,second" in result.output

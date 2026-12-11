@@ -22,6 +22,53 @@ def test_products_convert_without_phone_or_purchase() -> None:
     assert CloudRotatingProxy(rotating).as_device_proxy() is rotating
 
 
+def test_proxy_constructor_validates_and_wraps_ids(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mobilerun.core.proxy import account
+    from mobilerun.errors import InvalidParameter
+
+    buy = AsyncMock()
+    monkeypatch.setattr(account.Proxies, "buy", buy)
+
+    async def scenario() -> None:
+        assert CloudRotatingProxy("existing").id == "existing"
+        with pytest.raises(InvalidParameter):
+            CloudRotatingProxy("existing", country="US")
+        with pytest.raises(InvalidParameter):
+            await CloudRotatingProxy()
+        buy.assert_not_awaited()
+
+    asyncio.run(scenario())
+
+
+def test_owned_proxy_keep_skips_release(monkeypatch: pytest.MonkeyPatch) -> None:
+    from mobilerun.core.proxy import account
+
+    buy = AsyncMock(
+        return_value=SimpleNamespace(
+            id="kept",
+            name="kept",
+            country="us",
+            status="active",
+            type="residential",
+            billing_mode=None,
+        )
+    )
+    cancel = AsyncMock()
+    monkeypatch.setattr(account.Proxies, "buy", buy)
+    monkeypatch.setattr(account.Proxies, "cancel", cancel)
+
+    async def scenario() -> None:
+        proxy = await CloudRotatingProxy(country="US", keep=True)
+        assert await proxy is proxy
+        await proxy.close()
+        cancel.assert_not_awaited()
+        buy.assert_awaited_once()
+
+    asyncio.run(scenario())
+
+
 def test_socks5_url_credentials_are_opaque(caplog: pytest.LogCaptureFixture) -> None:
     url = "socks5://canary-user:canary%40password@example.test:1080"
     with caplog.at_level(logging.DEBUG):
@@ -97,7 +144,7 @@ def test_only_purchased_proxy_is_released_on_close(
         monkeypatch.setattr(account.Proxies, "buy", purchase)
         monkeypatch.setattr(account.Proxies, "cancel", release)
         await CloudFixedProxy(ConnectProxyRef("borrowed")).close()
-        owned = await CloudFixedProxy.purchase("de", name="german_proxy")
+        owned = await CloudFixedProxy(country="de", name="german_proxy")
         assert owned.as_device_proxy() == ConnectProxyRef("bought")
         assert owned.name == "german_proxy"
         await owned.close()

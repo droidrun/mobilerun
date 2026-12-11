@@ -2,7 +2,7 @@ import click
 from mobilerun_core import AppIdentity, AsyncDevice
 
 from mobilerun.cli.base import render
-from mobilerun.cli.base.safety import confirm_paid_action
+from mobilerun.cli.base.safety import STORAGE_BILLING, confirm_paid_action
 from mobilerun.cli.devices.base.commands.source import SourceCommand
 from mobilerun.cli.devices.base.device import device_command
 from mobilerun.cli.devices.utils.labels import display_label
@@ -43,7 +43,9 @@ async def install(
     elif apk is not None:
         if device.info().backend == "cloud":
             await confirm_paid_action(
-                "Upload APK", yes=click.get_current_context().params.get("yes", False)
+                "Upload APK",
+                yes=click.get_current_context().params.get("yes", False),
+                billing=STORAGE_BILLING,
             )
         source = apk
     else:

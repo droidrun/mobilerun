@@ -751,11 +751,14 @@ def test_proxy_json_buy_bind(monkeypatch, proxy_phone):
     runner = CliRunner()
     result = runner.invoke(
         proxy.proxy,
-        ["buy", "--country", "US", "--json"],
+        ["create", "--country", "US", "--json"],
     )
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["id"] == "p1"
-    assert "Buy Connect proxy (charges may apply)?" in result.stderr
+    assert (
+        "Create a Connect proxy?\nIf payment is needed, a payment link opens before the proxy is active."
+        in result.stderr
+    )
     assert "Complete payment" in result.stderr
     result = runner.invoke(proxy.proxy, ["bind", "p1", PHONE_ID, "--json", "--yes"])
     assert result.exit_code == 0, result.output
@@ -877,5 +880,8 @@ def test_confirmed_number_mailbox_create_json_and_checkout_stderr(monkeypatch):
         result = CliRunner().invoke(group, ["create", "--json"])
         assert result.exit_code == 0, result.output
         assert json.loads(result.stdout)["id"] == "r1"
-        assert f"Create {group.name} (charges may apply)?" in (result.stderr)
+        assert (
+            f"Create a {'phone number' if group.name == 'number' else 'mailbox'}?\nIt uses your plan's included allowance. If it exceeds the allowance, a payment link opens to complete the purchase."
+            in (result.stderr)
+        )
         assert "Complete payment" in result.stderr

@@ -114,7 +114,7 @@ def test_create_rejects_removed_billing_option(group):
         ("number", number_commands, "PhoneNumber"),
     ],
 )
-def test_included_creation_does_not_prompt(
+def test_included_creation_prompts_about_included_capacity(
     monkeypatch, group, module, name, fake_resource_retrieval
 ):
     from mobilerun.cli.base import menu, safety
@@ -122,14 +122,16 @@ def test_included_creation_does_not_prompt(
     create = AsyncMock(return_value=NS(id="resource-id"))
     monkeypatch.setattr(module, name, lambda **kwargs: create(**kwargs))
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
-    prompt = AsyncMock(side_effect=AssertionError("included plan never prompts"))
+    monkeypatch.setattr(safety, "can_prompt", lambda _: True)
+    prompt = AsyncMock(return_value=True)
     monkeypatch.setattr(safety, "confirm_prompt_async", prompt)
     args = ["--country", "US"] if group == "number" else []
     result = CliRunner().invoke(
         cli, [group, "create", "--plan", "included_only", *args]
     )
     assert result.exit_code == 0
-    prompt.assert_not_awaited()
+    prompt.assert_awaited_once()
+    assert "uses only your plan's included allowance" in prompt.await_args.args[0]
     assert create.await_args.kwargs["billing_preference"] == "included_only"
 
 
@@ -296,7 +298,7 @@ def test_proxy_list_paginates_and_status_omits_password(monkeypatch):
     assert "never-print" not in result.output
 
 
-def test_proxy_buy_omits_credentials(monkeypatch):
+def test_proxy_create_omits_credentials(monkeypatch):
     from mobilerun.clients.cloud.resources import proxies
 
     buy = AsyncMock(
@@ -311,7 +313,7 @@ def test_proxy_buy_omits_credentials(monkeypatch):
         )
     )
     monkeypatch.setattr(proxies.Proxies, "buy", buy)
-    result = CliRunner().invoke(cli, ["proxy", "buy", "--country", "DE", "--yes"])
+    result = CliRunner().invoke(cli, ["proxy", "create", "--country", "DE", "--yes"])
     assert result.exit_code == 0
     assert result.output == "✓ Bought proxy new (DE)\n"
     buy.assert_awaited_once_with(
@@ -320,4 +322,5 @@ def test_proxy_buy_omits_credentials(monkeypatch):
         checkout="browser",
         payment_timeout=600,
         on_checkout=None,
+        _on_created=None,
     )

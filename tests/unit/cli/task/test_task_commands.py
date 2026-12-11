@@ -328,7 +328,8 @@ def test_run_confirms_before_start(cli, monkeypatch):
     result = CliRunner().invoke(cli.task, ["run", "--device", "phone", "go"])
     assert result.exit_code != 0
     prompt.assert_awaited_once_with(
-        "Run cloud task on phone: go (charges may apply)?", default=False
+        "Run cloud task on phone: go?\nAI usage uses included credits first, then prepaid credits and permitted paid overage.",
+        default=True,
     )
 
 
@@ -429,3 +430,103 @@ def test_run_real_operator_with_fake_sdk(cli, monkeypatch, stage):
             assert "may have started" in result.stderr and "dashboard" in result.stderr
         else:
             assert "mobilerun task stop task-1" in result.stderr
+
+
+def test_task_list_table_and_json(cli, remote):
+    from mobilerun_sdk.types.task_list_response import Item
+
+    item = Item.model_validate(
+        {
+            "id": "task-1",
+            "deviceId": "phone-1",
+            "displayId": 1,
+            "llmModel": "model",
+            "ownerId": "owner",
+            "status": "running",
+            "task": "Open settings",
+            "tmpDevice": False,
+            "userId": "user",
+            "createdAt": "2026-01-01T00:00:00Z",
+        }
+    )
+    remote[0].list = AsyncMock(
+        return_value=SimpleNamespace(
+            items=[item], pagination=SimpleNamespace(has_next=False)
+        )
+    )
+    result = CliRunner().invoke(
+        cli.task, ["list", "--status", "running", "--limit", "3"]
+    )
+    assert result.exit_code == 0, result.output
+    for text in ("task-1", "phone-1", "running", "Open settings"):
+        assert text in result.output
+    remote[0].list.assert_awaited_once_with(page=1, page_size=3, status="running")
+    result = CliRunner().invoke(cli.task, ["list", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)[0]["id"] == "task-1"
+
+
+def test_task_list_empty(cli, remote):
+    remote[0].list = AsyncMock(
+        return_value=SimpleNamespace(
+            items=[], pagination=SimpleNamespace(has_next=False)
+        )
+    )
+    result = CliRunner().invoke(cli.task, ["list"])
+    assert result.exit_code == 0, result.output
+    assert "No tasks" in result.output
+
+
+@pytest.mark.parametrize("args", [["run"], []])
+def test_run_prompts_for_instruction_once(cli, monkeypatch, args):
+    from unittest.mock import Mock
+
+    prompt = Mock(side_effect=["Open settings and turn on dark mode", ""])
+    monkeypatch.setattr(menu, "is_interactive", lambda: True)
+    monkeypatch.setattr(cli, "is_interactive", lambda: True)
+    monkeypatch.setattr(menu, "text_prompt", prompt)
+    monkeypatch.setattr(menu, "select_prompt", lambda *a, **k: "run")
+    monkeypatch.setattr(safety, "can_prompt", lambda _: True)
+    monkeypatch.setattr(safety, "confirm_prompt_async", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        cli, "pick_device", AsyncMock(return_value=SimpleNamespace(device_id="phone"))
+    )
+    do = AsyncMock(return_value=SimpleNamespace(success=True, answer="done"))
+    monkeypatch.setattr(
+        cli, "CloudAgentOperator", lambda **kwargs: SimpleNamespace(do=do)
+    )
+
+    @asynccontextmanager
+    async def open_client(**kwargs):
+        yield SimpleNamespace(connect=AsyncMock(return_value=object()))
+
+    monkeypatch.setattr(cli, "open_client", open_client)
+    result = CliRunner().invoke(cli.task, args)
+    assert result.exit_code == 0, result.output
+    prompt.assert_called_once_with("Instruction")
+    assert do.await_args.args[1] == "Open settings and turn on dark mode"
+
+
+def test_run_empty_instruction_cancels_once(cli, monkeypatch):
+    from unittest.mock import Mock
+
+    prompt = Mock(return_value="  ")
+    monkeypatch.setattr(menu, "is_interactive", lambda: True)
+    monkeypatch.setattr(menu, "text_prompt", prompt)
+    result = CliRunner().invoke(cli.task, ["run"])
+    assert result.exit_code == 0
+    assert "Cancelled." in result.stderr
+    prompt.assert_called_once_with("Instruction")
+
+
+def test_list_not_found_error_has_no_empty_task_id(cli, remote):
+    response = httpx.Response(
+        404, request=httpx.Request("GET", "https://example.test/tasks")
+    )
+    remote[0].list = AsyncMock(
+        side_effect=NotFoundError("missing", response=response, body=None)
+    )
+    result = CliRunner().invoke(cli.task, ["list"])
+    assert result.exit_code == 1
+    assert "Tasks not found" in result.stderr
+    assert "Task not found: " not in result.stderr

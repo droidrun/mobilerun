@@ -370,7 +370,7 @@ def test_workspace_json_operations_and_interactive_confirmation(monkeypatch, tmp
             "status"
         ] == status
         if status == "uploaded":
-            assert "charges may apply" in result.stderr
+            assert "Storage uses included capacity first" in result.stderr
         if status == "deleted":
             assert "Continue?" in result.stderr
 

@@ -138,7 +138,7 @@ async def switch_proxy(phone: AsyncDevice, args: argparse.Namespace) -> int:
         return 1
 
     previous = CloudFixedProxy(ConnectProxyRef(status.reference), device=phone)
-    purchased = await CloudRotatingProxy.purchase(args.country, device=phone)
+    purchased = await CloudRotatingProxy(country=args.country, device=phone)
     try:
         await purchased.apply(replace=True)
         print(

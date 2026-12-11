@@ -466,7 +466,7 @@ def test_cli_interactive_paid_checkout(monkeypatch, resource, timeout):
         )
         client = NS(connect=NS(proxies=endpoint))
         module = cloud_connection
-        args = ["proxy", "buy", "--country", "US"]
+        args = ["proxy", "create", "--country", "US"]
         cancel = endpoint.cancel
         success = "✓ Bought proxy p1 (US)"
     context = AsyncMock()

@@ -460,7 +460,9 @@ def test_country_decline_never_switches(proxy_setup, monkeypatch):
 
 def test_country_reuses_existing_without_purchase(proxy_setup, monkeypatch):
     purchase = AsyncMock(side_effect=AssertionError("should reuse existing proxy"))
-    monkeypatch.setattr(proxy_demo.CloudRotatingProxy, "purchase", purchase)
+    monkeypatch.setattr(
+        "mobilerun.core.proxy.cloud_fixed.purchase_connect_proxy", purchase
+    )
     assert run_proxy_demo("--country", "DE", "--yes") == 0
     proxy_setup[0].set_proxy.assert_awaited_once_with(
         ConnectProxyRef("new-id"), replace=True
@@ -476,8 +478,10 @@ def test_country_purchase_restores_existing_proxy_before_releasing(
     phone, _, items = proxy_setup
     items.pop()
     proxy = proxy_demo.CloudRotatingProxy(ConnectProxyRef("temporary-id"), device=phone)
-    purchase = AsyncMock(return_value=proxy)
-    monkeypatch.setattr(proxy_demo.CloudRotatingProxy, "purchase", purchase)
+    from unittest.mock import Mock
+
+    purchase = Mock(return_value=proxy)
+    monkeypatch.setattr(proxy_demo, "CloudRotatingProxy", purchase)
     phone.proxy_status.side_effect = [
         ProxyStatus(True, "socks5", "old-id"),
         ProxyStatus(True, "socks5", "temporary-id"),
@@ -491,7 +495,7 @@ def test_country_purchase_restores_existing_proxy_before_releasing(
 
     monkeypatch.setattr(proxy, "close", AsyncMock(side_effect=close))
     assert run_proxy_demo("--country", "DE", "--yes") == 0
-    purchase.assert_awaited_once_with("DE", device=phone)
+    purchase.assert_called_once_with(country="DE", device=phone)
     proxy.close.assert_awaited_once()
 
 
@@ -501,9 +505,9 @@ def test_country_purchase_is_not_released_when_restore_fails(
     phone, _, items = proxy_setup
     items.pop()
     proxy = proxy_demo.CloudRotatingProxy(ConnectProxyRef("temporary-id"), device=phone)
-    monkeypatch.setattr(
-        proxy_demo.CloudRotatingProxy, "purchase", AsyncMock(return_value=proxy)
-    )
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(proxy_demo, "CloudRotatingProxy", Mock(return_value=proxy))
     close = AsyncMock()
     monkeypatch.setattr(proxy, "close", close)
     phone.proxy_status.side_effect = [

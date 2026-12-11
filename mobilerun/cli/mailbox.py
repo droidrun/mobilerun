@@ -10,7 +10,7 @@ from mobilerun.cli.base.choices import mailboxes
 from mobilerun.cli.base.cleanup import cleanup
 from mobilerun.cli.base.menu import MenuGroup, PromptingArgument
 from mobilerun.cli.base.run import coro
-from mobilerun.cli.base.safety import confirm_paid_action
+from mobilerun.cli.base.safety import confirm_paid_action, rental_billing
 from mobilerun.clients.cloud.resources.mailboxes import Mailboxes
 from mobilerun.clients.cloud.resources.numbers import BILLING_PREFERENCES
 from mobilerun.core.extensions import ToolInvocationError
@@ -121,8 +121,11 @@ async def mailbox_list(as_json: bool) -> None:
 async def mailbox_create(
     yes: bool, payment_timeout: float, plan: str | None, as_json: bool
 ) -> None:
-    if plan != "included_only":
-        await confirm_paid_action("Create mailbox", yes=yes)
+    await confirm_paid_action(
+        "Rent a mailbox" if plan == "rent" else "Create a mailbox",
+        yes=yes,
+        billing=rental_billing(plan),
+    )
     item = await complete_checkout(
         Mailbox(
             billing_preference=plan,

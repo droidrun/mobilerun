@@ -21,6 +21,13 @@ from mobilerun.core.proxy import account
 from tests.support.devices import FakeDriver
 
 
+def test_proxy_help_exposes_create_not_buy():
+    result = CliRunner().invoke(group.proxy, ["--help"])
+    assert result.exit_code == 0
+    assert "create" in result.output
+    assert "buy" not in result.output
+
+
 def test_proxy_countries_json_and_filter(monkeypatch):
     catalogue = AsyncMock(
         return_value=[
@@ -116,7 +123,7 @@ def test_resource_picker_uses_command_base_url(monkeypatch, name):
     assert seen == ["https://example.test"]
 
 
-def test_proxy_buy_interactive_selects_type_then_country_before_confirmation(
+def test_proxy_create_interactive_selects_type_then_country_before_confirmation(
     monkeypatch,
 ):
     monkeypatch.setattr(group.menu, "is_interactive", lambda: True)
@@ -130,7 +137,7 @@ def test_proxy_buy_interactive_selects_type_then_country_before_confirmation(
     monkeypatch.setattr(group, "select_prompt_async", picker, raising=False)
     confirm = AsyncMock(side_effect=__import__("click").Abort())
     monkeypatch.setattr(group, "confirm_paid_action", confirm)
-    result = CliRunner().invoke(group.proxy, ["buy"])
+    result = CliRunner().invoke(group.proxy, ["create"])
     assert result.exit_code != 0
     assert picker.await_count == 2
     assert picker.await_args_list[1].args[1][0].label == "Germany (de)"

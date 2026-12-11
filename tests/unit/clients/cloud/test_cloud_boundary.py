@@ -245,3 +245,33 @@ def test_stream_failure_is_sanitized_and_detached():
         asyncio.run(consume())
     assert "private" not in str(raised.value)
     assert raised.value.__cause__ is None and raised.value.__context__ is None
+
+
+def test_tasks_list_paginates_and_forwards_status():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    endpoint = AsyncMock(
+        side_effect=[
+            SimpleNamespace(
+                items=["one", "two"], pagination=SimpleNamespace(has_next=True)
+            ),
+            SimpleNamespace(
+                items=["three"], pagination=SimpleNamespace(has_next=False)
+            ),
+        ]
+    )
+    result = asyncio.run(
+        tasks.Tasks(client=NS(tasks=NS(list=endpoint))).list(status="running", limit=3)
+    )
+    assert result == ["one", "two", "three"]
+    assert endpoint.await_args_list[0].kwargs == {
+        "page": 1,
+        "page_size": 3,
+        "status": "running",
+    }
+    assert endpoint.await_args_list[1].kwargs == {
+        "page": 2,
+        "page_size": 3,
+        "status": "running",
+    }

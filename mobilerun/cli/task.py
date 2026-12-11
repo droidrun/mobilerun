@@ -4,20 +4,20 @@ import asyncio
 import json
 import sys
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager, nullcontext, redirect_stdout
+from contextlib import AsyncExitStack, asynccontextmanager, nullcontext, redirect_stdout
 from pathlib import Path
 from typing import Any
 
 import click
 
 from mobilerun.cli.base import render
-from mobilerun.cli.base.menu import MenuGroup, is_interactive
+from mobilerun.cli.base.menu import MenuGroup, PromptingArgument, is_interactive
 from mobilerun.cli.base.run import coro
 from mobilerun.cli.base.safety import confirm_action_async, confirm_paid_action
 from mobilerun.cli.devices.base.selection import open_client
 from mobilerun.cli.devices.utils.approval import cli_hitl_gate
 from mobilerun.cli.devices.utils.connection.device import pick_device
-from mobilerun.clients.cloud.resources.tasks import Tasks
+from mobilerun.clients.cloud.resources.tasks import TASK_STATUSES, Tasks
 from mobilerun.clients.cloud.transport import client as connection
 from mobilerun.clients.cloud.transport.presigned_transfer import SignedHTTP
 from mobilerun.core.operator.cloud import CloudAgentOperator
@@ -34,8 +34,54 @@ def task() -> None:
     """Run, inspect and stop cloud tasks."""
 
 
+@task.command("list")
+@click.option(
+    "--status",
+    type=click.Choice(TASK_STATUSES),
+    help="Filter by status.",
+)
+@click.option("--limit", type=click.IntRange(min=1), default=50, show_default=True)
+@click.option("--json", "as_json", is_flag=True, help="Output JSON.")
+@coro
+async def list_tasks(status: str | None, limit: int, as_json: bool) -> None:
+    """List cloud tasks."""
+    async with _task_errors():
+        items = await Tasks().list(status=status, limit=limit)
+    entries = [
+        item.model_dump(
+            mode="json", include={"id", "status", "device_id", "task", "created_at"}
+        )
+        for item in items
+    ]
+    if as_json:
+        click.echo(json.dumps(entries, ensure_ascii=False))
+    elif not entries:
+        render.empty("tasks")
+    else:
+        render.heading(len(entries), "task")
+        render.table(
+            [
+                [
+                    entry["id"],
+                    render.status(entry["status"]),
+                    entry["device_id"],
+                    entry["task"][:60] + ("…" if len(entry["task"]) > 60 else ""),
+                    render.relative_time(entry.get("created_at")),
+                ]
+                for entry in entries
+            ]
+        )
+
+
 @task.command()
-@click.argument("instruction", nargs=-1, required=True, metavar="INSTRUCTION...")
+@click.argument(
+    "instruction",
+    cls=PromptingArgument,
+    prompt_once=True,
+    nargs=-1,
+    required=True,
+    metavar="INSTRUCTION...",
+)
 @click.option("--device", "device_id", help="Cloud device ID.")
 @click.option("--model", help="Model (default: decided by the API).")
 @click.option(
@@ -70,25 +116,34 @@ async def run(
     as_json: bool,
     base_url: str | None,
 ) -> None:
-    """Run INSTRUCTION on an existing cloud device; charges may apply."""
+    """Run INSTRUCTION on an existing cloud device; included AI credits are used first, then prepaid credits and permitted paid overage."""
     task_instruction = " ".join(instruction)
     if device_id is None:
         with redirect_stdout(sys.stderr) if as_json else nullcontext():
             if not is_interactive():
                 raise click.UsageError("Pass --device in non-interactive mode.")
-    if device_id is not None:
-        await confirm_paid_action(
-            f"Run cloud task on {device_id}: {task_instruction}", yes=yes
-        )
-    async with open_client(
-        base_url=base_url, cloud=True, hitl_gate=cli_hitl_gate(yes=yes)
-    ) as session:
+    async with AsyncExitStack() as stack:
+        session = None
         if device_id is None:
+            session = await stack.enter_async_context(
+                open_client(
+                    base_url=base_url, cloud=True, hitl_gate=cli_hitl_gate(yes=yes)
+                )
+            )
             with redirect_stdout(sys.stderr) if as_json else nullcontext():
                 device_id = (await pick_device(session, "cloud")).device_id
-            await confirm_paid_action(
-                f"Run cloud task on {device_id}: {task_instruction}", yes=yes
+        await confirm_paid_action(
+            f"Run cloud task on {device_id}: {task_instruction}",
+            yes=yes,
+            billing="AI usage uses included credits first, then prepaid credits and permitted paid overage.",
+        )
+        if session is None:
+            session = await stack.enter_async_context(
+                open_client(
+                    base_url=base_url, cloud=True, hitl_gate=cli_hitl_gate(yes=yes)
+                )
             )
+        assert session is not None
         device = await session.connect(device_id, backend="cloud")
         operator = CloudAgentOperator(
             base_url=base_url,
@@ -116,11 +171,13 @@ async def run(
 
 
 @asynccontextmanager
-async def _task_errors(task_id: str) -> AsyncIterator[None]:
+async def _task_errors(task_id: str | None = None) -> AsyncIterator[None]:
     try:
         yield
     except CloudResourceNotFound:
-        raise click.ClickException(f"Task not found: {task_id}") from None
+        raise click.ClickException(
+            f"Task not found: {task_id}" if task_id else "Tasks not found"
+        ) from None
     except CloudAuthRequired:
         raise click.ClickException(
             "Not logged in (run `mobilerun account login`)."

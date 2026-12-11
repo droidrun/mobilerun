@@ -24,7 +24,7 @@ from mobilerun.cli.base.prompts import (
     select_prompt_async as select_prompt,
 )
 from mobilerun.cli.base.run import coro
-from mobilerun.cli.base.safety import confirm_paid_action
+from mobilerun.cli.base.safety import SMS_BILLING, confirm_paid_action, rental_billing
 from mobilerun.clients.cloud.resources.numbers import BILLING_PREFERENCES, Numbers
 from mobilerun.clients.cloud.transport.client import cloud_client
 from mobilerun.config.settings import get_settings
@@ -141,7 +141,7 @@ async def number_countries(as_json: bool) -> None:
 )
 @coro
 async def number_send(number_id: str, to: str, text: str, yes: bool) -> None:
-    await confirm_paid_action("Send SMS", yes=yes)
+    await confirm_paid_action("Send SMS", yes=yes, billing=SMS_BILLING)
     await PhoneNumber(number_id).send(to, text)
     render.success(f"Sent SMS from {number_id}")
 
@@ -257,8 +257,11 @@ async def number_create(
             country = await select_prompt("Choose a number country", choices)
         if country is None:
             raise click.Abort()
-    if plan != "included_only":
-        await confirm_paid_action("Create number", yes=yes)
+    await confirm_paid_action(
+        "Rent a phone number" if plan == "rent" else "Create a phone number",
+        yes=yes,
+        billing=rental_billing(plan),
+    )
     item = await complete_checkout(
         PhoneNumber(
             country=country,

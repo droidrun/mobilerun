@@ -108,9 +108,7 @@ def load(group: str, name: str) -> Any:
     if entry is None:
         message = f"Command '{name}' is not installed."
         if name == "agent":
-            message += (
-                " Install the mobilerun-agents add-on (see README: Agent add-on)."
-            )
+            message += " Install the mobilerun-agents add-on (see README: Agent tasks)."
         raise MissingPlugin(message)
     try:
         return load_entry(entry)

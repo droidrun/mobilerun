@@ -10,7 +10,7 @@ from mobilerun_core import ConnectProxyRef
 from mobilerun.clients.cloud.billing.checkout import PaymentFlow
 from mobilerun.clients.cloud.transport import client as cloud_connection
 from mobilerun.core.proxy import CloudFixedProxy, CloudRotatingProxy, account
-from mobilerun.errors.cloud import PaymentRequired
+from mobilerun.errors.cloud import CloudAPIError, PaymentRequired
 from mobilerun.models.checkout import Checkout, PaymentSnapshot
 from tests.support.devices import fake_device
 
@@ -46,7 +46,7 @@ def test_checkout_timeout_includes_waiting_for_other_resume(
         buy = AsyncMock(side_effect=PaymentRequired(checkout, payment))
         monkeypatch.setattr(account.Proxies, "buy", buy)
         with pytest.raises(PaymentRequired) as caught:
-            await CloudFixedProxy.purchase("de")
+            await CloudFixedProxy(country="de")
 
         first = asyncio.create_task(caught.value.wait_until_paid(timeout=10))
         await started.wait()
@@ -99,13 +99,180 @@ def test_uncontended_checkout_preserves_payment_flow_timeout(
         buy = AsyncMock(side_effect=PaymentRequired(checkout, poll))
         monkeypatch.setattr(account.Proxies, "buy", buy)
         with pytest.raises(PaymentRequired) as caught:
-            await CloudFixedProxy.purchase("de")
+            await CloudFixedProxy(country="de")
         with pytest.raises(
             TimeoutError,
             match=r"^Timed out waiting for Connect proxy purchased-de; check the dashboard\.$",
         ) as timed_out:
             await caught.value.wait_until_paid(timeout=0.1)
         assert timed_out.value is original_error
+
+    asyncio.run(scenario())
+
+
+def test_closing_pending_proxy_releases_created_resource_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    checkout = Checkout("https://example.test/checkout", None, "proxy", "pending-id")
+    buy = AsyncMock(side_effect=PaymentRequired(checkout, AsyncMock()))
+    cancel = AsyncMock()
+    monkeypatch.setattr(account.Proxies, "buy", buy)
+    monkeypatch.setattr(account.Proxies, "cancel", cancel)
+
+    async def scenario() -> None:
+        proxy = CloudFixedProxy(country="de")
+        with pytest.raises(PaymentRequired):
+            await proxy
+        with pytest.raises(PaymentRequired):
+            await proxy
+        await proxy.close()
+        await proxy.close()
+        buy.assert_awaited_once()
+        cancel.assert_awaited_once_with("pending-id")
+
+    asyncio.run(scenario())
+
+
+def test_checkout_callback_timeout_never_buys_again_and_close_releases(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    endpoint = SimpleNamespace(
+        buy=AsyncMock(
+            return_value=SimpleNamespace(
+                id="pending-id",
+                status="pending_payment",
+                payment_url="https://example.test/checkout",
+            )
+        ),
+        retrieve=AsyncMock(
+            return_value=SimpleNamespace(
+                status="pending_payment", payment_url="https://example.test/checkout"
+            )
+        ),
+        cancel=AsyncMock(),
+    )
+    context = AsyncMock()
+    context.__aenter__.return_value = SimpleNamespace(
+        connect=SimpleNamespace(proxies=endpoint)
+    )
+    monkeypatch.setattr(cloud_connection, "cloud_client", lambda *a, **kw: context)
+
+    async def timeout_checkout(checkout: Checkout) -> None:
+        raise TimeoutError("checkout timed out")
+
+    async def scenario() -> None:
+        proxy = CloudFixedProxy(country="de", on_checkout=timeout_checkout)
+        for _ in range(2):
+            with pytest.raises(TimeoutError):
+                await proxy
+        await proxy.close()
+        endpoint.buy.assert_awaited_once()
+        endpoint.cancel.assert_awaited_once_with("pending-id")
+
+    asyncio.run(scenario())
+
+
+def test_await_resumes_created_proxy_after_checkout_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    endpoint = SimpleNamespace(
+        buy=AsyncMock(
+            return_value=SimpleNamespace(
+                id="pending-id",
+                status="pending_payment",
+                payment_url="https://example.test/checkout",
+            )
+        ),
+        retrieve=AsyncMock(
+            return_value=SimpleNamespace(status="active", payment_url=None)
+        ),
+        cancel=AsyncMock(),
+    )
+    context = AsyncMock()
+    context.__aenter__.return_value = SimpleNamespace(
+        connect=SimpleNamespace(proxies=endpoint)
+    )
+    monkeypatch.setattr(cloud_connection, "cloud_client", lambda *a, **kw: context)
+
+    async def timeout_checkout(checkout: Checkout) -> None:
+        raise TimeoutError("checkout timed out")
+
+    async def scenario() -> None:
+        proxy = CloudFixedProxy(country="de", on_checkout=timeout_checkout)
+        with pytest.raises(TimeoutError):
+            await proxy
+        assert await proxy is proxy
+        assert proxy.id == "pending-id"
+        await proxy.close()
+        endpoint.buy.assert_awaited_once()
+        endpoint.cancel.assert_awaited_once_with("pending-id")
+
+    asyncio.run(scenario())
+
+
+def test_terminal_proxy_after_checkout_timeout_is_not_ready(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    endpoint = SimpleNamespace(
+        buy=AsyncMock(
+            return_value=SimpleNamespace(
+                id="pending-id",
+                status="pending_payment",
+                payment_url="https://example.test/checkout",
+            )
+        ),
+        retrieve=AsyncMock(
+            return_value=SimpleNamespace(status="ended", payment_url=None)
+        ),
+        cancel=AsyncMock(),
+    )
+    context = AsyncMock()
+    context.__aenter__.return_value = SimpleNamespace(
+        connect=SimpleNamespace(proxies=endpoint)
+    )
+    monkeypatch.setattr(cloud_connection, "cloud_client", lambda *a, **kw: context)
+
+    async def timeout_checkout(checkout: Checkout) -> None:
+        raise TimeoutError()
+
+    async def scenario() -> None:
+        proxy = CloudFixedProxy(country="de", on_checkout=timeout_checkout)
+        with pytest.raises(TimeoutError):
+            await proxy
+        with pytest.raises(CloudAPIError) as error:
+            await proxy
+        assert error.value.code == "payment_failed"
+        with pytest.raises(RuntimeError, match="ready"):
+            proxy.as_device_proxy()
+        await proxy.close()
+        endpoint.cancel.assert_awaited_once_with("pending-id")
+
+    asyncio.run(scenario())
+
+
+def test_unpaid_proxy_id_is_available_but_device_conversion_is_blocked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    checkout = Checkout("https://example.test/checkout", None, "proxy", "pending-id")
+    monkeypatch.setattr(
+        account.Proxies,
+        "buy",
+        AsyncMock(side_effect=PaymentRequired(checkout, AsyncMock())),
+    )
+    cancel = AsyncMock()
+    monkeypatch.setattr(account.Proxies, "cancel", cancel)
+
+    async def scenario() -> None:
+        proxy = CloudFixedProxy(country="de")
+        with pytest.raises(PaymentRequired):
+            await proxy
+        assert proxy.id == "pending-id"
+        with pytest.raises(RuntimeError, match="ready"):
+            proxy.as_device_proxy()
+        with pytest.raises(RuntimeError, match="ready"):
+            await proxy.apply()
+        await proxy.close()
+        cancel.assert_awaited_once_with("pending-id")
 
     asyncio.run(scenario())
 
@@ -142,7 +309,7 @@ def test_checkout_deadline_covers_final_sdk_retrieve(
         monkeypatch.setattr(cloud_connection, "cloud_client", lambda *a, **kw: context)
 
         with pytest.raises(PaymentRequired) as caught:
-            await CloudFixedProxy.purchase("de")
+            await CloudFixedProxy(country="de")
         first = asyncio.create_task(caught.value.wait_until_paid(timeout=0.01))
         try:
             await asyncio.wait_for(started.wait(), timeout=0.5)
@@ -196,7 +363,7 @@ def test_checkout_resume_applies_and_releases_the_purchased_proxy(
         async with fake_device() as phone:
             monkeypatch.setattr(phone, "set_proxy", set_proxy)
             with pytest.raises(PaymentRequired) as caught:
-                await proxy_type.purchase("de", name="german_proxy", device=phone)
+                await proxy_type(country="de", name="german_proxy", device=phone)
             assert caught.value.checkout is checkout
             assert caught.value.__context__ is None
             assert caught.value.__cause__ is None

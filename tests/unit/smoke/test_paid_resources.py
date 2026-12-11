@@ -102,7 +102,7 @@ def test_invalid_proxy_cli_never_requests(cloud_key, monkeypatch):
 
     monkeypatch.setattr(httpx.AsyncClient, "send", forbidden)
     result = CliRunner().invoke(
-        cli, ["proxy", "buy", "--country", "Deutschland", "--yes"]
+        cli, ["proxy", "create", "--country", "Deutschland", "--yes"]
     )
     assert result.exit_code != 0
     assert "Invalid country" in result.output

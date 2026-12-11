@@ -12,7 +12,7 @@ import click
 
 from mobilerun.cli.base import render
 from mobilerun.cli.base.menu import is_interactive
-from mobilerun.cli.base.safety import confirm_paid_action
+from mobilerun.cli.base.safety import SMS_BILLING, confirm_paid_action
 from mobilerun.cli.devices.base.selection import open_client
 from mobilerun.cli.devices.utils.approval import AsyncHitlGate, cli_hitl_gate
 from mobilerun.cli.devices.utils.connection.default import device_target
@@ -179,7 +179,9 @@ def confirm_replay_sms(steps: Sequence[MacroStep], *, yes: bool) -> None:
             if owner and method == "send":
                 count += 1
     if count:
-        asyncio.run(confirm_paid_action(f"Send {count} SMS", yes=False))
+        asyncio.run(
+            confirm_paid_action(f"Send {count} SMS", yes=False, billing=SMS_BILLING)
+        )
 
 
 @click.command(short_help="Replay strictly")

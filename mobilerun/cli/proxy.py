@@ -158,7 +158,7 @@ async def proxy_list(as_json: bool, included: bool) -> None:
         if included:
             render.empty("included proxies")
         else:
-            render.empty("proxies", "Create one: mobilerun proxy buy")
+            render.empty("proxies", "Create one: mobilerun proxy create")
     else:
         render.heading(len(entries), "proxy")
         render.table(
@@ -248,7 +248,10 @@ async def proxy_status(proxy_id: str, as_json: bool) -> None:
     )
 
 
-@proxy.command("buy", help="Buy a Connect proxy.")
+@proxy.command(
+    "create",
+    help="Create a Connect proxy; residential traffic uses included allowance first, then prepaid balance and permitted overage. Dedicated proxies are subscriptions.",
+)
 @click.option("--json", "as_json", is_flag=True)
 @click.option("--yes", "-y", is_flag=True, help="Confirm charges without prompting.")
 @click.option(
@@ -266,7 +269,7 @@ async def proxy_status(proxy_id: str, as_json: bool) -> None:
     help="Proxy network type. Use dedicated_residential for a fixed IP.",
 )
 @coro
-async def proxy_buy(
+async def proxy_create(
     country: str | None,
     proxy_type: ProxyProductType | None,
     yes: bool,
@@ -302,7 +305,11 @@ async def proxy_buy(
             )
             if country is None:
                 raise click.Abort()
-    await confirm_paid_action("Buy Connect proxy", yes=yes)
+    await confirm_paid_action(
+        "Create a Connect proxy",
+        yes=yes,
+        billing="If payment is needed, a payment link opens before the proxy is active.",
+    )
     result = await complete_checkout(
         purchase_connect_proxy(
             country,

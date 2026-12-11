@@ -14,7 +14,7 @@ from mobilerun.cli.base.errors import safe_error_message
 from mobilerun.cli.base.menu import MenuGroup, PromptingArgument
 from mobilerun.cli.base.prompts import SelectChoice
 from mobilerun.cli.base.run import coro
-from mobilerun.cli.base.safety import confirm_paid_action
+from mobilerun.cli.base.safety import STORAGE_BILLING, confirm_paid_action
 from mobilerun.core.workspace import Workspace
 from mobilerun.errors.cloud import CloudAuthRequired
 
@@ -71,7 +71,11 @@ def files() -> None:
 @coro
 async def upload_files(paths: tuple[str, ...], as_json: bool, yes: bool) -> None:
     """Upload local files to the workspace."""
-    await confirm_paid_action("Upload workspace files", yes=yes)
+    await confirm_paid_action(
+        "Upload workspace files",
+        yes=yes,
+        billing=STORAGE_BILLING,
+    )
     entries = []
     for path in paths:
         click.echo(f"Uploading {path}…", err=True)
@@ -223,7 +227,11 @@ async def list_apps(as_json: bool) -> None:
 @coro
 async def upload_app(apk: str, as_json: bool, yes: bool) -> None:
     """Upload an APK to the workspace."""
-    await confirm_paid_action("Upload a workspace APK", yes=yes)
+    await confirm_paid_action(
+        "Upload a workspace APK",
+        yes=yes,
+        billing=STORAGE_BILLING,
+    )
     click.echo(f"Uploading {apk}…", err=True)
     item = await Workspace().upload_app(apk)
     if as_json:

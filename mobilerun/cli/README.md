@@ -39,9 +39,9 @@ mobilerun
 ├── mcp: install, uninstall, list
 ├── number: bind, code, countries, create, included, list, messages, release, send, status, unbind
 ├── plugins: list
-├── proxy: bind, buy, included, list, release, status
+├── proxy: bind, countries, create, included, list, release, status
 ├── skills: install, list, show, uninstall
-├── task: run, status, stop, trajectory
+├── task: list, run, status, stop, trajectory
 ├── webhook: delete, get, list, ping, register
 └── workspace: current, apps (list, remove, upload), files (download, list, rm, upload)
 ```
@@ -52,14 +52,11 @@ Cloud resources and agent runs can incur charges. Device commands select an expl
 device first, then a saved default or a discovered device; see [device commands](devices/README.md).
 Overwriting an existing credential requires an interactive confirmation.
 
-The CLI asks before buying a proxy (`proxy buy`), creating
-a number or mailbox that may rent (`number create`, `mailbox create`), sending SMS
-(`number send`), or resuming a metered device
-(`device cloud resume`). Explicit `--plan included_only` skips paid confirmation
-because it cannot rent. The prompt defaults to No, which cancels with exit
-status 1. API key permissions are selected when the key is created. `--yes` skips
-the confirmation prompt and is required for these chargeable operations in
-non-interactive shells. Destructive actions still require separate confirmation.
+The CLI confirms chargeable actions, including proxy, number and mailbox creation,
+SMS, tasks, uploads and metered phone create/resume. These prompts default to Yes;
+`--yes` skips them and is required in non-interactive shells. Number and mailbox
+`--plan included_only` also require confirmation, though they cannot rent.
+Destructive actions require separate confirmation and default to No.
 
 ## Contents
 
@@ -128,11 +125,9 @@ mobilerun mailbox included --json
 mobilerun mailbox create --plan rent
 ```
 
-Plans: `auto` uses included quota first; `included` never rents; `rent` always rents.
-`auto` and `rent` ask for confirmation because they can incur
-charges. `included` does not require paid confirmation. Pass `--yes` to approve
-without prompting; it is required in non-interactive shells when confirmation
-is needed. Exhausted included quota is not retried.
+Plans: `included` uses included capacity first, then paid checkout; `included_only`
+never rents; `rent` skips included capacity. All require confirmation or `--yes`
+in non-interactive shells. `included_only` fails when no included capacity remains.
 
 `mailbox status MAILBOX` shows its address and lifecycle state; `mailbox code
 MAILBOX` waits for a verification code. Create, status and release support `--json`.
@@ -156,11 +151,9 @@ mobilerun number bind NUMBER_ID DEVICE_ID
 mobilerun number unbind NUMBER_ID
 ```
 
-Plans: `auto` uses included quota first; `included` never rents; `rent` always rents.
-`auto` and `rent` ask for confirmation because they can incur
-charges. `included` does not require paid confirmation. Pass `--yes` to approve
-without prompting; it is required in non-interactive shells when confirmation
-is needed. Exhausted included quota is not retried.
+Plans: `included` uses included capacity first, then paid checkout; `included_only`
+never rents; `rent` skips included capacity. All require confirmation or `--yes`
+in non-interactive shells. `included_only` fails when no included capacity remains.
 Without `--country`, `number included` lists the remaining included quota for all
 countries. Interactive `number create` shows the included quota alongside each
 in-stock country; quota is a snapshot, not a reservation.
@@ -206,10 +199,10 @@ interactively or pass `--force`.
 `--yes` alone never authorizes replacement. Closing the CLI's borrowed connection
 leaves the phone and its proxy configured.
 
-`proxy buy --country de` **can incur charges** and requires consent. Use
-`proxy buy --country de --yes` to skip confirmation in automation.
+`proxy create --country de` **can incur charges** and requires consent. Use
+`proxy create --country de --yes` to skip confirmation in automation.
 `proxy release ID...` requires consent and can disconnect phones using those
-proxies. Buy, bind, list, status and release support `--json`; progress goes to
+proxies. Create, bind, list, status and release support `--json`; progress goes to
 stderr. `proxy included` is the menu shortcut for `proxy list --included`.
 
 See the [proxy extension](../core/proxy/README.md).
@@ -221,6 +214,7 @@ Sign in with `mobilerun account login` or set `MOBILERUN_API_KEY` first.
 
 ```sh
 mobilerun task run open settings --device PHONE_ID --model MODEL --no-vision --timeout 120 --yes
+mobilerun task list --status running --limit 20 --json
 mobilerun task status TASK_ID --json
 mobilerun task trajectory TASK_ID --out screenshots --json
 mobilerun task stop TASK_ID
@@ -233,7 +227,7 @@ in a terminal to select one. `--model`, `--vision/--no-vision`,
 optional; the API decides defaults and limits. The task ID goes to stderr;
 `--json` reserves stdout for the result.
 
-`status` shows the current state and available results. `stop` asks for
+`list` shows recent tasks and supports `--status`, `--limit`, and `--json`; the API does not expose a device filter. `status` shows the current state and available results. `stop` asks for
 confirmation in a terminal and requires `--yes` in automation. It reports
 whether a stop was requested or the task was already finished. `trajectory`
 shows recorded events and optionally downloads screenshots to `--out DIR`.

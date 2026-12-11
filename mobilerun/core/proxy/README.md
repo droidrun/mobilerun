@@ -38,6 +38,7 @@ async for entry in list_connect_proxies(included_only=True):
     print(entry.ref.id, entry.status)  # no endpoint or credentials
 
 rotating = await CloudRotatingProxy.select("de")  # reuse, never buy
+existing = CloudRotatingProxy("proxy-id")  # borrowed, never released on close
 status = await phone.proxy_status()
 if status.connected and status.protocol == "socks5" and status.reference:
     configured = ConnectProxyRef(status.reference)
@@ -51,9 +52,10 @@ residential proxy; it does not request Smart IP or provision implicitly.
 `CloudSocks5Proxy.from_url(...)` accepts a SOCKS5 URL with optional percent-encoded
 userinfo; the resolved core value holds credentials as `Secret`.
 
-`CloudFixedProxy.purchase(...)` and `CloudRotatingProxy.purchase(...)` **can
+Awaiting `CloudFixedProxy(country=...)` or `CloudRotatingProxy(country=...)` **can
 incur charges**. A successfully returned product owns the purchase; call its
 `close()` to release it. Close never clears a phone or releases a borrowed ID.
+Pass `keep=True` to retain newly created capacity on close.
 If purchase raises `PaymentRequired`, `await error.wait_until_paid(...)` returns
 the owned extension without another purchase.
 Use `purchase_connect_proxy(...)` for a persistent purchase and

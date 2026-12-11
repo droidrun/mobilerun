@@ -314,9 +314,8 @@ def test_task_passes_phone_to_operator_and_closes_proxy_last(
     proxy = SimpleNamespace(
         as_device_proxy=lambda: ref, close=AsyncMock(side_effect=close_proxy)
     )
-    rotating = SimpleNamespace(
-        select=AsyncMock(return_value=proxy), purchase=AsyncMock(return_value=proxy)
-    )
+    rotating = AsyncMock(return_value=proxy)
+    rotating.select = AsyncMock(return_value=proxy)
     if purchase:
         rotating.select.side_effect = LookupError("no capacity")
     monkeypatch.setattr(task_demo, "CloudRotatingProxy", rotating)
@@ -353,7 +352,7 @@ def test_task_passes_phone_to_operator_and_closes_proxy_last(
     assert run.create_cloud.await_args.kwargs["proxy"] == ref
     assert run.create_cloud.await_args.kwargs["keep"] is False
     assert run.create_cloud.await_args.kwargs["plan"] == "minute"
-    assert rotating.purchase.await_count == int(purchase)
+    assert rotating.await_count == int(purchase)
     proxy.close.assert_awaited_once()
     assert released == ([ref.id] if purchase else [])
 

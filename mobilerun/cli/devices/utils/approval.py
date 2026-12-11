@@ -22,14 +22,22 @@ def cli_hitl_gate(*, yes: bool = False) -> AsyncHitlGate:
             raise HitlDenied(
                 action, f"{label} requires interactive approval; pass --yes"
             )
-        warning = (
-            " (charges may apply)"
-            if action == "device.create_cloud" or args.get("may_be_charged") is True
+        may_be_charged = action == "device.create_cloud" or (
+            action == "device.resume" and args.get("may_be_charged") is True
+        )
+        billing = (
+            "\nPhone time uses included credits first, then prepaid credits and permitted paid overage."
+            if may_be_charged
             else ""
         )
-        if action == "device.uninstall_app":
-            warning = " (app data will be deleted)"
-        if not await confirm_prompt_async(f"Approve {label}{warning}?", default=False):
+        warning = (
+            " (app data will be deleted)" if action == "device.uninstall_app" else ""
+        )
+        if not await confirm_prompt_async(
+            f"Approve {label}{warning}?{billing}",
+            default=bool(billing)
+            and action in {"device.create_cloud", "device.resume"},
+        ):
             raise HitlDenied(action, "not approved")
         return True
 

@@ -128,7 +128,8 @@ def test_declined_create_does_not_create(
     )
     assert result.exit_code == 1
     prompt.assert_awaited_once_with(
-        "Approve device create cloud (charges may apply)?", default=False
+        "Approve device create cloud?\nPhone time uses included credits first, then prepaid credits and permitted paid overage.",
+        default=True,
     )
     fake_run.create_write.assert_not_awaited()
 
@@ -166,7 +167,7 @@ def test_interactive_proxy_picker(
     else:
         assert (
             result.exit_code != 0
-            and "No Connect proxy found. Buy one first: mobilerun proxy buy --country de"
+            and "No Connect proxy found. Create one first: mobilerun proxy create --country de"
             in result.stderr
         )
         picker.assert_not_awaited()
