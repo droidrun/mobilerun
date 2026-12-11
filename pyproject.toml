@@ -13,7 +13,7 @@ dependencies = [
     "opentelemetry-exporter-otlp-proto-http>=1.45.2",
     "opentelemetry-sdk>=1.45.2",
     "httpx>=0.27.0",
-    "filelock>=3.20.3",
+    "filelock>=4.3.0",
     "PyJWT[crypto]>=2.15.0",
     "llama-index-callbacks-arize-phoenix>=0.6.1",
     "llama-index-workflows>=2.16.0,<3.0.0",
@@ -98,7 +98,7 @@ packages = ["mobilerun"]
 mobilerun = "mobilerun.cli.main:cli"
 
 [tool.uv]
-override-dependencies = ["filelock>=4.2.1"]
+override-dependencies = ["filelock>=4.3.0"]
 
 [tool.ruff]
 line-length = 100
