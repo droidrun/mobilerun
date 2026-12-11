@@ -29,7 +29,7 @@
 
 ## What does a phone use agent do?
 
-Mobilerun is an open source mobile agent framework for real Android phones and iPhones, locally or in the cloud. Give a phone use agent a goal in plain language: it opens the app, reads the screen, and decides where to tap or what to type next. It can [test a shopping cart](#mobile-qa-with-a-cloud-agent) or [collect data from apps without an API](#mobile-scraping-check-prices-by-country). For repeat jobs, save a successful sequence of device actions as a [macro](#macros) and replay it without an LLM.
+Mobilerun is an open source framework for controlling real Android phones and iPhones, locally or in the cloud, built first for AI agents. Give a phone use agent a goal in plain language: it opens the app, reads the screen, and decides where to tap or what to type next. It can [test a shopping cart](#mobile-qa-with-a-cloud-agent) or [collect data from apps without an API](#mobile-scraping-check-prices-by-country). The same device API works without an LLM too: script taps and typing directly, or save a successful run as a [macro](#macros) and replay it.
 
 Start with [one phone](#connect-a-phone) or run the same workflow across a fleet of devices. Each cloud phone can have its own identity:
 
@@ -44,6 +44,8 @@ pip install mobilerun
 ```
 
 Requires Python 3.11–3.13. In a uv project: `uv add mobilerun`.
+
+To run a local AI agent on your phone, install the [`mobilerun-agents` add-on](#agent-tasks). It provides `mobilerun agent run`, formerly `mobilerun run`.
 
 ## MCP server for Android and iOS
 
@@ -189,7 +191,7 @@ The examples use a connected cloud phone. `DEVICE` is its cloud phone ID. Capabi
 | [Macros](#macros) | Replay a recorded run without an LLM. |
 | [Credentials](#credentials) | Type a saved password by name; the value stays out of the script. |
 | [Masking](#masking) | Hide saved secrets in screen views and recordings. |
-| [Agent tasks](#agent-tasks) | A hosted agent completes a goal written in plain language. |
+| [Agent tasks](#agent-tasks) | A local or hosted agent completes a goal written in plain language. |
 | [Phone numbers](#phone-numbers) and [mailboxes](#mailboxes) | Receive verification codes. |
 | [Proxies](#proxies) | Give a cloud phone an IP address and country. |
 | [Webhooks](#webhooks) | Send task results to a backend. |
@@ -296,7 +298,7 @@ finally:
 
 Masking is opt-in and has [limits](mobilerun/core/credentials/README.md#limits); `phone.screenshot()` always returns the raw screen.
 
-The following hosted resources need a [Mobilerun Cloud](https://cloud.mobilerun.ai) account. Included allowances are used first; paid rentals require checkout and usage may incur permitted overage. Python fragments that use `phone` assume a connected async phone. Wrap the fragments in a `try` block and close the handle even on errors:
+The local agent add-on does not need a Mobilerun Cloud account. Hosted tasks and cloud resources do. Included allowances are used first; paid rentals require checkout and usage may incur permitted overage. Python fragments that use `phone` assume a connected async phone. Wrap the fragments in a `try` block and close the handle even on errors:
 
 ```python
 from mobilerun_core import AsyncMobilerun
@@ -311,7 +313,11 @@ finally:
 
 ### Agent tasks
 
-Local agent runs use the separate `mobilerun-agents` package (`mobilerun agent run`).
+#### Local agent
+
+Local LLM agents live in the `mobilerun-agents` add-on (`pip install mobilerun-agents`). It provides `mobilerun agent run "goal"`, formerly `mobilerun run`. Support for state-of-the-art models such as Claude and GPT using the phone directly as an operator is coming next.
+
+#### Hosted agent
 
 Let an AI agent control an Android phone or iPhone by describing the outcome. The hosted agent works through the screens:
 
@@ -718,7 +724,7 @@ The framework itself sends no telemetry events. See [config](mobilerun/config/RE
 - **Is a physical phone required?** No. Start with a [local Android emulator](#local-phone) or a [cloud phone for AI agents](#cloud-phone-for-ai-agents).
 - **Does computer use for Android and iOS work the same way?** Both platforms use the same device interface, but supported actions vary. For a real iPhone, [connect an existing device](#connect-your-own-phone) or choose dedicated cloud hardware.
 - **How can a chat assistant act as a computer use agent for Android and iOS?** [Connect it over MCP](#mcp-server-for-android-and-ios) to let an LLM control an Android phone or iPhone from a prompt.
-- **Where does the agent run?** [Hosted tasks](#agent-tasks) run in Mobilerun Cloud and need a cloud account.
+- **Where does the agent run?** The [agent add-on](#agent-tasks) runs locally; hosted tasks run in Mobilerun Cloud and need a cloud account.
 - **Is it free?** The framework is [MIT-licensed](#license). Local device scripts need no model or cloud key. Cloud phones and hosted tasks use included credits first, then prepaid credits and permitted paid overage.
 
 ## Documentation
