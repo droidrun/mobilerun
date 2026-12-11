@@ -1,177 +1,265 @@
-"""
-Anonymous telemetry tracking using PostHog.
+"""Best-effort, lazy PostHog event capture."""
 
-This module handles opt-in telemetry collection to help improve Mobilerun.
-All data is anonymized, and telemetry can be disabled through the Mobilerun
-configuration or environment variables.
-"""
+from __future__ import annotations
 
-import asyncio
-import logging
+import atexit
 import os
+import stat
+import sys
+from collections.abc import Callable, Mapping
+from functools import lru_cache, partial
+from importlib import import_module
 from pathlib import Path
-from threading import Lock
+from threading import Event, Lock, Thread
+from time import monotonic
+from typing import TYPE_CHECKING, Any, ClassVar
 from uuid import UUID, uuid4
+from weakref import WeakSet
 
-from posthog import Posthog
+from filelock import FileLock
 
-from mobilerun.telemetry.events import TelemetryEvent
+from mobilerun.config.loader import ConfigLoader
+from mobilerun.config.settings import Settings, get_settings
+from mobilerun.models.context import JSONValue
 
-logger = logging.getLogger("mobilerun-telemetry")
-mobilerun_logger = logging.getLogger("mobilerun")
-
-PROJECT_API_KEY = "phc_XyD3HKIsetZeRkmnfaBughs8fXWYArSUFc30C0HmRiO"
-HOST = "https://eu.i.posthog.com"
-USER_ID_PATH = Path.home() / ".droidrun" / "user_id"
-RUN_ID = str(uuid4())
-
-TELEMETRY_ENABLED_MESSAGE = "Anonymized telemetry enabled. See https://docs.mobilerun.ai/v3/guides/telemetry for more information."
-TELEMETRY_DISABLED_MESSAGE = "🛑 Anonymized telemetry disabled. Telemetry can be controlled through Mobilerun configuration or the MOBILERUN_TELEMETRY_ENABLED environment variable."
-
-# Created lazily on first capture/flush. Constructing the PostHog client spawns
-# a consumer thread and registers a blocking atexit flush, which added ~5s to
-# the shutdown of EVERY command (incl. `mobilerun --help`) because importing
-# mobilerun imports this module. Deferring it keeps non-telemetry commands fast.
-_posthog: Posthog | None = None
-_posthog_lock = Lock()
+if TYPE_CHECKING:
+    from posthog import Posthog
 
 
-def _get_posthog() -> Posthog:
-    global _posthog
-    if _posthog is None:
-        with _posthog_lock:
-            if _posthog is None:
-                _posthog = Posthog(
-                    project_api_key=PROJECT_API_KEY,
-                    host=HOST,
-                    disable_geoip=False,
+class Telemetry:
+    """Queue anonymous events without affecting the caller on failure."""
+
+    _run_id: ClassVar[str] = str(uuid4())
+    _trackers: ClassVar[WeakSet[Telemetry]] = WeakSet()
+    _disabled_after_fork: ClassVar[bool] = False
+
+    def __init__(self) -> None:
+        self._client: Posthog | None = None
+        self._identity = ""
+        self._lock = Lock()
+        self._ready = Event()
+        self._ready.set()
+        self._cancel_initialization = False
+        self._trackers.add(self)
+
+    @classmethod
+    def _disabled(cls) -> bool:
+        return (
+            cls._disabled_after_fork
+            or Settings.parse_do_not_track(os.environ.get("DO_NOT_TRACK", ""))
+            or any(
+                (value := os.environ.get(name)) is not None
+                and value.strip().lower() not in {"true", "1", "yes", "y"}
+                for name in (
+                    "MOBILERUN_TELEMETRY_ENABLED",
+                    "DROIDRUN_TELEMETRY_ENABLED",
                 )
-    return _posthog
-
-
-def is_telemetry_enabled(*, config_enabled: bool = True) -> bool:
-    """
-    Check whether both configuration and environment policy enable telemetry.
-
-    Returns:
-        True when ``config_enabled`` is true and the telemetry
-        environment variable is true/1/yes/y (case-insensitive). Environment
-        policy defaults to enabled when the variable is unset.
-    """
-    telemetry_enabled = os.environ.get("MOBILERUN_TELEMETRY_ENABLED")
-    if telemetry_enabled is None:
-        telemetry_enabled = "true"
-    enabled = config_enabled and telemetry_enabled.lower() in ["true", "1", "yes", "y"]
-    logger.debug(f"Telemetry enabled: {enabled}")
-    return enabled
-
-
-def print_telemetry_message(*, config_enabled: bool = True) -> None:
-    """
-    Print telemetry status message to the logger.
-
-    Displays the effective status based on configuration and environment policy.
-    """
-    if is_telemetry_enabled(config_enabled=config_enabled):
-        mobilerun_logger.debug(TELEMETRY_ENABLED_MESSAGE)
-
-    else:
-        mobilerun_logger.debug(TELEMETRY_DISABLED_MESSAGE)
-
-
-# Print telemetry message on import
-print_telemetry_message()
-
-
-def _is_valid_uuid(value: str) -> bool:
-    """Check if string is a valid UUID format."""
-    try:
-        UUID(value)
-        return True
-    except (ValueError, AttributeError):
-        return False
-
-
-def get_user_id() -> str:
-    """
-    Get or create persistent anonymous user ID.
-
-    The user ID is stored in ~/.droidrun/user_id and persists across sessions.
-    If the file doesn't exist or contains an invalid UUID, a new one is generated.
-
-    Returns:
-        User UUID string, or "unknown" if an error occurs.
-    """
-    try:
-        # Ensure directory exists
-        USER_ID_PATH.parent.mkdir(parents=True, exist_ok=True)
-
-        # Read existing ID if valid
-        if USER_ID_PATH.exists():
-            user_id = USER_ID_PATH.read_text().strip()
-
-            # Validate UUID format
-            if user_id and _is_valid_uuid(user_id):
-                logger.debug(f"User ID: {user_id}")
-                return user_id
-            else:
-                logger.debug(f"Invalid user ID found in {USER_ID_PATH}, regenerating")
-
-        # Generate new UUID (file missing or invalid)
-        user_id = str(uuid4())
-        USER_ID_PATH.write_text(user_id)
-        logger.debug(f"Generated new user ID: {user_id}")
-        return user_id
-
-    except Exception as e:
-        logger.error(f"Error getting user ID: {e}")
-        return "unknown"
-
-
-def capture(
-    event: TelemetryEvent,
-    user_id: str | None = None,
-    *,
-    config_enabled: bool = True,
-) -> None:
-    """
-    Capture and send a telemetry event to PostHog.
-
-    Args:
-        event: Telemetry event to capture (must be a TelemetryEvent subclass)
-        user_id: Optional user ID to use instead of the default persistent ID
-        config_enabled: Whether telemetry is enabled in Mobilerun configuration
-
-    Note:
-        This function is a no-op if telemetry is disabled.
-    """
-    if not is_telemetry_enabled(config_enabled=config_enabled):
-        logger.debug(f"Telemetry disabled, skipping capture of {event}")
-        return
-
-    try:
-        event_name = type(event).__name__
-        event_data = event.model_dump()
-        properties = {
-            "run_id": RUN_ID,
-            **event_data,
-        }
-
-        _get_posthog().capture(
-            event_name, distinct_id=user_id or get_user_id(), properties=properties
+            )
+            or cls._config_disabled()
         )
-        logger.debug(f"Captured event: {event_name} with properties: {event}")
-    except Exception as e:
-        logger.error(f"Error capturing event: {e}")
 
+    @classmethod
+    def _config_disabled(cls) -> bool:
+        try:
+            path, _ = ConfigLoader.resolve_path()
+            metadata = path.stat()
+            if not stat.S_ISREG(metadata.st_mode):
+                return False
+            return cls._read_config_disabled(
+                path,
+                metadata.st_mtime_ns,
+                metadata.st_ctime_ns,
+                metadata.st_size,
+                metadata.st_ino,
+            )
+        except Exception:
+            return False
 
-async def flush(*, config_enabled: bool = True) -> None:
-    try:
-        if not is_telemetry_enabled(config_enabled=config_enabled) or _posthog is None:
+    @staticmethod
+    @lru_cache(maxsize=16)
+    def _read_config_disabled(
+        path: Path, mtime: int, ctime: int, size: int, inode: int
+    ) -> bool:
+        # Read errors may be transient: let them reach the uncached caller.
+        text = path.read_text(encoding="utf-8")
+        try:
+            data = ConfigLoader.parse_yaml(text)
+            telemetry = data.get("telemetry") if isinstance(data, dict) else None
+            return isinstance(telemetry, dict) and telemetry.get("enabled") is False
+        except Exception:
+            return False
+
+    def capture(
+        self,
+        event: str,
+        properties: Mapping[str, JSONValue] | None = None,
+    ) -> None:
+        """Queue an event with JSON-serializable properties, unless disabled."""
+        try:
+            if self._disabled():
+                self._discard()
+                return
+            if not self._lock.acquire(blocking=False):
+                return
+            try:
+                if not self._ready.is_set():
+                    return
+                payload = {"run_id": self._run_id, **(properties or {})}
+                client = self._client
+                identity = self._identity
+                if client is None:
+                    self._cancel_initialization = False
+                    self._ready.clear()
+            finally:
+                self._lock.release()
+            if client is None:
+                try:
+                    Thread(
+                        target=self._initialize, args=(event, payload), daemon=True
+                    ).start()
+                except Exception:
+                    self._ready.set()
+            elif not self._disabled():
+                client.capture(event, distinct_id=identity, properties=payload)
+        except Exception:
             return
 
-        await asyncio.wait_for(asyncio.to_thread(_posthog.flush), timeout=10)
-    except asyncio.TimeoutError:
-        logger.warning("PostHog flush timed out after 10 seconds")
-    except Exception as e:
-        logger.error(f"Error flushing data: {e}")
+    def _initialize(self, event: str, payload: dict[str, JSONValue]) -> None:
+        try:
+            if self._disabled():
+                return
+            posthog = import_module("posthog")
+            if self._disabled():
+                return
+            settings = get_settings()
+            client = posthog.Posthog(
+                settings.MOBILERUN_POSTHOG_PROJECT_API_KEY,
+                host=settings.MOBILERUN_POSTHOG_HOST,
+                send=False,
+                flush_interval=settings.MOBILERUN_TELEMETRY_FLUSH_INTERVAL,
+                timeout=settings.MOBILERUN_TELEMETRY_REQUEST_TIMEOUT,
+                max_retries=0,
+            )
+            path = settings.MOBILERUN_USER_CONFIG_DIR / "user_id"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with FileLock(str(path) + ".lock", timeout=0):
+                try:
+                    identity = str(UUID(path.read_text().strip()))
+                except (FileNotFoundError, ValueError):
+                    try:
+                        legacy_path = Path.home() / ".droidrun" / "user_id"
+                        identity = str(UUID(legacy_path.read_text().strip()))
+                    except (OSError, ValueError):
+                        identity = str(uuid4())
+                    path.write_text(identity)
+
+            with self._lock:
+                if self._cancel_initialization or self._disabled():
+                    return
+                self._identity = identity
+                self._client = client
+            # With send=False the SDK builds its daemon consumer without starting it
+            # or registering an unbounded atexit join. Guard uploads before starting it.
+            client.send = True
+            for consumer in client.consumers:
+                consumer.request = partial(self._request, client, consumer.request)
+                consumer.start()
+            if not self._disabled():
+                client.capture(event, distinct_id=identity, properties=payload)
+        except Exception:
+            pass
+        finally:
+            self._ready.set()
+
+    def _request(
+        self, client: Posthog, send: Callable[[list[Any]], None], batch: list[Any]
+    ) -> None:
+        if self._client is client and not self._disabled():
+            send(batch)
+
+    def _discard(self) -> None:
+        if not self._lock.acquire(blocking=False):
+            return
+        try:
+            client = self._client
+            self._client = None
+            self._cancel_initialization = True
+        finally:
+            self._lock.release()
+        if client is not None:
+            for consumer in client.consumers or ():
+                consumer.pause()
+
+    def flush(self, timeout: float) -> None:
+        """Wait at most timeout seconds for queued events to flush."""
+        try:
+            if self._disabled():
+                self._discard()
+                return
+            deadline = monotonic() + max(0.0, timeout)
+            if not self._ready.wait(max(0.0, deadline - monotonic())):
+                return
+            client = self._client
+            if client is not None:
+                # The SDK's flush uses Queue.join(), which has no timeout.
+                queue = client.queue
+                done = queue.all_tasks_done
+                if done.acquire(timeout=max(0.0, deadline - monotonic())):
+                    try:
+                        done.wait_for(
+                            lambda: not queue.unfinished_tasks,
+                            timeout=max(0.0, deadline - monotonic()),
+                        )
+                    finally:
+                        done.release()
+        except Exception:
+            pass
+
+    @classmethod
+    def _after_fork(cls) -> None:
+        cls._run_id = str(uuid4())
+        for tracker in list(cls._trackers):
+            if not tracker._ready.is_set():
+                # The vanished worker may hold a Python import lock. Even a
+                # newly constructed tracker in the child must not import PostHog.
+                cls._disabled_after_fork = True
+            tracker._client = None
+            tracker._lock = Lock()
+            tracker._ready = Event()
+            tracker._ready.set()
+            tracker._cancel_initialization = False
+
+        # PostHog shares HTTP pools across clients. Replace the sessions without
+        # closing them: close() could acquire a lock held by a vanished thread.
+        # Do not import the SDK here if the parent never used it.
+        request = sys.modules.get("posthog.request")
+        if request is not None and hasattr(request, "_session"):
+            state = vars(request)
+            options = state.get("_socket_options")
+            state["_session"] = state["_build_session"](options)
+            if "_capture_session" in state:
+                state["_flags_session"] = state["_build_no_retry_session"](options)
+                state["_capture_session"] = state["_build_no_retry_session"](options)
+            else:  # Older SDKs use the general pool for capture.
+                state["_flags_session"] = state["_build_flags_session"](options)
+
+    @classmethod
+    def _flush_at_exit(cls) -> None:
+        try:
+            if cls._disabled():
+                for tracker in list(cls._trackers):
+                    tracker._discard()
+                return
+            deadline = monotonic() + get_settings().MOBILERUN_TELEMETRY_EXIT_TIMEOUT
+            for tracker in list(cls._trackers):
+                tracker.flush(max(0.0, deadline - monotonic()))
+        except Exception:
+            pass
+
+
+_default = Telemetry()
+capture = _default.capture
+flush = _default.flush
+atexit.register(Telemetry._flush_at_exit)
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=Telemetry._after_fork)

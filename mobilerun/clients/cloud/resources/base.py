@@ -1,0 +1,56 @@
+"""Connection ownership and the SDK error boundary for account resources."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from mobilerun_sdk import AsyncMobilerun
+
+
+class CloudResource:
+    """Bind authorization and connection settings once; never close a borrowed SDK."""
+
+    def __init__(
+        self,
+        *,
+        client: AsyncMobilerun | None = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
+    ) -> None:
+        self._sdk = client
+        self._api_key = api_key
+        self._base_url = base_url
+
+    @staticmethod
+    @contextmanager
+    def _errors(
+        key: str | None = None, *, label: str = "Cloud request"
+    ) -> Iterator[None]:
+        import httpx
+        from mobilerun_sdk import APIError
+
+        from mobilerun.clients.cloud.transport.error_mapper import CloudErrorMapper
+
+        try:
+            yield
+        except (APIError, httpx.HTTPError, httpx.InvalidURL) as exc:
+            failure = CloudErrorMapper.from_exception(exc, key, label=label)
+        else:
+            return
+        try:
+            raise failure from None
+        finally:
+            # contextlib throws the original into this generator, so Python
+            # can still set its implicit context outside the except block.
+            failure.__context__ = None
+
+    @asynccontextmanager
+    async def _request(self, key: str) -> AsyncIterator[AsyncMobilerun]:
+        from mobilerun.clients.cloud.transport.client import use_cloud_client
+
+        async with use_cloud_client(self._sdk, self._api_key, self._base_url) as sdk:
+            with self._errors(key):
+                yield sdk

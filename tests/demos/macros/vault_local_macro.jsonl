@@ -1,0 +1,2 @@
+{"schema_version":3,"i":1,"action":"tap","args":{"x":500,"y":235}}
+{"schema_version":3,"i":2,"action":"extension_call","args":{"name":"vault.type_secret","arguments":{"name":"googleuberaccount","field":"password"}}}
