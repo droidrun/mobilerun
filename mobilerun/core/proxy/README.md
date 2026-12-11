@@ -66,6 +66,14 @@ For raw SDK responses and individual catalogue pages, use the
 [bound Proxies adapter](../../clients/cloud/README.md). Prefer the account
 functions above when you only need product details without credentials.
 
+## CLI proxy types
+
+`mobilerun proxy create --type` accepts:
+
+- `residential` — residential proxy.
+- `dedicated_residential` — dedicated residential proxy with a fixed IP.
+- `mobile` — mobile proxy.
+
 | File | Purpose |
 | --- | --- |
 | `base.py` | Core value conversion and three device tools |
