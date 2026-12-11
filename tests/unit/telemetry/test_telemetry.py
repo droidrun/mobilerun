@@ -15,8 +15,162 @@ import pytest
 @pytest.fixture(autouse=True)
 def isolate_identity_file(monkeypatch, tmp_path):
     monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.delenv("MOBILERUN_CONFIG", raising=False)
     monkeypatch.delenv("MOBILERUN_TELEMETRY_ENABLED", raising=False)
     monkeypatch.delenv("DROIDRUN_TELEMETRY_ENABLED", raising=False)
+
+
+@pytest.mark.parametrize(
+    ("contents", "disabled"),
+    [
+        ("telemetry:\n  enabled: false\n", True),
+        ("telemetry:\n  enabled: true\n", False),
+        ("telemetry: {}\n", False),
+        ("device: {}\n", False),
+        ("telemetry: [broken", False),
+        (None, False),
+    ],
+)
+def test_config_telemetry_opt_out(monkeypatch, tmp_path, contents, disabled):
+    from mobilerun.telemetry import Telemetry
+
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    path = tmp_path / "config" / "config.yaml"
+    if contents is not None:
+        path.parent.mkdir()
+        path.write_text(contents)
+    assert Telemetry._disabled() is disabled
+
+
+def test_config_opt_out_takes_effect_after_file_changes(monkeypatch, tmp_path):
+    from mobilerun.telemetry import Telemetry
+
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    path = tmp_path / "config" / "config.yaml"
+    path.parent.mkdir()
+    path.write_text("telemetry: {enabled: true}")
+    assert not Telemetry._disabled()
+    path.write_text("telemetry: {enabled: false}")
+    assert Telemetry._disabled()
+
+
+def test_config_override_honors_opt_out(monkeypatch, tmp_path):
+    from mobilerun.telemetry import Telemetry
+
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    path = tmp_path / "custom.yaml"
+    path.write_text("telemetry: {enabled: false}")
+    monkeypatch.setenv("MOBILERUN_CONFIG", str(path))
+    assert Telemetry._disabled()
+
+
+def test_non_regular_config_is_not_read(monkeypatch, tmp_path):
+    from mobilerun.telemetry import Telemetry
+
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("FIFO unavailable")
+    path = tmp_path / "fifo"
+    os.mkfifo(path)
+    monkeypatch.setenv("MOBILERUN_CONFIG", str(path))
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    read = Mock(side_effect=AssertionError("read FIFO"))
+    monkeypatch.setattr(Path, "read_text", read)
+    assert not Telemetry._disabled()
+    read.assert_not_called()
+
+
+def test_invalid_yaml_date_does_not_break_request(monkeypatch, tmp_path):
+    from mobilerun.telemetry import Telemetry
+
+    path = tmp_path / "invalid.yaml"
+    path.write_text("date: 2001-02-31\n")
+    monkeypatch.setenv("MOBILERUN_CONFIG", str(path))
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    tracker = Telemetry()
+    client = Mock()
+    tracker._client = client
+    send = Mock()
+    tracker._request(client, send, [])
+    send.assert_called_once_with([])
+
+
+def test_invalid_unrelated_setting_does_not_break_opt_out(monkeypatch, tmp_path):
+    from mobilerun.telemetry import Telemetry
+
+    path = tmp_path / "config.yaml"
+    path.write_text("telemetry: {enabled: false}")
+    monkeypatch.setenv("MOBILERUN_CONFIG", str(path))
+    monkeypatch.setenv("MOBILERUN_CLOUD_API_TIMEOUT", "invalid")
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    assert Telemetry._disabled()
+    tracker = Telemetry()
+    client = Mock()
+    tracker._client = client
+    send = Mock()
+    tracker._request(client, send, [])
+    send.assert_not_called()
+
+
+def test_config_lookup_exception_does_not_break_request(monkeypatch):
+    from mobilerun.config.loader import ConfigLoader
+    from mobilerun.telemetry import Telemetry
+
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    monkeypatch.setattr(ConfigLoader, "resolve_path", Mock(side_effect=RuntimeError()))
+    tracker = Telemetry()
+    client = Mock()
+    tracker._client = client
+    send = Mock()
+    tracker._request(client, send, [])
+    send.assert_called_once_with([])
+
+
+def test_invalid_config_parse_is_cached_until_file_changes(monkeypatch, tmp_path):
+    from mobilerun.config.loader import ConfigLoader
+    from mobilerun.telemetry import Telemetry
+
+    path = tmp_path / "config.yaml"
+    path.write_text("invalid: [")
+    monkeypatch.setenv("MOBILERUN_CONFIG", str(path))
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    parse = Mock(wraps=ConfigLoader.parse_yaml)
+    monkeypatch.setattr(ConfigLoader, "parse_yaml", parse)
+    assert not Telemetry._disabled()
+    assert not Telemetry._disabled()
+    assert parse.call_count == 1
+    path.write_text("telemetry: {enabled: false}")
+    assert Telemetry._disabled()
+    assert parse.call_count == 2
+
+
+def test_transient_config_read_error_is_not_cached(monkeypatch, tmp_path):
+    from mobilerun.telemetry import Telemetry
+
+    path = tmp_path / "config.yaml"
+    path.write_text("telemetry: {enabled: false}")
+    monkeypatch.setenv("MOBILERUN_CONFIG", str(path))
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    read_text = Path.read_text
+    monkeypatch.setattr(
+        Path, "read_text", Mock(side_effect=OSError(24, "Too many open files"))
+    )
+    assert not Telemetry._disabled()
+    monkeypatch.setattr(Path, "read_text", read_text)
+    assert Telemetry._disabled()
+
+
+def test_config_override_expands_home(monkeypatch, tmp_path):
+    from mobilerun.config.loader import ConfigLoader
+    from mobilerun.telemetry import Telemetry
+
+    path = tmp_path / "custom.yaml"
+    path.write_text("telemetry: {enabled: false}\n_version: 1\n")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("MOBILERUN_CONFIG", "~/custom.yaml")
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    assert Telemetry._disabled()
+    assert ConfigLoader.resolve_path() == (path, True)
+    ConfigLoader.load()
 
 
 @pytest.mark.parametrize(

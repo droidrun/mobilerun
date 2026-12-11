@@ -41,6 +41,11 @@ owns its event schemas and sends:
 Set `DO_NOT_TRACK=1` to opt out of these events. The legacy
 `MOBILERUN_TELEMETRY_ENABLED=false` and `DROIDRUN_TELEMETRY_ENABLED=false`
 opt-outs are also honored.
+An existing `config.yaml` with `telemetry: {enabled: false}` also opts out.
+The configured `MOBILERUN_CONFIG` path takes precedence over the default user
+config file. Missing, unreadable, malformed or non-regular files provide no
+config-file opt-out; environment-variable opt-outs still apply. The tracker
+only inspects this key, not the validity of unrelated configuration fields.
 
 | File | Purpose |
 | --- | --- |

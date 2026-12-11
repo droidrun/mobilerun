@@ -15,7 +15,7 @@ from typing import Any, ClassVar, Generic, TypeVar
 import yaml  # type: ignore[import-untyped, unused-ignore]
 from filelock import FileLock
 
-from mobilerun.config.settings import get_settings
+from mobilerun.config.settings import Settings
 from mobilerun.errors.base import ConfigError
 
 T = TypeVar("T")
@@ -59,11 +59,25 @@ class ConfigFile(ABC, Generic[T]):
 
     @classmethod
     def get_user_config_dir(cls) -> Path:
-        return get_settings().MOBILERUN_USER_CONFIG_DIR
+        directory = os.environ.get("MOBILERUN_USER_CONFIG_DIR")
+        return (
+            Path(directory) if directory is not None else Settings._default_config_dir()
+        )
 
     @classmethod
     def get_user_config_path(cls) -> Path:
         return cls.get_user_config_dir() / cls.CONFIG_FILE
+
+    @classmethod
+    def resolve_path(cls, config_path: str | None = None) -> tuple[Path, bool]:
+        """Select a path without I/O; flag whether it was explicitly selected."""
+        env_path = os.environ.get("MOBILERUN_CONFIG") if cls.USE_ENV_PATH else None
+        selected = config_path or (env_path if env_path and env_path.strip() else None)
+        return (
+            (Path(selected).expanduser(), True)
+            if selected
+            else (cls.get_user_config_path(), False)
+        )
 
     @classmethod
     @contextmanager
@@ -79,19 +93,14 @@ class ConfigFile(ABC, Generic[T]):
     def load(cls, config_path: str | None = None) -> T:
         """Resolve an explicit path, contextual override, opt-in env path, or user file."""
         if config_path:
-            return cls._load_user_config(Path(config_path))
+            return cls._load_user_config(cls.resolve_path(config_path)[0])
 
         if config_path is None and (config := cls._override.get()) is not None:
             return config
 
-        if cls.USE_ENV_PATH:
-            env_config = get_settings().MOBILERUN_CONFIG
-            if env_config and env_config.strip():
-                return cls._load_user_config(Path(env_config))
+        user_config_path, selected = cls.resolve_path()
 
-        user_config_path = cls.get_user_config_path()
-
-        if user_config_path.exists():
+        if selected or user_config_path.exists():
             return cls._load_user_config(user_config_path)
 
         config = cls.config_type()
@@ -170,9 +179,7 @@ class ConfigFile(ABC, Generic[T]):
         cls, edit: Callable[[T], None], *, config_path: str | None = None
     ) -> Path:
         """Edit the configured user file under an interprocess lock."""
-        env_path = get_settings().MOBILERUN_CONFIG if cls.USE_ENV_PATH else None
-        selected = config_path or (env_path if env_path and env_path.strip() else None)
-        path = Path(selected) if selected else cls.get_user_config_path()
+        path, selected = cls.resolve_path(config_path)
         with cls._lock(path.resolve()):
             if selected or path.exists():
                 config = cls._load_user_config(path, edit=edit)

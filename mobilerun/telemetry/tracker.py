@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import atexit
 import os
+import stat
 import sys
 from collections.abc import Callable, Mapping
-from functools import partial
+from functools import lru_cache, partial
 from importlib import import_module
 from pathlib import Path
 from threading import Event, Lock, Thread
@@ -17,6 +18,7 @@ from weakref import WeakSet
 
 from filelock import FileLock
 
+from mobilerun.config.loader import ConfigLoader
 from mobilerun.config.settings import Settings, get_settings
 from mobilerun.models.context import JSONValue
 
@@ -53,7 +55,39 @@ class Telemetry:
                     "DROIDRUN_TELEMETRY_ENABLED",
                 )
             )
+            or cls._config_disabled()
         )
+
+    @classmethod
+    def _config_disabled(cls) -> bool:
+        try:
+            path, _ = ConfigLoader.resolve_path()
+            metadata = path.stat()
+            if not stat.S_ISREG(metadata.st_mode):
+                return False
+            return cls._read_config_disabled(
+                path,
+                metadata.st_mtime_ns,
+                metadata.st_ctime_ns,
+                metadata.st_size,
+                metadata.st_ino,
+            )
+        except Exception:
+            return False
+
+    @staticmethod
+    @lru_cache(maxsize=16)
+    def _read_config_disabled(
+        path: Path, mtime: int, ctime: int, size: int, inode: int
+    ) -> bool:
+        # Read errors may be transient: let them reach the uncached caller.
+        text = path.read_text(encoding="utf-8")
+        try:
+            data = ConfigLoader.parse_yaml(text)
+            telemetry = data.get("telemetry") if isinstance(data, dict) else None
+            return isinstance(telemetry, dict) and telemetry.get("enabled") is False
+        except Exception:
+            return False
 
     def capture(
         self,
