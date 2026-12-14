@@ -1,6 +1,16 @@
 # Changelog
 
-## 1.0.0 (unreleased)
+## 1.0.1
+
+### Breaking / Removed
+
+- Cloud mailbox, phone number, credential and proxy extensions now accept only
+  `client=` for connection configuration. Replace `api_key=` or `base_url=`
+  with a caller-owned `mobilerun_sdk.AsyncMobilerun` client; close that client yourself.
+  A client you build does not read `MOBILERUN_CLOUD_BASE_URL` or the saved login;
+  pass `api_key=` and `base_url=` to it explicitly.
+
+## 1.0.0
 
 ### Added
 
@@ -17,12 +27,6 @@
 - `ToolInvocationError.code` identifies a failure using its stable cloud error code when available, otherwise its exception class name; it never includes the exception message.
 
 ### Breaking / Removed
-
-- Cloud mailbox, phone number, credential and proxy extensions now accept only
-  `client=` for connection configuration. Replace `api_key=` or `base_url=`
-  with a caller-owned `mobilerun_sdk.AsyncMobilerun` client; close that client yourself.
-  A client you build does not read `MOBILERUN_CLOUD_BASE_URL` or the saved login;
-  pass `api_key=` and `base_url=` to it explicitly.
 
 - `number create` and `mailbox create` with `--plan included_only` now require `--yes` in non-interactive shells.
 
