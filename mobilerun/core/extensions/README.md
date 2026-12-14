@@ -1,5 +1,32 @@
 # Extensions
 
+Extensions provide reusable tools and context for operators.
+
+## Cloud connections
+
+Cloud mailbox, phone number, credential and proxy extensions accept one optional
+connection argument, `client`. For an explicit account, create and close the
+client yourself:
+
+```python
+from mobilerun_sdk import AsyncMobilerun
+from mobilerun.core.credentials import CloudCredentials
+
+async with AsyncMobilerun(api_key="your-api-key", base_url="https://api.example/v1") as client:
+    vault = CloudCredentials(client=client)
+    try:
+        entries = await vault.list()
+    finally:
+        await vault.close()  # does not close client
+```
+
+Without `client`, cloud extensions resolve `MOBILERUN_API_KEY` first, then the
+saved account login, and close clients they create. Configure their default
+URL with `MOBILERUN_CLOUD_BASE_URL`.
+
+A `mobilerun_sdk.AsyncMobilerun` client you build yourself does not read `MOBILERUN_CLOUD_BASE_URL` or
+the saved login. Pass `api_key=` and `base_url=` to it explicitly.
+
 ## Build and record an extension
 
 ```python

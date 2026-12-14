@@ -6,6 +6,7 @@ from typing import Protocol, TypedDict, TypeVar
 from mobilerun_core import ConnectProxyRef
 
 from mobilerun.clients.cloud.resources.proxies import BuyParams, Proxies
+from mobilerun.clients.cloud.transport.client import AsyncMobilerun
 from mobilerun.errors.cloud import CloudAPIError, PaymentRequired
 from mobilerun.models.checkout import CheckoutCallback
 from mobilerun.models.proxy import ProxyProduct, ProxyProductType
@@ -68,6 +69,7 @@ async def list_connect_proxies(
     included_only: bool = False,
     country: str | None = None,
     proxy_type: ProxyProductType | None = None,
+    client: AsyncMobilerun | None = None,
 ) -> AsyncIterator[ProxyProduct]:
     """Stream credential-free account products across all catalogue pages."""
     filters: _CatalogueFilters = {}
@@ -76,7 +78,7 @@ async def list_connect_proxies(
     if proxy_type is not None:
         filters["type"] = [proxy_type]
 
-    proxies = Proxies()
+    proxies = Proxies(client=client)
     page = 1
     while True:
         result = await _account_call(
@@ -94,22 +96,27 @@ async def list_connect_proxies(
         page += 1
 
 
-async def get_connect_proxy(id: str) -> ProxyProduct:
+async def get_connect_proxy(
+    id: str, *, client: AsyncMobilerun | None = None
+) -> ProxyProduct:
     """Read account product status, not the proxy status of a phone."""
     ref = ConnectProxyRef(id)
-    return _product(await _account_call(Proxies().retrieve(ref.id)))
+    return _product(await _account_call(Proxies(client=client).retrieve(ref.id)))
 
 
-async def release_connect_proxy(id: str) -> None:
+async def release_connect_proxy(
+    id: str, *, client: AsyncMobilerun | None = None
+) -> None:
     """Explicitly release an account proxy, including a caller-supplied ID."""
     ref = ConnectProxyRef(id)
-    await _account_call(Proxies().cancel(ref.id))
+    await _account_call(Proxies(client=client).cancel(ref.id))
 
 
 async def purchase_connect_proxy(
     country: str,
     *,
     proxy_type: ProxyProductType = "residential",
+    client: AsyncMobilerun | None = None,
     product_name: str | None = None,
     checkout: CheckoutMode = "error",
     payment_timeout: float = 600,
@@ -124,7 +131,7 @@ async def purchase_connect_proxy(
         params["name"] = product_name
     try:
         result = await _account_call(
-            Proxies().buy(
+            Proxies(client=client).buy(
                 _country(country),
                 type=proxy_type,
                 checkout=checkout,

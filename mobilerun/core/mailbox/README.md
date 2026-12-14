@@ -4,6 +4,9 @@
 
 A cloud mailbox receives email and extracts codes without a phone.
 
+`CloudMailbox` and its `list` and `included_available` classmethods accept a
+caller-owned [cloud client](../extensions/README.md#cloud-connections).
+
 Creating a mailbox may incur charges. This waits for an email sent to its address.
 
 ```python

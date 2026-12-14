@@ -16,6 +16,7 @@ from mobilerun.clients.cloud.resources.mailboxes import (
     Mailboxes,
     MessageItem,
 )
+from mobilerun.clients.cloud.transport.client import AsyncMobilerun
 from mobilerun.core.extensions import function
 from mobilerun.core.mailbox.base import Mailbox
 from mobilerun.errors import ExtensionClosed, PaymentRequired
@@ -43,18 +44,13 @@ class CloudMailbox(Mailbox):
         payment_timeout: float = 600,
         ready_timeout: float = 60,
         name: str | None = None,
-        **connection: Any,
+        client: AsyncMobilerun | None = None,
     ) -> None:
         super().__init__(name=name)
-        unknown = connection.keys() - {"client", "api_key", "base_url"}
-        if unknown:
-            raise TypeError(
-                f"Unexpected connection options: {', '.join(sorted(unknown))}"
-            )
         if mailbox_id == "":
             raise ValueError("Resource id must not be empty")
         self._id = mailbox_id
-        self._mailboxes = Mailboxes(**connection)
+        self._mailboxes = Mailboxes(client=client)
         self._billing_preference = billing_preference
         self._label = label
         self._keep = keep
@@ -186,16 +182,18 @@ class CloudMailbox(Mailbox):
         return (ContextItem(self.name, "mailbox", {"address": self.address}),)
 
     @classmethod
-    async def included_available(cls, **connection: Any) -> int | None:
+    async def included_available(
+        cls, *, client: AsyncMobilerun | None = None
+    ) -> int | None:
         """Return a capacity snapshot (None if unlimited), not a reservation."""
-        data = (await Mailboxes(**connection).capacity()).data
+        data = (await Mailboxes(client=client).capacity()).data
         return 0 if data.status == "not_included" else data.remaining
 
     @classmethod
-    async def list(cls, **connection: Any) -> builtins.list[Self]:
+    async def list(cls, *, client: AsyncMobilerun | None = None) -> builtins.list[Self]:
         result = []
-        for item in await Mailboxes(**connection).list():
-            mailbox = cls(item.id, **connection)
+        for item in await Mailboxes(client=client).list():
+            mailbox = cls(item.id, client=client)
             mailbox._address = item.address
             result.append(mailbox)
         return result

@@ -702,7 +702,7 @@ def test_cloud_slug_mapping_and_1password_metadata(monkeypatch):
     monkeypatch.setattr(cloud.Vault, "list_package", listed)
 
     async def run():
-        vault = cloud.CloudCredentials(api_key="fake")
+        vault = cloud.CloudCredentials(client=SimpleNamespace())
         try:
             first = await vault.list()
             assert first[0]["package"] == "com-ubercab"

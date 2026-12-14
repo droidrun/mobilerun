@@ -97,7 +97,8 @@ def test_cloud_paginated_cached_and_login_key(monkeypatch):
     monkeypatch.setattr(
         transport.LoginStore, "resolve_api_key", lambda self: "fake-login-key"
     )
-    provider = CloudCredentials(base_url="https://fake.invalid")
+    monkeypatch.setenv("MOBILERUN_CLOUD_BASE_URL", "https://fake.invalid")
+    provider = CloudCredentials()
 
     async def run():
         assert len(await provider.list()) == 2

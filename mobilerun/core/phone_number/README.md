@@ -2,6 +2,10 @@
 
 A cloud number receives SMS and can attach to a compatible cloud phone.
 
+`CloudPhoneNumber` and its `list` and `included_available` classmethods accept a
+caller-owned [cloud client](../extensions/README.md#cloud-connections), including
+for device attachment.
+
 ## Quick example
 
 Creating a number may incur charges. This waits for an SMS sent to the new number.

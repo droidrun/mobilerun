@@ -8,6 +8,7 @@ from mobilerun_core import AsyncDevice, ConnectProxyRef
 
 from mobilerun.clients.cloud.billing.checkout import PaymentFlow
 from mobilerun.clients.cloud.resources.proxies import Proxies
+from mobilerun.clients.cloud.transport.client import AsyncMobilerun
 from mobilerun.core.proxy.account import (
     _account_call,
     purchase_connect_proxy,
@@ -30,6 +31,7 @@ class CloudFixedProxy(Proxy[ConnectProxyRef]):
         ref: str | ConnectProxyRef | None = None,
         *,
         country: str | None = None,
+        client: AsyncMobilerun | None = None,
         device: AsyncDevice | None = None,
         name: str | None = None,
         product_name: str | None = None,
@@ -44,6 +46,7 @@ class CloudFixedProxy(Proxy[ConnectProxyRef]):
         super().__init__(value or ConnectProxyRef("pending"), device=device, name=name)
         self._has_ref = value is not None
         self._country = country
+        self._client = client
         self._product_name = product_name
         self._keep = keep
         self._checkout = checkout
@@ -111,6 +114,7 @@ class CloudFixedProxy(Proxy[ConnectProxyRef]):
             try:
                 product = await purchase_connect_proxy(
                     self._country,
+                    client=self._client,
                     proxy_type=self._purchase_type,
                     product_name=self._product_name,
                     checkout=self._checkout,
@@ -133,7 +137,7 @@ class CloudFixedProxy(Proxy[ConnectProxyRef]):
         self._has_ref = self._owned = True
 
     async def _payment_state(self) -> PaymentSnapshot:
-        data = await _account_call(Proxies().retrieve(self.id))
+        data = await _account_call(Proxies(client=self._client).retrieve(self.id))
         return PaymentSnapshot(data.status, data.payment_url)
 
     async def wait_until_paid(self, timeout: float = 600) -> Self:
@@ -174,5 +178,5 @@ class CloudFixedProxy(Proxy[ConnectProxyRef]):
 
     async def on_close(self) -> None:
         if self._owned and not self._keep:
-            await release_connect_proxy(self.id)
+            await release_connect_proxy(self.id, client=self._client)
             self._owned = False

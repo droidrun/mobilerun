@@ -647,7 +647,7 @@ def test_local_credentials_rejected_before_any_api(monkeypatch, cloud_phone):
     monkeypatch.setattr(cloud_vault.Vault, "list", read)
 
     async def run():
-        vault = CloudCredentials(api_key="test")
+        vault = CloudCredentials(client=SimpleNamespace())
         try:
             operator = CloudAgentOperator(
                 client=cast(AsyncMobilerun, SimpleNamespace()),
@@ -678,7 +678,7 @@ def test_vault_passes_only_references(monkeypatch, cloud_phone):
     monkeypatch.setattr(TaskResource, "run", execute)
 
     async def run():
-        vault = CloudCredentials(api_key="test")
+        vault = CloudCredentials(client=SimpleNamespace())
         try:
             operator = CloudAgentOperator(
                 client=cast(AsyncMobilerun, SimpleNamespace(tasks=Tasks())),

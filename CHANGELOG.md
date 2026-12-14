@@ -18,6 +18,12 @@
 
 ### Breaking / Removed
 
+- Cloud mailbox, phone number, credential and proxy extensions now accept only
+  `client=` for connection configuration. Replace `api_key=` or `base_url=`
+  with a caller-owned `mobilerun_sdk.AsyncMobilerun` client; close that client yourself.
+  A client you build does not read `MOBILERUN_CLOUD_BASE_URL` or the saved login;
+  pass `api_key=` and `base_url=` to it explicitly.
+
 - `number create` and `mailbox create` with `--plan included_only` now require `--yes` in non-interactive shells.
 
 - Create owned proxy extensions with `await CloudRotatingProxy(country="US")` or `await CloudFixedProxy(country="US")` instead of `.purchase()`; wrapping an existing ID remains borrowed.
