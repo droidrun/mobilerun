@@ -20,7 +20,7 @@
 
 - Cloud mailbox, phone number, credential and proxy extensions now accept only
   `client=` for connection configuration. Replace `api_key=` or `base_url=`
-  with a caller-owned `CloudClient` from `mobilerun`; close that client yourself.
+  with a caller-owned `mobilerun_sdk.AsyncMobilerun` client; close that client yourself.
   A client you build does not read `MOBILERUN_CLOUD_BASE_URL` or the saved login;
   pass `api_key=` and `base_url=` to it explicitly.
 

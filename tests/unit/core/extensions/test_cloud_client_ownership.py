@@ -14,14 +14,6 @@ from mobilerun.core.proxy.cloud_fixed import CloudFixedProxy
 from mobilerun.core.proxy.cloud_rotating import CloudRotatingProxy
 
 
-def test_public_cloud_client_is_sdk_type():
-    from mobilerun_sdk import AsyncMobilerun
-
-    from mobilerun import CloudClient
-
-    assert CloudClient is AsyncMobilerun
-
-
 @pytest.mark.parametrize(
     "kind",
     [

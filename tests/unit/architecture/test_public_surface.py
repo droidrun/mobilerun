@@ -36,7 +36,6 @@ def test_exact_root_and_core_exports():
     assert set(mobilerun.core.__all__) == set(CORE_EXPORTS)
     assert set(mobilerun.__all__) == CORE_EXPORTS.keys() | {
         "__version__",
-        "CloudClient",
         "DeviceConfig",
         "LoggingConfig",
         "MobileConfig",

@@ -9,10 +9,10 @@ connection argument, `client`. For an explicit account, create and close the
 client yourself:
 
 ```python
-from mobilerun import CloudClient
+from mobilerun_sdk import AsyncMobilerun
 from mobilerun.core.credentials import CloudCredentials
 
-async with CloudClient(api_key="your-api-key", base_url="https://api.example/v1") as client:
+async with AsyncMobilerun(api_key="your-api-key", base_url="https://api.example/v1") as client:
     vault = CloudCredentials(client=client)
     try:
         entries = await vault.list()
@@ -24,7 +24,7 @@ Without `client`, cloud extensions resolve `MOBILERUN_API_KEY` first, then the
 saved account login, and close clients they create. Configure their default
 URL with `MOBILERUN_CLOUD_BASE_URL`.
 
-A `CloudClient` you build yourself does not read `MOBILERUN_CLOUD_BASE_URL` or
+A `mobilerun_sdk.AsyncMobilerun` client you build yourself does not read `MOBILERUN_CLOUD_BASE_URL` or
 the saved login. Pass `api_key=` and `base_url=` to it explicitly.
 
 ## Build and record an extension
