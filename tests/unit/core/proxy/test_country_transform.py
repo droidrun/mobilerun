@@ -17,6 +17,6 @@ def test_purchase_normalizes_country(monkeypatch):
         billing_mode=None,
     )
     buy = AsyncMock(return_value=row)
-    monkeypatch.setattr(account, "Proxies", lambda: SimpleNamespace(buy=buy))
+    monkeypatch.setattr(account, "Proxies", lambda **kwargs: SimpleNamespace(buy=buy))
     asyncio.run(account.purchase_connect_proxy(" DE "))
     assert buy.await_args.args == ("de",)

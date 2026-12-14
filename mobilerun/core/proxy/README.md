@@ -4,6 +4,9 @@ The framework chooses and buys proxy products. `mobilerun_core` validates,
 applies, and verifies proxy bindings on one phone. Nothing is adopted or
 applied automatically when a phone connects.
 
+Cloud proxy extensions and `CloudRotatingProxy.select` accept a caller-owned
+[cloud client](../extensions/README.md#cloud-connections).
+
 Use `mobilerun.core.proxy.Proxy` to type code that reads proxy status. Fixed,
 rotating, and SOCKS5 products inherit the same status implementation.
 

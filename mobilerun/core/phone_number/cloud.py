@@ -59,22 +59,15 @@ class CloudPhoneNumber(PhoneNumber):
         checkout: CheckoutMode = "error",
         payment_timeout: float = 600,
         name: str | None = None,
-        **connection: Any,
+        client: AsyncMobilerun | None = None,
     ) -> None:
         super().__init__(name=name)
-        unknown = connection.keys() - {"client", "api_key", "base_url"}
-        if unknown:
-            raise TypeError(
-                f"Unexpected connection options: {', '.join(sorted(unknown))}"
-            )
         if number_id == "":
             raise ValueError("Resource id must not be empty")
         self._id = number_id
         self._billing_preference = billing_preference
-        self._sdk: AsyncMobilerun | None = connection.get("client")
-        self._api_key: str | None = connection.get("api_key")
-        self._base_url: str | None = connection.get("base_url")
-        self._numbers = Numbers(**connection)
+        self._sdk = client
+        self._numbers = Numbers(client=client)
         self._params: dict[str, Any] = {
             key: value
             for key, value in {
@@ -245,20 +238,22 @@ class CloudPhoneNumber(PhoneNumber):
             ) from exc
 
     @classmethod
-    async def included_available(cls, country: str, **connection: Any) -> int:
+    async def included_available(
+        cls, country: str, *, client: AsyncMobilerun | None = None
+    ) -> int:
         """Return a capacity snapshot, not a reservation."""
         data = (
-            await Numbers(**connection).capacity(
+            await Numbers(client=client).capacity(
                 country.strip().upper() if isinstance(country, str) else country
             )
         ).data
         return 0 if data.status == "not_included" else data.remaining
 
     @classmethod
-    async def list(cls, **connection: Any) -> list[Self]:
+    async def list(cls, *, client: AsyncMobilerun | None = None) -> list[Self]:
         result = []
-        for item in await Numbers(**connection).list():
-            number = cls(item.id, **connection)
+        for item in await Numbers(client=client).list():
+            number = cls(item.id, client=client)
             number._phone_number = item.phone_number
             binding = item.device_binding
             number._device_id = binding.device_id if binding else None
@@ -362,9 +357,7 @@ class CloudPhoneNumber(PhoneNumber):
         async with self._lock:
             self._ensure_open()
             number_id = self.id
-            async with use_cloud_client(
-                self._sdk, self._api_key, self._base_url
-            ) as client:
+            async with use_cloud_client(self._sdk, None, None) as client:
                 info = await self._telephony_request(
                     client.devices.retrieve_capabilities(device_id),
                     "Retrieve cloud phone capabilities",
@@ -426,7 +419,7 @@ class CloudPhoneNumber(PhoneNumber):
             return await self._detach(self._attached_device_id, lookup=True)
 
     async def _detach(self, device_id: str | None, *, lookup: bool) -> bool:
-        async with use_cloud_client(self._sdk, self._api_key, self._base_url) as client:
+        async with use_cloud_client(self._sdk, None, None) as client:
             if device_id is None and lookup:
                 data = (await Numbers(client=client).retrieve(self.id)).data
                 if data.device_binding is not None:

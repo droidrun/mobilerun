@@ -4,6 +4,7 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from mobilerun.clients.cloud.transport.client import AsyncMobilerun as CloudClient
     from mobilerun.core import (
         CloudFixedProxy as CloudFixedProxy,
     )
@@ -44,10 +45,12 @@ _CORE_EXPORTS = (
     "CloudSocks5Proxy",
 )
 
-__all__ = [*_EAGER_EXPORTS, *_CORE_EXPORTS]
+__all__ = [*_EAGER_EXPORTS, *_CORE_EXPORTS, "CloudClient"]
 
 
 def __getattr__(name: str) -> Any:
+    if name == "CloudClient":
+        return import_module("mobilerun.clients.cloud.transport.client").AsyncMobilerun
     if name in _CORE_EXPORTS:
         return getattr(import_module("mobilerun.core"), name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

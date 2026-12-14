@@ -9,7 +9,7 @@ from typing import get_args
 from mobilerun_core import AsyncDevice, Secret
 
 from mobilerun.clients.cloud.resources.secrets import FieldType, Vault
-from mobilerun.clients.cloud.transport.client import cloud_client
+from mobilerun.clients.cloud.transport.client import AsyncMobilerun, cloud_client
 from mobilerun.core.credentials.dict import DictCredentials
 from mobilerun.errors.cloud import CloudConflict, CloudResourceNotFound
 from mobilerun.models.cloud_task import CloudCredentialReference, CloudTaskInputs
@@ -38,14 +38,14 @@ class CloudCredentials(DictCredentials):
 
     def __init__(
         self,
-        api_key: str | None = None,
-        base_url: str | None = None,
         *,
+        client: AsyncMobilerun | None = None,
         device: AsyncDevice | None = None,
         name: str | None = None,
     ) -> None:
         super().__init__({}, device=device, name=name)
-        self._client = cloud_client(api_key, base_url)
+        self._client = client if client is not None else cloud_client()
+        self._owns_client = client is None
         self._vault = Vault(client=self._client)
         self._loaded = False
         self._package_cache = {}
@@ -200,4 +200,5 @@ class CloudCredentials(DictCredentials):
                 self._invalidate_cache()
 
     async def on_close(self) -> None:
-        await self._client.close()
+        if self._owns_client:
+            await self._client.close()

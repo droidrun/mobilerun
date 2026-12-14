@@ -4,6 +4,8 @@ List credential metadata, type a stored value into a focused field, or pass
 vault references to a cloud task. Providers borrow an optional core
 `AsyncDevice`; they never connect to or close it.
 
+`CloudCredentials` accepts a caller-owned [cloud client](../extensions/README.md#cloud-connections).
+
 Use `mobilerun.core.credentials.CredentialProvider` to type code that lists
 metadata or requests credential typing. The base provider starts with an
 empty inventory; it does not require subclasses to implement private methods

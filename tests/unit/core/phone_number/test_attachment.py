@@ -3,7 +3,7 @@
 import asyncio
 import json
 import traceback
-from contextlib import nullcontext
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import replace
 from types import SimpleNamespace as NS
 
@@ -102,6 +102,34 @@ def test_attach_and_detach_update_the_server(phone):
         assert sdk.writes == [("attach", "new"), ("detach", "new")]
 
     asyncio.run(run())
+
+
+def test_attach_and_detach_close_owned_clients(phone, monkeypatch):
+    from mobilerun.clients.cloud.transport import client as transport
+
+    sdk = PhoneNumbers()
+    events = []
+
+    @asynccontextmanager
+    async def open_client(api_key, base_url):
+        assert api_key is None and base_url is None
+        events.append("open")
+        try:
+            yield sdk.client
+        finally:
+            events.append("close")
+
+    monkeypatch.setattr(transport, "cloud_client", open_client)
+
+    async def run():
+        number = CloudPhoneNumber("new")
+        await number.attach(phone)
+        assert await number.detach() is True
+        await number.close()
+
+    asyncio.run(run())
+    assert sdk.writes == [("attach", "new"), ("detach", "new")]
+    assert events == ["open", "close", "open", "close"]
 
 
 def test_occupied_phone_requires_explicit_replace(phone, caplog):

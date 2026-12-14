@@ -47,6 +47,13 @@ def test_valid_key_uses_sdk(monkeypatch):
     assert endpoint.await_args.kwargs["page_size"] == 1
 
 
+def test_missing_credentials_hint_identifies_extension_client():
+    from mobilerun.errors.cloud import CloudAuthRequired
+
+    message = str(CloudAuthRequired(code="credentials_required"))
+    assert "pass api_key= (cloud extensions: client=)" in message
+
+
 @pytest.mark.parametrize(
     "status,expected",
     [
