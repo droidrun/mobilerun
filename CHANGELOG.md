@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Breaking / Removed
+
+- `CloudCredentials` now requires a package, for example `CloudCredentials("com.example.app")`. Each provider lists, types and modifies only that package. Give each additional provider a distinct `name=`, such as `CloudCredentials("com.other", name="vault_other")`, to avoid duplicate tools. `mobilerun credentials list` shows all packages.
+
 ### Added
 
 - Extensions and operators expose `is_cloud` to identify eligibility for hosted Mobilerun scripts.

@@ -26,10 +26,13 @@ from mobilerun.core.proxy.cloud_rotating import CloudRotatingProxy
 )
 def test_cloud_objects_accept_borrowed_client_and_reject_connection_options(kind):
     client = MagicMock()
-    kind(client=client)
+    kind("package", client=client) if kind is CloudCredentials else kind(client=client)
     for option in ("api_key", "base_url"):
         with pytest.raises(TypeError):
-            kind(**{option: "not-used"})
+            if kind is CloudCredentials:
+                kind("package", **{option: "not-used"})
+            else:
+                kind(**{option: "not-used"})
 
 
 @pytest.mark.parametrize(
@@ -56,11 +59,7 @@ def test_extension_connection_ownership_and_credentials(monkeypatch, kind, mode)
             items=[], pagination=SimpleNamespace(has_next=False)
         )
     )
-    sdk.credentials.list = AsyncMock(
-        return_value=SimpleNamespace(
-            items=[], pagination=SimpleNamespace(has_next=False)
-        )
-    )
+    sdk.credentials.packages.list = AsyncMock(return_value=SimpleNamespace(data=[]))
     sdk.connect.proxies.retrieve = AsyncMock(
         return_value=SimpleNamespace(status="active", payment_url=None)
     )
@@ -80,11 +79,7 @@ def test_extension_connection_ownership_and_credentials(monkeypatch, kind, mode)
 
     async def run():
         kwargs = {"client": sdk} if mode == "borrowed" else {}
-        extension = (
-            kind(**kwargs)
-            if kind is CloudCredentials
-            else kind("resource-id", **kwargs)
-        )
+        extension = kind("resource-id", **kwargs)
         if kind in (CloudMailbox, CloudPhoneNumber):
             assert await extension.messages() == []
         elif kind is CloudCredentials:

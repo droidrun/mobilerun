@@ -438,7 +438,7 @@ def test_vault_demo_saves_types_and_cleans_up(monkeypatch, capsys):
     vault, provider, device, driver, run = setup_vault_demo(monkeypatch)
     asyncio.run(vault_demo.main())
     name = vault.save.await_args.args[1]
-    provider.assert_called_once_with(device=device)
+    provider.assert_called_once_with(vault_demo.PACKAGE, device=device)
     vault.type_secret.assert_awaited_once_with(
         name, package=vault_demo.PACKAGE, field="username"
     )

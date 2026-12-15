@@ -28,11 +28,53 @@ from tests.support.devices import FakeDriver, fake_device
 
 
 class FakeVault:
-    def __init__(self, **kwargs):
+    def __init__(self, *args, **kwargs):
         pass
 
     async def close(self):
         pass
+
+
+def test_unfiltered_cloud_list_uses_vault_and_closes_client(monkeypatch):
+    from mobilerun.models.credentials import VaultEntry, VaultField, VaultLink
+
+    client = SimpleNamespace(close=AsyncMock())
+    listed = AsyncMock(
+        return_value=[
+            VaultEntry(
+                "app.one",
+                "login",
+                [VaultField("password", "private"), VaultField("email", "")],
+            ),
+            VaultEntry(
+                "app.two",
+                "work",
+                [VaultField("username", "private")],
+                link=VaultLink("onepassword"),
+            ),
+        ]
+    )
+    monkeypatch.setattr(group, "cloud_client", lambda: client)
+    monkeypatch.setattr(group.Vault, "list", listed)
+    result = CliRunner().invoke(cli, ["credentials", "list", "--vault", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == [
+        {
+            "source": "vault",
+            "package": "app.one",
+            "name": "login",
+            "fields": ["password"],
+        },
+        {
+            "source": "1password",
+            "package": "app.two",
+            "name": "work",
+            "fields": ["username"],
+        },
+    ]
+    assert "private" not in result.output
+    listed.assert_awaited_once()
+    client.close.assert_awaited_once()
 
 
 def test_account_help_and_commands():
@@ -361,17 +403,6 @@ assert not any(x.startswith(("mobilerun.agents", "mobilerun_agents")) for x in s
     assert result.returncode == 0, result.stderr
 
 
-def test_vault_list_json_never_outputs_values(monkeypatch):
-    class Vault(FakeVault):
-        async def list(self, package=None):
-            return [{"package": "app", "name": "work", "fields": ["password"]}]
-
-    monkeypatch.setattr(group, "CloudCredentials", Vault)
-    result = CliRunner().invoke(cli, ["credentials", "list", "--json"])
-    assert result.exit_code == 0, result.output
-    assert json.loads(result.output)[0]["fields"] == ["password"]
-
-
 def test_save_json_stdin_and_overwrite_confirmation(monkeypatch):
     calls = []
 
@@ -438,6 +469,16 @@ def test_json_stdin_and_interactive_update_pickers(monkeypatch):
             calls.append(args)
 
     monkeypatch.setattr(group, "CloudCredentials", Vault)
+    original_entries = group._entries
+    monkeypatch.setattr(
+        group,
+        "_entries",
+        lambda package=None, local=False: (
+            [{"package": "app", "name": "work", "fields": ["password"]}]
+            if package is None and not local
+            else original_entries(package, local=local)
+        ),
+    )
     monkeypatch.setattr(group, "is_interactive", lambda: True)
     monkeypatch.setattr(group, "select_prompt", lambda label, choices: choices[0].value)
     monkeypatch.setattr(group.click, "prompt", lambda *args, **kwargs: "hidden-value")
@@ -622,6 +663,16 @@ def test_local_cli_and_merged_list(tmp_path, monkeypatch):
             return [{"package": "cloud.app", "name": "cloud", "fields": ["password"]}]
 
     monkeypatch.setattr(group, "CloudCredentials", Vault)
+    original_entries = group._entries
+    monkeypatch.setattr(
+        group,
+        "_entries",
+        lambda package=None, local=False: (
+            [{"package": "cloud.app", "name": "cloud", "fields": ["password"]}]
+            if not local
+            else original_entries(package, local=True)
+        ),
+    )
     runner = CliRunner()
     result = runner.invoke(
         cli,
@@ -675,6 +726,11 @@ def test_credential_table_sorted_and_sources(tmp_path, monkeypatch):
             ]
 
     monkeypatch.setattr(group, "CloudCredentials", Vault)
+    monkeypatch.setattr(
+        group,
+        "_entries",
+        lambda package=None, local=False: asyncio.run(Vault().list(package)),
+    )
     result = CliRunner().invoke(cli, ["credentials", "list", "--vault"])
     assert result.exit_code == 0, result.output
     assert "Credentials · 2" in result.output
@@ -683,7 +739,7 @@ def test_credential_table_sorted_and_sources(tmp_path, monkeypatch):
     assert "1password" in result.output
 
 
-def test_cloud_slug_mapping_and_1password_metadata(monkeypatch):
+def test_cloud_package_name_and_1password_metadata(monkeypatch):
     from types import SimpleNamespace as NS
 
     from mobilerun.core.credentials import cloud
@@ -698,14 +754,13 @@ def test_cloud_slug_mapping_and_1password_metadata(monkeypatch):
     async def listed(*args, **kwargs):
         return [item]
 
-    monkeypatch.setattr(cloud.Vault, "list", listed)
     monkeypatch.setattr(cloud.Vault, "list_package", listed)
 
     async def run():
-        vault = cloud.CloudCredentials(client=SimpleNamespace())
+        vault = cloud.CloudCredentials("com.ubercab", client=SimpleNamespace())
         try:
             first = await vault.list()
-            assert first[0]["package"] == "com-ubercab"
+            assert first[0]["package"] == "com.ubercab"
             assert first[0]["source"] == "1password"
             assert (await vault.list("com.ubercab"))[0]["package"] == "com.ubercab"
             assert (await vault.list())[0]["package"] == "com.ubercab"
