@@ -2,6 +2,11 @@
 
 Extensions provide reusable tools and context for operators.
 
+`is_cloud` indicates eligibility for hosted Mobilerun scripts. `cloud_native`
+indicates whether an extension can be passed to `CloudAgentOperator`. Both default
+to `False` and are independent: `CloudMailbox.is_cloud` is `True`, while
+`CloudMailbox.cloud_native` is `False`.
+
 ## Cloud connections
 
 Cloud mailbox, phone number, credential and proxy extensions accept one optional

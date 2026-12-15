@@ -24,6 +24,7 @@ from mobilerun.utils.checkout.presentation import CheckoutMode, checkout_callbac
 class CloudFixedProxy(Proxy[ConnectProxyRef]):
     """Wrap an existing proxy or await creation of owned capacity."""
 
+    is_cloud = True
     _purchase_type: ClassVar[ProxyProductType] = "dedicated_residential"
 
     def __init__(

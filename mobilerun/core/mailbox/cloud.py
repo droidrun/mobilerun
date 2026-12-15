@@ -32,6 +32,8 @@ from mobilerun.utils.timestamps import to_api_timestamp
 
 
 class CloudMailbox(Mailbox):
+    is_cloud = True
+
     def __init__(
         self,
         mailbox_id: str | None = None,

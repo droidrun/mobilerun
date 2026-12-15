@@ -37,6 +37,8 @@ logger = logging.getLogger(__name__)
 class CloudAgentOperator(Operator):
     """Submit tasks for an existing cloud phone, optionally using a borrowed client."""
 
+    is_cloud = True
+
     def __init__(
         self,
         *,

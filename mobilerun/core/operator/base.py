@@ -3,7 +3,7 @@
 from abc import ABC
 from collections.abc import Awaitable, Callable, Sequence
 from functools import partial
-from typing import TypeVar
+from typing import ClassVar, TypeVar
 
 from mobilerun_core import AsyncDevice
 from pydantic import BaseModel
@@ -26,7 +26,12 @@ T = TypeVar("T", bound=BaseModel)
 
 
 class Operator(ABC):  # noqa: B024 - the base implementation deliberately raises
-    """Execute tasks on a caller-supplied device with borrowed extensions."""
+    """Execute tasks on a caller-supplied device with borrowed extensions.
+
+    ``is_cloud`` indicates eligibility for hosted Mobilerun scripts.
+    """
+
+    is_cloud: ClassVar[bool] = False
 
     def __init__(self, *, extensions: Sequence[Extension] = ()) -> None:
         self._extensions = tuple(extensions)
