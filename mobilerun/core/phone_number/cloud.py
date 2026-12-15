@@ -47,6 +47,8 @@ _T = TypeVar("_T")
 
 
 class CloudPhoneNumber(PhoneNumber):
+    is_cloud = True
+
     def __init__(
         self,
         number_id: str | None = None,

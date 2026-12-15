@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Extensions and operators expose `is_cloud` to identify eligibility for hosted Mobilerun scripts.
+
 ## 1.0.1
 
 ### Breaking / Removed

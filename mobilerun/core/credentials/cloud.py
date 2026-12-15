@@ -20,6 +20,7 @@ FIELD_TYPES = frozenset(FIELD_ORDER)
 
 
 class CloudCredentials(DictCredentials):
+    is_cloud = True
     cloud_native = True
 
     async def cloud_task_inputs(self) -> CloudTaskInputs:
