@@ -17,20 +17,18 @@ from mobilerun.cli.base.prompts import (
     select_prompt,
     text_prompt,
 )
-from mobilerun.clients.cloud.resources.secrets import Vault
-from mobilerun.clients.cloud.transport.client import cloud_client
 from mobilerun.config.settings import get_settings
 from mobilerun.core.credentials.cloud import FIELD_ORDER, FIELD_TYPES, CloudCredentials
 from mobilerun.core.credentials.file import FileCredentials
 from mobilerun.utils.paths import local_store_path
 
 
-def _run(operation, *, local=False, package=None):
+def _run(operation, *, local=False):
     async def invoke():
         vault = (
             FileCredentials(get_settings().local_credentials_path)
             if local
-            else CloudCredentials(package)
+            else CloudCredentials()
         )
         try:
             return await operation(vault)
@@ -41,36 +39,6 @@ def _run(operation, *, local=False, package=None):
         return asyncio.run(invoke())
     except PermissionError as exc:
         raise click.ClickException(str(exc)) from None
-
-
-def _entries(package=None, *, local=False):
-    if local or package is not None:
-        return _run(lambda store: store.list(package), local=local, package=package)
-
-    async def fetch():
-        client = cloud_client()
-        try:
-            items = await Vault(client=client).list()
-            return [
-                {
-                    "package": item.package_name,
-                    "name": item.credential_name,
-                    "fields": [
-                        field.field_type for field in item.fields if field.value != ""
-                    ],
-                    **(
-                        {"source": "1password"}
-                        if item.source == "onepassword"
-                        or (item.link and item.link.provider == "onepassword")
-                        else {}
-                    ),
-                }
-                for item in items
-            ]
-        finally:
-            await client.close()
-
-    return asyncio.run(fetch())
 
 
 def _cancel():
@@ -93,7 +61,7 @@ def _resolve(package, name, field=None, *, need_field=False, local=False):
         return package, name, field
     if not is_interactive():
         raise click.UsageError("Missing required package, name, or field.")
-    entries = _entries(package, local=local)
+    entries = _run(lambda vault: vault.list(), local=local)
     if not package:
         choices = [
             SelectChoice(item, item)
@@ -152,7 +120,7 @@ def _installed_packages() -> list[str]:
 
 
 def _save_package(local):
-    entries = _entries(local=local)
+    entries = _run(lambda vault: vault.list(), local=local)
     packages = {item["package"] for item in entries if item["package"]}
     packages.update(_installed_packages())
     choices = [SelectChoice(package, package) for package in sorted(packages)]
@@ -204,7 +172,7 @@ def list_credentials(package, as_json, local, vault):
         raise click.UsageError("Choose --local or --vault, not both.")
     safe = []
     for source in (["local"] if local else ["vault"] if vault else ["vault", "local"]):
-        entries = _entries(package, local=source == "local")
+        entries = _run(lambda store: store.list(package), local=source == "local")
         safe.extend(
             {
                 "source": item.get("source", source) if source == "vault" else source,
@@ -302,14 +270,14 @@ def save(package, name, fields, json_file, local):
             )
     else:
         values = {field: click.prompt(field, hide_input=True) for field in fields}
-    existing = _entries(package, local=local)
+    existing = _run(lambda store: store.list(package), local=local)
     if any(item["name"] == name and item["package"] == package for item in existing):
         with redirect_stdout(sys.stderr):
             if not interactive or not confirm_prompt(
                 f"Update existing credential {name}?", default=False
             ):
                 raise click.Abort()
-    _run(lambda store: store.save(package, name, values), local=local, package=package)
+    _run(lambda store: store.save(package, name, values), local=local)
     render.success("Credential saved.")
 
 
@@ -329,11 +297,7 @@ def update(package, name, field, from_stdin, local):
         if from_stdin
         else click.prompt(field, hide_input=True)
     )
-    _run(
-        lambda store: store.update(package, name, field, value),
-        local=local,
-        package=package,
-    )
+    _run(lambda store: store.update(package, name, field, value), local=local)
     render.success("Credential updated.")
 
 
@@ -347,7 +311,7 @@ def delete(package, name, field, yes, local):
     """Delete a credential or one field."""
     package, name, field = _resolve(package, name, field, local=local)
     if field is None and not yes and is_interactive():
-        entries = _entries(package, local=local)
+        entries = _run(lambda store: store.list(package), local=local)
         fields = [
             f
             for item in entries
@@ -368,5 +332,5 @@ def delete(package, name, field, yes, local):
                 f"Delete {name}{' field ' + field if field else ''}?", default=False
             ):
                 raise click.Abort()
-    _run(lambda store: store.delete(package, name, field), local=local, package=package)
+    _run(lambda store: store.delete(package, name, field), local=local)
     render.success("Credential deleted.")

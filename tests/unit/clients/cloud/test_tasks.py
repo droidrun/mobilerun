@@ -644,10 +644,10 @@ def test_local_credentials_rejected_before_any_api(monkeypatch, cloud_phone):
     read = AsyncMock(side_effect=AssertionError("must not read vault"))
     execute = AsyncMock()
     monkeypatch.setattr(TaskResource, "run", execute)
-    monkeypatch.setattr(cloud_vault.Vault, "list_package", read)
+    monkeypatch.setattr(cloud_vault.Vault, "list", read)
 
     async def run():
-        vault = CloudCredentials("com.example", client=SimpleNamespace())
+        vault = CloudCredentials(client=SimpleNamespace())
         try:
             operator = CloudAgentOperator(
                 client=cast(AsyncMobilerun, SimpleNamespace()),
@@ -673,14 +673,12 @@ def test_vault_passes_only_references(monkeypatch, cloud_phone):
             fields=[SimpleNamespace(field_type="password", value="never-send")],
         )
     ]
-    monkeypatch.setattr(
-        cloud_vault.Vault, "list_package", AsyncMock(return_value=items)
-    )
+    monkeypatch.setattr(cloud_vault.Vault, "list", AsyncMock(return_value=items))
     execute = AsyncMock(return_value=SimpleNamespace(id="task-1"))
     monkeypatch.setattr(TaskResource, "run", execute)
 
     async def run():
-        vault = CloudCredentials("com.example", client=SimpleNamespace())
+        vault = CloudCredentials(client=SimpleNamespace())
         try:
             operator = CloudAgentOperator(
                 client=cast(AsyncMobilerun, SimpleNamespace(tasks=Tasks())),

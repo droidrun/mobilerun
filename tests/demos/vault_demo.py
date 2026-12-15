@@ -33,7 +33,7 @@ async def main(serial: str | None = None) -> None:
     ):
         serial = await run.local.select_android(serial)
         device = await run.connect(serial, backend="local-android-adb")
-        vault = CloudCredentials(PACKAGE, device=device)
+        vault = CloudCredentials(device=device)
         cleanup.push_async_callback(vault.close)
         for credential in await vault.list(PACKAGE):
             print(

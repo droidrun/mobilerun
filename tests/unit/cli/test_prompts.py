@@ -593,7 +593,7 @@ def test_confirmed_credential_delete_skips_field_selection(monkeypatch, tty):
     store = SimpleNamespace(
         list=AsyncMock(return_value=[]), delete=AsyncMock(), close=AsyncMock()
     )
-    monkeypatch.setattr(credentials, "CloudCredentials", lambda *args, **kwargs: store)
+    monkeypatch.setattr(credentials, "CloudCredentials", lambda **kwargs: store)
     monkeypatch.setattr(credentials, "is_interactive", lambda: tty)
     prompt = Mock(return_value=None)
     monkeypatch.setattr(credentials, "select_prompt", prompt)
