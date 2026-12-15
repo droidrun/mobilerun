@@ -508,7 +508,7 @@ async def test_cloud_vault_preflight_ignores_only_native_verbs(
 
     monkeypatch.setattr(cloud_phone, "supports", supports)
     target = {"same": cloud_phone, "different": fake_device()}.get(binding)
-    vault = CloudCredentials(client=SimpleNamespace(), device=target)
+    vault = CloudCredentials("app", client=SimpleNamespace(), device=target)
     operator = CloudAgentOperator(
         client=cast(AsyncMobilerun, object()), extensions=[vault]
     )

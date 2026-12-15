@@ -562,7 +562,7 @@ def test_credentials_list_groups_by_app(monkeypatch):
         },
     ]
     monkeypatch.setattr(
-        module, "_run", lambda operation, local=False: [] if local else records
+        module, "_entries", lambda package=None, local=False: [] if local else records
     )
     result = CliRunner().invoke(module.credentials, ["list"], env={"NO_COLOR": "1"})
     assert [line.rstrip() for line in result.stdout.splitlines()] == [

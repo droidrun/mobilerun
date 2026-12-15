@@ -4,7 +4,13 @@ List credential metadata, type a stored value into a focused field, or pass
 vault references to a cloud task. Providers borrow an optional core
 `AsyncDevice`; they never connect to or close it.
 
-`CloudCredentials` accepts a caller-owned [cloud client](../extensions/README.md#cloud-connections).
+`CloudCredentials("com.example.app")` scopes access to one package and accepts a
+caller-owned [cloud client](../extensions/README.md#cloud-connections). Create
+separate providers for separate packages. The `package` argument is required.
+Give each additional provider a distinct `name=`, for example
+`CloudCredentials("com.other", name="vault_other")`, to avoid duplicate tools.
+Use `mobilerun credentials list` to see all packages. An unknown package lists as
+empty.
 
 Use `mobilerun.core.credentials.CredentialProvider` to type code that lists
 metadata or requests credential typing. The base provider starts with an
@@ -40,9 +46,9 @@ automatically records a packaged alias as the canonical
 Tool compilation is synchronous: for a cloud vault, `await vault.list()` first
 to populate the cached inventory, then compile. Re-list and recompile after
 mutating the vault. A cloud task needs neither local tools nor a device on the
-vault: `cloud_task_inputs()` returns package/name references only.
-`CloudCredentials` owns its SDK client; the bound `Vault` adapter borrows it
-for requests. Close the provider when finished.
+vault: `cloud_task_inputs()` returns references for credentials in the selected
+package only. `CloudCredentials` owns a client it creates, but borrows an
+explicitly supplied client. Close the provider when finished.
 
 Local files must be private (`chmod 600 credentials.yaml` on POSIX). Flat
 YAML/JSON dictionaries map a name to a password. Nested dictionaries map app

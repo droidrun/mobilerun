@@ -474,7 +474,7 @@ mobilerun credentials save com.example.shop login
 from mobilerun.core.credentials import CloudCredentials
 from mobilerun.core.operator.cloud import CloudAgentOperator
 
-vault = CloudCredentials()
+vault = CloudCredentials("com.example.shop")
 agent = CloudAgentOperator(extensions=[vault])
 await agent.do(phone, "Sign in to the Shop app")
 ```

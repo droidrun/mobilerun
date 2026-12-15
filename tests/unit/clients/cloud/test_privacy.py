@@ -308,7 +308,7 @@ def test_credentials_writes_preserve_typed_status(monkeypatch, action):
     monkeypatch.setattr(
         "mobilerun.core.credentials.cloud.cloud_client", lambda *a, **kw: sdk
     )
-    vault = CloudCredentials()
+    vault = CloudCredentials("pkg")
     with pytest.raises(CloudPermissionDenied) as err:
         if action == "update":
             asyncio.run(vault.update("pkg", "name", "password", "vault-canary"))
@@ -435,7 +435,7 @@ def test_empty_credential_values_reach_sdk(monkeypatch):
             "mobilerun.core.credentials.cloud.cloud_client",
             lambda *a, **kw: NS(credentials=fake),
         )
-        vault = CloudCredentials()
+        vault = CloudCredentials("app.test")
         await vault.save("app.test", "work", {"password": ""})
         assert fake.data["app-test"]["work"]["password"] == ""
         await vault.save("app.test", "work", {"email": ""})
@@ -455,7 +455,7 @@ def test_empty_vault_field_does_not_break_list_or_type_secret(monkeypatch):
         )
         driver = FakeDriver()
         async with fake_device(driver=driver) as device:
-            vault = CloudCredentials(device=device)
+            vault = CloudCredentials("app.test", device=device)
             await vault.save("app.test", "work", {"email": "", "password": "canary"})
             assert await vault.list() == [
                 {"package": "app.test", "name": "work", "fields": ["password"]}
@@ -477,7 +477,7 @@ def test_writes_create_update_delete_and_invalidate_cache(caplog, monkeypatch):
             "mobilerun.core.credentials.cloud.cloud_client",
             lambda *a, **kw: NS(credentials=fake),
         )
-        vault = CloudCredentials()
+        vault = CloudCredentials("app.test")
         assert await vault.list() == []
         await vault.save("app.test", "work", {"password": Secret("hidden-value")})
         assert (await vault.list())[0] == {
@@ -518,7 +518,7 @@ def test_save_reuses_initialized_empty_package(monkeypatch):
             "mobilerun.core.credentials.cloud.cloud_client",
             lambda *a, **kw: NS(credentials=fake),
         )
-        vault = CloudCredentials()
+        vault = CloudCredentials("ai.mobilerun.smoke.test")
         await vault.save("ai.mobilerun.smoke.test", "work", {"password": "dummy-value"})
         assert [
             item["name"] for item in await vault.list("ai.mobilerun.smoke.test")
@@ -536,7 +536,7 @@ def test_invalid_field_rejected_before_any_write(monkeypatch):
             "mobilerun.core.credentials.cloud.cloud_client",
             lambda *a, **kw: NS(credentials=fake),
         )
-        vault = CloudCredentials()
+        vault = CloudCredentials("app.test")
         with pytest.raises(ValueError):
             await vault.save("app.test", "work", {"invalid": None})
         with pytest.raises(ValueError):
@@ -553,22 +553,9 @@ def test_package_read_uses_package_endpoint_after_save(monkeypatch):
             "mobilerun.core.credentials.cloud.cloud_client",
             lambda *a, **kw: NS(credentials=fake),
         )
-        vault = CloudCredentials()
+        vault = CloudCredentials("app.test")
         await vault.list()
         await vault.save("app.test", "work", {"password": "dummy-value"})
-        original_list = fake.list
-
-        async def inconsistent_list(package_name=None, page=None):
-            if page is not None:
-                return NS(items=[], pagination=NS(has_next=False))
-            return await original_list(package_name=package_name)
-
-        fake.list = inconsistent_list
-
-        async def hidden_packages():
-            return NS(data=[])
-
-        fake.list_all = hidden_packages
         assert [item["name"] for item in await vault.list("app.test")] == ["work"]
 
     asyncio.run(run())

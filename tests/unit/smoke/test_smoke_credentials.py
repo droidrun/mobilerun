@@ -120,11 +120,11 @@ def test_cloud_credentials_list(cloud_ready):
     from mobilerun.core.credentials import CloudCredentials
 
     async def run():
-        provider = CloudCredentials()
+        provider = CloudCredentials("ai.mobilerun.smoke.test")
         try:
             items = await provider.list()
             if not items:
-                pytest.skip("Cloud vault is empty")
+                pytest.skip("Cloud vault package is empty")
             assert all(
                 item["name"]
                 and (item["package"] is None or isinstance(item["package"], str))
@@ -143,7 +143,7 @@ def test_missing_vault_field_preserves_http_status(request):
     from mobilerun.errors import CloudResourceNotFound
 
     async def run():
-        vault = CloudCredentials()
+        vault = CloudCredentials("ai.mobilerun.smoke.test")
         value = uuid4().hex
         try:
             with pytest.raises(CloudResourceNotFound) as caught:
@@ -164,8 +164,8 @@ def test_cloud_vault_write_and_cleanup(request, record_property):
     from mobilerun.core.credentials import CloudCredentials
 
     async def run():
-        vault = CloudCredentials()
         package = "ai.mobilerun.smoke.test"
+        vault = CloudCredentials(package)
         name = f"smoke-{uuid4().hex}"
         record_property("created_vault_credential", f"{package}/{name}")
         try:
