@@ -42,7 +42,7 @@ def test_vault_local_demo_runs_offline(monkeypatch, capsys) -> None:
     )
 
     class Vault(DictCredentials):
-        def __init__(self, package, *, device=None):
+        def __init__(self, *, device=None):
             super().__init__({}, device=device)
 
         async def save(self, package, name, fields):

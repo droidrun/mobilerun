@@ -145,8 +145,8 @@ async def vault_demo() -> None:
     print("── vault demo: start ──")
 
     # Step 1: cloud tasks only accept CloudCredentials (vault), not local providers.
+    vault = CloudCredentials()
     package = "ai.mobilerun.demo"
-    vault = CloudCredentials(package)
     name = f"demo-{uuid4().hex}"
     try:
         await vault.save(package, name, {"password": "not-a-real-secret"})

@@ -46,8 +46,7 @@ def test_local_fields_are_not_plain_strings(kind, tmp_path):
         json.dumps(record.fields)
 
 
-def test_vault_list_fetches_all_pages():
-    from mobilerun.clients.cloud.resources.secrets import Vault
+def test_cloud_paginated_cached_and_login_key(monkeypatch):
 
     calls = []
 
@@ -67,13 +66,6 @@ def test_vault_list_fetches_all_pages():
             pagination=SimpleNamespace(has_next=page < 2),
         )
 
-    client = SimpleNamespace(credentials=SimpleNamespace(list=list_page))
-    items = asyncio.run(Vault(client=client).list())
-    assert [item.package_name for item in items] == ["com.app1", "com.app2"]
-    assert calls == [1, 2]
-
-
-def test_cloud_scoped_cache_and_login_key(monkeypatch):
     async def list_package(package):
         return SimpleNamespace(
             data=[
@@ -88,7 +80,9 @@ def test_cloud_scoped_cache_and_login_key(monkeypatch):
         )
 
     client = SimpleNamespace(
-        credentials=SimpleNamespace(packages=SimpleNamespace(list=list_package)),
+        credentials=SimpleNamespace(
+            list=list_page, packages=SimpleNamespace(list=list_package)
+        ),
         close=AsyncMock(),
     )
     constructor = []
@@ -104,12 +98,12 @@ def test_cloud_scoped_cache_and_login_key(monkeypatch):
         transport.LoginStore, "resolve_api_key", lambda self: "fake-login-key"
     )
     monkeypatch.setenv("MOBILERUN_CLOUD_BASE_URL", "https://fake.invalid")
-    provider = CloudCredentials("app")
+    provider = CloudCredentials()
 
     async def run():
-        assert len(await provider.list()) == 1
-        assert await provider.list("com.app2") == []
-        for package in (None, "app"):
+        assert len(await provider.list()) == 2
+        assert (await provider.list("com.app2"))[0]["name"] == "work"
+        for package in (None, "com.app2"):
             for record in await provider._list_credentials(package):
                 assert record.fields == {"password": Secret("private-value")}
         provider._invalidate_cache()
@@ -120,6 +114,7 @@ def test_cloud_scoped_cache_and_login_key(monkeypatch):
         await provider.close()
 
     asyncio.run(run())
+    assert calls == [1, 2, 1, 2]
     assert constructor == [
         {"api_key": "fake-login-key", "base_url": "https://fake.invalid"}
     ]

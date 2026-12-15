@@ -10,7 +10,7 @@ from mobilerun.errors.base import InvalidParameter
 
 
 def test_invalid_fields_never_write_or_expose_name():
-    credentials = CloudCredentials("example.app", client=SimpleNamespace())
+    credentials = CloudCredentials(client=SimpleNamespace())
     credentials._vault.list_package = AsyncMock()
     with pytest.raises(InvalidParameter) as error:
         asyncio.run(
@@ -23,7 +23,7 @@ def test_invalid_fields_never_write_or_expose_name():
 
 
 def test_invalid_update_rejected_before_io():
-    credentials = CloudCredentials("example.app", client=SimpleNamespace())
+    credentials = CloudCredentials(client=SimpleNamespace())
     update = AsyncMock()
     credentials._vault = Vault(
         client=SimpleNamespace(
