@@ -7,6 +7,7 @@ import secrets
 import subprocess
 import sys
 import time
+from contextlib import AbstractAsyncContextManager
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -32,7 +33,7 @@ async def _approve_owned_cloud_changes(
     return action == "device.set_proxy"
 
 
-def _cloud(*, create: bool = False) -> AsyncMobilerun:
+def _cloud(*, create: bool = False) -> AbstractAsyncContextManager[AsyncMobilerun]:
     return core_session(
         hitl_gate=_approve_owned_cloud_changes if create else None,
     )

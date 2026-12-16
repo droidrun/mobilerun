@@ -63,7 +63,7 @@ def test_list_files_uses_sdk_argument():
 def test_upload_app_borrows_header_authenticated_sdk_without_login(
     monkeypatch, tmp_path
 ):
-    from mobilerun_core import AsyncMobilerun as CoreMobilerun
+    import mobilerun_core
 
     monkeypatch.delenv("MOBILERUN_API_KEY", raising=False)
     monkeypatch.setattr(LoginStore, "resolve_api_key", lambda self: None)
@@ -73,12 +73,24 @@ def test_upload_app_borrows_header_authenticated_sdk_without_login(
     uploaded = SimpleNamespace(
         identity=AppIdentity("app"), name="App", resource_id="id"
     )
-    upload = AsyncMock(return_value=uploaded)
-    monkeypatch.setattr(CoreMobilerun, "upload_app", upload)
+
+    class FakeCore:
+        def __init__(self, *, client):
+            assert client is sdk
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def upload_app(self, path):
+            return uploaded
+
+    monkeypatch.setattr(mobilerun_core, "AsyncMobilerun", FakeCore)
     path = tmp_path / "app.apk"
     result = asyncio.run(Workspace(client=sdk).upload_app(path))
     assert result.resource_id == "id"
-    upload.assert_awaited_once_with(path, client=sdk)
 
 
 def test_catalog_pagination_mapping_and_delete(monkeypatch: pytest.MonkeyPatch) -> None:

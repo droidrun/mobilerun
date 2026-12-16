@@ -31,18 +31,17 @@ def _resolve_api_key(api_key: str | SecretStr | None) -> str:
     return key.get_secret_value() if isinstance(key, SecretStr) else key
 
 
-def core_session(
+@asynccontextmanager
+async def core_session(
     *,
     api_key: str | SecretStr | None = None,
     base_url: str | None = None,
     **kwargs: Any,
-) -> CoreMobilerun:
-    """Construct an authenticated core session; callers own its lifetime."""
-    return CoreMobilerun(
-        bearer=_resolve_api_key(api_key),
-        base_url=base_url or get_settings().MOBILERUN_CLOUD_BASE_URL,
-        **kwargs,
-    )
+) -> AsyncIterator[CoreMobilerun]:
+    """Own the guarded SDK client and the core session that borrows it."""
+    async with cloud_client(api_key, base_url) as client:
+        async with CoreMobilerun(client=client, **kwargs) as session:
+            yield session
 
 
 def cloud_client(

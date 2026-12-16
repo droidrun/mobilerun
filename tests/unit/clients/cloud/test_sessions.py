@@ -339,22 +339,54 @@ def test_default_base_url_comes_from_settings(monkeypatch):
     )
 
 
+@pytest.fixture
+def fake_core(monkeypatch):
+    class FakeCore:
+        options = []
+        fail_entry = False
+
+        def __init__(self, **kwargs):
+            self.options.append(kwargs)
+
+        async def __aenter__(self):
+            if self.fail_entry:
+                raise RuntimeError("failure")
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+    monkeypatch.setattr(client, "CoreMobilerun", FakeCore)
+    return FakeCore
+
+
 @pytest.mark.parametrize("field", ["api_key", "access_token"])
 def test_core_session_resolves_environment_then_saved_login(
-    monkeypatch, tmp_path, field
+    monkeypatch, tmp_path, field, fake_core
 ):
     store = LoginStore(tmp_path / "login.json")
     store.save({field: "saved-secret"})
     monkeypatch.setattr(LoginStore, "from_settings", lambda: store)
-    monkeypatch.setattr(client, "CoreMobilerun", lambda **options: options)
     monkeypatch.delenv("MOBILERUN_API_KEY", raising=False)
-    assert client.core_session()["bearer"] == "saved-secret"
-    monkeypatch.setenv("MOBILERUN_API_KEY", "environment-secret")
-    assert client.core_session(base_url="https://example.test", hitl_gate="gate") == {
-        "bearer": "environment-secret",
-        "base_url": "https://example.test",
-        "hitl_gate": "gate",
-    }
+    options = fake_core.options
+
+    async def check():
+        async with client.core_session():
+            sdk = options[-1]["client"]
+            assert sdk.api_key == "saved-secret"
+            assert isinstance(sdk, client._GuardedCloudClient)
+        assert sdk.is_closed()
+        monkeypatch.setenv("MOBILERUN_API_KEY", "environment-secret")
+        async with client.core_session(
+            base_url="https://example.test", hitl_gate="gate"
+        ):
+            sdk = options[-1]["client"]
+            assert sdk.api_key == "environment-secret"
+            assert str(sdk.base_url) == "https://example.test"
+            assert options[-1]["hitl_gate"] == "gate"
+        assert sdk.is_closed()
+
+    asyncio.run(check())
 
 
 def test_core_session_missing_credentials(monkeypatch, tmp_path):
@@ -364,15 +396,70 @@ def test_core_session_missing_credentials(monkeypatch, tmp_path):
     monkeypatch.setattr(
         LoginStore, "from_settings", lambda: LoginStore(tmp_path / "missing")
     )
+
+    async def check():
+        async with client.core_session():
+            pass
+
     with pytest.raises(CloudAuthRequired) as error:
-        client.core_session()
+        asyncio.run(check())
     assert error.value.code == "credentials_required"
 
 
-def test_core_session_explicit_key_takes_precedence(monkeypatch):
+def test_core_session_explicit_key_takes_precedence(monkeypatch, fake_core):
     monkeypatch.setenv("MOBILERUN_API_KEY", "environment-secret")
-    monkeypatch.setattr(client, "CoreMobilerun", lambda **options: options)
-    assert client.core_session(api_key="explicit-secret")["bearer"] == "explicit-secret"
+
+    async def check():
+        async with client.core_session(api_key="explicit-secret"):
+            assert fake_core.options[-1]["client"].api_key == "explicit-secret"
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("failure", ["none", "body", "entry"])
+def test_core_session_owns_only_original_sdk(monkeypatch, fake_core, failure):
+    sdk = AsyncMock()
+    sdk.__aenter__.return_value = sdk
+
+    async def close_sdk(*args):
+        await sdk.close()
+
+    sdk.__aexit__.side_effect = close_sdk
+    fake_core.fail_entry = failure == "entry"
+    monkeypatch.setattr(client, "cloud_client", lambda *args: sdk)
+
+    async def check():
+        async with client.core_session(api_key="test", hitl_gate="gate"):
+            if failure == "body":
+                raise RuntimeError("failure")
+
+    if failure == "none":
+        asyncio.run(check())
+    else:
+        with pytest.raises(RuntimeError, match="failure"):
+            asyncio.run(check())
+    assert fake_core.options[-1] == {"client": sdk, "hitl_gate": "gate"}
+    sdk.__aexit__.assert_awaited_once()
+    sdk.close.assert_awaited_once()
+
+
+def test_selection_falls_back_to_local_without_credentials(monkeypatch, tmp_path):
+    from mobilerun.cli.devices.base.selection import open_client
+    from mobilerun.errors import CloudAuthRequired
+
+    monkeypatch.delenv("MOBILERUN_API_KEY", raising=False)
+    monkeypatch.setattr(
+        LoginStore, "from_settings", lambda: LoginStore(tmp_path / "missing")
+    )
+
+    async def check():
+        async with open_client() as core:
+            assert core is not None
+        with pytest.raises(CloudAuthRequired, match="No cloud API key found"):
+            async with open_client(cloud=True):
+                pass
+
+    asyncio.run(check())
 
 
 def test_progress_disconnect_polls_without_stopping():

@@ -130,7 +130,7 @@ def test_cloud_listing_uses_settings_base_url(monkeypatch, core):
     monkeypatch.setenv("MOBILERUN_CLOUD_BASE_URL", "https://configured.example")
     monkeypatch.setenv("MOBILERUN_API_KEY", "fake-key")
     asyncio.run(discovery.discover_devices(local=False))
-    assert core.options[0]["base_url"] == "https://configured.example"
+    assert str(core.options[0]["client"].base_url) == "https://configured.example"
 
 
 def test_cloud_list_errors_are_fatal(monkeypatch, core):

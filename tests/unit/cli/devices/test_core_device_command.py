@@ -195,7 +195,7 @@ def test_cloud_command_uses_management_handle_without_connecting(core, monkeypat
     result = CliRunner().invoke(status, ["cloud-id", "--base-url", "https://api.test"])
     assert result.exit_code == 0, result.exception
     assert result.stdout == "cloud-id\n"
-    assert owner.options["base_url"] == "https://api.test"
+    assert str(owner.options["client"].base_url) == "https://api.test"
     owner.connect.assert_not_awaited()
     assert events == ["enter", "close"]
 

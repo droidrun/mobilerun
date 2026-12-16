@@ -157,8 +157,10 @@ def test_cloud_lifecycle_without_phone_connect(
     else:
         run.dispatch.assert_awaited_once_with(verb)
         assert f"{message} {CLOUD}" in result.stdout
-    assert run.open.call_args.kwargs["base_url"] == "https://example.invalid"
-    assert run.open.call_args.kwargs["bearer"] == "test-bearer"
+    assert (
+        str(run.open.call_args.kwargs["client"].base_url) == "https://example.invalid"
+    )
+    assert run.open.call_args.kwargs["client"].api_key == "test-bearer"
     run.cloud_device.assert_called_once_with(CLOUD)
     run.closed.assert_called_once_with()
     run.connect.assert_not_awaited()
@@ -278,7 +280,9 @@ def test_rename_arguments_and_json(run: FakeRun, device_args: tuple[str, ...]) -
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout) == {"id": CLOUD, "name": "New name"}
     run.dispatch.assert_awaited_once_with("rename", "New name")
-    assert run.open.call_args.kwargs["base_url"] == "https://example.invalid"
+    assert (
+        str(run.open.call_args.kwargs["client"].base_url) == "https://example.invalid"
+    )
 
 
 def test_rename_prompts_after_selecting_device(
@@ -363,7 +367,9 @@ def test_cloud_choices_order_labels_country_and_read_only(run: FakeRun) -> None:
     ]
     run.list_cloud_devices.assert_awaited_once_with()
     run.cloud_device.assert_not_called()
-    assert run.open.call_args.kwargs["base_url"] == "https://example.invalid"
+    assert (
+        str(run.open.call_args.kwargs["client"].base_url) == "https://example.invalid"
+    )
     run.closed.assert_called_once_with()
 
 
