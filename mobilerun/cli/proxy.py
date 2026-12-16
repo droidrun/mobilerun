@@ -25,9 +25,9 @@ from mobilerun.cli.devices.utils.labels import display_label
 from mobilerun.cli.devices.utils.prompts.pickers import choose_value_async
 from mobilerun.clients.cloud.resources.proxies import Proxies
 from mobilerun.core.proxy import (
+    create_connect_proxy,
     get_connect_proxy,
     list_connect_proxies,
-    purchase_connect_proxy,
     release_connect_proxy,
 )
 from mobilerun.models.proxy import ProxyProductType
@@ -311,7 +311,7 @@ async def proxy_create(
         billing="If payment is needed, a payment link opens before the proxy is active.",
     )
     result = await complete_checkout(
-        purchase_connect_proxy(
+        create_connect_proxy(
             country,
             proxy_type=proxy_type,
             checkout="browser",
@@ -320,9 +320,7 @@ async def proxy_create(
     )
     if as_json:
         click.echo(
-            json.dumps(
-                {"id": result.ref.id, "status": result.status, "country": country}
-            )
+            json.dumps({"id": result.id, "status": "active", "country": country})
         )
     else:
-        render.success(f"Bought proxy {result.ref.id} ({country})")
+        render.success(f"Bought proxy {result.id} ({country})")

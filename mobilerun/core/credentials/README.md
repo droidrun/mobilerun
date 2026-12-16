@@ -58,7 +58,9 @@ async for entry in account.list_credentials():
 ```
 
 Pass `package=` to list one package. Both forms return metadata only, omitting
-empty fields. Use `account.save_credential(package, name, fields)`,
+empty fields. `account.create_credential(package, credential_name, fields)`
+saves the fields and returns a package-bound `CloudCredentials`. Close the
+provider when finished. Use
 `account.update_credential(package, name, field, value)` and
 `account.delete_credential(package, name, field=None)` for explicit writes.
 All account functions also accept `client=`; they never close a supplied client.

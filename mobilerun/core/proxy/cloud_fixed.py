@@ -23,6 +23,7 @@ class CloudFixedProxy(Proxy[ConnectProxyRef]):
         if not isinstance(value, ConnectProxyRef) or not value.id.strip():
             raise ValueError("A non-empty Connect proxy reference is required")
         super().__init__(value, device=device, name=name)
+        self._client = client
 
     @property
     def id(self) -> str:

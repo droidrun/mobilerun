@@ -24,7 +24,7 @@ from mobilerun.clients.cloud.transport.client import (
 from mobilerun.config.settings import get_settings  # noqa: E402
 from mobilerun.core.credentials import DictCredentials, account  # noqa: E402
 from mobilerun.core.operator.cloud import CloudAgentOperator  # noqa: E402
-from mobilerun.core.proxy import select_rotating_proxy  # noqa: E402
+from mobilerun.core.proxy import create_rotating_proxy  # noqa: E402
 from mobilerun.core.runs import ActionRecording  # noqa: E402
 from mobilerun.macro import MacroOperator, build_macro  # noqa: E402
 from mobilerun.skills import list_skills  # noqa: E402
@@ -147,7 +147,10 @@ async def vault_demo() -> None:
     package = "ai.mobilerun.demo"
     name = f"demo-{uuid4().hex}"
     try:
-        await account.save_credential(package, name, {"password": "not-a-real-secret"})
+        provider = await account.create_credential(
+            package, name, {"password": "not-a-real-secret"}
+        )
+        await provider.close()
         # Step 2: list names without printing values.
         print(
             "vault names:",
@@ -200,11 +203,11 @@ async def new_cloud_device_demo(run: AsyncMobilerun) -> None:
     if NEW_CLOUD_DEVICE:
         # Step 1: the phone is automatically terminated when the context ends.
         settings = get_settings()
-        proxy = await select_rotating_proxy(settings.MOBILERUN_CLOUD_PROXY_COUNTRY)
+        proxy = await create_rotating_proxy(settings.MOBILERUN_CLOUD_PROXY_COUNTRY)
         async with await run.create_cloud(
             plan="minute",
             keep=False,
-            proxy=proxy.ref,
+            proxy=proxy.as_device_proxy(),
         ) as fresh:
             print("new cloud device:", fresh.device_id)
             Path("fresh-cloud-screenshot.png").write_bytes(

@@ -315,7 +315,7 @@ def test_credentials_writes_preserve_typed_status(action):
             )
         else:
             asyncio.run(
-                vault_account.save_credential(
+                vault_account.create_credential(
                     "pkg", "name", {"password": "vault-canary"}, client=sdk
                 )
             )
@@ -437,11 +437,11 @@ def test_empty_credential_values_reach_sdk():
     async def run():
         fake = FakeVault()
         client = NS(credentials=fake)
-        await vault_account.save_credential(
+        await vault_account.create_credential(
             "app.test", "work", {"password": ""}, client=client
         )
         assert fake.data["app-test"]["work"]["password"] == ""
-        await vault_account.save_credential(
+        await vault_account.create_credential(
             "app.test", "work", {"email": ""}, client=client
         )
         assert fake.data["app-test"]["work"]["email"] == ""
@@ -460,7 +460,7 @@ def test_empty_vault_field_does_not_break_list_or_type_secret():
         driver = FakeDriver()
         async with fake_device(driver=driver) as device:
             vault = CloudCredentials("app.test", device=device, client=client)
-            await vault_account.save_credential(
+            await vault_account.create_credential(
                 "app.test", "work", {"email": "", "password": "canary"}, client=client
             )
             assert await vault.list() == [
@@ -490,7 +490,7 @@ def test_account_writes_create_update_delete(caplog):
             ]
 
         assert await list_package() == []
-        await vault_account.save_credential(
+        await vault_account.create_credential(
             "app.test", "work", {"password": Secret("hidden-value")}, client=client
         )
         assert (await list_package())[0] == {
@@ -498,7 +498,7 @@ def test_account_writes_create_update_delete(caplog):
             "name": "work",
             "fields": ["password"],
         }
-        await vault_account.save_credential(
+        await vault_account.create_credential(
             "app.test",
             "work",
             {
@@ -533,7 +533,7 @@ def test_save_reuses_initialized_empty_package():
         fake = FakeVault()
         fake.data["ai-mobilerun-smoke-test"] = {}
         client = NS(credentials=fake)
-        await vault_account.save_credential(
+        await vault_account.create_credential(
             "ai.mobilerun.smoke.test",
             "work",
             {"password": "dummy-value"},
@@ -550,7 +550,7 @@ def test_package_read_uses_package_endpoint_after_save():
     async def run():
         fake = FakeVault()
         client = NS(credentials=fake)
-        await vault_account.save_credential(
+        await vault_account.create_credential(
             "app.test", "work", {"password": "dummy-value"}, client=client
         )
         original_list = fake.list

@@ -2,11 +2,13 @@
 
 from collections.abc import AsyncIterator, Mapping
 
-from mobilerun_core import Secret
+from mobilerun_core import AsyncDevice, Secret
 
 from mobilerun.clients.cloud.resources.secrets import Vault
 from mobilerun.clients.cloud.transport.client import AsyncMobilerun, use_cloud_client
 from mobilerun.clients.cloud.transport.errors import account_call as _account_call
+from mobilerun.clients.cloud.transport.errors import resource_recovery
+from mobilerun.core.credentials.cloud import CloudCredentials
 from mobilerun.errors.cloud import CloudConflict, CloudResourceNotFound
 from mobilerun.models.credentials import CredentialMetadata
 
@@ -28,15 +30,17 @@ async def list_credentials(
         yield row.metadata(package=package)
 
 
-async def save_credential(
+async def create_credential(
     package: str,
-    name: str,
+    credential_name: str,
     fields: Mapping[str, str | Secret],
     *,
     client: AsyncMobilerun | None = None,
-) -> None:
-    """Create a credential or save the supplied fields onto an existing one."""
-    Vault.validate_fields(package, name, fields)
+    device: AsyncDevice | None = None,
+    name: str | None = None,
+) -> CloudCredentials:
+    """Save credential fields and return a provider bound to the vault package."""
+    Vault.validate_fields(package, credential_name, fields)
     async with use_cloud_client(client, None, None) as sdk:
         vault = Vault(client=sdk)
         try:
@@ -47,16 +51,20 @@ async def save_credential(
             except CloudConflict:
                 pass
             items = []
-        existing = next((item for item in items if item.credential_name == name), None)
+        existing = next(
+            (item for item in items if item.credential_name == credential_name), None
+        )
         if existing is None:
-            await _account_call(vault.save(package, name, fields))
+            await _account_call(vault.save(package, credential_name, fields))
         else:
             existing_fields = {item.field_type for item in existing.fields}
             for field, value in fields.items():
                 operation = (
                     vault.update if field in existing_fields else vault.create_field
                 )
-                await _account_call(operation(package, name, field, value))
+                await _account_call(operation(package, credential_name, field, value))
+    with resource_recovery("credential", lambda: f"{package}/{credential_name}"):
+        return CloudCredentials(package, client=client, device=device, name=name)
 
 
 async def update_credential(

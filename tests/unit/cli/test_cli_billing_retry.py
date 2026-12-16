@@ -115,6 +115,7 @@ def test_resource_cli_requires_charge_consent(
         status="active",
         address="mail@example.test",
         phone_number="+15550100",
+        device_binding=None,
     )
     mutate = AsyncMock(return_value=NS(data=data))
     details = AsyncMock(return_value=NS(data=data))
@@ -336,6 +337,7 @@ def test_number_create_json_picker_runs_before_confirmation_on_stderr(
                             country_code="US",
                             label=None,
                             device_binding=None,
+                            checkout_url=None,
                         )
                     )
                 ),

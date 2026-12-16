@@ -7,7 +7,7 @@ applied automatically when a phone connects.
 Cloud proxy extensions and account functions accept a caller-owned
 [cloud client](../extensions/README.md#cloud-connections).
 The Connect extension handles make no account calls; use `client=` on account
-functions to select an account. A purchase may return while provisioning.
+functions to select an account. Creation waits for the purchased proxy to activate.
 
 Use `mobilerun.core.proxy.Proxy` to type code that reads proxy status. Fixed,
 rotating, and SOCKS5 products inherit the same status implementation.
@@ -37,13 +37,12 @@ factory accepts only Connect IDs for cloud creation.
 ```python
 from mobilerun_core import ConnectProxyRef, HttpProxy
 
-from mobilerun.core.proxy import CloudRotatingProxy, list_connect_proxies, select_rotating_proxy
+from mobilerun.core.proxy import CloudRotatingProxy, list_connect_proxies, create_rotating_proxy
 
 async for entry in list_connect_proxies(included_only=True):
     print(entry.ref.id, entry.status)  # no endpoint or credentials
 
-product = await select_rotating_proxy("de")  # reuse, never buy
-rotating = CloudRotatingProxy(product.ref, device=phone)
+rotating = await create_rotating_proxy("de", device=phone)  # reuse, never buy
 existing = CloudRotatingProxy("proxy-id")  # borrowed, never released on close
 status = await phone.proxy_status()
 if status.connected and status.protocol == "socks5" and status.reference:
@@ -58,12 +57,12 @@ residential proxy; it does not request Smart IP or provision implicitly.
 `CloudSocks5Proxy.from_url(...)` accepts a SOCKS5 URL with optional percent-encoded
 userinfo; the resolved core value holds credentials as `Secret`.
 
-`purchase_connect_proxy(...)` **can incur charges**. If purchase raises
-`PaymentRequired`, `await error.wait_until_paid(...)` returns the product without
+`create_connect_proxy(...)` **can incur charges**. If purchase raises
+`PaymentRequired`, `await error.wait_until_paid(...)` returns a `CloudFixedProxy` without
 another purchase. Extensions wrap existing IDs only, and closing an extension
 never releases the proxy or clears a phone. Use
-`release_connect_proxy(id)` for explicit release. The purchase result carries a
-`ref` you can pass to `device.set_proxy()` without rebuilding it.
+`release_connect_proxy(id)` for explicit release. Pass `proxy.as_device_proxy()`
+to `device.set_proxy()` or `run.create_cloud()` to use the Connect reference.
 
 For raw SDK responses and individual catalogue pages, use the
 [bound Proxies adapter](../../clients/cloud/README.md). Prefer the account

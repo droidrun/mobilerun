@@ -12,9 +12,9 @@ from mobilerun.cli.app import cli
 from mobilerun.clients.cloud.resources.mailboxes import Mailboxes
 from mobilerun.clients.cloud.resources.numbers import Numbers
 from mobilerun.clients.cloud.resources.proxies import Proxies
-from mobilerun.core.mailbox import CloudMailbox, create_mailbox
-from mobilerun.core.phone_number import get_number, purchase_number
-from mobilerun.core.proxy import purchase_connect_proxy
+from mobilerun.core.mailbox import create_mailbox
+from mobilerun.core.phone_number import create_number, get_number
+from mobilerun.core.proxy import create_connect_proxy
 from mobilerun.errors import (
     CloudValidationError,
     IncludedCapacityUnavailable,
@@ -76,9 +76,9 @@ def test_unsupported_number_capacity_reason(cloud_key):
 def test_paid_mailbox_auto_lifecycle(created_resource):
     async def run():
         async with asyncio.timeout(150):
-            product = await create_mailbox(payment_timeout=30)
-            async with CloudMailbox(product.id) as mailbox:
-                assert mailbox.address == product.address
+            mailbox = await create_mailbox(payment_timeout=30)
+            async with mailbox:
+                assert mailbox.address
 
     asyncio.run(run())
 
@@ -96,7 +96,7 @@ def test_paid_number_included_lifecycle(created_resource):
                 )
                 pytest.skip("No number countries in stock")
             try:
-                number = await purchase_number(
+                number = await create_number(
                     country, billing_preference="included_only", payment_timeout=30
                 )
             except IncludedCapacityUnavailable:
@@ -113,12 +113,11 @@ def test_paid_proxy_uppercase_country_lifecycle(created_resource):
     async def run():
         async with asyncio.timeout(150):
             try:
-                product = await purchase_connect_proxy("DE", payment_timeout=30)
+                proxy = await create_connect_proxy("DE", payment_timeout=30)
             except PaymentRequired as exc:
                 assert exc.resource_id
             else:
-                assert product.status in {"provisioning", "active"}
-                assert product.country.lower() == "de"
+                assert proxy.id
 
     asyncio.run(run())
 

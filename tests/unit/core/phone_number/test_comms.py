@@ -193,22 +193,22 @@ def test_create_omits_default_billing_preference(sdk, resource):
 
 
 def test_number_country_is_normalized_before_create(sdk):
-    from mobilerun.core.phone_number import purchase_number
+    from mobilerun.core.phone_number import create_number
 
-    run(purchase_number(client=sdk, country=" us "))
+    run(create_number(client=sdk, country=" us "))
     assert sdk.numbers.create.await_args.kwargs["country"] == "US"
 
 
 def test_number_purchase_omits_default_billing_preference(sdk):
-    from mobilerun.core.phone_number import purchase_number
+    from mobilerun.core.phone_number import create_number
 
-    item = run(purchase_number(client=sdk))
+    item = run(create_number(client=sdk))
     sdk.numbers.create.assert_awaited_once_with()
     assert item.id == "number-id"
 
 
 def test_number_included_only_failure_does_not_retry(sdk):
-    from mobilerun.core.phone_number import purchase_number
+    from mobilerun.core.phone_number import create_number
 
     response = httpx.Response(
         402, request=httpx.Request("POST", "https://example.invalid")
@@ -217,7 +217,7 @@ def test_number_included_only_failure_does_not_retry(sdk):
         "capacity unavailable", response=response, body={}
     )
     with pytest.raises(CloudAPIError):
-        run(purchase_number(client=sdk, billing_preference="included_only"))
+        run(create_number(client=sdk, billing_preference="included_only"))
     assert sdk.numbers.create.await_count == 1
 
 
@@ -764,7 +764,7 @@ def test_noninteractive_create_forwards_missing_country(monkeypatch):
         created.append(kwargs)
         return NS(id="n1", state="active", phone_number="+1")
 
-    monkeypatch.setattr(group, "purchase_number", phone)
+    monkeypatch.setattr(group, "create_number", phone)
     monkeypatch.setattr(
         group.Numbers,
         "retrieve",
@@ -799,7 +799,7 @@ def test_number_create_prompts_for_supported_country(monkeypatch):
         return NS(id="n1", state="active", phone_number="+1")
 
     monkeypatch.setattr(group, "included_available", AsyncMock(return_value=1))
-    monkeypatch.setattr(group, "purchase_number", phone)
+    monkeypatch.setattr(group, "create_number", phone)
     monkeypatch.setattr(
         group.Numbers,
         "retrieve",

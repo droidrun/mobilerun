@@ -57,6 +57,7 @@ class CloudPhoneNumber(PhoneNumber):
         self._sdk = client
         self._numbers = Numbers(client=client)
         self._phone_number: str | None = None
+        self._loaded = False
         self._device_id: str | None = None
         self._attached_device_id: str | None = None
         self._resource_closed = False
@@ -80,17 +81,23 @@ class CloudPhoneNumber(PhoneNumber):
     async def _ready(self) -> Self:
         async with self._lock:
             self._ensure_open()
-            data = (await self._numbers.retrieve(self.id)).data
-            self._phone_number = data.phone_number
-            self._device_id = (
-                data.device_binding.device_id if data.device_binding else None
-            )
+            if not self._loaded:
+                data = (await self._numbers.retrieve(self.id)).data
+                self._phone_number = data.phone_number
+                self._device_id = (
+                    data.device_binding.device_id if data.device_binding else None
+                )
         return self
 
     async def _payment_state(self) -> PaymentSnapshot:
         self._ensure_open()
         data = (await self._numbers.retrieve(self.id)).data
         self._phone_number = data.phone_number
+        if data.state == "active":
+            self._device_id = (
+                data.device_binding.device_id if data.device_binding else None
+            )
+            self._loaded = True
         return PaymentSnapshot(data.state, data.checkout_url)
 
     async def wait_until_paid(self, timeout: float = 600) -> Self:

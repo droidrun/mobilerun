@@ -55,10 +55,10 @@ def fake_number_client(monkeypatch):
     ],
 )
 def test_create_forwards_plan(monkeypatch, group, module, name, fake_number_client):
-    create = AsyncMock(return_value=NS(id="id", phone_number=None, state="active"))
+    create = AsyncMock(return_value=NS(id="id", phone_number=None, address=None))
     monkeypatch.setattr(
         module,
-        "create_mailbox" if group == "mailbox" else "purchase_number",
+        "create_mailbox" if group == "mailbox" else "create_number",
         lambda **kwargs: create(**kwargs),
     )
     client = module.Numbers if group == "number" else module.Mailboxes
@@ -254,7 +254,7 @@ def test_country_capacity_partial_failure(monkeypatch, command, fake_number_clie
             created.append(kwargs)
             return NS(id="n1", state="active", phone_number="+1555")
 
-        monkeypatch.setattr(number, "purchase_number", purchase)
+        monkeypatch.setattr(number, "create_number", purchase)
     args = ["number", command] + (
         ["--json"] if command == "included" else ["--plan", "rent", "--yes"]
     )
@@ -702,7 +702,7 @@ def test_create_reports_address_and_state(monkeypatch):
         (
             number,
             number.number,
-            "purchase_number",
+            "create_number",
             "n1",
             NS(id="n1", state="active", phone_number="+123"),
         ),
@@ -738,9 +738,9 @@ def test_proxy_json_buy_bind(monkeypatch, proxy_phone):
 
     async def buy(*a, **k):
         print("Complete payment: example")
-        return NS(ref=ConnectProxyRef("p1"), status="active")
+        return NS(id="p1")
 
-    monkeypatch.setattr(proxy, "purchase_connect_proxy", buy)
+    monkeypatch.setattr(proxy, "create_connect_proxy", buy)
     runner = CliRunner()
     result = runner.invoke(
         proxy.proxy,
@@ -764,7 +764,9 @@ def test_proxy_json_buy_bind(monkeypatch, proxy_phone):
     proxy_phone.write.assert_awaited_once_with(ConnectProxyRef("p1"), replace=False)
 
 
-def test_create_retrieval_failure_preserves_success(monkeypatch):
+def test_create_retrieval_failure_reports_created_id(monkeypatch):
+    from mobilerun.errors import CloudAPIError
+
     monkeypatch.setattr(
         number.Numbers,
         "create",
@@ -773,16 +775,12 @@ def test_create_retrieval_failure_preserves_success(monkeypatch):
     monkeypatch.setattr(
         number.Numbers,
         "retrieve",
-        AsyncMock(side_effect=RuntimeError("private detail")),
+        AsyncMock(side_effect=CloudAPIError(status=503)),
     )
     result = CliRunner().invoke(number.number, ["create", "--yes", "--json"])
-    assert result.exit_code == 0, result.output
-    assert json.loads(result.stdout) == {
-        "id": "r1",
-        "status": "provisioning",
-        "phone_number": None,
-    }
-    assert "private detail" not in result.output
+    assert result.exit_code == 1, result.output
+    assert not result.stdout
+    assert "r1" in result.stderr
 
 
 def test_timeout_does_not_echo_contact_details(monkeypatch):
@@ -818,17 +816,18 @@ def test_timeout_does_not_echo_contact_details(monkeypatch):
         retrieve.assert_not_awaited()
 
 
-def test_mailbox_create_warning_does_not_expose_unexpected_exception_text(monkeypatch):
-    monkeypatch.setattr(mailbox, "create_mailbox", AsyncMock(return_value=NS(id="m1")))
+def test_mailbox_cli_uses_ready_address_without_fetching_again(monkeypatch):
     monkeypatch.setattr(
-        mailbox.Mailboxes,
-        "retrieve",
-        AsyncMock(side_effect=RuntimeError("secret-token")),
+        mailbox,
+        "create_mailbox",
+        AsyncMock(return_value=NS(id="m1", address="buyer@example.test")),
     )
+    retrieve = AsyncMock()
+    monkeypatch.setattr(mailbox.Mailboxes, "retrieve", retrieve)
     result = CliRunner().invoke(mailbox.mailbox, ["create", "--yes", "--json"])
     assert result.exit_code == 0
-    assert "secret-token" not in result.output
-    assert "RuntimeError" in result.stderr
+    assert json.loads(result.stdout)["address"] == "buyer@example.test"
+    retrieve.assert_not_awaited()
 
 
 def test_confirmed_number_mailbox_create_json_and_checkout_stderr(monkeypatch):
@@ -846,11 +845,11 @@ def test_confirmed_number_mailbox_create_json_and_checkout_stderr(monkeypatch):
 
         async def purchase():
             print("Complete payment: example")
-            return NS(id="r1", state="active", phone_number="+123")
+            return NS(id="r1", address="a@example.com", phone_number="+123")
 
         monkeypatch.setattr(
             module,
-            "create_mailbox" if module is mailbox else "purchase_number",
+            "create_mailbox" if module is mailbox else "create_number",
             lambda **k: purchase(),
         )
         monkeypatch.setattr(

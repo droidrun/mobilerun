@@ -104,9 +104,12 @@ async def test_account_writes_leave_the_injected_client_open():
             )
         ),
     )
-    await account.save_credential(
+    provider = await account.create_credential(
         "app.one", "mine", {"password": "fake"}, client=client
     )
+    assert isinstance(provider, CloudCredentials)
+    assert provider.package == "app.one"
+    await provider.close()
     await account.update_credential(
         "app.one", "mine", "password", "replacement", client=client
     )

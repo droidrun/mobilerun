@@ -50,6 +50,7 @@ def test_purchase_and_release_are_explicit(monkeypatch):
         state="active",
         label=None,
         device_binding=None,
+        checkout_url=None,
     )
     create = AsyncMock(return_value=NS(data=NS(number_id="n1")))
     delete = AsyncMock(return_value=NS(data=NS(state="cancel_scheduled")))
@@ -58,7 +59,9 @@ def test_purchase_and_release_are_explicit(monkeypatch):
         account.Numbers, "retrieve", AsyncMock(return_value=NS(data=row))
     )
     monkeypatch.setattr(account.Numbers, "delete", delete)
-    product = asyncio.run(account.purchase_number(" us "))
+    product = asyncio.run(account.create_number(" us "))
+    assert isinstance(product, CloudPhoneNumber)
+    assert product.phone_number == "+123"
     assert product.id == "n1"
     assert create.await_args.kwargs["country"] == "US"
     assert asyncio.run(account.release_number(product.id)) == "cancel_scheduled"
@@ -74,14 +77,13 @@ def test_purchase_preserves_id_when_details_fail(monkeypatch):
 
     monkeypatch.setattr(account.Numbers, "create", create)
     monkeypatch.setattr(
-        account.Numbers, "retrieve", AsyncMock(side_effect=RuntimeError("private"))
+        account.Numbers, "retrieve", AsyncMock(side_effect=CloudAPIError(status=503))
     )
     created = []
-    product = asyncio.run(account.purchase_number("US", _on_created=created.append))
-    assert product.id == "n1"
-    assert product.state == "provisioning"
+    with pytest.raises(CloudAPIError) as caught:
+        asyncio.run(account.create_number("US", _on_created=created.append))
+    assert caught.value.resource_id == "n1"
     assert created == ["n1"]
-    assert "private" not in repr(product)
 
 
 def test_payment_required_resume_returns_product(monkeypatch):
@@ -112,8 +114,11 @@ def test_payment_required_resume_returns_product(monkeypatch):
 
     async def exercise():
         with pytest.raises(PaymentRequired) as caught:
-            await account.purchase_number()
+            await account.create_number()
         product = await caught.value.wait_until_paid(timeout=1)
+        assert isinstance(product, CloudPhoneNumber)
+        assert product.phone_number == "+123"
+        assert await product is product
         assert product.id == "n1"
 
     asyncio.run(exercise())
@@ -155,7 +160,7 @@ def test_pending_purchase_checkout_callback_resumes_without_buying_again(monkeyp
         account.Numbers, "retrieve", AsyncMock(return_value=NS(data=row))
     )
     received = []
-    result = asyncio.run(account.purchase_number(on_checkout=received.append))
+    result = asyncio.run(account.create_number(on_checkout=received.append))
     assert result.id == "n1"
     assert received == [checkout]
     assert create.await_count == 1
@@ -182,7 +187,7 @@ def test_pending_purchase_without_callback_is_resumable(monkeypatch):
 
     async def exercise():
         with pytest.raises(PaymentRequired) as caught:
-            await account.purchase_number()
+            await account.create_number()
         assert caught.value.checkout == checkout
         assert (await caught.value.wait_until_paid(timeout=1)).id == "n1"
 
@@ -208,6 +213,6 @@ def test_pending_purchase_without_checkout_fetches_checkout(monkeypatch):
         ),
     )
     with pytest.raises(PaymentRequired) as caught:
-        asyncio.run(account.purchase_number())
+        asyncio.run(account.create_number())
     assert caught.value.checkout.resource_id == "n1"
     assert caught.value.checkout.url == "https://example.test/pay"

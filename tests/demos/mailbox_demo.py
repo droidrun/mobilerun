@@ -13,7 +13,7 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from mobilerun.core.mailbox import CloudMailbox, create_mailbox, delete_mailbox
+from mobilerun.core.mailbox import create_mailbox, delete_mailbox
 from mobilerun.errors import PaymentRequired
 from tests.support.demo_cli import add_mode, run_live
 
@@ -33,7 +33,7 @@ async def main(args: argparse.Namespace) -> None:
         created_id = resource_id
 
     try:
-        product = await create_mailbox(
+        mailbox = await create_mailbox(
             checkout="print",
             payment_timeout=args.payment_timeout,
             _on_created=remember_created,
@@ -46,9 +46,7 @@ async def main(args: argparse.Namespace) -> None:
         if created_id and not args.keep:
             await delete_mailbox(created_id)
         raise
-    mailbox = CloudMailbox(product.id)
     try:
-        await mailbox
         # Capture the start before displaying the address so fast messages count.
         after = datetime.now(timezone.utc)
         print(f"Mailbox ID: {mailbox.id}")
@@ -62,11 +60,11 @@ async def main(args: argparse.Namespace) -> None:
             if created_id and not args.keep:
                 await delete_mailbox(created_id)
         if not created_id:
-            print(f"Preserved existing mailbox {product.id}.")
+            print(f"Preserved existing mailbox {mailbox.id}.")
         elif not args.keep:
-            print(f"Released mailbox {product.id}.")
+            print(f"Released mailbox {mailbox.id}.")
         else:
-            print(f"Kept mailbox {product.id}; it may continue to incur charges.")
+            print(f"Kept mailbox {mailbox.id}; it may continue to incur charges.")
 
 
 def parse_args() -> argparse.Namespace:

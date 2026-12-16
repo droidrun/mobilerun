@@ -4,15 +4,15 @@ A mailbox receives email and extracts codes without a phone. An extension refers
 to one existing mailbox; account operations create, list, and delete mailboxes.
 
 ```python
-from mobilerun.core.mailbox import CloudMailbox, create_mailbox, delete_mailbox
+from mobilerun.core.mailbox import create_mailbox, delete_mailbox
 
 # May incur charges. Use checkout="browser" for interactive payment.
-product = await create_mailbox(billing_preference="included_only")
+mailbox = await create_mailbox(billing_preference="included_only")
 try:
-    async with CloudMailbox(product.id) as mailbox:
+    async with mailbox:
         code = await mailbox.wait_for_code(timeout=60)
 finally:
-    await delete_mailbox(product.id)
+    await delete_mailbox(mailbox.id)
 ```
 
 Awaiting a `CloudMailbox(id)` retrieves its address; closing it never deletes the
@@ -21,7 +21,8 @@ connection. `list_mailboxes` is an async iterator, `get_mailbox` reads one entry
 and `included_available` returns remaining capacity (`None` means unlimited).
 `delete_mailbox` returns the resulting mailbox status, not the SDK response.
 `create_mailbox` supports `checkout`, `on_checkout`, and `payment_timeout`;
-`PaymentRequired.wait_until_paid()` resumes a pending purchase.
+both creation and `PaymentRequired.wait_until_paid()` return a loaded
+`CloudMailbox` with its address available immediately.
 The payment timeout does not cover the create request itself. Once the create
 response supplies the mailbox ID, one `payment_timeout` deadline covers both
 checkout and readiness (active with an address). Errors, timeouts and

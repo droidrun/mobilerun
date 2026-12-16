@@ -62,7 +62,15 @@ def test_create_waits_for_active_address_without_callback(monkeypatch):
     monkeypatch.setattr(
         Mailboxes, "retrieve", AsyncMock(return_value=SimpleNamespace(data=active))
     )
-    assert asyncio.run(create_mailbox()).address == "a@example.com"
+
+    async def run():
+        mailbox = await create_mailbox()
+        assert isinstance(mailbox, CloudMailbox)
+        assert mailbox.address == "a@example.com"
+        assert await mailbox is mailbox
+        Mailboxes.retrieve.assert_awaited_once_with("m1")
+
+    asyncio.run(run())
 
 
 def test_creation_timeout_reports_known_id():
@@ -195,7 +203,10 @@ def test_pending_purchase_is_resumable(monkeypatch):
         with pytest.raises(PaymentRequired) as caught:
             await create_mailbox()
         assert caught.value.checkout == checkout
-        assert (await caught.value.wait_until_paid(1)).address == "a@example.com"
+        mailbox = await caught.value.wait_until_paid(1)
+        assert isinstance(mailbox, CloudMailbox)
+        assert mailbox.address == "a@example.com"
+        assert await mailbox is mailbox
 
     asyncio.run(run())
 

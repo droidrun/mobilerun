@@ -37,6 +37,19 @@ class CloudMailbox(Mailbox):
         self._lock = asyncio.Lock()
         self._resource_closed = False
 
+    @classmethod
+    def _from_ready(
+        cls,
+        mailbox_id: str,
+        address: str,
+        *,
+        client: AsyncMobilerun | None,
+        name: str | None,
+    ) -> Self:
+        mailbox = cls(mailbox_id, client=client, name=name)
+        mailbox._address = address
+        return mailbox
+
     @property
     def id(self) -> str:
         return self._id
@@ -51,7 +64,8 @@ class CloudMailbox(Mailbox):
     async def _ready(self) -> Self:
         async with self._lock:
             self._ensure_open()
-            self._address = (await self._mailboxes.retrieve(self.id)).data.address
+            if self._address is None:
+                self._address = (await self._mailboxes.retrieve(self.id)).data.address
         return self
 
     async def __aenter__(self) -> Self:

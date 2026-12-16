@@ -2,7 +2,7 @@
 
 import json
 from types import SimpleNamespace as NS
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import ANY, AsyncMock, Mock
 
 import click
 import pytest
@@ -46,10 +46,10 @@ def test_cli_create_without_billing(
     monkeypatch, fake_resource_retrieval, group, module, constructor
 ):
     create = AsyncMock(
-        return_value=NS(id="resource-id", state="active", phone_number=None)
+        return_value=NS(id="resource-id", address=None, phone_number=None)
     )
     monkeypatch.setattr(
-        module, "create_mailbox" if group == "mailbox" else "purchase_number", create
+        module, "create_mailbox" if group == "mailbox" else "create_number", create
     )
     args = [group, "create", "--yes"]
     result = CliRunner().invoke(cli, args)
@@ -124,11 +124,11 @@ def test_included_creation_prompts_about_included_capacity(
     from mobilerun.cli.base import menu, safety
 
     create = AsyncMock(
-        return_value=NS(id="resource-id", state="active", phone_number=None)
+        return_value=NS(id="resource-id", address=None, phone_number=None)
     )
     monkeypatch.setattr(
         module,
-        "create_mailbox" if group == "mailbox" else "purchase_number",
+        "create_mailbox" if group == "mailbox" else "create_number",
         lambda **kwargs: create(**kwargs),
     )
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
@@ -332,5 +332,5 @@ def test_proxy_create_omits_credentials(monkeypatch):
         checkout="browser",
         payment_timeout=600,
         on_checkout=None,
-        _on_created=None,
+        _on_created=ANY,
     )

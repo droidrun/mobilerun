@@ -4,16 +4,16 @@
 are explicit account operations. Purchases and SMS sends may incur charges.
 
 ```python
-from mobilerun.core.phone_number import CloudPhoneNumber, purchase_number, release_number
+from mobilerun.core.phone_number import create_number, release_number
 
 # May incur charges. Keep the ID to release the number explicitly.
-product = await purchase_number("US", billing_preference="included_only")
+number = await create_number("US", billing_preference="included_only")
 try:
-    async with CloudPhoneNumber(product.id) as number:
+    async with number:
         await number.attach(phone)  # a mobilerun_core.AsyncDevice
         code = await number.wait_for_code(timeout=60)
 finally:
-    await release_number(product.id)
+    await release_number(number.id)
 ```
 
 `list_numbers()` is an async iterator over all account numbers. `get_number(id)`
@@ -22,13 +22,12 @@ returns a `NumberProduct`; these products exclude checkout URLs and credentials.
 Each account operation accepts an optional borrowed `client`. Without one, the
 usual environment key or saved login is used.
 
-`purchase_number` accepts `billing_preference`, `label`, `checkout`,
+`create_number` accepts `billing_preference`, `label`, `checkout`,
 `payment_timeout`, and `on_checkout`. A pending payment raises `PaymentRequired`
 with `wait_until_paid`; checkout callback, print and browser modes wait for
-payment. `purchase_number` does not release the acquired number automatically.
-If the purchase succeeds but a details lookup fails, it returns a product with
-the new ID and state; optional details may be absent. Use `get_number(id)` to
-refresh them. An existing pending purchase also exposes a resumable
+payment. Creation and resumption return an active, loaded `CloudPhoneNumber`.
+If loading fails after a successful purchase, the error preserves the ID so you
+can inspect or release it. An existing pending purchase also exposes a resumable
 `PaymentRequired` when its checkout is available.
 
 An instance is awaitable and retrieves its number; it never creates or releases

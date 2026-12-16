@@ -16,10 +16,10 @@ from mobilerun.clients.cloud.transport import client as cloud_connection
 from mobilerun.clients.cloud.transport.client import AsyncMobilerun
 from mobilerun.core.mailbox.cloud import CloudMailbox
 from mobilerun.core.phone_number import (
-    included_available as number_capacity,
+    create_number,
 )
 from mobilerun.core.phone_number import (
-    purchase_number,
+    included_available as number_capacity,
 )
 from mobilerun.core.phone_number.cloud import CloudPhoneNumber
 from mobilerun.errors import (
@@ -27,7 +27,6 @@ from mobilerun.errors import (
     PaymentRequired,
 )
 from mobilerun.models.checkout import PaymentSnapshot
-from mobilerun.models.phone_number import NumberProduct
 
 
 def _plan_client(create):
@@ -137,13 +136,16 @@ def test_core_forwards_plan(monkeypatch, cls, resource, plan):
     )
     create = AsyncMock(return_value=NS(data=data))
     monkeypatch.setattr(resource, "create", create)
+    data.device_binding = None
+    data.phone_number = "+123"
+    monkeypatch.setattr(resource, "retrieve", AsyncMock(return_value=NS(data=data)))
 
     async def run():
         if cls is CloudMailbox:
             from mobilerun.core.mailbox import create_mailbox
 
             return await create_mailbox(billing_preference=plan)
-        return await purchase_number(billing_preference=plan)
+        return await create_number(billing_preference=plan)
 
     asyncio.run(run())
     assert create.await_args.kwargs["billing_preference"] == plan
@@ -222,7 +224,7 @@ def test_payment_required_preserves_resource(kind):
     async def run():
         with pytest.raises(PaymentRequired) as caught:
             if kind == "number":
-                await purchase_number(client=sdk)
+                await create_number(client=sdk)
             else:
                 from mobilerun.core.mailbox import create_mailbox
 
@@ -597,15 +599,13 @@ def test_core_payment_error_resumes_to_resource(monkeypatch, kind):
 
                 await create_mailbox()
             else:
-                await purchase_number()
+                await create_number()
         assert caught.value.checkout == checkout
         resource = await caught.value.wait_until_paid()
         if kind == "mailbox":
-            from mobilerun.models.mailbox import MailboxProduct
-
-            assert isinstance(resource, MailboxProduct)
+            assert isinstance(resource, CloudMailbox)
         else:
-            assert isinstance(resource, NumberProduct)
+            assert isinstance(resource, CloudPhoneNumber)
         assert resource.id == "resource"
         return resource
 

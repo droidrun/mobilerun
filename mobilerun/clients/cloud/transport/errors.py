@@ -1,9 +1,10 @@
 """Strip SDK exception chains at the public account boundary."""
 
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from typing import TypeVar
 
-from mobilerun.errors.cloud import CloudAPIError
+from mobilerun.errors.cloud import CloudAPIError, PaymentRequired
 
 T = TypeVar("T")
 
@@ -16,3 +17,24 @@ async def account_call(operation: Awaitable[T]) -> T:
         safe = error
     safe.__context__ = None
     raise safe.with_traceback(None) from None
+
+
+@contextmanager
+def resource_recovery(
+    resource: str, resource_id: Callable[[], str | None]
+) -> Iterator[None]:
+    """Keep the known cloud resource ID on errors without changing their type."""
+    try:
+        yield
+    except PaymentRequired:
+        raise
+    except BaseException as error:
+        if known_id := resource_id():
+            if isinstance(error, CloudAPIError):
+                error.resource_id = known_id
+            if isinstance(error, TimeoutError) and known_id not in str(error):
+                raise TimeoutError(
+                    f"Timed out waiting for {resource} {known_id}; check the dashboard."
+                ) from None
+            error.add_note(f"Check {resource} {known_id} in the dashboard.")
+        raise

@@ -94,9 +94,9 @@ def test_intro_temporary_phone_uses_a_borrowed_proxy(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     driver = FakeDriver(device_id="temporary")
     run = fake_run(monkeypatch, intro_demo, fake_device(driver=driver))
-    proxy = SimpleNamespace(ref="proxy-reference")
+    proxy = SimpleNamespace(as_device_proxy=lambda: "proxy-reference")
     monkeypatch.setattr(
-        intro_demo, "select_rotating_proxy", AsyncMock(return_value=proxy)
+        intro_demo, "create_rotating_proxy", AsyncMock(return_value=proxy)
     )
     monkeypatch.setattr(intro_demo, "NEW_CLOUD_DEVICE", True)
     asyncio.run(intro_demo.new_cloud_device_demo(run))
@@ -269,7 +269,7 @@ def test_decline_does_not_open_device_client(demo, monkeypatch):
     if demo is task_demo:
         monkeypatch.setattr(
             demo,
-            "select_rotating_proxy",
+            "create_rotating_proxy",
             Mock(side_effect=AssertionError("unexpected proxy")),
         )
     monkeypatch.setattr("builtins.input", lambda _: "n")
@@ -282,7 +282,7 @@ def test_task_refuses_unterminable_plan(monkeypatch, plan):
     factory = Mock()
     monkeypatch.setattr(task_demo, "core_session", factory)
     proxy = Mock()
-    monkeypatch.setattr(task_demo, "select_rotating_proxy", proxy)
+    monkeypatch.setattr(task_demo, "create_rotating_proxy", proxy)
     with pytest.raises(ValueError, match="--plan"):
         asyncio.run(task_demo.main(yes=True, plan=plan))
     factory.assert_not_called()
@@ -311,14 +311,14 @@ def test_task_passes_phone_to_operator_and_closes_proxy_last(
         assert run.closed
         released.append(proxy_id)
 
-    proxy = SimpleNamespace(ref=ref)
+    proxy = SimpleNamespace(id=ref.id, as_device_proxy=lambda: ref)
     select = AsyncMock(return_value=proxy)
     buy = AsyncMock(return_value=proxy)
     release = AsyncMock(side_effect=close_proxy)
     if purchase:
         select.side_effect = LookupError("no capacity")
-    monkeypatch.setattr(task_demo, "select_rotating_proxy", select)
-    monkeypatch.setattr(task_demo, "purchase_connect_proxy", buy)
+    monkeypatch.setattr(task_demo, "create_rotating_proxy", select)
+    monkeypatch.setattr(task_demo, "create_connect_proxy", buy)
     monkeypatch.setattr(task_demo, "release_connect_proxy", release)
     client = object()
     monkeypatch.setattr(task_demo, "cloud_client", lambda **_: nullcontext(client))
@@ -430,16 +430,16 @@ def setup_vault_demo(monkeypatch, *, initial="home", typed="demo-user", fail=Fal
         close=AsyncMock(),
         type_secret=AsyncMock(side_effect=type_secret),
     )
-    provider = Mock(return_value=vault)
+    vault.save.return_value = vault
+    provider = vault.save
 
     async def list_credentials(package):
         for item in await vault.list(package):
             yield item
 
     monkeypatch.setattr(vault_demo.account, "list_credentials", list_credentials)
-    monkeypatch.setattr(vault_demo.account, "save_credential", vault.save)
+    monkeypatch.setattr(vault_demo.account, "create_credential", vault.save)
     monkeypatch.setattr(vault_demo.account, "delete_credential", vault.delete)
-    monkeypatch.setattr(vault_demo, "CloudCredentials", provider)
     return vault, provider, device, driver, run
 
 
@@ -447,7 +447,9 @@ def test_vault_demo_saves_types_and_cleans_up(monkeypatch, capsys):
     vault, provider, device, driver, run = setup_vault_demo(monkeypatch)
     asyncio.run(vault_demo.main())
     name = vault.save.await_args.args[1]
-    provider.assert_called_once_with(vault_demo.PACKAGE, device=device)
+    provider.assert_awaited_once_with(
+        vault_demo.PACKAGE, name, {"username": "demo-user"}, device=device
+    )
     vault.type_secret.assert_awaited_once_with(
         name, package=vault_demo.PACKAGE, field="username"
     )

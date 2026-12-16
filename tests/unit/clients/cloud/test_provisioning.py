@@ -13,7 +13,7 @@ from mobilerun_sdk import APIStatusError
 from mobilerun.clients.cloud.billing.checkout import PaymentFlow
 from mobilerun.clients.cloud.resources import numbers
 from mobilerun.core.mailbox import CloudMailbox
-from mobilerun.core.phone_number import CloudPhoneNumber, purchase_number
+from mobilerun.core.phone_number import CloudPhoneNumber, create_number
 from mobilerun.errors import (
     CloudConflict,
     CloudError,
@@ -135,7 +135,7 @@ def test_existing_checkout_failure_keeps_resource(resource, failure):
                 endpoint.create = AsyncMock(
                     return_value=NS(data=NS(number_id="existing", **vars(data)))
                 )
-                await purchase_number(
+                await create_number(
                     client=sdk, on_checkout=AsyncMock(side_effect=failure)
                 )
         endpoint.delete.assert_not_awaited()
@@ -230,7 +230,14 @@ def test_number_wait_ready_uses_activation_seen_during_checkout_poll(
                 NS(data=NS(state=state, checkout_url=None, phone_number=None))
                 for state in intermediate
             ),
-            NS(data=NS(state="active", checkout_url=None, phone_number="+123")),
+            NS(
+                data=NS(
+                    state="active",
+                    checkout_url=None,
+                    phone_number="+123",
+                    device_binding=None,
+                )
+            ),
         ]
     )
     number = CloudPhoneNumber("existing", client=NS(numbers=NS(retrieve=retrieve)))
@@ -286,7 +293,7 @@ def test_incompatible_pending_purchase_does_not_open_checkout(plan, country):
 
     async def run():
         with pytest.raises(CloudConflict) as caught:
-            await purchase_number(
+            await create_number(
                 client=sdk,
                 country=country,
                 billing_preference=plan,
@@ -381,7 +388,7 @@ def test_create_without_checkout_url_returns_usable_resource(monkeypatch, resour
             assert product.address == "a@example.test"
             endpoint.delete.assert_not_awaited()
             return
-        product = await purchase_number(client=sdk)
+        product = await create_number(client=sdk)
         assert product.phone_number == "+123"
         endpoint.delete.assert_not_awaited()
 

@@ -287,9 +287,14 @@ def save(package, name, fields, json_file, local):
                 f"Update existing credential {name}?", default=False
             ):
                 raise click.Abort()
+
+    async def save_cloud(package, name, values):
+        provider = await account.create_credential(package, name, values)
+        await provider.close()
+
     _run(
         FileCredentials.save,
-        account.save_credential,
+        save_cloud,
         package,
         name,
         values,

@@ -16,7 +16,6 @@ if __package__ in (None, ""):
 from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
 from mobilerun.clients.cloud.transport.client import core_session  # noqa: E402
 from mobilerun.core.credentials import (
-    CloudCredentials,  # noqa: E402
     DictCredentials,  # noqa: E402
     account,  # noqa: E402
 )
@@ -41,8 +40,9 @@ async def main(serial: str | None = None) -> None:
         # Clean up even if the save is applied but the response is lost.
         name = f"mobilerun-demo-{uuid4().hex}"
         cleanup.push_async_callback(account.delete_credential, PACKAGE, name)
-        await account.save_credential(PACKAGE, name, {"username": "demo-user"})
-        vault = CloudCredentials(PACKAGE, device=device)
+        vault = await account.create_credential(
+            PACKAGE, name, {"username": "demo-user"}, device=device
+        )
         cleanup.push_async_callback(vault.close)
         await device.start_app("com.android.settings")
         cleanup.push_async_callback(device.key, "home")

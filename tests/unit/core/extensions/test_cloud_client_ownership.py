@@ -17,7 +17,7 @@ from mobilerun.core.mailbox import (
 from mobilerun.core.mailbox.cloud import CloudMailbox
 from mobilerun.core.phone_number import CloudPhoneNumber, list_numbers
 from mobilerun.core.phone_number import included_available as number_capacity
-from mobilerun.core.proxy.account import purchase_connect_proxy, select_rotating_proxy
+from mobilerun.core.proxy.account import create_connect_proxy, create_rotating_proxy
 from mobilerun.core.proxy.cloud_fixed import CloudFixedProxy
 from mobilerun.core.proxy.cloud_rotating import CloudRotatingProxy
 
@@ -134,13 +134,13 @@ def test_proxy_purchase_and_select_use_the_injected_client(kind):
     )
 
     async def run():
-        product = await purchase_connect_proxy("DE", client=sdk, proxy_type=row.type)
-        purchased = kind(product.ref, client=sdk)
+        purchased = await create_connect_proxy("DE", client=sdk, proxy_type=row.type)
+        assert isinstance(purchased, CloudFixedProxy)
         assert purchased.id == "proxy-id"
         await purchased.close()
         if kind is CloudRotatingProxy:
-            selected = await select_rotating_proxy("DE", client=sdk)
-            assert selected.ref.id == "proxy-id"
+            selected = await create_rotating_proxy("DE", client=sdk)
+            assert selected.id == "proxy-id"
 
     asyncio.run(run())
     sdk.connect.proxies.buy.assert_awaited_once()
@@ -157,7 +157,7 @@ def test_account_functions_reject_removed_connection_options(option):
             (mailbox_capacity, ()),
             (list_numbers, ()),
             (number_capacity, ("US",)),
-            (select_rotating_proxy, ("US",)),
+            (create_rotating_proxy, ("US",)),
         ):
             with pytest.raises(TypeError):
                 await operation(*args, **{option: "not-used"})

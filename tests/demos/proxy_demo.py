@@ -24,9 +24,8 @@ from mobilerun.cli.devices.base.selection import open_client  # noqa: E402
 from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
 from mobilerun.core.proxy import (  # noqa: E402
     CloudFixedProxy,
-    CloudRotatingProxy,
+    create_connect_proxy,
     list_connect_proxies,
-    purchase_connect_proxy,
     release_connect_proxy,
 )
 from tests.support.demo_cli import add_mode, choose_cloud, run_live  # noqa: E402
@@ -140,8 +139,7 @@ async def switch_proxy(phone: AsyncDevice, args: argparse.Namespace) -> int:
         return 1
 
     previous = CloudFixedProxy(ConnectProxyRef(status.reference), device=phone)
-    product = await purchase_connect_proxy(args.country)
-    purchased = CloudRotatingProxy(product.ref, device=phone)
+    purchased = await create_connect_proxy(args.country, device=phone)
     try:
         await purchased.apply(replace=True)
         print(

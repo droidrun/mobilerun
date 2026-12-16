@@ -149,17 +149,16 @@ def test_missing_vault_field_preserves_http_status(request):
 @pytest.mark.smoke_cloud
 def test_cloud_vault_write_and_cleanup(request, record_property):
     request.getfixturevalue("real_env")
-    from mobilerun.core.credentials import CloudCredentials, account
+    from mobilerun.core.credentials import account
 
     async def run():
         package = "ai.mobilerun.smoke.test"
         name = f"smoke-{uuid4().hex}"
         record_property("created_vault_credential", f"{package}/{name}")
         try:
-            await account.save_credential(
+            vault = await account.create_credential(
                 package, name, {"password": "smoke-only-value"}
             )
-            vault = CloudCredentials(package)
             try:
                 items = await vault.list()
             finally:
@@ -170,11 +169,12 @@ def test_cloud_vault_write_and_cleanup(request, record_property):
                 and set(item["fields"]) == {"password"}
                 for item in items
             )
-            await account.save_credential(
+            vault = await account.create_credential(
                 package,
                 name,
                 {"password": "smoke-updated-value", "username": "smoke-user"},
             )
+            await vault.close()
             await account.update_credential(
                 package, name, "password", "smoke-final-value"
             )

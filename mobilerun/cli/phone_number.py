@@ -31,8 +31,8 @@ from mobilerun.config.settings import get_settings
 from mobilerun.core.extensions import ToolInvocationError
 from mobilerun.core.phone_number import CloudPhoneNumber as PhoneNumber
 from mobilerun.core.phone_number.account import (
+    create_number,
     included_available,
-    purchase_number,
     release_number,
 )
 from mobilerun.errors import (
@@ -267,19 +267,19 @@ async def number_create(
         billing=rental_billing(plan),
     )
     item = await complete_checkout(
-        purchase_number(
+        create_number(
             country=country,
             billing_preference=plan,
             checkout="browser",
             payment_timeout=payment_timeout,
         )
     )
-    entry = {"id": item.id, "status": item.state, "phone_number": item.phone_number}
+    entry = {"id": item.id, "status": "active", "phone_number": item.phone_number}
     if as_json:
         click.echo(json.dumps(entry))
     else:
         render.success(
-            f"Created number {item.phone_number or item.id} ({item.id}; {item.state})"
+            f"Created number {item.phone_number or item.id} ({item.id}; active)"
         )
 
 

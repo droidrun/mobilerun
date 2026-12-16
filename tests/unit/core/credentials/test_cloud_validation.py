@@ -17,7 +17,7 @@ def test_invalid_fields_never_write_or_expose_name():
         from mobilerun.core.credentials import account
 
         asyncio.run(
-            account.save_credential(
+            account.create_credential(
                 "example.app",
                 "login",
                 {"password": "value", "secret-canary": None},

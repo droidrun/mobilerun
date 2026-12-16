@@ -24,14 +24,12 @@ from mobilerun.core.mailbox import (
     list_mailboxes,
 )
 from mobilerun.core.phone_number import (
-    CloudPhoneNumber,
-    purchase_number,
+    create_number,
     release_number,
 )
 from mobilerun.core.proxy import (
-    CloudRotatingProxy,
+    create_rotating_proxy,
     list_connect_proxies,
-    select_rotating_proxy,
 )
 from tests.support.smoke_settings import CLOUD_ID, SERIAL
 
@@ -150,11 +148,9 @@ def test_paid_number_create_release_and_sms(created_resource, record_property):
             pytest.skip("No phone numbers in stock")
         label = f"smoke-{uuid4().hex}"
         record_property("number_label", label)
-        product = await purchase_number(country, label=label)
-        assert ("number", product.id) in created_resource
-        number = CloudPhoneNumber(product.id)
+        number = await create_number(country, label=label)
+        assert ("number", number.id) in created_resource
         try:
-            await number
             record_property("created_number", number.id)
             # Poll for provisioning without creating any further resources.
             info = None
@@ -204,11 +200,9 @@ def test_paid_mailbox_create_release(created_resource, record_property):
     async def exercise():
         label = f"smoke-{uuid4().hex}"
         record_property("mailbox_label", label)
-        product = await create_mailbox(label=label)
-        assert ("mailbox", product.id) in created_resource
-        mailbox = CloudMailbox(product.id)
+        mailbox = await create_mailbox(label=label)
+        assert ("mailbox", mailbox.id) in created_resource
         try:
-            await mailbox
             record_property("created_mailbox", mailbox.id)
             await mailboxes.Mailboxes().retrieve(mailbox.id)
             # Receiving real email requires an external sender, which this SDK lacks.
@@ -217,8 +211,8 @@ def test_paid_mailbox_create_release(created_resource, record_property):
             )
         finally:
             await mailbox.close()
-        await delete_mailbox(product.id)
-        created_resource.remove(("mailbox", product.id))
+        await delete_mailbox(mailbox.id)
+        created_resource.remove(("mailbox", mailbox.id))
         remaining = next(
             (
                 item
@@ -298,14 +292,11 @@ def test_paid_number_attach_detach_and_release(created_resource, record_property
                 record_property("created_phone", phone_id)
                 label = f"smoke-{uuid4().hex}"
                 record_property("number_label", label)
-                product = await purchase_number(country, label=label)
-                assert ("number", product.id) in created_resource
-                number = CloudPhoneNumber(product.id)
                 started = time.monotonic()
+                number = await create_number(country, label=label)
+                assert ("number", number.id) in created_resource
                 try:
-                    await number
                     record_property("created_number", number.id)
-                    await number.wait_ready()
                     record_property("number_ready_seconds", time.monotonic() - started)
                     await number.attach(phone)
                     assert number.device_id == phone_id
@@ -326,8 +317,7 @@ def test_paid_number_attach_detach_and_release(created_resource, record_property
 
                 # A switch uses another existing product, never an implicit purchase.
                 try:
-                    product = await select_rotating_proxy("DE")
-                    replacement = CloudRotatingProxy(product.ref, device=phone)
+                    replacement = await create_rotating_proxy("DE", device=phone)
                 except LookupError:
                     record_property("proxy_switch", "not run: no active DE proxy")
                 else:
@@ -422,8 +412,7 @@ def test_local_proxy_cleared(local_ready):
 def test_paid_create_with_proxy(real_env, record_property):
     async def run():
         try:
-            product = await select_rotating_proxy("DE")
-            proxy = CloudRotatingProxy(product.ref)
+            proxy = await create_rotating_proxy("DE")
         except LookupError:
             pytest.skip("No active German residential proxy available for safe reuse")
         name = f"proxy-smoke-{uuid4().hex}"

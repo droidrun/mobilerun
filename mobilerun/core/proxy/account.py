@@ -3,13 +3,17 @@
 from collections.abc import AsyncIterator, Callable
 from typing import Protocol, TypedDict
 
-from mobilerun_core import ConnectProxyRef
+from mobilerun_core import AsyncDevice, ConnectProxyRef
 
+from mobilerun.clients.cloud.billing.checkout import PaymentFlow
 from mobilerun.clients.cloud.resources.proxies import BuyParams, Proxies
 from mobilerun.clients.cloud.transport.client import AsyncMobilerun
 from mobilerun.clients.cloud.transport.errors import account_call as _account_call
+from mobilerun.clients.cloud.transport.errors import resource_recovery
+from mobilerun.core.proxy.cloud_fixed import CloudFixedProxy
+from mobilerun.core.proxy.cloud_rotating import CloudRotatingProxy
 from mobilerun.errors.cloud import PaymentRequired
-from mobilerun.models.checkout import CheckoutCallback
+from mobilerun.models.checkout import CheckoutCallback, PaymentSnapshot
 from mobilerun.models.proxy import ProxyProduct, ProxyProductType
 from mobilerun.utils.checkout.presentation import CheckoutMode
 
@@ -92,10 +96,14 @@ async def get_connect_proxy(
     return _product(await _account_call(Proxies(client=client).retrieve(ref.id)))
 
 
-async def select_rotating_proxy(
-    country: str, *, client: AsyncMobilerun | None = None
-) -> ProxyProduct:
-    """Select the first active residential proxy in the requested country."""
+async def create_rotating_proxy(
+    country: str,
+    *,
+    client: AsyncMobilerun | None = None,
+    device: AsyncDevice | None = None,
+    name: str | None = None,
+) -> CloudRotatingProxy:
+    """Bind an existing active server-side residential proxy; never buy one."""
     country = _country(country)
     async for item in list_connect_proxies(
         country=country, proxy_type="residential", client=client
@@ -105,7 +113,7 @@ async def select_rotating_proxy(
             and item.type == "residential"
             and item.country.lower() == country
         ):
-            return item
+            return CloudRotatingProxy(item.ref, client=client, device=device, name=name)
     raise LookupError(
         "No active residential Connect proxy found in the requested country"
     )
@@ -119,42 +127,67 @@ async def release_connect_proxy(
     await _account_call(Proxies(client=client).cancel(ref.id))
 
 
-async def purchase_connect_proxy(
+async def create_connect_proxy(
     country: str,
     *,
     proxy_type: ProxyProductType = "residential",
     client: AsyncMobilerun | None = None,
+    device: AsyncDevice | None = None,
+    name: str | None = None,
     product_name: str | None = None,
     checkout: CheckoutMode = "error",
     payment_timeout: float = 600,
     on_checkout: CheckoutCallback | None = None,
     _on_created: Callable[[str], None] | None = None,
-) -> ProxyProduct:
-    """Buy a persistent account proxy (may charge); release it explicitly."""
+) -> CloudFixedProxy:
+    """Buy and wait for an active account proxy; this may incur charges."""
     if product_name is not None and "://" in product_name:
         raise ValueError("Use a display name, not a URL, for the proxy product")
     params: BuyParams = {}
     if product_name is not None:
         params["name"] = product_name
+    proxies = Proxies(client=client)
+    created_id: str | None = None
+
+    def remember(proxy_id: str) -> None:
+        nonlocal created_id
+        created_id = proxy_id
+        if _on_created is not None:
+            _on_created(proxy_id)
+
     try:
-        result = await _account_call(
-            Proxies(client=client).buy(
-                _country(country),
-                type=proxy_type,
-                checkout=checkout,
-                payment_timeout=payment_timeout,
-                on_checkout=on_checkout,
-                _on_created=_on_created,
-                **params,
+        with resource_recovery("Connect proxy", lambda: created_id):
+            result = await _account_call(
+                proxies.buy(
+                    _country(country),
+                    type=proxy_type,
+                    checkout=checkout,
+                    payment_timeout=payment_timeout,
+                    on_checkout=on_checkout,
+                    _on_created=remember,
+                    **params,
+                )
             )
-        )
     except PaymentRequired as error:
         pending = error
 
-        async def resume_pending(timeout: float) -> ProxyProduct:
-            return _product(await _account_call(pending.wait_until_paid(timeout)))
+        async def resume_pending(timeout: float) -> CloudFixedProxy:
+            with resource_recovery("Connect proxy", lambda: pending.resource_id):
+                row = await _account_call(pending.wait_until_paid(timeout))
+                return CloudFixedProxy(row.id, client=client, device=device, name=name)
 
     else:
-        return _product(result)
+        proxy_id = result.id
+        with resource_recovery("Connect proxy", lambda: proxy_id):
+            if result.status != "active":
+
+                async def state() -> PaymentSnapshot:
+                    row = await _account_call(proxies.retrieve(proxy_id))
+                    return PaymentSnapshot(row.status, row.payment_url)
+
+                await PaymentFlow(
+                    "Connect proxy", proxy_id, state, preparing=frozenset({"checking"})
+                ).wait_until_active(timeout=payment_timeout)
+            return CloudFixedProxy(proxy_id, client=client, device=device, name=name)
 
     raise PaymentRequired(pending.checkout, resume_pending) from None

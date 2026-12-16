@@ -19,7 +19,7 @@ async with cloud_client() as client:
 | `device_flow.py` | Device authorization and session access. |
 | `presigned_transfer.py` | Raw transfer clients for signed URLs. |
 | `error_mapper.py` | Maps cloud errors into framework errors. |
-| `errors.py` | Removes SDK exception chains from public account errors. |
+| `errors.py` | Removes SDK exception chains and preserves resource IDs on account errors. |
 | `request_options.py` | Request option TypedDicts. |
 
 See [cloud clients](../README.md) and [clients](../../README.md).

@@ -70,8 +70,8 @@ def test_rotating_selects_active_matching_capacity(
             ]
         )
         monkeypatch.setattr(account.Proxies, "list", catalog)
-        selected = await account.select_rotating_proxy("DE")
-        assert selected.ref == ConnectProxyRef("active-de")
+        selected = await account.create_rotating_proxy("DE")
+        assert selected.as_device_proxy() == ConnectProxyRef("active-de")
         assert [call.kwargs["page"] for call in catalog.await_args_list] == [1, 2]
 
     asyncio.run(scenario())

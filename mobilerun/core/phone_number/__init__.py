@@ -1,8 +1,8 @@
 from .account import (
+    create_number,
     get_number,
     included_available,
     list_numbers,
-    purchase_number,
     release_number,
 )
 from .base import PhoneNumber
@@ -14,6 +14,6 @@ __all__ = [
     "get_number",
     "included_available",
     "list_numbers",
-    "purchase_number",
+    "create_number",
     "release_number",
 ]

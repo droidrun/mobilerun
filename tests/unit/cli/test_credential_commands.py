@@ -34,7 +34,14 @@ def mock_vault_account(monkeypatch, store):
 
     if hasattr(store, "list"):
         monkeypatch.setattr(group.account, "list_credentials", list_credentials)
-    for action in ("save", "update", "delete"):
+    if hasattr(store, "save"):
+
+        async def create_credential(*args):
+            await store.save(*args)
+            return SimpleNamespace(close=AsyncMock())
+
+        monkeypatch.setattr(group.account, "create_credential", create_credential)
+    for action in ("update", "delete"):
         if hasattr(store, action):
             monkeypatch.setattr(
                 group.account, f"{action}_credential", getattr(store, action)

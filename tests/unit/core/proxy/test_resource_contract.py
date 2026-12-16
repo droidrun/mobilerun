@@ -6,6 +6,7 @@ import pytest
 from mobilerun_core import ConnectProxyRef
 
 from mobilerun.core.proxy import CloudFixedProxy, CloudRotatingProxy, account
+from tests.support.devices import fake_device
 
 
 @pytest.mark.parametrize("kind", [CloudFixedProxy, CloudRotatingProxy])
@@ -31,7 +32,7 @@ def test_resource_requires_ref_and_never_purchases(kind, monkeypatch):
     asyncio.run(run())
 
 
-def test_select_returns_product_and_forwards_client(monkeypatch):
+def test_select_returns_bound_extension_and_forwards_client(monkeypatch):
     client = object()
     seen = []
 
@@ -42,8 +43,19 @@ def test_select_returns_product_and_forwards_client(monkeypatch):
         )
 
     monkeypatch.setattr(account, "list_connect_proxies", listing)
-    result = asyncio.run(account.select_rotating_proxy(" DE ", client=client))
-    assert result.ref.id == "id"
+
+    async def run():
+        async with fake_device() as device:
+            proxy = await account.create_rotating_proxy(
+                " DE ", client=client, device=device, name="rotation"
+            )
+            proxy.check_bind(device, native=False)
+            return proxy
+
+    result = asyncio.run(run())
+    assert isinstance(result, CloudRotatingProxy)
+    assert result.name == "rotation"
+    assert result.as_device_proxy() == ConnectProxyRef("id")
     assert seen == [{"country": "de", "proxy_type": "residential", "client": client}]
 
 
@@ -58,4 +70,4 @@ def test_select_raises_when_no_active_match(monkeypatch):
 
     monkeypatch.setattr(account, "list_connect_proxies", listing)
     with pytest.raises(LookupError, match="No active residential"):
-        asyncio.run(account.select_rotating_proxy("de"))
+        asyncio.run(account.create_rotating_proxy("de"))

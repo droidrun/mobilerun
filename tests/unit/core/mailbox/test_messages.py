@@ -19,7 +19,7 @@ from mobilerun.clients.cloud.resources import numbers
 from mobilerun.clients.cloud.resources.mailboxes import Mailboxes
 from mobilerun.core.extensions import ToolInvocationError, compile_tools
 from mobilerun.core.mailbox import CloudMailbox, Mailbox, create_mailbox
-from mobilerun.core.phone_number import get_number, purchase_number
+from mobilerun.core.phone_number import create_number, get_number
 from mobilerun.errors import CloudAPIError, PaymentRequired, PurchaseInProgress
 from mobilerun.models.checkout import Checkout
 
@@ -66,7 +66,7 @@ def test_checkout_timeout_preserves_created_resource_for_retry(kind):
             if kind == "mailbox":
                 await create_mailbox(client=client, on_checkout=timeout_checkout)
             else:
-                await purchase_number(client=client, on_checkout=timeout_checkout)
+                await create_number(client=client, on_checkout=timeout_checkout)
         if kind != "mailbox":
             assert (
                 await get_number("resource-1", client=client)
@@ -393,7 +393,7 @@ def test_number_resumes_existing_purchase_without_deleting(monkeypatch):
         delete = AsyncMock()
         monkeypatch.setattr(numbers.Numbers, "delete", delete)
         callback = AsyncMock()
-        number = await purchase_number(on_checkout=callback)
+        number = await create_number(on_checkout=callback)
         assert number.id == "pending-id"
         callback.assert_awaited_once_with(checkout)
         delete.assert_not_awaited()
@@ -418,7 +418,7 @@ def test_resumed_number_timeout_does_not_delete(monkeypatch):
             await asyncio.sleep(1)
 
         with pytest.raises(TimeoutError):
-            await purchase_number(on_checkout=slow, payment_timeout=0.001)
+            await create_number(on_checkout=slow, payment_timeout=0.001)
         delete.assert_not_awaited()
 
     asyncio.run(run())
@@ -535,7 +535,7 @@ def test_terminal_number_without_checkout_raises_payment_failure(monkeypatch):
         from mobilerun.errors import CloudAPIError
 
         with pytest.raises(CloudAPIError) as caught:
-            await purchase_number(checkout="print")
+            await create_number(checkout="print")
         assert caught.value.code == "payment_failed"
 
     asyncio.run(run())
@@ -599,7 +599,7 @@ def test_cancelled_resume_does_not_delete(monkeypatch):
         monkeypatch.setattr(numbers.Numbers, "delete", delete)
         callback = AsyncMock(side_effect=asyncio.CancelledError())
         with pytest.raises(asyncio.CancelledError):
-            await purchase_number(on_checkout=callback)
+            await create_number(on_checkout=callback)
         delete.assert_not_awaited()
 
     asyncio.run(run())

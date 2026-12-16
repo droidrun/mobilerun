@@ -19,10 +19,10 @@ from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
 from mobilerun.config.settings import get_settings  # noqa: E402
 from mobilerun.core.phone_number import (  # noqa: E402
     CloudPhoneNumber,
-    purchase_number,
+    create_number,
     release_number,
 )
-from mobilerun.core.proxy import select_rotating_proxy  # noqa: E402
+from mobilerun.core.proxy import create_rotating_proxy  # noqa: E402
 from mobilerun.errors import PaymentRequired, PurchaseInProgress  # noqa: E402
 from tests.support.demo_cli import add_mode, run_live  # noqa: E402
 
@@ -30,8 +30,8 @@ from tests.support.demo_cli import add_mode, run_live  # noqa: E402
 async def select_phone_proxy() -> ConnectProxyRef:
     """Use existing residential capacity; never purchase a proxy implicitly."""
     country = get_settings().MOBILERUN_CLOUD_PROXY_COUNTRY
-    proxy = await select_rotating_proxy(country)
-    return proxy.ref
+    proxy = await create_rotating_proxy(country)
+    return proxy.as_device_proxy()
 
 
 async def receive_code(number: CloudPhoneNumber, timeout: float) -> None:
@@ -70,13 +70,15 @@ async def main(args: argparse.Namespace) -> None:
 
     try:
         if number_id is None:
-            product = await purchase_number(
+            number = await create_number(
                 args.country or "US",
                 billing_preference=None if number_plan == "auto" else number_plan,
                 checkout="print",
                 _on_created=remember_created,
             )
-            number_id = product.id
+        else:
+            number = CloudPhoneNumber(number_id)
+            await number.wait_ready()
     except (PaymentRequired, PurchaseInProgress) as exc:
         print(str(exc))
         if exc.checkout:
@@ -86,10 +88,7 @@ async def main(args: argparse.Namespace) -> None:
         if created_id and not args.keep:
             await release_number(created_id)
         raise
-    number = CloudPhoneNumber(number_id)
     try:
-        # Creation can return before the actual phone number is provisioned.
-        await number.wait_ready()
         if not number.phone_number:
             raise RuntimeError("The active number has no phone number")
         if phone_plan is not None and proxy is not None:

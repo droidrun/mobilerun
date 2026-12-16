@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from mobilerun_core import ConnectProxyRef
 
-from mobilerun.core.proxy import account
+from mobilerun.core.proxy import CloudFixedProxy, account
 from mobilerun.errors.cloud import PaymentRequired
 from mobilerun.models.checkout import Checkout
 
@@ -30,10 +30,11 @@ def test_purchase_checkout_resume_returns_product(
 
     async def scenario() -> None:
         with pytest.raises(PaymentRequired) as caught:
-            await account.purchase_connect_proxy("de")
+            await account.create_connect_proxy("de")
         assert caught.value.checkout is checkout
         product = await caught.value.wait_until_paid(timeout=10)
-        assert product.ref == ConnectProxyRef("pending-id")
+        assert isinstance(product, CloudFixedProxy)
+        assert product.as_device_proxy() == ConnectProxyRef("pending-id")
         buy.assert_awaited_once()
         payment.assert_awaited_once()
 
@@ -63,10 +64,10 @@ def test_sdk_pending_purchase_without_callback_resumes() -> None:
 
     async def scenario() -> None:
         with pytest.raises(PaymentRequired) as caught:
-            await account.purchase_connect_proxy("de", client=sdk)
+            await account.create_connect_proxy("de", client=sdk)
         assert caught.value.checkout.resource_id == "pending-id"
         product = await caught.value.wait_until_paid(timeout=10)
-        assert product.ref == ConnectProxyRef("pending-id")
+        assert product.as_device_proxy() == ConnectProxyRef("pending-id")
         sdk.connect.proxies.buy.assert_awaited_once()
 
     asyncio.run(scenario())

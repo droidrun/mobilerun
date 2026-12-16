@@ -16,7 +16,6 @@ from mobilerun.clients.cloud.resources.numbers import BILLING_PREFERENCES
 from mobilerun.core.extensions import ToolInvocationError
 from mobilerun.core.mailbox import CloudMailbox as Mailbox
 from mobilerun.core.mailbox import create_mailbox, delete_mailbox, included_available
-from mobilerun.errors.base import MobilerunError
 
 
 @click.group(cls=MenuGroup)
@@ -134,23 +133,11 @@ async def mailbox_create(
             payment_timeout=payment_timeout,
         )
     )
-    try:
-        data = (await Mailboxes().retrieve(item.id)).data
-    except Exception as exc:
-        reason = str(exc) if isinstance(exc, MobilerunError) else type(exc).__name__
-        click.echo(f"{item.id} created; details unavailable ({reason})", err=True)
-        if as_json:
-            click.echo(json.dumps({"id": item.id, "status": "unknown"}))
-        else:
-            render.success(f"Created mailbox {item.id}")
-        return
-    entry = {"id": item.id, "status": data.status, "address": data.address}
+    entry = {"id": item.id, "status": "active", "address": item.address}
     if as_json:
         click.echo(json.dumps(entry))
     else:
-        render.success(
-            f"Created mailbox {data.address or item.id} ({item.id}; {data.status})"
-        )
+        render.success(f"Created mailbox {item.address or item.id} ({item.id}; active)")
 
 
 @mailbox.command("included", help="Show remaining included mailboxes.")

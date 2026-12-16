@@ -16,14 +16,16 @@ accept an optional `client=`; an injected client is borrowed and never closed by
 | Family | Instance signature | Account functions |
 | --- | --- | --- |
 | Mailbox | `CloudMailbox(mailbox_id, *, client=None, name=None)` | `list_mailboxes`, `get_mailbox`, `create_mailbox`, `delete_mailbox`, `included_available` |
-| Phone number | `CloudPhoneNumber(number_id, *, client=None, name=None)` | `list_numbers`, `get_number`, `purchase_number`, `release_number`, `included_available` |
-| Connect proxy | `CloudFixedProxy(ref, *, client=None, device=None, name=None)` and `CloudRotatingProxy(ref, *, client=None, device=None, name=None)` | `list_connect_proxies`, `get_connect_proxy`, `purchase_connect_proxy`, `release_connect_proxy`, `select_rotating_proxy` |
-| Credentials | `CloudCredentials(package, *, client=None, device=None, name=None)` | `list_credentials`, `save_credential`, `update_credential`, `delete_credential` |
+| Phone number | `CloudPhoneNumber(number_id, *, client=None, name=None)` | `list_numbers`, `get_number`, `create_number`, `release_number`, `included_available` |
+| Connect proxy | `CloudFixedProxy(ref, *, client=None, device=None, name=None)` and `CloudRotatingProxy(ref, *, client=None, device=None, name=None)` | `list_connect_proxies`, `get_connect_proxy`, `create_connect_proxy`, `release_connect_proxy`, `create_rotating_proxy` |
+| Credentials | `CloudCredentials(package, *, client=None, device=None, name=None)` | `list_credentials`, `create_credential`, `update_credential`, `delete_credential` |
 
-- **Mailbox:** Replace `await CloudMailbox(keep=True)` with `product = await create_mailbox()` and `mailbox = await CloudMailbox(product.id)`. Replace `mailbox.release()` with `await delete_mailbox(product.id)`.
-- **Phone number:** Replace `async with CloudPhoneNumber(country="US")` with `product = await purchase_number("US")` and `async with CloudPhoneNumber(product.id)`. Use `await release_number(product.id)` to release it. Attach and detach still belong to the handle.
-- **Proxy:** Replace `await CloudRotatingProxy.select("DE", device=phone)` with `product = await select_rotating_proxy("DE")` and `CloudRotatingProxy(product.ref, device=phone)`. Replace an awaited country constructor with `await purchase_connect_proxy("DE")` (use `proxy_type="dedicated_residential"` for fixed proxies), then wrap the returned ref. Release only purchases you own with `await release_connect_proxy(product.ref.id)`.
-- **Credentials:** Replace `CloudCredentials()` with `CloudCredentials("com.example.app")`. The handle only lists or types credentials for that package. Use `list_credentials()` to stream metadata across packages and the account write functions instead of instance `save`, `update`, or `delete`. Construct a fresh handle after account writes.
+- **Mailbox:** `mailbox = await create_mailbox()` returns a ready `CloudMailbox`. Use `await delete_mailbox(mailbox.id)` to release it.
+- **Phone number:** `number = await create_number("US")` returns a ready `CloudPhoneNumber`. Use `await release_number(number.id)` to release it. Attach and detach still belong to the handle.
+- **Proxy:** `await create_rotating_proxy("DE", device=phone)` wraps existing active capacity without buying it. `await create_connect_proxy("DE", device=phone)` buys a proxy and returns a ready `CloudFixedProxy`. Use `proxy.as_device_proxy()` for a core Connect reference; release only purchases you own with `await release_connect_proxy(proxy.id)`.
+- **Credentials:** `await account.create_credential(package, credential_name, fields)` writes the fields and returns a package-bound `CloudCredentials`. Close the provider when finished. Use `list_credentials()` to stream metadata across packages and the account write functions instead of instance `save`, `update`, or `delete`.
+
+List and get operations still return credential-free product rows or metadata.
 
 **Payment:** Account create and purchase functions can charge and require no
 approval callback. If payment is needed, the default `checkout="error"` raises
@@ -36,13 +38,13 @@ from mobilerun.core.mailbox.account import create_mailbox
 from mobilerun.errors import PaymentRequired
 
 try:
-    product = await create_mailbox()
+    mailbox = await create_mailbox()
 except PaymentRequired as exc:
     print(exc.checkout.url)  # show the payer privately
-    product = await exc.wait_until_paid(timeout=120)
+    mailbox = await exc.wait_until_paid(timeout=120)
 ```
 
-Resuming returns the product without making another purchase. Timeout does not
+Resuming returns the ready extension without making another purchase. Timeout does not
 cancel the pending resource.
 
 ## 1.0.1

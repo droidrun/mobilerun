@@ -1,11 +1,11 @@
 """Select, buy, and use proxy products with core phones."""
 
 from .account import (
+    create_connect_proxy,
+    create_rotating_proxy,
     get_connect_proxy,
     list_connect_proxies,
-    purchase_connect_proxy,
     release_connect_proxy,
-    select_rotating_proxy,
 )
 from .base import Proxy
 from .cloud_fixed import CloudFixedProxy
@@ -19,7 +19,7 @@ __all__ = [
     "CloudSocks5Proxy",
     "get_connect_proxy",
     "list_connect_proxies",
-    "purchase_connect_proxy",
-    "select_rotating_proxy",
+    "create_connect_proxy",
+    "create_rotating_proxy",
     "release_connect_proxy",
 ]
