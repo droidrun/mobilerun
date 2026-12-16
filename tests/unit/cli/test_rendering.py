@@ -667,7 +667,9 @@ def test_included_resources_are_labelled_and_json_unchanged(monkeypatch):
     import mobilerun.cli.mailbox as mailbox
     import mobilerun.cli.phone_number as number
 
-    monkeypatch.setattr(number.CloudPhoneNumber, "capacity", AsyncMock(return_value=2))
+    monkeypatch.setattr(
+        number.CloudPhoneNumber, "included_available", AsyncMock(return_value=2)
+    )
     monkeypatch.setattr(
         mailbox.CloudMailbox, "included_available", AsyncMock(return_value=3)
     )

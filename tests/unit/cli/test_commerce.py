@@ -84,7 +84,7 @@ def test_included_command(
     available = AsyncMock(return_value=2)
     monkeypatch.setattr(
         module.CloudPhoneNumber if module is number else module.CloudMailbox,
-        "capacity" if module is number else "included_available",
+        "included_available",
         available,
     )
     result = CliRunner().invoke(
@@ -116,7 +116,7 @@ def test_included_zero_is_not_misrepresented(
 ):
     monkeypatch.setattr(
         (module.CloudMailbox if module is mailbox else module.CloudPhoneNumber),
-        "included_available" if module is mailbox else "capacity",
+        "included_available",
         AsyncMock(return_value=0),
     )
     result = CliRunner().invoke(cli, [group, "included", *args])
@@ -140,7 +140,7 @@ def test_number_included_without_country_lists_all_counts(
     available = AsyncMock(
         side_effect=lambda country, **kwargs: {"us": 3, "gb": 0}[country]
     )
-    monkeypatch.setattr(number.CloudPhoneNumber, "capacity", available)
+    monkeypatch.setattr(number.CloudPhoneNumber, "included_available", available)
     result = CliRunner().invoke(
         cli,
         [
@@ -178,7 +178,7 @@ def test_number_create_picker_shows_included_counts_and_hides_out_of_stock(
     )
     monkeypatch.setattr(
         number.CloudPhoneNumber,
-        "capacity",
+        "included_available",
         AsyncMock(side_effect=lambda country, **kwargs: {"us": 3, "gb": 0}[country]),
     )
     picker = AsyncMock(return_value=None)
@@ -202,7 +202,9 @@ def test_number_picker_uses_api_country_name(monkeypatch, fake_number_client):
             )
         ),
     )
-    monkeypatch.setattr(number.CloudPhoneNumber, "capacity", AsyncMock(return_value=0))
+    monkeypatch.setattr(
+        number.CloudPhoneNumber, "included_available", AsyncMock(return_value=0)
+    )
     picker = AsyncMock(return_value=None)
     monkeypatch.setattr(number, "select_prompt", picker)
     CliRunner().invoke(cli, ["number", "create", "--yes"])
@@ -248,7 +250,7 @@ def test_country_capacity_partial_failure(monkeypatch, command, fake_number_clie
             raise RuntimeError("internal detail")
         return 3
 
-    monkeypatch.setattr(number.CloudPhoneNumber, "capacity", capacity)
+    monkeypatch.setattr(number.CloudPhoneNumber, "included_available", capacity)
     picker = AsyncMock(return_value="gb")
     monkeypatch.setattr(number, "is_interactive", lambda: True)
     monkeypatch.setattr(number, "select_prompt", picker)
@@ -297,7 +299,7 @@ def test_country_capacity_auth_error_is_not_swallowed(
     )
     monkeypatch.setattr(
         number.CloudPhoneNumber,
-        "capacity",
+        "included_available",
         AsyncMock(side_effect=error(status=401)),
     )
     monkeypatch.setattr(number, "is_interactive", lambda: True)
@@ -358,7 +360,7 @@ def test_country_capacity_concurrency_is_bounded_and_client_reused(
         active -= 1
         return 1
 
-    monkeypatch.setattr(number.CloudPhoneNumber, "capacity", capacity)
+    monkeypatch.setattr(number.CloudPhoneNumber, "included_available", capacity)
     result = CliRunner().invoke(number.number, ["included", "--json"])
     assert result.exit_code == 0, result.output
     assert peak == 2 and len({id(client) for client in clients}) == 1
@@ -373,7 +375,7 @@ def test_country_capacity_failure_human_table(monkeypatch, fake_number_client):
     )
     monkeypatch.setattr(
         number.CloudPhoneNumber,
-        "capacity",
+        "included_available",
         AsyncMock(side_effect=RuntimeError("private")),
     )
     result = CliRunner().invoke(number.number, ["included"])

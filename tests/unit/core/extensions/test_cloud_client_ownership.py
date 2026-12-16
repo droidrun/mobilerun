@@ -148,7 +148,7 @@ def test_account_functions_reject_removed_connection_options(option):
             (CloudMailbox.list, ()),
             (CloudMailbox.included_available, ()),
             (CloudPhoneNumber.list, ()),
-            (CloudPhoneNumber.capacity, ("US",)),
+            (CloudPhoneNumber.included_available, ("US",)),
             (CloudRotatingProxy.create, ("US",)),
         ):
             with pytest.raises(TypeError):

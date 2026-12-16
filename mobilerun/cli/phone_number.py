@@ -55,7 +55,7 @@ async def _included_counts(countries: list[str]) -> list[int | None]:
 
         async def lookup(country: str) -> int:
             async with semaphore:
-                return await CloudPhoneNumber.capacity(country, client=client)
+                return await CloudPhoneNumber.included_available(country, client=client)
 
         results = await asyncio.gather(
             *(lookup(country) for country in countries), return_exceptions=True
@@ -307,7 +307,7 @@ async def number_included(country: str | None, as_json: bool) -> None:
                 ]
             )
         return
-    remaining = await CloudPhoneNumber.capacity(country)
+    remaining = await CloudPhoneNumber.included_available(country)
     if as_json:
         click.echo(json.dumps({"country": country, "remaining": remaining}))
     else:

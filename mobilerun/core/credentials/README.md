@@ -58,7 +58,10 @@ async for entry in CloudCredentials.list():
 ```
 
 Pass `package=` to list one package. Both forms return metadata only, omitting
-empty fields. `CloudCredentials.create(package, credential_name, fields)`
+empty fields. `CloudCredentials.get(package, credential_name)` returns one
+credential's metadata, or raises `CloudResourceNotFound` if it is missing.
+`CloudCredentials.included_available()` returns `None` (unlimited): the vault
+has no plan quota or capacity endpoint. `CloudCredentials.create(package, credential_name, fields)`
 saves the fields and returns a package-bound `CloudCredentials`. Close the
 provider when finished. Use
 `vault.update(name, field, value)` and

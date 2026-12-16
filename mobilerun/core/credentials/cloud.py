@@ -125,6 +125,24 @@ class CloudCredentials(CredentialProvider):
             yield row.metadata(package=package)
 
     @classmethod
+    async def get(
+        cls, package: str, credential_name: str, *, client: AsyncMobilerun | None = None
+    ) -> CredentialMetadata:
+        """Return metadata for one credential in a vault package."""
+        rows = await _account_call(Vault(client=client).list_package(package))
+        for row in rows:
+            if row.credential_name == credential_name:
+                return row.metadata(package=package)
+        raise CloudResourceNotFound(operation="Retrieve credential", status=404)
+
+    @classmethod
+    async def included_available(
+        cls, *, client: AsyncMobilerun | None = None
+    ) -> int | None:
+        """Return None: the vault has no plan quota or capacity endpoint (unlimited)."""
+        return None
+
+    @classmethod
     async def create(
         cls,
         package: str,

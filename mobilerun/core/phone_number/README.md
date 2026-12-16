@@ -18,7 +18,7 @@ finally:
 
 `CloudPhoneNumber.list()` is an async iterator over all account numbers. `CloudPhoneNumber.get(id)`
 returns a `NumberProduct`; these products exclude checkout URLs and credentials.
-`CloudPhoneNumber.capacity(country)` returns a capacity snapshot, not a reservation.
+`CloudPhoneNumber.included_available(country)` returns a capacity snapshot, not a reservation.
 Each account operation accepts an optional borrowed `client`. Without one, the
 usual environment key or saved login is used.
 

@@ -16,10 +16,10 @@ explicitly. An injected `client=` is borrowed.
 | Class | Class API | Instance API |
 | --- | --- | --- |
 | `CloudMailbox` | `create`, `list`, `get`, `included_available` | `release`, email tools |
-| `CloudPhoneNumber` | `create`, `list`, `get`, `capacity` | `release`, `attach`, `detach`, SMS tools |
+| `CloudPhoneNumber` | `create`, `list`, `get`, `included_available(country)` | `release`, `attach`, `detach`, SMS tools |
 | `CloudFixedProxy` | `create`, `list`, `get` | `release`, `as_device_proxy`, device proxy tools |
 | `CloudRotatingProxy` | `create`, `list`, `get`; `create` selects existing active capacity and never buys | `release`, `as_device_proxy`, device proxy tools |
-| `CloudCredentials` | `create`, `list` (all packages or one) | Package-scoped `update`, `delete`, `list_metadata`, `type_secret` |
+| `CloudCredentials` | `create`, `list` (all packages or one), `get`, `included_available` | Package-scoped `update`, `delete`, `list_metadata`, `type_secret` |
 
 List and get return credential-free product rows or metadata. On a credential
 provider instance, use `await vault.list_metadata()` for the bound package; the

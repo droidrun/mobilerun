@@ -796,7 +796,9 @@ def test_number_create_prompts_for_supported_country(monkeypatch):
         created.append(kwargs)
         return NS(id="n1", state="active", phone_number="+1")
 
-    monkeypatch.setattr(group.CloudPhoneNumber, "capacity", AsyncMock(return_value=1))
+    monkeypatch.setattr(
+        group.CloudPhoneNumber, "included_available", AsyncMock(return_value=1)
+    )
     monkeypatch.setattr(group.CloudPhoneNumber, "create", phone)
     monkeypatch.setattr(
         group.Numbers,

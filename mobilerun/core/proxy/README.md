@@ -55,6 +55,8 @@ An unidentified active proxy has no reusable Connect reference.
 Country selection only reuses an active
 residential proxy; it does not request Smart IP or provision implicitly.
 Both Connect classes offer `list()`, `get(id)`, and `release()` on the handle.
+They have no `included_available()` because the backend has no capacity endpoint;
+use `list(included_only=True)` to see included proxies already on the account.
 The Connect API has no fixed-versus-rotating flag: `CloudFixedProxy.list/get`
 cover the full catalogue, while `CloudRotatingProxy.list/get` only expose
 `residential` products. Those rows can appear in both views; `create()` on the

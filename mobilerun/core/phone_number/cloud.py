@@ -381,9 +381,10 @@ class CloudPhoneNumber(PhoneNumber):
         )
 
     @classmethod
-    async def capacity(
+    async def included_available(
         cls, country: str, *, client: AsyncMobilerun | None = None
     ) -> int:
+        """Return how many numbers the plan still includes for this country."""
         data = (
             await account_call(Numbers(client=client).capacity(country.strip().upper()))
         ).data

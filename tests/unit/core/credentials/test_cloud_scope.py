@@ -3,12 +3,63 @@
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from mobilerun_core import Secret
+from mobilerun_sdk import NotFoundError
 
 from mobilerun.core.credentials import CloudCredentials
+from mobilerun.errors.cloud import CloudResourceNotFound
 from mobilerun.errors.tools import ToolInvocationError
 from mobilerun.models.cloud_task import CloudCredentialReference
+
+
+@pytest.mark.anyio
+async def test_account_get_returns_matching_package_metadata():
+    package_read = AsyncMock(
+        return_value=NS(
+            data=[
+                NS(package_name="app-one", credential_name="other", fields=[]),
+                NS(
+                    package_name="app-one",
+                    credential_name="login",
+                    fields=[NS(field_type="password", value="private-value")],
+                ),
+                NS(package_name="app-two", credential_name="foreign", fields=[]),
+            ]
+        )
+    )
+    client = NS(credentials=NS(packages=NS(list=package_read)))
+    assert await CloudCredentials.get("app.one", "login", client=client) == {
+        "package": "app.one",
+        "name": "login",
+        "fields": ["password"],
+    }
+    package_read.assert_awaited_once_with("app.one")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("missing_package", [False, True])
+async def test_account_get_missing_raises_not_found(missing_package):
+    package_read = AsyncMock(return_value=NS(data=[]))
+    if missing_package:
+        package_read.side_effect = NotFoundError(
+            "Package not found",
+            response=httpx.Response(
+                404, request=httpx.Request("GET", "https://fake.invalid")
+            ),
+            body={"code": "credential_not_found"},
+        )
+    client = NS(credentials=NS(packages=NS(list=package_read)))
+    with pytest.raises(CloudResourceNotFound) as error:
+        await CloudCredentials.get("app.one", "missing", client=client)
+    if not missing_package:
+        assert "Retrieve credential" in str(error.value)
+
+
+@pytest.mark.anyio
+async def test_account_included_available_is_unlimited_without_network():
+    assert await CloudCredentials.included_available(client=object()) is None
 
 
 @pytest.mark.anyio

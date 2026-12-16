@@ -165,7 +165,10 @@ def test_included_available(monkeypatch, cls, resource, status, expected):
 
         assert asyncio.run(CloudMailbox.included_available(client=client)) == expected
     else:
-        assert asyncio.run(CloudPhoneNumber.capacity(*args, client=client)) == expected
+        assert (
+            asyncio.run(CloudPhoneNumber.included_available(*args, client=client))
+            == expected
+        )
     capacity.assert_awaited_once_with(*args)
 
 

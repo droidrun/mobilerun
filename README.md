@@ -361,6 +361,8 @@ finally:
 | Existing ID | `CloudPhoneNumber("NUMBER_ID")` / `number status NUMBER_ID` | Reuses a borrowed number. |
 
 Omitting the preference uses the server default. Numbers attach only to cloud phones with telephony.
+Use `await CloudPhoneNumber.included_available("US")` for the remaining included
+number capacity in a country; it is a snapshot, not a reservation.
 
 See [numbers](mobilerun/core/phone_number/README.md).
 
@@ -489,7 +491,10 @@ await agent.do(phone, "Sign in to the Shop app")
 ```
 
 This provider supplies vault references only for `com.example.shop`. Use
-`CloudCredentials.list()` for account metadata, and the package-bound
+`CloudCredentials.list()` for account metadata or
+`await CloudCredentials.get("com.example.shop", "login")` for one entry.
+`await CloudCredentials.included_available()` returns `None` (unlimited): the
+vault has no quota endpoint. Use the package-bound
 provider's `update()` and `delete()` methods to change credentials.
 
 | Source | Class / CLI | Works with | When to pick |

@@ -98,6 +98,7 @@ _OPERATION_LABELS = frozenset(
         "List phone app installs",
         "Reboot cloud phone",
         "Rename cloud phone",
+        "Retrieve credential",
         "Reset cloud phone",
         "Resume cloud phone",
         "Retrieve cloud phone",
