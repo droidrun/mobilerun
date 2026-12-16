@@ -179,10 +179,10 @@ class Workspace(Identity):
         try:
             async with (
                 self._request("Workspace.upload_app") as client,
-                AsyncMobilerun() as core,
+                AsyncMobilerun(client=client) as core,
             ):
                 with quiet_transport_logs("mobilerun_sdk._base_client"):
-                    uploaded = await core.upload_app(path, client=client)
+                    uploaded = await core.upload_app(path)
         except CloudRequestError as exc:
             failure = CloudErrorMapper.from_exception(exc, label="Upload cloud app")
         except AppOperationError as exc:

@@ -21,7 +21,7 @@ dependencies = [
     "posthog>=7.9.12",
     "aiofiles>=25.1.0",
     "mobilerun-sdk>=6.4.0,<7",
-    "mobilerun-core[local]>=2.0.0,<3",
+    "mobilerun-core[local]>=2.1.0,<3",
     # Security floors also protect installations from the published wheel.
     "anyio>=4.14.2",
     "certifi>=2026.10.19",

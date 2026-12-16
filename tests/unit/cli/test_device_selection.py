@@ -22,6 +22,7 @@ from mobilerun.clients.cloud.transport import client as cloud_transport
 from mobilerun.clients.local.login_store import LoginStore
 from mobilerun.config.loader import ConfigLoader
 from mobilerun.config.user_config import MobileConfig
+from mobilerun.errors import CloudAuthRequired
 from tests.support.devices import FakeDriver, fake_device
 
 
@@ -63,6 +64,23 @@ def core(monkeypatch):
         options=options,
         inventory=inventory,
     )
+
+
+def test_selection_falls_back_to_local_without_credentials(monkeypatch, tmp_path, core):
+    monkeypatch.delenv("MOBILERUN_API_KEY", raising=False)
+    monkeypatch.setattr(
+        LoginStore, "from_settings", lambda: LoginStore(tmp_path / "missing")
+    )
+
+    async def check():
+        async with selection.open_client(base_url="https://local.test"):
+            assert core.options[-1]["base_url"] == "https://local.test"
+            assert "client" not in core.options[-1]
+        with pytest.raises(CloudAuthRequired, match="No cloud API key found"):
+            async with selection.open_client(cloud=True):
+                pass
+
+    asyncio.run(check())
 
 
 def test_discovery_local_and_cloud(monkeypatch, core):
@@ -130,7 +148,7 @@ def test_cloud_listing_uses_settings_base_url(monkeypatch, core):
     monkeypatch.setenv("MOBILERUN_CLOUD_BASE_URL", "https://configured.example")
     monkeypatch.setenv("MOBILERUN_API_KEY", "fake-key")
     asyncio.run(discovery.discover_devices(local=False))
-    assert core.options[0]["base_url"] == "https://configured.example"
+    assert str(core.options[0]["client"].base_url) == "https://configured.example"
 
 
 def test_cloud_list_errors_are_fatal(monkeypatch, core):

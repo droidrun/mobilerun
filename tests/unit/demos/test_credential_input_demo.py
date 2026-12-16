@@ -52,7 +52,7 @@ def test_live_rejects_missing_running_device(monkeypatch, requested) -> None:
     with pytest.raises(Exception, match="mobilerun device cloud resume ID") as error:
         asyncio.run(demo.main())
     assert "stopped" in str(error.value)
-    assert options["bearer"] == "test-token"
+    assert options["client"].api_key == "test-token"
     run.connect.assert_not_awaited()
 
 

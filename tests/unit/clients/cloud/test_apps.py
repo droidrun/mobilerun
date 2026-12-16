@@ -3,9 +3,10 @@
 import asyncio
 import logging
 import traceback
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
+import mobilerun_core
 import pytest
 from mobilerun_core import AppIdentity, AsyncMobilerun, UploadedApp, cloud_error_facts
 from mobilerun_core.errors import AppOperationError, CloudRequestError
@@ -25,8 +26,11 @@ def test_workspace_delegates_app_upload_and_normalizes_empty_version(
         return_value=UploadedApp("app-id", AppIdentity("org.example", 3, ""), "Example")
     )
     monkeypatch.setattr(AsyncMobilerun, "upload_app", upload)
+    constructor = Mock(wraps=AsyncMobilerun)
+    monkeypatch.setattr(mobilerun_core, "AsyncMobilerun", constructor)
     app = asyncio.run(Workspace(client=sdk).upload_app(apk))
-    upload.assert_awaited_once_with(apk, client=sdk)
+    constructor.assert_called_once_with(client=sdk)
+    upload.assert_awaited_once_with(apk)
     assert app.identity == AppIdentity("org.example", 3)
     assert (app.resource_id, app.name, app.path) == ("app-id", "Example", apk)
     sdk.__aexit__.assert_not_awaited()
@@ -45,12 +49,15 @@ def test_owned_upload_does_not_resolve_credentials_twice(monkeypatch, tmp_path):
         return_value=UploadedApp("app-id", AppIdentity("org.example", 3, ""), "Example")
     )
     monkeypatch.setattr(AsyncMobilerun, "upload_app", upload)
+    constructor = Mock(wraps=AsyncMobilerun)
+    monkeypatch.setattr(mobilerun_core, "AsyncMobilerun", constructor)
     apk = tmp_path / "sample.apk"
 
     app = asyncio.run(Workspace().upload_app(apk))
 
     assert app.resource_id == "app-id"
-    upload.assert_awaited_once_with(apk, client=client)
+    constructor.assert_called_once_with(client=client)
+    upload.assert_awaited_once_with(apk)
     client.__aexit__.assert_awaited_once()
 
 
@@ -69,7 +76,7 @@ def test_upload_maps_core_failure_and_closes_owned_sdk(monkeypatch, tmp_path, ca
     url = "https://signed.test?token=upload-signature-canary"
     caplog.set_level(logging.INFO, logger="httpx")
 
-    async def upload(_core, path, *, client):
+    async def upload(_core, path):
         logging.getLogger("httpx").info("PUT %s", url)
         error = CloudRequestError(cloud_error_facts(httpx.ConnectError(url)))
         raise AppOperationError("APK upload request failed") from error
