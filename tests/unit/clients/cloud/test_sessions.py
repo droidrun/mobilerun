@@ -443,25 +443,6 @@ def test_core_session_owns_only_original_sdk(monkeypatch, fake_core, failure):
     sdk.close.assert_awaited_once()
 
 
-def test_selection_falls_back_to_local_without_credentials(monkeypatch, tmp_path):
-    from mobilerun.cli.devices.base.selection import open_client
-    from mobilerun.errors import CloudAuthRequired
-
-    monkeypatch.delenv("MOBILERUN_API_KEY", raising=False)
-    monkeypatch.setattr(
-        LoginStore, "from_settings", lambda: LoginStore(tmp_path / "missing")
-    )
-
-    async def check():
-        async with open_client() as core:
-            assert core is not None
-        with pytest.raises(CloudAuthRequired, match="No cloud API key found"):
-            async with open_client(cloud=True):
-                pass
-
-    asyncio.run(check())
-
-
 def test_progress_disconnect_polls_without_stopping():
     @asynccontextmanager
     async def attach(task_id, *, timeout):

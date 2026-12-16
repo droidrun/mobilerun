@@ -6,6 +6,11 @@
 
 - Extensions and operators expose `is_cloud` to identify eligibility for hosted Mobilerun scripts.
 
+### Changed
+
+- Require `mobilerun-core` 2.1.0 or later within major version 2, including
+  `mobilerun-core-local` 0.8.0. Cloud device calls now use Mobilerun's own SDK client.
+
 ## 1.0.1
 
 ### Breaking / Removed
