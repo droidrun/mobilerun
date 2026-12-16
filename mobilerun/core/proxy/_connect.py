@@ -86,5 +86,5 @@ class _CloudConnectProxy(Proxy[ConnectProxyRef]):
         ref = ConnectProxyRef(id)
         row = await account_call(Proxies(client=client).retrieve(ref.id))
         if cls._catalogue_type is not None and row.type != cls._catalogue_type:
-            raise CloudResourceNotFound(operation="Retrieve Connect proxy", status=404)
+            raise CloudResourceNotFound(operation="Retrieve proxy", status=404)
         return proxy_product(row)

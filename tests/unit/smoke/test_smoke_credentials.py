@@ -154,6 +154,7 @@ def test_cloud_vault_write_and_cleanup(request, record_property):
         package = "ai.mobilerun.smoke.test"
         name = f"smoke-{uuid4().hex}"
         record_property("created_vault_credential", f"{package}/{name}")
+        print(f"Vault credential for cleanup: {package}/{name}")
         try:
             vault = await CloudCredentials.create(
                 package, name, {"password": "smoke-only-value"}
@@ -168,6 +169,12 @@ def test_cloud_vault_write_and_cleanup(request, record_property):
                 and set(item["fields"]) == {"password"}
                 for item in items
             )
+            metadata = await CloudCredentials.get(package, name)
+            assert metadata == {
+                "package": package,
+                "name": name,
+                "fields": ["password"],
+            }
             vault = await CloudCredentials.create(
                 package,
                 name,
@@ -191,5 +198,6 @@ def test_cloud_vault_write_and_cleanup(request, record_property):
             items = [item async for item in CloudCredentials.list(package)]
             assert not any(item["name"] == name for item in items)
             record_property("deleted_vault_credential", f"{package}/{name}")
+            print(f"Vault credential deleted and verified absent: {package}/{name}")
 
     asyncio.run(run())

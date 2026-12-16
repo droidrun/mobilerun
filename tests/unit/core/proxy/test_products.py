@@ -68,8 +68,9 @@ def test_catalogue_and_release_by_proxy_class(kind, expected, monkeypatch):
         assert row.ref.id == "shared"
         assert not hasattr(row, "password")
         if "dedicated" not in expected:
-            with pytest.raises(CloudResourceNotFound):
+            with pytest.raises(CloudResourceNotFound) as error:
                 await kind.get("dedicated")
+            assert "Retrieve proxy failed (HTTP 404)" in str(error.value)
         assert [row async for row in CloudRotatingProxy.list(proxy_type="mobile")] == []
         await kind("shared").release()
         cancel.assert_awaited_once_with("shared")
