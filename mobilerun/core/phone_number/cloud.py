@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import logging
 from collections.abc import Awaitable, Generator
 from datetime import datetime, timezone
@@ -26,19 +25,14 @@ from mobilerun.errors import (
     CloudError,
     ExtensionClosed,
     ExtensionNotSupported,
-    PaymentRequired,
-    PurchaseInProgress,
 )
 from mobilerun.errors.cloud import CloudAPIError, NumberAttachmentConflict
 from mobilerun.models import SmsMessage
 from mobilerun.models.checkout import (
-    AWAITING_PAYMENT,
-    CheckoutCallback,
     PaymentSnapshot,
 )
 from mobilerun.models.context import ContextItem
 from mobilerun.models.tool_call import ToolCallInfo
-from mobilerun.utils.checkout.presentation import CheckoutMode, checkout_callback
 from mobilerun.utils.codes import extract_code, wait_for_code
 from mobilerun.utils.tools.dispatch import authorize_tool
 
@@ -51,50 +45,25 @@ class CloudPhoneNumber(PhoneNumber):
 
     def __init__(
         self,
-        number_id: str | None = None,
+        number_id: str,
         *,
-        country: str | None = None,
-        billing_preference: str | None = None,
-        label: str | None = None,
-        keep: bool = False,
-        on_checkout: CheckoutCallback | None = None,
-        checkout: CheckoutMode = "error",
-        payment_timeout: float = 600,
-        name: str | None = None,
         client: AsyncMobilerun | None = None,
+        name: str | None = None,
     ) -> None:
         super().__init__(name=name)
-        if number_id == "":
+        if not isinstance(number_id, str) or not number_id.strip():
             raise ValueError("Resource id must not be empty")
         self._id = number_id
-        self._billing_preference = billing_preference
         self._sdk = client
         self._numbers = Numbers(client=client)
-        self._params: dict[str, Any] = {
-            key: value
-            for key, value in {
-                "country": (
-                    country.strip().upper() if isinstance(country, str) else country
-                ),
-                "label": label,
-            }.items()
-            if value is not None
-        }
-        self._keep = keep
-        self._on_checkout = checkout_callback(checkout, on_checkout)
-        self._payment_timeout = payment_timeout
-        self._owned = False
-        self.resumed_existing = False
-        self._phone_number = None
-        self._device_id = None
+        self._phone_number: str | None = None
+        self._device_id: str | None = None
         self._attached_device_id: str | None = None
         self._resource_closed = False
         self._lock = asyncio.Lock()
 
     @property
     def id(self) -> str:
-        if self._id is None:
-            raise RuntimeError("Await CloudPhoneNumber(...) before using it")
         return self._id
 
     @property
@@ -111,61 +80,12 @@ class CloudPhoneNumber(PhoneNumber):
     async def _ready(self) -> Self:
         async with self._lock:
             self._ensure_open()
-            if self._id is None:
-                try:
-                    response = await self._numbers.create(
-                        billing_preference=self._billing_preference,
-                        on_checkout=self._on_checkout,
-                        payment_timeout=self._payment_timeout,
-                        _on_created=self._remember_created,
-                        **self._params,
-                    )
-                except PurchaseInProgress as exc:
-                    if self._on_checkout is None or exc.checkout is None:
-                        raise
-                    self._id = exc.resource_id
-                    self.resumed_existing = True
-                    async with asyncio.timeout(self._payment_timeout):
-                        result = self._on_checkout(exc.checkout)
-                        if inspect.isawaitable(result):
-                            await result
-                        await self.wait_until_paid(timeout=self._payment_timeout)
-                    return self
-                except PaymentRequired as exc:
-                    self._id = exc.checkout.resource_id
-                    self._owned = True
-                    raise PaymentRequired(exc.checkout, self.wait_until_paid) from exc
-                data = response.data
-                self._id = data.number_id
-                self._owned = True
-                self._phone_number = None
-                if self._on_checkout is not None and data.state == AWAITING_PAYMENT:
-                    ready = (await self._numbers.retrieve(self.id)).data
-                    self._phone_number = ready.phone_number
-                    data = ready
-                self._device_id = None
-            else:
-                response = await self._numbers.retrieve(self.id)
-                data = response.data
-                self._phone_number = data.phone_number
-                binding = data.device_binding
-                self._device_id = binding.device_id if binding else None
-        if data.state == AWAITING_PAYMENT:
-            await PaymentFlow(
-                "phone number",
-                self.id,
-                self._payment_state,
-            ).wait_for_payment(
-                PaymentSnapshot(data.state, data.checkout_url),
-                resume=self.wait_until_paid,
-                on_checkout=self._on_checkout,
-                timeout=self._payment_timeout,
+            data = (await self._numbers.retrieve(self.id)).data
+            self._phone_number = data.phone_number
+            self._device_id = (
+                data.device_binding.device_id if data.device_binding else None
             )
         return self
-
-    def _remember_created(self, resource_id: str) -> None:
-        self._id = resource_id
-        self._owned = True
 
     async def _payment_state(self) -> PaymentSnapshot:
         self._ensure_open()
@@ -238,29 +158,6 @@ class CloudPhoneNumber(PhoneNumber):
             raise TimeoutError(
                 f"Number {self.id} did not become active within {timeout:g}s; last state={state}"
             ) from exc
-
-    @classmethod
-    async def included_available(
-        cls, country: str, *, client: AsyncMobilerun | None = None
-    ) -> int:
-        """Return a capacity snapshot, not a reservation."""
-        data = (
-            await Numbers(client=client).capacity(
-                country.strip().upper() if isinstance(country, str) else country
-            )
-        ).data
-        return 0 if data.status == "not_included" else data.remaining
-
-    @classmethod
-    async def list(cls, *, client: AsyncMobilerun | None = None) -> list[Self]:
-        result = []
-        for item in await Numbers(client=client).list():
-            number = cls(item.id, client=client)
-            number._phone_number = item.phone_number
-            binding = item.device_binding
-            number._device_id = binding.device_id if binding else None
-            result.append(number)
-        return result
 
     @function
     async def messages(self, *, after: datetime | None = None) -> list[SmsMessage]:
@@ -443,21 +340,9 @@ class CloudPhoneNumber(PhoneNumber):
             self._attached_device_id = self._device_id = None
             return False
 
-    async def release(self) -> Any:
-        async with self._lock:
-            self._ensure_open()
-            if self._attached_device_id is not None:
-                await self._detach(self._attached_device_id, lookup=False)
-            result = await self._numbers.delete(self.id)
-            self._owned = False
-            return result
-
     async def on_close(self) -> None:
         async with self._lock:
             if self._attached_device_id is not None:
                 await self._detach(self._attached_device_id, lookup=False)
-            if self._owned and not self._keep:
-                await self._numbers.delete(self.id)
-                self._owned = False
             self._device_id = None
             self._resource_closed = True

@@ -160,19 +160,18 @@ def test_close_leaves_existing_server_link_when_not_created_here(phone):
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("owned", [False, True])
-def test_close_only_releases_owned_number(phone, owned):
+def test_close_detaches_but_does_not_release_number(phone):
     async def run():
         sdk = PhoneNumbers()
-        number = await CloudPhoneNumber(None if owned else "new", client=sdk.client)
+        number = await CloudPhoneNumber("new", client=sdk.client)
         await number.attach(phone)
         await number.close()
         await number.close()
         assert sdk.current is None
-        assert sdk.writes == ([("purchase", None)] if owned else []) + [
+        assert sdk.writes == [
             ("attach", "new"),
             ("detach", "new"),
-        ] + ([("release", "new")] if owned else [])
+        ]
 
     asyncio.run(run())
 

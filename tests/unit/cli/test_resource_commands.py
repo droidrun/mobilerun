@@ -45,14 +45,17 @@ def fake_resource_retrieval(monkeypatch):
 def test_cli_create_without_billing(
     monkeypatch, fake_resource_retrieval, group, module, constructor
 ):
-    create = AsyncMock(return_value=NS(id="resource-id"))
-    monkeypatch.setattr(module, constructor, create)
+    create = AsyncMock(
+        return_value=NS(id="resource-id", state="active", phone_number=None)
+    )
+    monkeypatch.setattr(
+        module, "create_mailbox" if group == "mailbox" else "purchase_number", create
+    )
     args = [group, "create", "--yes"]
     result = CliRunner().invoke(cli, args)
     assert result.exit_code == 0, result.output
     assert f"Created {group} resource-id" in result.stdout
     assert "billing" not in create.await_args.kwargs
-    assert create.await_args.kwargs["keep"] is True
 
 
 @pytest.mark.parametrize(
@@ -71,10 +74,11 @@ def test_cli_list_and_release(monkeypatch, group, resource):
         state="active",
     )
     monkeypatch.setattr(module, "list", AsyncMock(return_value=[item]))
-    release = AsyncMock(
-        return_value=NS(data=NS(state="cancel_scheduled", status="cancel_scheduled"))
-    )
-    monkeypatch.setattr(resource, "release", release)
+    release = AsyncMock(return_value="cancel_scheduled")
+    if group == "mailbox":
+        monkeypatch.setattr(mailbox_commands, "delete_mailbox", release)
+    else:
+        monkeypatch.setattr(number_commands, "release_number", release)
     assert "resource-id" in CliRunner().invoke(cli, [group, "list"]).output
     assert (
         CliRunner().invoke(cli, [group, "release", "resource-id", "--yes"]).exit_code
@@ -119,8 +123,14 @@ def test_included_creation_prompts_about_included_capacity(
 ):
     from mobilerun.cli.base import menu, safety
 
-    create = AsyncMock(return_value=NS(id="resource-id"))
-    monkeypatch.setattr(module, name, lambda **kwargs: create(**kwargs))
+    create = AsyncMock(
+        return_value=NS(id="resource-id", state="active", phone_number=None)
+    )
+    monkeypatch.setattr(
+        module,
+        "create_mailbox" if group == "mailbox" else "purchase_number",
+        lambda **kwargs: create(**kwargs),
+    )
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
     monkeypatch.setattr(safety, "can_prompt", lambda _: True)
     prompt = AsyncMock(return_value=True)

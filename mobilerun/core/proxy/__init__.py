@@ -5,6 +5,7 @@ from .account import (
     list_connect_proxies,
     purchase_connect_proxy,
     release_connect_proxy,
+    select_rotating_proxy,
 )
 from .base import Proxy
 from .cloud_fixed import CloudFixedProxy
@@ -19,5 +20,6 @@ __all__ = [
     "get_connect_proxy",
     "list_connect_proxies",
     "purchase_connect_proxy",
+    "select_rotating_proxy",
     "release_connect_proxy",
 ]

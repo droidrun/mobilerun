@@ -5,37 +5,46 @@ from unittest.mock import AsyncMock
 import pytest
 
 from mobilerun.clients.cloud.resources.secrets import Vault
-from mobilerun.core.credentials.cloud import CloudCredentials
 from mobilerun.errors.base import InvalidParameter
 
 
 def test_invalid_fields_never_write_or_expose_name():
-    credentials = CloudCredentials(client=SimpleNamespace())
-    credentials._vault.list_package = AsyncMock()
+    read = AsyncMock()
+    client = SimpleNamespace(
+        credentials=SimpleNamespace(packages=SimpleNamespace(list=read))
+    )
     with pytest.raises(InvalidParameter) as error:
+        from mobilerun.core.credentials import account
+
         asyncio.run(
-            credentials.save(
-                "example.app", "login", {"password": "value", "secret-canary": None}
+            account.save_credential(
+                "example.app",
+                "login",
+                {"password": "value", "secret-canary": None},
+                client=client,
             )
         )
     assert "secret-canary" not in str(error.value)
-    credentials._vault.list_package.assert_not_awaited()
+    read.assert_not_awaited()
 
 
 def test_invalid_update_rejected_before_io():
-    credentials = CloudCredentials(client=SimpleNamespace())
     update = AsyncMock()
-    credentials._vault = Vault(
-        client=SimpleNamespace(
-            credentials=SimpleNamespace(
-                packages=SimpleNamespace(
-                    credentials=SimpleNamespace(fields=SimpleNamespace(update=update))
-                )
+    client = SimpleNamespace(
+        credentials=SimpleNamespace(
+            packages=SimpleNamespace(
+                credentials=SimpleNamespace(fields=SimpleNamespace(update=update))
             )
         )
     )
     with pytest.raises(InvalidParameter):
-        asyncio.run(credentials.update("example.app", "login", "password", None))
+        from mobilerun.core.credentials import account
+
+        asyncio.run(
+            account.update_credential(
+                "example.app", "login", "password", None, client=client
+            )
+        )
     update.assert_not_awaited()
 
 
@@ -45,3 +54,30 @@ def test_vault_validates_fields_without_a_request():
     assert "secret-canary" not in str(error.value)
     Vault.validate_fields("example.app", "login", {"password": "value"})
     Vault.validate_fields("example.app", "login", {"future-field": "value"})
+
+
+def test_delete_credential_and_field_share_the_borrowed_client():
+    async def run():
+        from mobilerun.core.credentials import account
+
+        delete_field = AsyncMock()
+        delete = AsyncMock()
+        close = AsyncMock()
+        entries = SimpleNamespace(
+            delete=delete, fields=SimpleNamespace(delete=delete_field)
+        )
+        client = SimpleNamespace(
+            credentials=SimpleNamespace(packages=SimpleNamespace(credentials=entries)),
+            close=close,
+        )
+        await account.delete_credential(
+            "example.app", "login", "password", client=client
+        )
+        await account.delete_credential("example.app", "login", client=client)
+        delete_field.assert_awaited_once_with(
+            "password", package_name="example.app", credential_name="login"
+        )
+        delete.assert_awaited_once_with("login", package_name="example.app")
+        close.assert_not_awaited()
+
+    asyncio.run(run())

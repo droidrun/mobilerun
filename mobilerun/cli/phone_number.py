@@ -30,12 +30,16 @@ from mobilerun.clients.cloud.transport.client import cloud_client
 from mobilerun.config.settings import get_settings
 from mobilerun.core.extensions import ToolInvocationError
 from mobilerun.core.phone_number import CloudPhoneNumber as PhoneNumber
+from mobilerun.core.phone_number.account import (
+    included_available,
+    purchase_number,
+    release_number,
+)
 from mobilerun.errors import (
     CloudAuthenticationError,
     CloudPermissionDenied,
     ExtensionNotSupported,
 )
-from mobilerun.errors.base import MobilerunError
 from mobilerun.errors.cloud import NumberAttachmentConflict
 from mobilerun.utils.terminal import can_prompt
 
@@ -55,7 +59,7 @@ async def _included_counts(countries: list[str]) -> list[int | None]:
 
         async def lookup(country: str) -> int:
             async with semaphore:
-                return await PhoneNumber.included_available(country, client=client)
+                return await included_available(country, client=client)
 
         results = await asyncio.gather(
             *(lookup(country) for country in countries), return_exceptions=True
@@ -263,30 +267,19 @@ async def number_create(
         billing=rental_billing(plan),
     )
     item = await complete_checkout(
-        PhoneNumber(
+        purchase_number(
             country=country,
             billing_preference=plan,
-            keep=True,
             checkout="browser",
             payment_timeout=payment_timeout,
         )
     )
-    try:
-        data = (await Numbers().retrieve(item.id)).data
-    except Exception as exc:
-        reason = str(exc) if isinstance(exc, MobilerunError) else type(exc).__name__
-        click.echo(f"{item.id} created; details unavailable ({reason})", err=True)
-        if as_json:
-            click.echo(json.dumps({"id": item.id, "status": "unknown"}))
-        else:
-            render.success(f"Created number {item.id}")
-        return
-    entry = {"id": item.id, "status": data.state, "phone_number": data.phone_number}
+    entry = {"id": item.id, "status": item.state, "phone_number": item.phone_number}
     if as_json:
         click.echo(json.dumps(entry))
     else:
         render.success(
-            f"Created number {data.phone_number or item.id} ({item.id}; {data.state})"
+            f"Created number {item.phone_number or item.id} ({item.id}; {item.state})"
         )
 
 
@@ -319,7 +312,7 @@ async def number_included(country: str | None, as_json: bool) -> None:
                 ]
             )
         return
-    remaining = await PhoneNumber.included_available(country)
+    remaining = await included_available(country)
     if as_json:
         click.echo(json.dumps({"country": country, "remaining": remaining}))
     else:
@@ -339,17 +332,13 @@ async def number_included(country: str | None, as_json: bool) -> None:
 )
 @coro
 async def number_release(number_id: tuple[str, ...], yes: bool, as_json: bool) -> None:
-    async def release(item_id: str) -> str:
-        result = await PhoneNumber(item_id).release()
-        return result.data.state
-
     await cleanup(
         number_id,
         action="Release",
         noun="number",
         yes=yes,
         as_json=as_json,
-        operation=release,
+        operation=release_number,
     )
 
 

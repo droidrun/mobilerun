@@ -22,9 +22,9 @@ from mobilerun.clients.cloud.transport.client import (
     core_session,
 )  # noqa: E402
 from mobilerun.config.settings import get_settings  # noqa: E402
-from mobilerun.core.credentials import CloudCredentials, DictCredentials  # noqa: E402
+from mobilerun.core.credentials import DictCredentials, account  # noqa: E402
 from mobilerun.core.operator.cloud import CloudAgentOperator  # noqa: E402
-from mobilerun.core.proxy import CloudRotatingProxy  # noqa: E402
+from mobilerun.core.proxy import select_rotating_proxy  # noqa: E402
 from mobilerun.core.runs import ActionRecording  # noqa: E402
 from mobilerun.macro import MacroOperator, build_macro  # noqa: E402
 from mobilerun.skills import list_skills  # noqa: E402
@@ -144,20 +144,18 @@ async def credentials_demo(device: AsyncDevice) -> None:
 async def vault_demo() -> None:
     print("── vault demo: start ──")
 
-    # Step 1: cloud tasks only accept CloudCredentials (vault), not local providers.
-    vault = CloudCredentials()
     package = "ai.mobilerun.demo"
     name = f"demo-{uuid4().hex}"
     try:
-        await vault.save(package, name, {"password": "not-a-real-secret"})
+        await account.save_credential(package, name, {"password": "not-a-real-secret"})
         # Step 2: list names without printing values.
-        print("vault names:", [item["name"] for item in await vault.list(package)])
+        print(
+            "vault names:",
+            [item["name"] async for item in account.list_credentials(package)],
+        )
     finally:
         # Step 3: delete the throwaway credential even if listing fails.
-        try:
-            await vault.delete(package, name)
-        finally:
-            await vault.close()
+        await account.delete_credential(package, name)
     print("── vault demo: done ──")
 
 
@@ -202,11 +200,11 @@ async def new_cloud_device_demo(run: AsyncMobilerun) -> None:
     if NEW_CLOUD_DEVICE:
         # Step 1: the phone is automatically terminated when the context ends.
         settings = get_settings()
-        proxy = await CloudRotatingProxy.select(settings.MOBILERUN_CLOUD_PROXY_COUNTRY)
+        proxy = await select_rotating_proxy(settings.MOBILERUN_CLOUD_PROXY_COUNTRY)
         async with await run.create_cloud(
             plan="minute",
             keep=False,
-            proxy=proxy.as_device_proxy(),
+            proxy=proxy.ref,
         ) as fresh:
             print("new cloud device:", fresh.device_id)
             Path("fresh-cloud-screenshot.png").write_bytes(

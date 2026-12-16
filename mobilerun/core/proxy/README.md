@@ -4,8 +4,10 @@ The framework chooses and buys proxy products. `mobilerun_core` validates,
 applies, and verifies proxy bindings on one phone. Nothing is adopted or
 applied automatically when a phone connects.
 
-Cloud proxy extensions and `CloudRotatingProxy.select` accept a caller-owned
+Cloud proxy extensions and account functions accept a caller-owned
 [cloud client](../extensions/README.md#cloud-connections).
+The Connect extension handles make no account calls; use `client=` on account
+functions to select an account. A purchase may return while provisioning.
 
 Use `mobilerun.core.proxy.Proxy` to type code that reads proxy status. Fixed,
 rotating, and SOCKS5 products inherit the same status implementation.
@@ -35,12 +37,13 @@ factory accepts only Connect IDs for cloud creation.
 ```python
 from mobilerun_core import ConnectProxyRef, HttpProxy
 
-from mobilerun.core.proxy import CloudRotatingProxy, list_connect_proxies
+from mobilerun.core.proxy import CloudRotatingProxy, list_connect_proxies, select_rotating_proxy
 
 async for entry in list_connect_proxies(included_only=True):
     print(entry.ref.id, entry.status)  # no endpoint or credentials
 
-rotating = await CloudRotatingProxy.select("de")  # reuse, never buy
+product = await select_rotating_proxy("de")  # reuse, never buy
+rotating = CloudRotatingProxy(product.ref, device=phone)
 existing = CloudRotatingProxy("proxy-id")  # borrowed, never released on close
 status = await phone.proxy_status()
 if status.connected and status.protocol == "socks5" and status.reference:
@@ -55,13 +58,10 @@ residential proxy; it does not request Smart IP or provision implicitly.
 `CloudSocks5Proxy.from_url(...)` accepts a SOCKS5 URL with optional percent-encoded
 userinfo; the resolved core value holds credentials as `Secret`.
 
-Awaiting `CloudFixedProxy(country=...)` or `CloudRotatingProxy(country=...)` **can
-incur charges**. A successfully returned product owns the purchase; call its
-`close()` to release it. Close never clears a phone or releases a borrowed ID.
-Pass `keep=True` to retain newly created capacity on close.
-If purchase raises `PaymentRequired`, `await error.wait_until_paid(...)` returns
-the owned extension without another purchase.
-Use `purchase_connect_proxy(...)` for a persistent purchase and
+`purchase_connect_proxy(...)` **can incur charges**. If purchase raises
+`PaymentRequired`, `await error.wait_until_paid(...)` returns the product without
+another purchase. Extensions wrap existing IDs only, and closing an extension
+never releases the proxy or clears a phone. Use
 `release_connect_proxy(id)` for explicit release. The purchase result carries a
 `ref` you can pass to `device.set_proxy()` without rebuilding it.
 
@@ -73,7 +73,7 @@ functions above when you only need product details without credentials.
 | --- | --- |
 | `base.py` | Core value conversion and three device tools |
 | `account.py` | Safe Connect catalogue, purchase, status and release |
-| `cloud_fixed.py`, `cloud_rotating.py` | Select Connect capacity; explicit owned purchase |
+| `cloud_fixed.py`, `cloud_rotating.py` | Wrap existing Connect capacity |
 | `cloud_socks5.py` | Bring your own SOCKS5 endpoint |
 
 See [proxy CLI](../../cli/README.md#proxy) and [extensions](../extensions/README.md).

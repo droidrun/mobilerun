@@ -6,6 +6,45 @@
 
 - Extensions and operators expose `is_cloud` to identify eligibility for hosted Mobilerun scripts.
 
+### Breaking / Removed
+
+Cloud resource handles now refer to one existing resource. Awaiting a handle
+does not buy anything, and closing it does not release the resource. Account
+functions live in each family's `mobilerun.core.<family>.account` module. All
+accept an optional `client=`; an injected client is borrowed and never closed by the handle.
+
+| Family | Instance signature | Account functions |
+| --- | --- | --- |
+| Mailbox | `CloudMailbox(mailbox_id, *, client=None, name=None)` | `list_mailboxes`, `get_mailbox`, `create_mailbox`, `delete_mailbox`, `included_available` |
+| Phone number | `CloudPhoneNumber(number_id, *, client=None, name=None)` | `list_numbers`, `get_number`, `purchase_number`, `release_number`, `included_available` |
+| Connect proxy | `CloudFixedProxy(ref, *, client=None, device=None, name=None)` and `CloudRotatingProxy(ref, *, client=None, device=None, name=None)` | `list_connect_proxies`, `get_connect_proxy`, `purchase_connect_proxy`, `release_connect_proxy`, `select_rotating_proxy` |
+| Credentials | `CloudCredentials(package, *, client=None, device=None, name=None)` | `list_credentials`, `save_credential`, `update_credential`, `delete_credential` |
+
+- **Mailbox:** Replace `await CloudMailbox(keep=True)` with `product = await create_mailbox()` and `mailbox = await CloudMailbox(product.id)`. Replace `mailbox.release()` with `await delete_mailbox(product.id)`.
+- **Phone number:** Replace `async with CloudPhoneNumber(country="US")` with `product = await purchase_number("US")` and `async with CloudPhoneNumber(product.id)`. Use `await release_number(product.id)` to release it. Attach and detach still belong to the handle.
+- **Proxy:** Replace `await CloudRotatingProxy.select("DE", device=phone)` with `product = await select_rotating_proxy("DE")` and `CloudRotatingProxy(product.ref, device=phone)`. Replace an awaited country constructor with `await purchase_connect_proxy("DE")` (use `proxy_type="dedicated_residential"` for fixed proxies), then wrap the returned ref. Release only purchases you own with `await release_connect_proxy(product.ref.id)`.
+- **Credentials:** Replace `CloudCredentials()` with `CloudCredentials("com.example.app")`. The handle only lists or types credentials for that package. Use `list_credentials()` to stream metadata across packages and the account write functions instead of instance `save`, `update`, or `delete`. Construct a fresh handle after account writes.
+
+**Payment:** Account create and purchase functions can charge and require no
+approval callback. If payment is needed, the default `checkout="error"` raises
+`PaymentRequired`. An identifiable phone-number purchase already in progress
+also supports resuming when checkout is available. `checkout="print"`, `checkout="browser"`, and
+`on_checkout=` are optional. The CLI still confirms paid actions.
+
+```python
+from mobilerun.core.mailbox.account import create_mailbox
+from mobilerun.errors import PaymentRequired
+
+try:
+    product = await create_mailbox()
+except PaymentRequired as exc:
+    print(exc.checkout.url)  # show the payer privately
+    product = await exc.wait_until_paid(timeout=120)
+```
+
+Resuming returns the product without making another purchase. Timeout does not
+cancel the pending resource.
+
 ## 1.0.1
 
 ### Breaking / Removed

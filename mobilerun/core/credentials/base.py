@@ -153,6 +153,8 @@ class CredentialProvider(Extension):
                 and (not unscoped or item.package is None)
                 and (field is None or field in item.fields)
             ]
+        except CredentialFieldNotFound:
+            raise
         except Exception:
             # Resolver errors may contain credential values.
             matches = None

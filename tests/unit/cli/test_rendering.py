@@ -562,7 +562,7 @@ def test_credentials_list_groups_by_app(monkeypatch):
         },
     ]
     monkeypatch.setattr(
-        module, "_run", lambda operation, local=False: [] if local else records
+        module, "_entries", lambda package=None, *, local: [] if local else records
     )
     result = CliRunner().invoke(module.credentials, ["list"], env={"NO_COLOR": "1"})
     assert [line.rstrip() for line in result.stdout.splitlines()] == [
@@ -672,12 +672,8 @@ def test_included_resources_are_labelled_and_json_unchanged(monkeypatch):
     import mobilerun.cli.mailbox as mailbox
     import mobilerun.cli.phone_number as number
 
-    monkeypatch.setattr(
-        number.PhoneNumber, "included_available", AsyncMock(return_value=2)
-    )
-    monkeypatch.setattr(
-        mailbox.Mailbox, "included_available", AsyncMock(return_value=3)
-    )
+    monkeypatch.setattr(number, "included_available", AsyncMock(return_value=2))
+    monkeypatch.setattr(mailbox, "included_available", AsyncMock(return_value=3))
     runner = CliRunner()
     assert (
         runner.invoke(number.number, ["included", "--country", "US"]).stdout

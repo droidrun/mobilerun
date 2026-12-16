@@ -8,8 +8,16 @@ import pytest
 
 from mobilerun.clients.cloud.transport import client as transport
 from mobilerun.core.credentials.cloud import CloudCredentials
+from mobilerun.core.mailbox import (
+    included_available as mailbox_capacity,
+)
+from mobilerun.core.mailbox import (
+    list_mailboxes,
+)
 from mobilerun.core.mailbox.cloud import CloudMailbox
-from mobilerun.core.phone_number.cloud import CloudPhoneNumber
+from mobilerun.core.phone_number import CloudPhoneNumber, list_numbers
+from mobilerun.core.phone_number import included_available as number_capacity
+from mobilerun.core.proxy.account import purchase_connect_proxy, select_rotating_proxy
 from mobilerun.core.proxy.cloud_fixed import CloudFixedProxy
 from mobilerun.core.proxy.cloud_rotating import CloudRotatingProxy
 
@@ -26,10 +34,11 @@ from mobilerun.core.proxy.cloud_rotating import CloudRotatingProxy
 )
 def test_cloud_objects_accept_borrowed_client_and_reject_connection_options(kind):
     client = MagicMock()
-    kind(client=client)
+    args = ("example.app" if kind is CloudCredentials else "resource-id",)
+    kind(*args, client=client)
     for option in ("api_key", "base_url"):
         with pytest.raises(TypeError):
-            kind(**{option: "not-used"})
+            kind(*args, **{option: "not-used"})
 
 
 @pytest.mark.parametrize(
@@ -56,11 +65,7 @@ def test_extension_connection_ownership_and_credentials(monkeypatch, kind, mode)
             items=[], pagination=SimpleNamespace(has_next=False)
         )
     )
-    sdk.credentials.list = AsyncMock(
-        return_value=SimpleNamespace(
-            items=[], pagination=SimpleNamespace(has_next=False)
-        )
-    )
+    sdk.credentials.packages.list = AsyncMock(return_value=SimpleNamespace(data=[]))
     sdk.connect.proxies.retrieve = AsyncMock(
         return_value=SimpleNamespace(status="active", payment_url=None)
     )
@@ -80,17 +85,13 @@ def test_extension_connection_ownership_and_credentials(monkeypatch, kind, mode)
 
     async def run():
         kwargs = {"client": sdk} if mode == "borrowed" else {}
-        extension = (
-            kind(**kwargs)
-            if kind is CloudCredentials
-            else kind("resource-id", **kwargs)
-        )
+        extension = kind("resource-id", **kwargs)
         if kind in (CloudMailbox, CloudPhoneNumber):
             assert await extension.messages() == []
         elif kind is CloudCredentials:
             assert await extension.list() == []
         else:
-            assert (await extension._payment_state()).status == "active"
+            assert extension.id == "resource-id"
         await extension.close()
 
     asyncio.run(run())
@@ -98,7 +99,7 @@ def test_extension_connection_ownership_and_credentials(monkeypatch, kind, mode)
         assert not created
         sdk.close.assert_not_awaited()
         sdk.__aexit__.assert_not_awaited()
-    else:
+    elif kind not in (CloudFixedProxy, CloudRotatingProxy):
         assert created == [
             {
                 "api_key": "resolved-key",
@@ -133,30 +134,30 @@ def test_proxy_purchase_and_select_use_the_injected_client(kind):
     )
 
     async def run():
-        purchased = await kind(country="DE", client=sdk)
+        product = await purchase_connect_proxy("DE", client=sdk, proxy_type=row.type)
+        purchased = kind(product.ref, client=sdk)
         assert purchased.id == "proxy-id"
         await purchased.close()
         if kind is CloudRotatingProxy:
-            selected = await CloudRotatingProxy.select("DE", client=sdk)
-            assert selected.id == "proxy-id"
-            await selected.close()
+            selected = await select_rotating_proxy("DE", client=sdk)
+            assert selected.ref.id == "proxy-id"
 
     asyncio.run(run())
     sdk.connect.proxies.buy.assert_awaited_once()
     assert sdk.connect.proxies.list.await_count == int(kind is CloudRotatingProxy)
-    sdk.connect.proxies.cancel.assert_awaited_once_with("proxy-id")
+    sdk.connect.proxies.cancel.assert_not_awaited()
     sdk.close.assert_not_awaited()
 
 
 @pytest.mark.parametrize("option", ["api_key", "base_url"])
-def test_classmethods_reject_removed_connection_options(option):
+def test_account_functions_reject_removed_connection_options(option):
     async def run():
         for operation, args in (
-            (CloudMailbox.list, ()),
-            (CloudMailbox.included_available, ()),
-            (CloudPhoneNumber.list, ()),
-            (CloudPhoneNumber.included_available, ("US",)),
-            (CloudRotatingProxy.select, ("US",)),
+            (list_mailboxes, ()),
+            (mailbox_capacity, ()),
+            (list_numbers, ()),
+            (number_capacity, ("US",)),
+            (select_rotating_proxy, ("US",)),
         ):
             with pytest.raises(TypeError):
                 await operation(*args, **{option: "not-used"})

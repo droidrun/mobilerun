@@ -26,6 +26,8 @@ from mobilerun.core.proxy import (  # noqa: E402
     CloudFixedProxy,
     CloudRotatingProxy,
     list_connect_proxies,
+    purchase_connect_proxy,
+    release_connect_proxy,
 )
 from tests.support.demo_cli import add_mode, choose_cloud, run_live  # noqa: E402
 
@@ -138,7 +140,8 @@ async def switch_proxy(phone: AsyncDevice, args: argparse.Namespace) -> int:
         return 1
 
     previous = CloudFixedProxy(ConnectProxyRef(status.reference), device=phone)
-    purchased = await CloudRotatingProxy(country=args.country, device=phone)
+    product = await purchase_connect_proxy(args.country)
+    purchased = CloudRotatingProxy(product.ref, device=phone)
     try:
         await purchased.apply(replace=True)
         print(
@@ -154,7 +157,7 @@ async def switch_proxy(phone: AsyncDevice, args: argparse.Namespace) -> int:
                 raise ProxyOperationError(
                     "Cannot confirm that the purchased proxy is detached"
                 )
-            await purchased.close()
+            await release_connect_proxy(purchased.id)
             print(f"Released proxy {purchased.id}.")
         except (Exception, asyncio.CancelledError):
             print(

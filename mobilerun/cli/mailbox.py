@@ -15,6 +15,7 @@ from mobilerun.clients.cloud.resources.mailboxes import Mailboxes
 from mobilerun.clients.cloud.resources.numbers import BILLING_PREFERENCES
 from mobilerun.core.extensions import ToolInvocationError
 from mobilerun.core.mailbox import CloudMailbox as Mailbox
+from mobilerun.core.mailbox import create_mailbox, delete_mailbox, included_available
 from mobilerun.errors.base import MobilerunError
 
 
@@ -127,9 +128,8 @@ async def mailbox_create(
         billing=rental_billing(plan),
     )
     item = await complete_checkout(
-        Mailbox(
+        create_mailbox(
             billing_preference=plan,
-            keep=True,
             checkout="browser",
             payment_timeout=payment_timeout,
         )
@@ -157,7 +157,7 @@ async def mailbox_create(
 @click.option("--json", "as_json", is_flag=True, help="Output JSON.")
 @coro
 async def mailbox_included(as_json: bool) -> None:
-    remaining = await Mailbox.included_available()
+    remaining = await included_available()
     if as_json:
         click.echo(json.dumps({"remaining": remaining}))
     else:
@@ -179,17 +179,13 @@ async def mailbox_included(as_json: bool) -> None:
 async def mailbox_release(
     mailbox_id: tuple[str, ...], yes: bool, as_json: bool
 ) -> None:
-    async def release(item_id: str) -> str:
-        result = await Mailbox(item_id).release()
-        return result.data.status
-
     await cleanup(
         mailbox_id,
         action="Release",
         noun="mailbox",
         yes=yes,
         as_json=as_json,
-        operation=release,
+        operation=delete_mailbox,
     )
 
 

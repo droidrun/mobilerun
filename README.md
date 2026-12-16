@@ -343,11 +343,15 @@ mobilerun number release NUMBER_ID  # only a number created for this example
 
 ```python
 from mobilerun.core.phone_number import CloudPhoneNumber
+from mobilerun.core.phone_number.account import purchase_number, release_number
 
-async with CloudPhoneNumber(country="US") as number:
-    print(number.phone_number)
-    code = await number.wait_for_code()
-# The owned number is released on exit.
+product = await purchase_number("US", billing_preference="included_only")
+try:
+    async with CloudPhoneNumber(product.id) as number:
+        print(number.phone_number)
+        code = await number.wait_for_code()
+finally:
+    await release_number(product.id)
 ```
 
 | Option | Python / CLI | What it does |
@@ -371,11 +375,15 @@ mobilerun mailbox release MAILBOX_ID  # only a mailbox created for this example
 
 ```python
 from mobilerun.core.mailbox import CloudMailbox
+from mobilerun.core.mailbox.account import create_mailbox, delete_mailbox
 
-async with CloudMailbox() as mailbox:
-    print(mailbox.address)
-    code = await mailbox.wait_for_code()
-# The owned mailbox is released on exit.
+product = await create_mailbox(billing_preference="included_only")
+try:
+    async with CloudMailbox(product.id) as mailbox:
+        print(mailbox.address)
+        code = await mailbox.wait_for_code()
+finally:
+    await delete_mailbox(product.id)
 ```
 
 | Option | Python / CLI | What it does |
@@ -390,7 +398,7 @@ Omitting the preference uses the server default.
 See [mailboxes](mobilerun/core/mailbox/README.md).
 
 > [!NOTE]
-> A number or mailbox outside the included quota needs payment. Pass `checkout="browser"` to open the checkout page and wait; without it, creation raises `PaymentRequired`.
+> Account purchases can incur charges. By default they raise `PaymentRequired` if checkout is needed. Show `exc.checkout.url`, then call `await exc.wait_until_paid(timeout)` to get the product without creating it again. Pass `checkout="browser"` to open the checkout page and wait. Closing a resource handle does not release it; release only resources you created.
 
 ### Proxies
 
@@ -404,17 +412,20 @@ mobilerun proxy release PROXY_ID
 Create a standard residential proxy from Python. The returned Connect ID can be used when creating a cloud phone:
 
 ```python
-from mobilerun.core.proxy import CloudRotatingProxy
+from mobilerun.core.proxy.account import purchase_connect_proxy, release_connect_proxy
 
-proxy = await CloudRotatingProxy(country="US")
-print(proxy.id)
-# Use the proxy while it is needed.
+product = await purchase_connect_proxy("US")  # may charge
+try:
+    print(product.ref.id)
+    # Pass product.ref when creating a cloud phone.
+finally:
+    await release_connect_proxy(product.ref.id)
 ```
 
 | Option | Create with | Runs on |
 | --- | --- | --- |
-| Standard residential | `await CloudRotatingProxy(country="US")` / `proxy create --type residential` | Cloud phone; cloud phone creation |
-| Dedicated residential | `await CloudFixedProxy(country="US")` / `proxy create --type dedicated_residential` | Cloud phone; cloud phone creation |
+| Standard residential | `await purchase_connect_proxy("US")` / `proxy create --type residential` | Cloud phone; cloud phone creation |
+| Dedicated residential | `await purchase_connect_proxy("US", proxy_type="dedicated_residential")` / `proxy create --type dedicated_residential` | Cloud phone; cloud phone creation |
 | Mobile | `proxy create --type mobile` | Cloud phone; cloud phone creation |
 | Existing Connect ID | `CloudRotatingProxy("PROXY_ID")` / `proxy bind PROXY_ID DEVICE_ID` | Cloud phone; cloud phone creation |
 | Custom SOCKS5 | `CloudSocks5Proxy.from_url(...)` | Cloud phone |
@@ -474,10 +485,12 @@ mobilerun credentials save com.example.shop login
 from mobilerun.core.credentials import CloudCredentials
 from mobilerun.core.operator.cloud import CloudAgentOperator
 
-vault = CloudCredentials()
+vault = CloudCredentials("com.example.shop")
 agent = CloudAgentOperator(extensions=[vault])
 await agent.do(phone, "Sign in to the Shop app")
 ```
+
+This provider supplies vault references only for `com.example.shop`. Use `mobilerun.core.credentials.account` to list account metadata or change credentials.
 
 | Source | Class / CLI | Works with | When to pick |
 | --- | --- | --- | --- |
@@ -537,19 +550,21 @@ mobilerun proxy release PROXY_ID
 from pydantic import BaseModel
 from mobilerun_core import AsyncMobilerun
 from mobilerun.core.operator.cloud import CloudAgentOperator
-from mobilerun.core.proxy import CloudRotatingProxy
+from mobilerun.core.proxy.account import purchase_connect_proxy, release_connect_proxy
 
 class Price(BaseModel):
     product: str
     price: str
     currency: str
 
-proxy = await CloudRotatingProxy(country="DE")
-async with AsyncMobilerun(hitl_gate=lambda action, args: action == "device.create_cloud") as run:
-    phone = await run.create_cloud(country="DE", plan="minute", proxy=proxy.as_device_proxy())
-    result = await CloudAgentOperator().do(phone, "Find the price of a T-shirt on Amazon Germany", output=Price)
-    print(result.output)
-# The owned phone is terminated on exit.
+proxy = await purchase_connect_proxy("DE")
+try:
+    async with AsyncMobilerun(hitl_gate=lambda action, args: action == "device.create_cloud") as run:
+        phone = await run.create_cloud(country="DE", plan="minute", proxy=proxy.ref)
+        result = await CloudAgentOperator().do(phone, "Find the price of a T-shirt on Amazon Germany", output=Price)
+        print(result.output)
+finally:
+    await release_connect_proxy(proxy.ref.id)  # after the owned phone terminates
 ```
 
 Phone time, residential traffic and AI usage use included allowances first, then prepaid balances and permitted paid overage.
@@ -581,13 +596,19 @@ from datetime import datetime, timezone
 
 from mobilerun.core.operator.cloud import CloudAgentOperator
 from mobilerun.core.phone_number import CloudPhoneNumber
+from mobilerun.core.phone_number.account import purchase_number, release_number
 
-async with CloudPhoneNumber(country="US") as number:
-    agent = CloudAgentOperator()
-    since = datetime.now(timezone.utc)
-    await agent.do(phone, f"Sign up in the Shop app with {number.phone_number} and stop at the code screen")
-    code = await number.wait_for_code(after=since)
-    await agent.do(phone, f"Enter the code {code}")
+product = await purchase_number("US")
+try:
+    async with CloudPhoneNumber(product.id) as number:
+        await number.wait_ready()
+        agent = CloudAgentOperator()
+        since = datetime.now(timezone.utc)
+        await agent.do(phone, f"Sign up in the Shop app with {number.phone_number} and stop at the code screen")
+        code = await number.wait_for_code(after=since)
+        await agent.do(phone, f"Enter the code {code}")
+finally:
+    await release_number(product.id)
 ```
 
 Numbers use included capacity first or require paid checkout; tasks use included AI credits, then prepaid credits and permitted paid overage; attaching is not needed to read the SMS code.

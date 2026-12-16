@@ -17,6 +17,7 @@ from mobilerun.macro import MacroPlayer, load_macro  # noqa: E402
 
 DEVICE_SERIAL: str | None = None  # None selects the first ready local Android device.
 CREDENTIAL_NAME = "googleuberaccount"  # Also update the name in the macro.
+PACKAGE = "com-ubercab"  # Set this to the vault package containing the credential.
 FIELD = "password"
 MACRO_PATH = Path(__file__).parent / "macros" / "vault_local_macro.jsonl"
 
@@ -25,7 +26,7 @@ async def main() -> None:
     """Use a cloud vault entry on an existing local Android device."""
     print("Opening cloud session (log in with `mobilerun account login` if needed).")
     async with core_session(hitl_gate=cli_hitl_gate(yes=True)) as run:
-        vault = CloudCredentials()
+        vault = CloudCredentials(PACKAGE)
         try:
             entries = await vault.list()
             entry = next(
@@ -69,7 +70,7 @@ async def main() -> None:
                 raise RuntimeError(
                     "Chrome address bar not found at the recorded position; dismiss dialogs or update the macro tap."
                 )
-            typing_vault = CloudCredentials(device=device)
+            typing_vault = CloudCredentials(PACKAGE, device=device)
             try:
                 player = MacroPlayer(device, extensions=[typing_vault])
                 await player.replay_macro(steps)

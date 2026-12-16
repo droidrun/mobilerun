@@ -17,9 +17,22 @@ from mobilerun_sdk import APIStatusError
 
 from mobilerun.clients.cloud.resources import mailboxes, numbers
 from mobilerun.clients.cloud.transport.client import cloud_client, core_session
-from mobilerun.core.mailbox import CloudMailbox
-from mobilerun.core.phone_number import CloudPhoneNumber
-from mobilerun.core.proxy import CloudRotatingProxy, list_connect_proxies
+from mobilerun.core.mailbox import (
+    CloudMailbox,
+    create_mailbox,
+    delete_mailbox,
+    list_mailboxes,
+)
+from mobilerun.core.phone_number import (
+    CloudPhoneNumber,
+    purchase_number,
+    release_number,
+)
+from mobilerun.core.proxy import (
+    CloudRotatingProxy,
+    list_connect_proxies,
+    select_rotating_proxy,
+)
 from tests.support.smoke_settings import CLOUD_ID, SERIAL
 
 
@@ -126,7 +139,7 @@ def test_free_lists_countries_and_capacity(real_env):
 
 
 @pytest.mark.smoke_cloud
-def test_paid_number_create_release_and_sms(real_env, record_property):
+def test_paid_number_create_release_and_sms(created_resource, record_property):
     async def exercise():
         adapter = numbers.Numbers()
         countries = await adapter.countries()
@@ -137,7 +150,9 @@ def test_paid_number_create_release_and_sms(real_env, record_property):
             pytest.skip("No phone numbers in stock")
         label = f"smoke-{uuid4().hex}"
         record_property("number_label", label)
-        number = CloudPhoneNumber(country=country, label=label)
+        product = await purchase_number(country, label=label)
+        assert ("number", product.id) in created_resource
+        number = CloudPhoneNumber(product.id)
         try:
             await number
             record_property("created_number", number.id)
@@ -164,6 +179,8 @@ def test_paid_number_create_release_and_sms(real_env, record_property):
                 record_property("sms_flow", "verified")
         finally:
             await number.close()
+        await release_number(number.id)
+        created_resource.remove(("number", number.id))
         await _verify_released_number(number.id)
         record_property("released_number", number.id)
 
@@ -183,11 +200,13 @@ async def _verify_released_number(number_id: str) -> None:
 
 
 @pytest.mark.smoke_cloud
-def test_paid_mailbox_create_release(real_env, record_property):
+def test_paid_mailbox_create_release(created_resource, record_property):
     async def exercise():
         label = f"smoke-{uuid4().hex}"
         record_property("mailbox_label", label)
-        mailbox = CloudMailbox(label=label)
+        product = await create_mailbox(label=label)
+        assert ("mailbox", product.id) in created_resource
+        mailbox = CloudMailbox(product.id)
         try:
             await mailbox
             record_property("created_mailbox", mailbox.id)
@@ -198,6 +217,8 @@ def test_paid_mailbox_create_release(real_env, record_property):
             )
         finally:
             await mailbox.close()
+        await delete_mailbox(product.id)
+        created_resource.remove(("mailbox", product.id))
         remaining = next(
             (
                 item
@@ -219,10 +240,10 @@ def test_paid_mailbox_create_release(real_env, record_property):
 @pytest.mark.smoke_cloud
 def test_existing_mailbox_messages(real_env):
     async def exercise():
-        existing = await CloudMailbox.list()
+        existing = [item async for item in list_mailboxes()]
         if not existing:
             pytest.skip("No existing mailbox available")
-        mailbox = existing[0]
+        mailbox = CloudMailbox(existing[0].id)
         try:
             assert isinstance(await mailbox.messages(), list)
         finally:
@@ -258,7 +279,7 @@ def test_number_included_all_countries(real_env):
 
 
 @pytest.mark.smoke_cloud
-def test_paid_number_attach_detach_and_release(real_env, record_property):
+def test_paid_number_attach_detach_and_release(created_resource, record_property):
     async def exercise():
         countries = await numbers.Numbers().countries()
         country = next(
@@ -277,7 +298,9 @@ def test_paid_number_attach_detach_and_release(real_env, record_property):
                 record_property("created_phone", phone_id)
                 label = f"smoke-{uuid4().hex}"
                 record_property("number_label", label)
-                number = CloudPhoneNumber(country=country, label=label)
+                product = await purchase_number(country, label=label)
+                assert ("number", product.id) in created_resource
+                number = CloudPhoneNumber(product.id)
                 started = time.monotonic()
                 try:
                     await number
@@ -296,12 +319,15 @@ def test_paid_number_attach_detach_and_release(real_env, record_property):
                 finally:
                     # Close while the phone still exists so it can detach an owned link.
                     await number.close()
+                await release_number(number.id)
+                created_resource.remove(("number", number.id))
                 await _verify_released_number(number.id)
                 record_property("released_number", number.id)
 
                 # A switch uses another existing product, never an implicit purchase.
                 try:
-                    replacement = await CloudRotatingProxy.select("DE", device=phone)
+                    product = await select_rotating_proxy("DE")
+                    replacement = CloudRotatingProxy(product.ref, device=phone)
                 except LookupError:
                     record_property("proxy_switch", "not run: no active DE proxy")
                 else:
@@ -396,7 +422,8 @@ def test_local_proxy_cleared(local_ready):
 def test_paid_create_with_proxy(real_env, record_property):
     async def run():
         try:
-            proxy = await CloudRotatingProxy.select("DE")
+            product = await select_rotating_proxy("DE")
+            proxy = CloudRotatingProxy(product.ref)
         except LookupError:
             pytest.skip("No active German residential proxy available for safe reuse")
         name = f"proxy-smoke-{uuid4().hex}"

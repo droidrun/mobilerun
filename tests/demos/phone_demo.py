@@ -17,8 +17,12 @@ from mobilerun_core import ConnectProxyRef  # noqa: E402
 from mobilerun.cli.devices.base.selection import open_client  # noqa: E402
 from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
 from mobilerun.config.settings import get_settings  # noqa: E402
-from mobilerun.core.phone_number import CloudPhoneNumber  # noqa: E402
-from mobilerun.core.proxy import CloudRotatingProxy  # noqa: E402
+from mobilerun.core.phone_number import (  # noqa: E402
+    CloudPhoneNumber,
+    purchase_number,
+    release_number,
+)
+from mobilerun.core.proxy import select_rotating_proxy  # noqa: E402
 from mobilerun.errors import PaymentRequired, PurchaseInProgress  # noqa: E402
 from tests.support.demo_cli import add_mode, run_live  # noqa: E402
 
@@ -26,8 +30,8 @@ from tests.support.demo_cli import add_mode, run_live  # noqa: E402
 async def select_phone_proxy() -> ConnectProxyRef:
     """Use existing residential capacity; never purchase a proxy implicitly."""
     country = get_settings().MOBILERUN_CLOUD_PROXY_COUNTRY
-    proxy = await CloudRotatingProxy.select(country)
-    return proxy.as_device_proxy()
+    proxy = await select_rotating_proxy(country)
+    return proxy.ref
 
 
 async def receive_code(number: CloudPhoneNumber, timeout: float) -> None:
@@ -58,21 +62,31 @@ async def main(args: argparse.Namespace) -> None:
             return
     # Resolve capacity before renting a number so a missing proxy cannot cause a charge.
     proxy = await select_phone_proxy() if phone_plan else None
+    created_id = None
+
+    def remember_created(resource_id: str) -> None:
+        nonlocal created_id
+        created_id = resource_id
+
     try:
-        if number_id:
-            number = await CloudPhoneNumber(number_id=number_id)
-        else:
-            number = await CloudPhoneNumber(
-                country=args.country or "US",
-                **({"plan": number_plan} if number_plan is not None else {}),
+        if number_id is None:
+            product = await purchase_number(
+                args.country or "US",
+                billing_preference=None if number_plan == "auto" else number_plan,
                 checkout="print",
-                keep=args.keep,
+                _on_created=remember_created,
             )
+            number_id = product.id
     except (PaymentRequired, PurchaseInProgress) as exc:
         print(str(exc))
         if exc.checkout:
             print(f"Checkout: {exc.checkout.url}")
         return
+    except BaseException:
+        if created_id and not args.keep:
+            await release_number(created_id)
+        raise
+    number = CloudPhoneNumber(number_id)
     try:
         # Creation can return before the actual phone number is provisioned.
         await number.wait_ready()
@@ -97,8 +111,12 @@ async def main(args: argparse.Namespace) -> None:
         else:
             await receive_code(number, args.timeout)
     finally:
-        await number.close()
-        if number_id or number.resumed_existing:
+        try:
+            await number.close()
+        finally:
+            if created_id and not args.keep:
+                await release_number(created_id)
+        if not created_id:
             print(f"Preserved existing number {number.id}; it may keep costing.")
         elif args.keep:
             print(f"Kept number {number.id}; it may keep costing.")

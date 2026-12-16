@@ -1,18 +1,17 @@
 """Account-level Connect catalogue and commerce; no phone operations."""
 
-from collections.abc import AsyncIterator, Awaitable, Callable
-from typing import Protocol, TypedDict, TypeVar
+from collections.abc import AsyncIterator, Callable
+from typing import Protocol, TypedDict
 
 from mobilerun_core import ConnectProxyRef
 
 from mobilerun.clients.cloud.resources.proxies import BuyParams, Proxies
 from mobilerun.clients.cloud.transport.client import AsyncMobilerun
-from mobilerun.errors.cloud import CloudAPIError, PaymentRequired
+from mobilerun.clients.cloud.transport.errors import account_call as _account_call
+from mobilerun.errors.cloud import PaymentRequired
 from mobilerun.models.checkout import CheckoutCallback
 from mobilerun.models.proxy import ProxyProduct, ProxyProductType
 from mobilerun.utils.checkout.presentation import CheckoutMode
-
-T = TypeVar("T")
 
 
 def _country(value: str) -> str:
@@ -51,17 +50,6 @@ def _product(row: _AccountRow) -> ProxyProduct:
         row.type,
         row.billing_mode,
     )
-
-
-async def _account_call(operation: Awaitable[T]) -> T:
-    try:
-        return await operation
-    except CloudAPIError as error:
-        # The adapter's public message is sanitized, but its SDK cause can
-        # contain an entire proxy response. Do not expose that chain at this boundary.
-        safe = error
-    safe.__context__ = None
-    raise safe.with_traceback(None) from None
 
 
 async def list_connect_proxies(
@@ -104,6 +92,25 @@ async def get_connect_proxy(
     return _product(await _account_call(Proxies(client=client).retrieve(ref.id)))
 
 
+async def select_rotating_proxy(
+    country: str, *, client: AsyncMobilerun | None = None
+) -> ProxyProduct:
+    """Select the first active residential proxy in the requested country."""
+    country = _country(country)
+    async for item in list_connect_proxies(
+        country=country, proxy_type="residential", client=client
+    ):
+        if (
+            item.status == "active"
+            and item.type == "residential"
+            and item.country.lower() == country
+        ):
+            return item
+    raise LookupError(
+        "No active residential Connect proxy found in the requested country"
+    )
+
+
 async def release_connect_proxy(
     id: str, *, client: AsyncMobilerun | None = None
 ) -> None:
@@ -143,10 +150,11 @@ async def purchase_connect_proxy(
         )
     except PaymentRequired as error:
         pending = error
+
+        async def resume_pending(timeout: float) -> ProxyProduct:
+            return _product(await _account_call(pending.wait_until_paid(timeout)))
+
     else:
         return _product(result)
 
-    async def resume(timeout: float) -> ProxyProduct:
-        return _product(await _account_call(pending.wait_until_paid(timeout)))
-
-    raise PaymentRequired(pending.checkout, resume)
+    raise PaymentRequired(pending.checkout, resume_pending) from None

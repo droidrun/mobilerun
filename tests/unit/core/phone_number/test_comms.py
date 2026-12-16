@@ -20,6 +20,7 @@ from mobilerun.core.extensions import (
     compile_tools,
 )
 from mobilerun.core.mailbox import CloudMailbox as Mailbox
+from mobilerun.core.mailbox import create_mailbox, delete_mailbox, list_mailboxes
 from mobilerun.core.phone_number import CloudPhoneNumber as PhoneNumber
 from mobilerun.errors import CloudConflict, ExtensionClosed
 from mobilerun.errors.cloud import CloudAPIError
@@ -147,10 +148,19 @@ def sdk():
         ),
         retrieve=AsyncMock(
             return_value=NS(
-                data=NS(address="test@example.com", status="active", checkout_url=None)
+                data=NS(
+                    id="existing",
+                    address="test@example.com",
+                    status="active",
+                    checkout_url=None,
+                )
             )
         ),
-        list=AsyncMock(return_value=page([NS(id="existing-mailbox", address=None)])),
+        list=AsyncMock(
+            return_value=page(
+                [NS(id="existing-mailbox", address=None, status="active")]
+            )
+        ),
         delete=AsyncMock(),
         capacity=AsyncMock(),
         restart=AsyncMock(),
@@ -174,20 +184,57 @@ def sdk():
     )
 
 
-@pytest.mark.parametrize("resource", [PhoneNumber, Mailbox])
+@pytest.mark.parametrize("resource", [Mailbox])
 def test_create_omits_default_billing_preference(sdk, resource):
-    item = run(resource(client=sdk))
+    item = run(create_mailbox(client=sdk))
     adapter = sdk.numbers if resource is PhoneNumber else sdk.mailboxes
     adapter.create.assert_awaited_once_with()
     assert item.id
 
 
 def test_number_country_is_normalized_before_create(sdk):
-    run(PhoneNumber(client=sdk, country=" us "))
+    from mobilerun.core.phone_number import purchase_number
+
+    run(purchase_number(client=sdk, country=" us "))
     assert sdk.numbers.create.await_args.kwargs["country"] == "US"
 
 
-@pytest.mark.parametrize("resource", [PhoneNumber, Mailbox])
+def test_number_purchase_omits_default_billing_preference(sdk):
+    from mobilerun.core.phone_number import purchase_number
+
+    item = run(purchase_number(client=sdk))
+    sdk.numbers.create.assert_awaited_once_with()
+    assert item.id == "number-id"
+
+
+def test_number_included_only_failure_does_not_retry(sdk):
+    from mobilerun.core.phone_number import purchase_number
+
+    response = httpx.Response(
+        402, request=httpx.Request("POST", "https://example.invalid")
+    )
+    sdk.numbers.create.side_effect = APIStatusError(
+        "capacity unavailable", response=response, body={}
+    )
+    with pytest.raises(CloudAPIError):
+        run(purchase_number(client=sdk, billing_preference="included_only"))
+    assert sdk.numbers.create.await_count == 1
+
+
+def test_existing_number_is_retrieved_and_never_released_on_close(sdk):
+    async def exercise():
+        item = await PhoneNumber("existing", client=sdk)
+        assert item.id == "existing"
+        await item.close()
+        await item.close()
+
+    run(exercise())
+    sdk.numbers.retrieve.assert_awaited_once_with("existing")
+    sdk.numbers.create.assert_not_awaited()
+    sdk.numbers.delete.assert_not_awaited()
+
+
+@pytest.mark.parametrize("resource", [Mailbox])
 def test_no_paid_fallback_and_actionable_error(sdk, resource):
     response = httpx.Response(
         402, request=httpx.Request("POST", "https://example.invalid")
@@ -199,14 +246,14 @@ def test_no_paid_fallback_and_actionable_error(sdk, resource):
     with pytest.raises(
         CloudAPIError,
     ):
-        run(resource(client=sdk, billing_preference="included_only"))
+        run(create_mailbox(client=sdk, billing_preference="included_only"))
     assert adapter.create.await_count == 1
 
 
-@pytest.mark.parametrize("resource", [PhoneNumber, Mailbox])
+@pytest.mark.parametrize("resource", [Mailbox])
 def test_resource_requires_id_get_verifies_and_list_is_full(sdk, resource):
-    with pytest.raises(RuntimeError, match="Await"):
-        _ = resource().id
+    with pytest.raises(TypeError):
+        resource()
     with pytest.raises(ValueError):
         resource("")
     assert resource("existing").id == "existing"
@@ -214,8 +261,12 @@ def test_resource_requires_id_get_verifies_and_list_is_full(sdk, resource):
     adapter = sdk.numbers if resource is PhoneNumber else sdk.mailboxes
     adapter.retrieve.assert_awaited_once_with("existing")
     assert item.id == "existing"
-    assert run(resource.list(client=sdk))[0].id.startswith("existing-")
-    run(item.release())
+
+    async def listing():
+        return [entry async for entry in list_mailboxes(client=sdk)]
+
+    assert run(listing())[0].id.startswith("existing-")
+    run(delete_mailbox(item.id, client=sdk))
     adapter.delete.assert_awaited_once_with("existing")
 
 
@@ -490,16 +541,16 @@ def test_wait_for_code_returns_the_code(sdk, resource, tmp_path):
     run(exercise())
 
 
-@pytest.mark.parametrize("resource", [PhoneNumber, Mailbox])
-@pytest.mark.parametrize("resource_id", [None, "existing"], ids=["new", "existing"])
-@pytest.mark.parametrize("operation", ["enter", "await", "wait_until_paid", "release"])
+@pytest.mark.parametrize("resource", [Mailbox])
+@pytest.mark.parametrize("resource_id", ["existing"])
+@pytest.mark.parametrize("operation", ["enter", "await", "messages", "wait_for_code"])
 def test_closed_uninitialized_handle_cannot_enter_or_access_backend(
     sdk, resource, resource_id, operation
 ):
     async def exercise():
         item = resource(resource_id, client=sdk)
         await item.close()
-        with pytest.raises(ExtensionClosed):
+        with pytest.raises((ExtensionClosed, ToolInvocationError)):
             if operation == "enter":
                 async with item:
                     pass
@@ -711,9 +762,9 @@ def test_noninteractive_create_forwards_missing_country(monkeypatch):
 
     async def phone(**kwargs):
         created.append(kwargs)
-        return NS(id="n1")
+        return NS(id="n1", state="active", phone_number="+1")
 
-    monkeypatch.setattr(group, "PhoneNumber", phone)
+    monkeypatch.setattr(group, "purchase_number", phone)
     monkeypatch.setattr(
         group.Numbers,
         "retrieve",
@@ -745,10 +796,10 @@ def test_number_create_prompts_for_supported_country(monkeypatch):
 
     async def phone(**kwargs):
         created.append(kwargs)
-        return NS(id="n1")
+        return NS(id="n1", state="active", phone_number="+1")
 
-    phone.included_available = AsyncMock(return_value=1)
-    monkeypatch.setattr(group, "PhoneNumber", phone)
+    monkeypatch.setattr(group, "included_available", AsyncMock(return_value=1))
+    monkeypatch.setattr(group, "purchase_number", phone)
     monkeypatch.setattr(
         group.Numbers,
         "retrieve",
@@ -760,10 +811,8 @@ def test_number_create_prompts_for_supported_country(monkeypatch):
     assert created[0]["checkout"] == "browser"
 
 
-@pytest.mark.parametrize("resource", [PhoneNumber, Mailbox])
-@pytest.mark.parametrize("existing", [False, True])
-@pytest.mark.parametrize("keep", [False, True])
-def test_context_ownership_and_idempotent_close(resource, existing, keep):
+@pytest.mark.parametrize("resource", [Mailbox])
+def test_context_ownership_and_idempotent_close(resource):
     adapter = NS(
         create=AsyncMock(
             return_value=NS(
@@ -794,47 +843,38 @@ def test_context_ownership_and_idempotent_close(resource, existing, keep):
 
     async def exercise():
         instance = resource(
-            "existing" if existing else None,
+            "existing",
             client=NS(
                 **{"numbers" if resource is PhoneNumber else "mailboxes": adapter}
             ),
-            keep=keep,
         )
         async with instance as ready:
             assert ready is instance
-            assert instance.id == ("existing" if existing else "new")
+            assert instance.id == "existing"
         await instance.close()
 
     asyncio.run(exercise())
-    assert adapter.create.await_count == (0 if existing else 1)
-    assert adapter.delete.await_count == (1 if not existing and not keep else 0)
+    adapter.create.assert_not_awaited()
+    adapter.delete.assert_not_awaited()
 
 
-@pytest.mark.parametrize("resource", [PhoneNumber, Mailbox])
+@pytest.mark.parametrize("resource", [Mailbox])
 def test_unawaited_creation_cannot_be_used(resource):
-    instance = resource()
-    with pytest.raises(RuntimeError, match="Await"):
-        _ = instance.id
-    with pytest.raises(RuntimeError, match="Await"):
-        asyncio.run(instance.release())
+    instance = resource("existing")
+    assert instance.id == "existing"
+    assert not hasattr(instance, "release")
     assert not hasattr(resource, "create")
 
 
-@pytest.mark.parametrize("resource", [PhoneNumber, Mailbox])
+@pytest.mark.parametrize("resource", [Mailbox])
 def test_creation_failure_does_not_claim_ownership(resource):
     adapter = NS(
         create=AsyncMock(side_effect=ValueError("blocked")), delete=AsyncMock()
     )
 
     async def exercise():
-        instance = resource(
-            client=NS(
-                **{"numbers" if resource is PhoneNumber else "mailboxes": adapter}
-            ),
-        )
         with pytest.raises(ValueError, match="blocked"):
-            await instance
-        await instance.close()
+            await create_mailbox(client=NS(mailboxes=adapter))
 
     asyncio.run(exercise())
     adapter.delete.assert_not_awaited()

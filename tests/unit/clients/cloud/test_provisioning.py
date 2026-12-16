@@ -13,7 +13,7 @@ from mobilerun_sdk import APIStatusError
 from mobilerun.clients.cloud.billing.checkout import PaymentFlow
 from mobilerun.clients.cloud.resources import numbers
 from mobilerun.core.mailbox import CloudMailbox
-from mobilerun.core.phone_number import CloudPhoneNumber
+from mobilerun.core.phone_number import CloudPhoneNumber, purchase_number
 from mobilerun.errors import (
     CloudConflict,
     CloudError,
@@ -122,9 +122,22 @@ def test_existing_checkout_failure_keeps_resource(resource, failure):
 
     async def run():
         with pytest.raises(failure):
-            await resource(
-                "existing", client=sdk, on_checkout=AsyncMock(side_effect=failure)
-            )
+            if resource is CloudMailbox:
+                from mobilerun.core.mailbox import create_mailbox
+
+                endpoint.create = AsyncMock(
+                    return_value=NS(data=NS(id="existing", **vars(data)))
+                )
+                await create_mailbox(
+                    client=sdk, on_checkout=AsyncMock(side_effect=failure)
+                )
+            else:
+                endpoint.create = AsyncMock(
+                    return_value=NS(data=NS(number_id="existing", **vars(data)))
+                )
+                await purchase_number(
+                    client=sdk, on_checkout=AsyncMock(side_effect=failure)
+                )
         endpoint.delete.assert_not_awaited()
 
     asyncio.run(run())
@@ -226,6 +239,23 @@ def test_number_wait_ready_uses_activation_seen_during_checkout_poll(
     assert number.phone_number == "+123"
 
 
+def test_awaiting_existing_pending_number_only_reads_once():
+    data = NS(
+        state="awaiting_payment",
+        checkout_url="https://example.test/checkout",
+        phone_number=None,
+        device_binding=None,
+    )
+    retrieve = AsyncMock(return_value=NS(data=data))
+    number = CloudPhoneNumber("pending", client=NS(numbers=NS(retrieve=retrieve)))
+
+    async def run():
+        assert await number is number
+
+    asyncio.run(run())
+    retrieve.assert_awaited_once_with("pending")
+
+
 @pytest.mark.parametrize(
     "plan,country",
     [("included_only", "US"), ("rent", "GB")],
@@ -256,7 +286,7 @@ def test_incompatible_pending_purchase_does_not_open_checkout(plan, country):
 
     async def run():
         with pytest.raises(CloudConflict) as caught:
-            await CloudPhoneNumber(
+            await purchase_number(
                 client=sdk,
                 country=country,
                 billing_preference=plan,
@@ -315,6 +345,10 @@ def test_create_without_checkout_url_returns_usable_resource(monkeypatch, resour
             return NS(
                 data=NS(
                     number_id="n",
+                    id="n",
+                    label=None,
+                    country_code="US",
+                    device_binding=None,
                     state=state,
                     checkout_url=None,
                     phone_number="+123" if state == "active" else None,
@@ -340,11 +374,15 @@ def test_create_without_checkout_url_returns_usable_resource(monkeypatch, resour
     monkeypatch.setattr(asyncio, "sleep", AsyncMock())
 
     async def run():
-        async with resource(client=sdk) as handle:
-            if resource is CloudPhoneNumber:
-                assert (await handle.wait_ready()).phone_number == "+123"
-            else:
-                assert handle.address == "a@example.test"
-        endpoint.delete.assert_awaited_once_with(handle.id)
+        if resource is CloudMailbox:
+            from mobilerun.core.mailbox import create_mailbox
+
+            product = await create_mailbox(client=sdk)
+            assert product.address == "a@example.test"
+            endpoint.delete.assert_not_awaited()
+            return
+        product = await purchase_number(client=sdk)
+        assert product.phone_number == "+123"
+        endpoint.delete.assert_not_awaited()
 
     asyncio.run(run())

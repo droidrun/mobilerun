@@ -13,7 +13,7 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from mobilerun.core.mailbox import CloudMailbox
+from mobilerun.core.mailbox import CloudMailbox, create_mailbox, delete_mailbox
 from mobilerun.errors import PaymentRequired
 from tests.support.demo_cli import add_mode, run_live
 
@@ -26,17 +26,29 @@ async def main(args: argparse.Namespace) -> None:
             answer = ""
         if answer.strip().lower() not in {"y", "yes"}:
             return
+    created_id = None
+
+    def remember_created(resource_id: str) -> None:
+        nonlocal created_id
+        created_id = resource_id
+
     try:
-        mailbox = await CloudMailbox(
-            keep=args.keep,
+        product = await create_mailbox(
             checkout="print",
             payment_timeout=args.payment_timeout,
+            _on_created=remember_created,
         )
     except PaymentRequired as exc:
         print(str(exc))
         print(f"Checkout: {exc.checkout.url}")
         return
+    except BaseException:
+        if created_id and not args.keep:
+            await delete_mailbox(created_id)
+        raise
+    mailbox = CloudMailbox(product.id)
     try:
+        await mailbox
         # Capture the start before displaying the address so fast messages count.
         after = datetime.now(timezone.utc)
         print(f"Mailbox ID: {mailbox.id}")
@@ -44,11 +56,17 @@ async def main(args: argparse.Namespace) -> None:
         code = await mailbox.wait_for_code(timeout=args.timeout, after=after)
         print(f"Received code: {code}")
     finally:
-        await mailbox.close()
-        if not args.keep:
-            print(f"Released mailbox {mailbox.id}.")
+        try:
+            await mailbox.close()
+        finally:
+            if created_id and not args.keep:
+                await delete_mailbox(created_id)
+        if not created_id:
+            print(f"Preserved existing mailbox {product.id}.")
+        elif not args.keep:
+            print(f"Released mailbox {product.id}.")
         else:
-            print(f"Kept mailbox {mailbox.id}; it may continue to incur charges.")
+            print(f"Kept mailbox {product.id}; it may continue to incur charges.")
 
 
 def parse_args() -> argparse.Namespace:

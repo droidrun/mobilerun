@@ -46,27 +46,11 @@ def test_local_fields_are_not_plain_strings(kind, tmp_path):
         json.dumps(record.fields)
 
 
-def test_cloud_paginated_cached_and_login_key(monkeypatch):
-
+def test_cloud_package_cached_and_login_key(monkeypatch):
     calls = []
 
-    async def list_page(*, page):
-        calls.append(page)
-        return SimpleNamespace(
-            items=[
-                SimpleNamespace(
-                    package_name=f"com.app{page}",
-                    credential_name="work",
-                    fields=[
-                        SimpleNamespace(field_type="password", value="private-value")
-                    ],
-                    source="mobilerun" if page == 1 else "onepassword",
-                )
-            ],
-            pagination=SimpleNamespace(has_next=page < 2),
-        )
-
     async def list_package(package):
+        calls.append(package)
         return SimpleNamespace(
             data=[
                 SimpleNamespace(
@@ -80,9 +64,7 @@ def test_cloud_paginated_cached_and_login_key(monkeypatch):
         )
 
     client = SimpleNamespace(
-        credentials=SimpleNamespace(
-            list=list_page, packages=SimpleNamespace(list=list_package)
-        ),
+        credentials=SimpleNamespace(packages=SimpleNamespace(list=list_package)),
         close=AsyncMock(),
     )
     constructor = []
@@ -98,23 +80,55 @@ def test_cloud_paginated_cached_and_login_key(monkeypatch):
         transport.LoginStore, "resolve_api_key", lambda self: "fake-login-key"
     )
     monkeypatch.setenv("MOBILERUN_CLOUD_BASE_URL", "https://fake.invalid")
-    provider = CloudCredentials()
+    provider = CloudCredentials("com.app2")
 
     async def run():
-        assert len(await provider.list()) == 2
+        assert len(await provider.list()) == 1
         assert (await provider.list("com.app2"))[0]["name"] == "work"
         for package in (None, "com.app2"):
             for record in await provider._list_credentials(package):
                 assert record.fields == {"password": Secret("private-value")}
-        provider._invalidate_cache()
-        assert Secret("private-value") in provider.secrets()
-        await provider._list_credentials()
-        await provider._list_credentials("com.app2")
-        assert len(provider.secrets()) == 1
+        assert provider.secrets() == (Secret("private-value"),)
         await provider.close()
 
     asyncio.run(run())
-    assert calls == [1, 2, 1, 2]
+    assert calls == ["com.app2"]
     assert constructor == [
         {"api_key": "fake-login-key", "base_url": "https://fake.invalid"}
     ]
+
+
+def test_account_list_exposes_metadata_only_and_hides_empty_fields():
+    async def run():
+        from mobilerun.core.credentials import account
+
+        async def list_page(*, page):
+            return SimpleNamespace(
+                items=[
+                    SimpleNamespace(
+                        package_name=f"app-{page}",
+                        credential_name="work",
+                        fields=[
+                            SimpleNamespace(field_type="email", value=""),
+                            SimpleNamespace(
+                                field_type="password", value="vault-canary"
+                            ),
+                        ],
+                        source="onepassword" if page == 2 else "mobilerun",
+                    )
+                ],
+                pagination=SimpleNamespace(has_next=page == 1),
+            )
+
+        client = SimpleNamespace(credentials=SimpleNamespace(list=list_page))
+        assert [row async for row in account.list_credentials(client=client)] == [
+            {"package": "app-1", "name": "work", "fields": ["password"]},
+            {
+                "package": "app-2",
+                "name": "work",
+                "fields": ["password"],
+                "source": "1password",
+            },
+        ]
+
+    asyncio.run(run())
