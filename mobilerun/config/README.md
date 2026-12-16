@@ -1,5 +1,8 @@
 # config/
 
+<!-- Keep these links. Translations will automatically update with the README. -->
+[Deutsch](https://zdoc.app/de/droidrun/mobilerun/blob/main/mobilerun/config/README.md) | [Español](https://zdoc.app/es/droidrun/mobilerun/blob/main/mobilerun/config/README.md) | [Français](https://zdoc.app/fr/droidrun/mobilerun/blob/main/mobilerun/config/README.md) | [日本語](https://zdoc.app/ja/droidrun/mobilerun/blob/main/mobilerun/config/README.md) | [한국어](https://zdoc.app/ko/droidrun/mobilerun/blob/main/mobilerun/config/README.md) | [Português](https://zdoc.app/pt/droidrun/mobilerun/blob/main/mobilerun/config/README.md) | [Русский](https://zdoc.app/ru/droidrun/mobilerun/blob/main/mobilerun/config/README.md) | [中文](https://zdoc.app/zh/droidrun/mobilerun/blob/main/mobilerun/config/README.md)
+
 Runtime settings, user configuration loading, migrations, and secrets access.
 
 **What belongs here / what doesn't:** Put shared configuration and migrations here, not feature implementations or CLI logic.
@@ -54,6 +57,7 @@ defaults to `auto` (`required` and `disabled` are also accepted), and
 allow it and when Portal is not disabled. For Portal HTTP, the CLI passes
 `MOBILERUN_DEVICE_TOKEN` or the saved `device.auth_token` for the matching platform
 to core, in that order. Android Portal HTTP requires a token.
+Save a default with `mobilerun device set-default DEVICE`.
 
 **Depends on / used by:** Uses configuration libraries and shared utilities; used across the framework.
 
@@ -117,6 +121,8 @@ arrival. Debug logging on `mobilerun.core.phone_number.cloud` shows progress.
 
 All shared settings are read afresh by `get_settings()`. Field names equal their
 case-sensitive environment names.
+`MOBILERUN_LOG_LEVEL` accepts `quiet`, `normal`, `verbose`, or `debug`; the
+default is `normal` unless saved configuration or a CLI option changes it.
 
 For cloud API URLs, an explicit `base_url` (or `--base-url` on commands that
 offer it) takes precedence over `MOBILERUN_CLOUD_BASE_URL`. When that setting is
@@ -131,10 +137,15 @@ they do not configure shared authenticated clients.
 | Telemetry destination | `MOBILERUN_POSTHOG_HOST` (default `https://eu.i.posthog.com`), `MOBILERUN_POSTHOG_PROJECT_API_KEY` (public project key). |
 | Telemetry timing | `MOBILERUN_TELEMETRY_EXIT_TIMEOUT` and `MOBILERUN_TELEMETRY_REQUEST_TIMEOUT` (default `2.0` seconds), `MOBILERUN_TELEMETRY_FLUSH_INTERVAL` (default `0.5` seconds). |
 | Run recording | `MOBILERUN_RUNS_DIR` (unset or empty: `<MOBILERUN_USER_CONFIG_DIR>/runs`, resolved by `get_settings().runs_dir`), `MOBILERUN_RUN_SETTLE_SECONDS` (default `0.25`, full capture only) |
-| Cloud | `MOBILERUN_CLOUD_PROXY_COUNTRY` (default `us`), `MOBILERUN_CLOUD_PROXY_SMART_IP`, `MOBILERUN_CLOUD_BASE_URL`, `MOBILERUN_CLOUD_API_TIMEOUT`, `MOBILERUN_CLOUD_NUMBER_READY_TIMEOUT_SECONDS`, `MOBILERUN_CLOUD_TASK_TIMEOUT_SECONDS`, `MOBILERUN_CLOUD_TASK_POLL_INTERVAL_SECONDS` |
+| Cloud | `MOBILERUN_CLOUD_PROXY_COUNTRY` (default `us`), `MOBILERUN_CLOUD_PROXY_SMART_IP`, `MOBILERUN_CLOUD_BASE_URL`, `MOBILERUN_CLOUD_API_TIMEOUT`, `MOBILERUN_CLOUD_NUMBER_READY_TIMEOUT_SECONDS`, `MOBILERUN_CLOUD_TASK_TIMEOUT_SECONDS` (default `1800`), `MOBILERUN_CLOUD_TASK_POLL_INTERVAL_SECONDS` |
 | Cloud webhooks | `MOBILERUN_WEBHOOK_PAGE_SIZE` (default `100`, from `1` to `100`), `MOBILERUN_WEBHOOK_PING_TIMEOUT` (default `15` seconds, greater than `0` and at most `60`) |
 | Account login (OAuth device flow) | `MOBILERUN_AUTH_URL`, `MOBILERUN_DEVICE_AUTH_REQUEST_TIMEOUT`, `MOBILERUN_DEVICE_AUTH_MIN_POLL_INTERVAL`, `MOBILERUN_DEVICE_AUTH_SLOW_DOWN_BUMP` |
 | Screen presentation | `MOBILERUN_MODEL_SCREENSHOT_MAX_SIDE`, `MOBILERUN_SCREEN_CONCISE_MIN_ELEMENT_SIZE`, `MOBILERUN_SCREEN_DETAILED_MIN_VISIBILITY` |
+
+Macro replay defaults to a one-second delay between actions; set
+`MOBILERUN_MACRO_DELAY` to change it. See [macro settings](../macro/README.md).
+The framework emits no telemetry events on its own; callers and the optional
+agent add-on can emit events. See [telemetry](../telemetry/README.md).
 
 Choose `ActionRecording` for actions only or `ScreenRecording` for actions with
 UI state and screenshots, raw by default. Set `mask=True` and pass

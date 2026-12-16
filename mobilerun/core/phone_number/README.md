@@ -1,5 +1,8 @@
 # Phone numbers
 
+<!-- Keep these links. Translations will automatically update with the README. -->
+[Deutsch](https://zdoc.app/de/droidrun/mobilerun/blob/main/mobilerun/core/phone_number/README.md) | [Español](https://zdoc.app/es/droidrun/mobilerun/blob/main/mobilerun/core/phone_number/README.md) | [Français](https://zdoc.app/fr/droidrun/mobilerun/blob/main/mobilerun/core/phone_number/README.md) | [日本語](https://zdoc.app/ja/droidrun/mobilerun/blob/main/mobilerun/core/phone_number/README.md) | [한국어](https://zdoc.app/ko/droidrun/mobilerun/blob/main/mobilerun/core/phone_number/README.md) | [Português](https://zdoc.app/pt/droidrun/mobilerun/blob/main/mobilerun/core/phone_number/README.md) | [Русский](https://zdoc.app/ru/droidrun/mobilerun/blob/main/mobilerun/core/phone_number/README.md) | [中文](https://zdoc.app/zh/droidrun/mobilerun/blob/main/mobilerun/core/phone_number/README.md)
+
 A cloud number receives SMS and can attach to a compatible cloud phone.
 
 `CloudPhoneNumber` and its `list` and `included_available` classmethods accept a
@@ -18,7 +21,8 @@ async with CloudPhoneNumber(country="US") as number:
     code = await number.wait_for_code(timeout=60)
 ```
 
-See [mailboxes](../mailbox/README.md) and [extensions](../extensions/README.md).
+See [number CLI commands](../../cli/README.md#phone-numbers),
+[mailboxes](../mailbox/README.md) and [extensions](../extensions/README.md).
 
 ## Number readiness
 
@@ -89,6 +93,8 @@ numbers for a country. This is a snapshot, not a reservation.
 only included quota. `billing_preference="included"` uses included quota first,
 then rents; `billing_preference="rent"` always rents. Omit it for the server
 default. The API key determines access.
+Numbers outside the included quota require payment; see Number readiness above
+for checkout and `PaymentRequired` handling.
 
 | File | Purpose |
 | --- | --- |

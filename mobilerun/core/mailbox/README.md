@@ -1,5 +1,8 @@
 # Mailboxes
 
+<!-- Keep these links. Translations will automatically update with the README. -->
+[Deutsch](https://zdoc.app/de/droidrun/mobilerun/blob/main/mobilerun/core/mailbox/README.md) | [Español](https://zdoc.app/es/droidrun/mobilerun/blob/main/mobilerun/core/mailbox/README.md) | [Français](https://zdoc.app/fr/droidrun/mobilerun/blob/main/mobilerun/core/mailbox/README.md) | [日本語](https://zdoc.app/ja/droidrun/mobilerun/blob/main/mobilerun/core/mailbox/README.md) | [한국어](https://zdoc.app/ko/droidrun/mobilerun/blob/main/mobilerun/core/mailbox/README.md) | [Português](https://zdoc.app/pt/droidrun/mobilerun/blob/main/mobilerun/core/mailbox/README.md) | [Русский](https://zdoc.app/ru/droidrun/mobilerun/blob/main/mobilerun/core/mailbox/README.md) | [中文](https://zdoc.app/zh/droidrun/mobilerun/blob/main/mobilerun/core/mailbox/README.md)
+
 ## Quick example
 
 A cloud mailbox receives email and extracts codes without a phone.
@@ -19,7 +22,8 @@ async with CloudMailbox() as mailbox:
     tools = compile_tools([mailbox])  # email.messages, email.wait_for_code
 ```
 
-See [phone numbers](../phone_number/README.md) and [extensions](../extensions/README.md).
+See [mailbox CLI commands](../../cli/README.md#mailbox),
+[phone numbers](../phone_number/README.md) and [extensions](../extensions/README.md).
 
 Creation waits up to 30 seconds for an asynchronously prepared checkout URL. Non-interactive
 creation raises `PaymentRequired` with the URL and optional expiry, and leaves the pending
@@ -41,7 +45,8 @@ context manager. A caller closes the extension explicitly unless the provider
 implements its own async context manager, as `CloudMailbox` does.
 
 Await `CloudMailbox(...)` to
-create an owned mailbox, or pass an id to retrieve one. `keep=True` retains it.
+create an owned mailbox, or pass an id to retrieve a borrowed one. Closing an
+owned mailbox releases it unless `keep=True` retains it.
 Closing an existing mailbox handle does not release that mailbox. For raw SDK
 responses without handle ownership, use the [bound Mailboxes adapter](../../clients/cloud/README.md).
 
@@ -58,6 +63,8 @@ Create with `billing_preference="included_only"` to avoid renting,
 `billing_preference="included"` to use included quota first and then rent,
 or `billing_preference="rent"` to always rent. Omit it for the server default.
 The API key determines access.
+Mailboxes outside the included quota require payment; see the checkout options
+above for `PaymentRequired` handling.
 
 | File | Purpose |
 | --- | --- |

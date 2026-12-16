@@ -1,5 +1,8 @@
 # Credential extensions
 
+<!-- Keep these links. Translations will automatically update with the README. -->
+[Deutsch](https://zdoc.app/de/droidrun/mobilerun/blob/main/mobilerun/core/credentials/README.md) | [Español](https://zdoc.app/es/droidrun/mobilerun/blob/main/mobilerun/core/credentials/README.md) | [Français](https://zdoc.app/fr/droidrun/mobilerun/blob/main/mobilerun/core/credentials/README.md) | [日本語](https://zdoc.app/ja/droidrun/mobilerun/blob/main/mobilerun/core/credentials/README.md) | [한국어](https://zdoc.app/ko/droidrun/mobilerun/blob/main/mobilerun/core/credentials/README.md) | [Português](https://zdoc.app/pt/droidrun/mobilerun/blob/main/mobilerun/core/credentials/README.md) | [Русский](https://zdoc.app/ru/droidrun/mobilerun/blob/main/mobilerun/core/credentials/README.md) | [中文](https://zdoc.app/zh/droidrun/mobilerun/blob/main/mobilerun/core/credentials/README.md)
+
 List credential metadata, type a stored value into a focused field, or pass
 vault references to a cloud task. Providers borrow an optional core
 `AsyncDevice`; they never connect to or close it.
@@ -62,8 +65,35 @@ Typing requires `device=` and reports failures as `ToolInvocationError`; listing
 still works without a device. Overrides of `type_secret` must use `@function`
 to stay discoverable as tools and record automatically.
 The provider uses the device's protected `type_secret` action, which requires a
-focused editable field. Action hooks see a masked value; a recorder registered
+focused editable field and an Android Portal backend; not every phone supports it. Action hooks see a masked value; a recorder registered
 with `extensions=[vault]` keeps only the credential reference. Screen views and recordings are raw by default. Set `mask=True` on `ScreenProvider` or `ScreenRecording` independently to replace password and held credential values in UI tree text, descriptions and hints with `***` and black out those regions in screenshots. Pass credential providers in `extensions=`.
+
+For a masked screen view, pass the vault and close it when finished:
+
+```python
+from mobilerun.core.credentials import FileCredentials
+from mobilerun.core.screen import ScreenProvider
+
+vault = FileCredentials("credentials.yaml", device=phone)
+try:
+    snapshot = await ScreenProvider(phone, extensions=[vault], mask=True).observe(screenshot=True)
+finally:
+    await vault.close()
+```
+
+For hosted tasks, save a cloud credential with `mobilerun credentials save com.example.shop login`. Hosted tasks may incur AI charges. The agent receives vault references, not local file or environment values:
+
+```python
+from mobilerun.core.credentials import CloudCredentials
+from mobilerun.core.operator.cloud import CloudAgentOperator
+
+vault = CloudCredentials()
+try:
+    agent = CloudAgentOperator(extensions=[vault])
+    await agent.do(phone, "Sign in to the Shop app")
+finally:
+    await vault.close()
+```
 
 ## Limits
 

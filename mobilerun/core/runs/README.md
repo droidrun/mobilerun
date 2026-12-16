@@ -1,7 +1,14 @@
 # runs/
 
+<!-- Keep these links. Translations will automatically update with the README. -->
+[Deutsch](https://zdoc.app/de/droidrun/mobilerun/blob/main/mobilerun/core/runs/README.md) | [Español](https://zdoc.app/es/droidrun/mobilerun/blob/main/mobilerun/core/runs/README.md) | [Français](https://zdoc.app/fr/droidrun/mobilerun/blob/main/mobilerun/core/runs/README.md) | [日本語](https://zdoc.app/ja/droidrun/mobilerun/blob/main/mobilerun/core/runs/README.md) | [한국어](https://zdoc.app/ko/droidrun/mobilerun/blob/main/mobilerun/core/runs/README.md) | [Português](https://zdoc.app/pt/droidrun/mobilerun/blob/main/mobilerun/core/runs/README.md) | [Русский](https://zdoc.app/ru/droidrun/mobilerun/blob/main/mobilerun/core/runs/README.md) | [中文](https://zdoc.app/zh/droidrun/mobilerun/blob/main/mobilerun/core/runs/README.md)
+
 Record an existing core phone without wrapping its device methods or taking
 ownership of its connection.
+
+For a cloud device, set [`MOBILERUN_API_KEY`](https://docs.mobilerun.ai/api-keys)
+and `MOBILERUN_BASE_URL=https://api.mobilerun.ai/v1` in the environment. A saved
+CLI login alone does not configure a bare `AsyncMobilerun` connection.
 
 If an action argument cannot be serialized, the run keeps the row and lists its
 name in `unserializable_args`. A warning names the action and argument names,
@@ -12,15 +19,19 @@ screen text; successful taps record coordinates instead.
 ```python
 from pathlib import Path
 
+from mobilerun_core import AsyncMobilerun
 from mobilerun.core.runs import ActionRecording, ScreenRecording
 
-async with ActionRecording(phone, runs_dir=Path("runs")) as rec:
-    await phone.tap(10, 20)
-    rec.finish("succeeded")
+async with AsyncMobilerun() as run:
+    phone = await run.connect("DEVICE_ID")
+    async with ActionRecording(phone, runs_dir=Path("runs")) as rec:
+        await phone.tap(10, 20)
+        rec.finish("succeeded")
 
-async with ScreenRecording(phone, runs_dir=Path("runs")) as rec:
-    await phone.key("home")
-    rec.finish("succeeded")
+    async with ScreenRecording(phone, runs_dir=Path("runs")) as rec:
+        await phone.key("home")
+        rec.finish("succeeded")
+    print(rec.run_dir)  # Use run_dir / "steps.jsonl" to build a macro.
 ```
 
 `ActionRecording` installs exclusive core action hooks and writes action rows.
@@ -37,7 +48,7 @@ actions, which would trigger the hooks again. Unhooked reads such as `observe()`
 and `screenshot_bytes()` are fine.
 
 Use `rec.device` to access the same phone and `rec.run_dir` for the prospective
-artifact path. The run starts on the first write or on `rec.start_run()`.
+artifact path; see [building a macro](../../macro/README.md). The run starts on the first write or on `rec.start_run()`.
 `finish(status)` finalizes the run and stops writing. Exit removes the hooks but
 does not close the phone. Await actions before finishing or closing the device;
 closing does not wait for in-flight actions. A cancelled action may not produce

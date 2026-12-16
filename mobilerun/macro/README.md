@@ -1,5 +1,8 @@
 # Macros
 
+<!-- Keep these links. Translations will automatically update with the README. -->
+[Deutsch](https://zdoc.app/de/droidrun/mobilerun/blob/main/mobilerun/macro/README.md) | [Español](https://zdoc.app/es/droidrun/mobilerun/blob/main/mobilerun/macro/README.md) | [Français](https://zdoc.app/fr/droidrun/mobilerun/blob/main/mobilerun/macro/README.md) | [日本語](https://zdoc.app/ja/droidrun/mobilerun/blob/main/mobilerun/macro/README.md) | [한국어](https://zdoc.app/ko/droidrun/mobilerun/blob/main/mobilerun/macro/README.md) | [Português](https://zdoc.app/pt/droidrun/mobilerun/blob/main/mobilerun/macro/README.md) | [Русский](https://zdoc.app/ru/droidrun/mobilerun/blob/main/mobilerun/macro/README.md) | [中文](https://zdoc.app/zh/droidrun/mobilerun/blob/main/mobilerun/macro/README.md)
+
 `__main__.py` invokes the macro CLI for `python -m mobilerun.macro`.
 
 Build a replayable macro from a device [run](../core/runs/README.md). Each
@@ -25,6 +28,12 @@ path = build_macro(Path("/path/to/run/steps.jsonl"), "open-settings")
 
 async def replay(device: AsyncDevice):
     return await MacroOperator().do(device, str(path))
+```
+
+Return the phone to the starting screen, then replay without an LLM:
+
+```bash
+mobilerun macro replay open-settings DEVICE_ID
 ```
 
 Names and directories load the latest numeric version. Pass an exact file to

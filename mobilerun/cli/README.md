@@ -1,8 +1,11 @@
 # cli/
 
+<!-- Keep these links. Translations will automatically update with the README. -->
+[Deutsch](https://zdoc.app/de/droidrun/mobilerun/blob/main/mobilerun/cli/README.md) | [Español](https://zdoc.app/es/droidrun/mobilerun/blob/main/mobilerun/cli/README.md) | [Français](https://zdoc.app/fr/droidrun/mobilerun/blob/main/mobilerun/cli/README.md) | [日本語](https://zdoc.app/ja/droidrun/mobilerun/blob/main/mobilerun/cli/README.md) | [한국어](https://zdoc.app/ko/droidrun/mobilerun/blob/main/mobilerun/cli/README.md) | [Português](https://zdoc.app/pt/droidrun/mobilerun/blob/main/mobilerun/cli/README.md) | [Русский](https://zdoc.app/ru/droidrun/mobilerun/blob/main/mobilerun/cli/README.md) | [中文](https://zdoc.app/zh/droidrun/mobilerun/blob/main/mobilerun/cli/README.md)
+
 Core's CLI. Feature packages keep their own CLI inside their folder.
 
-Command-line entry point and command groups. Run `mobilerun COMMAND --help` for flags and arguments. Old top-level aliases are unavailable; use `account login`, `device list`, or `agent run` instead.
+Command-line entry point and command groups. Run `mobilerun COMMAND --help` for flags and arguments. Old top-level aliases are unavailable; use `account login` or `device list` instead.
 
 ## Quick example
 
@@ -11,18 +14,77 @@ mobilerun device list
 mobilerun device input tap 200 200 emulator-5554
 ```
 
-Create a cloud phone using an existing Connect proxy (charges may apply):
+## Connect a phone
+
+For a local Android emulator, start it and install Portal once with
+`mobilerun device setup emulator-5554`. For a USB Android phone, enable USB
+debugging, accept the prompt, find its serial with `mobilerun device list`, and
+run `mobilerun device setup SERIAL` for screen labels.
+
+For Android wireless debugging, pair once with `adb pair HOST:PAIRING_PORT`,
+then use `mobilerun device set-default HOST:PORT` with the address on the main
+Wireless debugging screen. The connection port differs from the pairing port.
+
+For Android Portal HTTP, enable its HTTP server and use its required token on a
+trusted network. For an iPhone, connect it over USB and start [mobilerun-ios](https://github.com/droidrun/mobilerun-ios-releases)
+with `mobilerun-ios --local UDID`; an iOS Simulator running Portal uses port 6643.
+
+```python
+import os
+
+from mobilerun_core import Mobilerun
+
+with Mobilerun() as run:
+    # Choose one endpoint; set the token from Android Portal in the environment.
+    phone = run.connect(url="http://PHONE_IP:8080", platform="android", token=os.environ["MOBILERUN_DEVICE_TOKEN"])
+    # For iOS instead: phone = run.connect(url="http://localhost:8080", platform="ios")
+    phone.tap_text("Settings")
+```
+
+Available actions vary by backend; `tap_text` depends on the visible label and
+does not guarantee a stable script. For input and screen inspection:
 
 ```sh
-mobilerun device cloud create --proxy PROXY_ID --name "My phone" --yes
+mobilerun device app start com.android.settings DEVICE  # Android
+mobilerun device input type "hello" DEVICE
+mobilerun device screen screenshot DEVICE
+mobilerun device screen ui DEVICE
 ```
+
+See [device setup](https://docs.mobilerun.ai/framework/guides/device-setup), the
+[SDK reference](https://docs.mobilerun.ai/framework/sdk/reference), and
+[async recordings](../core/runs/README.md).
+
+### Cloud phone
+
+Sign in with `mobilerun account login`, or set `MOBILERUN_API_KEY`. Cloud phone
+creation requires a Connect proxy ID, not a custom proxy URL. Reuse an existing
+ID from `mobilerun proxy list`, or create one as below. Phone time and residential
+traffic use included allowances first, then prepaid balances and permitted paid
+overage. Creation may incur charges.
+
+```sh
+mobilerun proxy create --country US --type residential  # prints PROXY_ID
+mobilerun device cloud create --proxy PROXY_ID --name "My phone" --plan minute  # prints DEVICE_ID
+```
+
+For bare Python `Mobilerun()` or `AsyncMobilerun()` connections, a saved CLI
+login is not enough. Set `MOBILERUN_API_KEY` and set `MOBILERUN_BASE_URL` to
+`https://api.mobilerun.ai/v1` in the environment. Connect with
+`run.connect("DEVICE_ID")` inside a `with Mobilerun() as run:` block, as above.
+The CLI accepts the same ID. Stop a
+Cloud Android phone with `mobilerun device cloud stop DEVICE_ID` to keep its
+data, or delete it and its data with `mobilerun device cloud terminate DEVICE_ID`.
+After termination, release `PROXY_ID` with `mobilerun proxy release PROXY_ID`
+only if you created it and no longer need it; never release a reused proxy. Clean
+up resources created for the example even if a later step fails. See the
+[cloud devices guide](https://docs.mobilerun.ai/cloud-devices).
 
 ## Command tree
 
 ```text
 mobilerun
 ├── account: login, logout, status
-├── agent: llm (configure, login), replay, run, task (status, stop, trajectory)
 ├── completion
 ├── credentials: manage cloud vault or local credentials for agents and macros
 ├── device
@@ -46,7 +108,8 @@ mobilerun
 └── workspace: current, apps (list, remove, upload), files (download, list, rm, upload)
 ```
 
-`agent llm login` also offers provider subcommands: `anthropic`, `gemini`, `openai`, and `xai`.
+The optional `mobilerun-agents` add-on provides the `agent` group when installed;
+it is not yet publicly published.
 
 Cloud resources and agent runs can incur charges. Device commands select an explicit
 device first, then a saved default or a discovered device; see [device commands](devices/README.md).

@@ -1,5 +1,8 @@
 # MCP
 
+<!-- Keep these links. Translations will automatically update with the README. -->
+[Deutsch](https://zdoc.app/de/droidrun/mobilerun/blob/main/mobilerun/mcp/README.md) | [Español](https://zdoc.app/es/droidrun/mobilerun/blob/main/mobilerun/mcp/README.md) | [Français](https://zdoc.app/fr/droidrun/mobilerun/blob/main/mobilerun/mcp/README.md) | [日本語](https://zdoc.app/ja/droidrun/mobilerun/blob/main/mobilerun/mcp/README.md) | [한국어](https://zdoc.app/ko/droidrun/mobilerun/blob/main/mobilerun/mcp/README.md) | [Português](https://zdoc.app/pt/droidrun/mobilerun/blob/main/mobilerun/mcp/README.md) | [Русский](https://zdoc.app/ru/droidrun/mobilerun/blob/main/mobilerun/mcp/README.md) | [中文](https://zdoc.app/zh/droidrun/mobilerun/blob/main/mobilerun/mcp/README.md)
+
 Install the public Mobilerun MCP server into a coding agent:
 
 ```sh
@@ -8,6 +11,13 @@ mobilerun mcp install --agent codex --api-key
 mobilerun mcp list
 mobilerun mcp uninstall --agent codex
 ```
+
+## Client setup
+
+See [client installation commands](../../README.md#mcp-server-for-android-and-ios).
+Add `--project` for project-only installation. The hosted server uses
+[Mobilerun Cloud](https://cloud.mobilerun.ai): phone and AI usage uses included
+credits first, then prepaid credits and permitted paid overage.
 
 OAuth is the default. After installing, follow the printed agent-specific sign-in step; for example, Codex uses `codex mcp login mobilerun`. For API-key authentication, set `MOBILERUN_API_KEY` in the agent's environment; only its reference is saved. Claude Code user scope supports OAuth only. Use `--force` to replace an existing different Mobilerun entry. Codex project configuration also requires project trust.
 

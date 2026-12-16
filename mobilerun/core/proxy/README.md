@@ -1,5 +1,8 @@
 # Proxy products
 
+<!-- Keep these links. Translations will automatically update with the README. -->
+[Deutsch](https://zdoc.app/de/droidrun/mobilerun/blob/main/mobilerun/core/proxy/README.md) | [Español](https://zdoc.app/es/droidrun/mobilerun/blob/main/mobilerun/core/proxy/README.md) | [Français](https://zdoc.app/fr/droidrun/mobilerun/blob/main/mobilerun/core/proxy/README.md) | [日本語](https://zdoc.app/ja/droidrun/mobilerun/blob/main/mobilerun/core/proxy/README.md) | [한국어](https://zdoc.app/ko/droidrun/mobilerun/blob/main/mobilerun/core/proxy/README.md) | [Português](https://zdoc.app/pt/droidrun/mobilerun/blob/main/mobilerun/core/proxy/README.md) | [Русский](https://zdoc.app/ru/droidrun/mobilerun/blob/main/mobilerun/core/proxy/README.md) | [中文](https://zdoc.app/zh/droidrun/mobilerun/blob/main/mobilerun/core/proxy/README.md)
+
 The framework chooses and buys proxy products. `mobilerun_core` validates,
 applies, and verifies proxy bindings on one phone. Nothing is adopted or
 applied automatically when a phone connects.
@@ -47,6 +50,31 @@ if status.connected and status.protocol == "socks5" and status.reference:
     configured = ConnectProxyRef(status.reference)
 
 await local_android.set_proxy(HttpProxy("proxy.example", 8080))
+```
+
+## Proxy choices
+
+| Product | Create or select | Use |
+| --- | --- | --- |
+| Standard residential | `await CloudRotatingProxy(country="US")` or `mobilerun proxy create --country US --type residential` | Cloud phone binding or creation |
+| Dedicated residential | `await CloudFixedProxy(country="US")` or `mobilerun proxy create --country US --type dedicated_residential` | Cloud phone binding or creation |
+| Mobile | `mobilerun proxy create --country US --type mobile` | Cloud phone binding or creation |
+| Existing Connect ID | `CloudRotatingProxy("PROXY_ID")` or `mobilerun proxy bind PROXY_ID DEVICE_ID` | Cloud phone binding or creation; borrowed, not released |
+| Custom SOCKS5 | `CloudSocks5Proxy.from_url(...)` | Cloud phone binding |
+| Custom HTTP | `await local_android.set_proxy(HttpProxy(...))` | Local Android ADB |
+
+Purchasing can incur charges. Release a purchased proxy after use, but never
+release a borrowed ID:
+
+```python
+from mobilerun.core.proxy import CloudRotatingProxy
+
+proxy = await CloudRotatingProxy(country="US")
+try:
+    print(proxy.id)  # Connect ID for cloud phone creation
+    # Use the proxy while needed.
+finally:
+    await proxy.close()  # releases this owned purchase
 ```
 
 An unidentified active proxy has no reusable Connect reference.

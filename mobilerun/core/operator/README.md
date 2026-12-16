@@ -1,5 +1,8 @@
 # operator/
 
+<!-- Keep these links. Translations will automatically update with the README. -->
+[Deutsch](https://zdoc.app/de/droidrun/mobilerun/blob/main/mobilerun/core/operator/README.md) | [Español](https://zdoc.app/es/droidrun/mobilerun/blob/main/mobilerun/core/operator/README.md) | [Français](https://zdoc.app/fr/droidrun/mobilerun/blob/main/mobilerun/core/operator/README.md) | [日本語](https://zdoc.app/ja/droidrun/mobilerun/blob/main/mobilerun/core/operator/README.md) | [한국어](https://zdoc.app/ko/droidrun/mobilerun/blob/main/mobilerun/core/operator/README.md) | [Português](https://zdoc.app/pt/droidrun/mobilerun/blob/main/mobilerun/core/operator/README.md) | [Русский](https://zdoc.app/ru/droidrun/mobilerun/blob/main/mobilerun/core/operator/README.md) | [中文](https://zdoc.app/zh/droidrun/mobilerun/blob/main/mobilerun/core/operator/README.md)
+
 **Purpose:** Execute tasks on a `mobilerun_core.AsyncDevice` with caller-owned extensions.
 
 `is_cloud` indicates whether an operator or extension is eligible for hosted
@@ -29,6 +32,28 @@ operator = CloudAgentOperator(client=client, extensions=[vault])
 result = await operator.do(phone, "Open the inventory screen", max_steps=10)
 verdict = await operator.expect(phone, "Inventory is visible", timeout=30)
 ```
+
+## Running agent tasks
+
+Local LLM agents require the separate `mobilerun-agents` add-on, which is not yet
+publicly published. When available and installed, it provides
+`mobilerun agent run "goal"`. Local agent use does not require a Mobilerun Cloud
+account; model provider charges may apply.
+
+For hosted tasks, sign in with `mobilerun account login` or set
+`MOBILERUN_API_KEY` and use a cloud phone. Tasks use included AI credits first,
+then prepaid credits and permitted paid overage; phone usage may also cost money.
+
+```sh
+mobilerun task list --status running --json
+```
+
+Choose an optional [model](https://docs.mobilerun.ai/tasks#model-selection) with
+`--model mobilerun/mobile-agent-fast`; add `--vision` for image interpretation.
+The trajectory may contain sensitive screen data. A [Cloud routine](https://docs.mobilerun.ai/routines)
+can run an agent step on a schedule; each run uses a model. In contrast,
+[macro replay](../../macro/README.md) repeats recorded actions without one. See
+[cloud task CLI details](../../cli/README.md#cloud-tasks).
 
 Cloud task overage may incur pay-as-you-go charges; the API key controls access.
 The operator borrows an explicitly supplied SDK client and extensions; the caller closes both.
@@ -65,8 +90,8 @@ handle identity but do not require native device actions for the remote agent.
 Local implementations can use
 `operator.tools()` to compile [declared extension functions](../extensions/README.md)
 and `await operator.context()` to collect extension context in caller-provided
-order. Cloud submission does not compile tools. For local LLM execution, use
-`AgentOperator` from the separate `mobilerun-agents` package.
+order. Cloud submission does not compile tools. Local LLM execution uses
+`AgentOperator` from the separate, not yet publicly published `mobilerun-agents` package.
 
 ## Build your own operator
 

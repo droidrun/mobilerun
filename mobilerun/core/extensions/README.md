@@ -1,5 +1,8 @@
 # Extensions
 
+<!-- Keep these links. Translations will automatically update with the README. -->
+[Deutsch](https://zdoc.app/de/droidrun/mobilerun/blob/main/mobilerun/core/extensions/README.md) | [Español](https://zdoc.app/es/droidrun/mobilerun/blob/main/mobilerun/core/extensions/README.md) | [Français](https://zdoc.app/fr/droidrun/mobilerun/blob/main/mobilerun/core/extensions/README.md) | [日本語](https://zdoc.app/ja/droidrun/mobilerun/blob/main/mobilerun/core/extensions/README.md) | [한국어](https://zdoc.app/ko/droidrun/mobilerun/blob/main/mobilerun/core/extensions/README.md) | [Português](https://zdoc.app/pt/droidrun/mobilerun/blob/main/mobilerun/core/extensions/README.md) | [Русский](https://zdoc.app/ru/droidrun/mobilerun/blob/main/mobilerun/core/extensions/README.md) | [中文](https://zdoc.app/zh/droidrun/mobilerun/blob/main/mobilerun/core/extensions/README.md)
+
 Extensions provide reusable tools and context for operators.
 
 `is_cloud` indicates eligibility for hosted Mobilerun scripts. `cloud_native`
@@ -14,10 +17,10 @@ connection argument, `client`. For an explicit account, create and close the
 client yourself:
 
 ```python
-from mobilerun_sdk import AsyncMobilerun
+from mobilerun_sdk import AsyncMobilerun as AsyncCloudClient
 from mobilerun.core.credentials import CloudCredentials
 
-async with AsyncMobilerun(api_key="your-api-key", base_url="https://api.example/v1") as client:
+async with AsyncCloudClient(api_key="your-api-key", base_url="https://api.example/v1") as client:
     vault = CloudCredentials(client=client)
     try:
         entries = await vault.list()
@@ -30,7 +33,8 @@ saved account login, and close clients they create. Configure their default
 URL with `MOBILERUN_CLOUD_BASE_URL`.
 
 A `mobilerun_sdk.AsyncMobilerun` client you build yourself does not read `MOBILERUN_CLOUD_BASE_URL` or
-the saved login. Pass `api_key=` and `base_url=` to it explicitly.
+the saved login. Pass `api_key=` and `base_url=` to it explicitly. This SDK client
+is distinct from `mobilerun_core.AsyncMobilerun`, which does not accept `api_key=`.
 
 ## Build and record an extension
 
