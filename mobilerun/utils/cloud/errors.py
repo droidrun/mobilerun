@@ -30,11 +30,14 @@ def resource_recovery(
         raise
     except BaseException as error:
         if known_id := resource_id():
+            note = f"Check {resource} {known_id} in the dashboard for status and release options."
             if isinstance(error, CloudAPIError):
                 error.resource_id = known_id
             if isinstance(error, TimeoutError) and known_id not in str(error):
-                raise TimeoutError(
+                timeout = TimeoutError(
                     f"Timed out waiting for {resource} {known_id}; check the dashboard."
-                ) from None
-            error.add_note(f"Check {resource} {known_id} in the dashboard.")
+                )
+                timeout.add_note(note)
+                raise timeout from None
+            error.add_note(note)
         raise

@@ -19,8 +19,9 @@ from mobilerun.core.extensions import (
     ToolInvocationError,
     compile_tools,
 )
+from mobilerun.core.mailbox import CloudMailbox
 from mobilerun.core.mailbox import CloudMailbox as Mailbox
-from mobilerun.core.mailbox import create_mailbox, delete_mailbox, list_mailboxes
+from mobilerun.core.phone_number import CloudPhoneNumber
 from mobilerun.core.phone_number import CloudPhoneNumber as PhoneNumber
 from mobilerun.errors import CloudConflict, ExtensionClosed
 from mobilerun.errors.cloud import CloudAPIError
@@ -186,29 +187,26 @@ def sdk():
 
 @pytest.mark.parametrize("resource", [Mailbox])
 def test_create_omits_default_billing_preference(sdk, resource):
-    item = run(create_mailbox(client=sdk))
+    item = run(CloudMailbox.create(client=sdk))
     adapter = sdk.numbers if resource is PhoneNumber else sdk.mailboxes
     adapter.create.assert_awaited_once_with()
     assert item.id
 
 
 def test_number_country_is_normalized_before_create(sdk):
-    from mobilerun.core.phone_number import create_number
 
-    run(create_number(client=sdk, country=" us "))
+    run(CloudPhoneNumber.create(client=sdk, country=" us "))
     assert sdk.numbers.create.await_args.kwargs["country"] == "US"
 
 
 def test_number_purchase_omits_default_billing_preference(sdk):
-    from mobilerun.core.phone_number import create_number
 
-    item = run(create_number(client=sdk))
+    item = run(CloudPhoneNumber.create(client=sdk))
     sdk.numbers.create.assert_awaited_once_with()
     assert item.id == "number-id"
 
 
 def test_number_included_only_failure_does_not_retry(sdk):
-    from mobilerun.core.phone_number import create_number
 
     response = httpx.Response(
         402, request=httpx.Request("POST", "https://example.invalid")
@@ -217,7 +215,7 @@ def test_number_included_only_failure_does_not_retry(sdk):
         "capacity unavailable", response=response, body={}
     )
     with pytest.raises(CloudAPIError):
-        run(create_number(client=sdk, billing_preference="included_only"))
+        run(CloudPhoneNumber.create(client=sdk, billing_preference="included_only"))
     assert sdk.numbers.create.await_count == 1
 
 
@@ -246,7 +244,7 @@ def test_no_paid_fallback_and_actionable_error(sdk, resource):
     with pytest.raises(
         CloudAPIError,
     ):
-        run(create_mailbox(client=sdk, billing_preference="included_only"))
+        run(CloudMailbox.create(client=sdk, billing_preference="included_only"))
     assert adapter.create.await_count == 1
 
 
@@ -263,10 +261,10 @@ def test_resource_requires_id_get_verifies_and_list_is_full(sdk, resource):
     assert item.id == "existing"
 
     async def listing():
-        return [entry async for entry in list_mailboxes(client=sdk)]
+        return [entry async for entry in CloudMailbox.list(client=sdk)]
 
     assert run(listing())[0].id.startswith("existing-")
-    run(delete_mailbox(item.id, client=sdk))
+    run(CloudMailbox(item.id, client=sdk).release())
     adapter.delete.assert_awaited_once_with("existing")
 
 
@@ -764,7 +762,7 @@ def test_noninteractive_create_forwards_missing_country(monkeypatch):
         created.append(kwargs)
         return NS(id="n1", state="active", phone_number="+1")
 
-    monkeypatch.setattr(group, "create_number", phone)
+    monkeypatch.setattr(group.CloudPhoneNumber, "create", phone)
     monkeypatch.setattr(
         group.Numbers,
         "retrieve",
@@ -798,8 +796,8 @@ def test_number_create_prompts_for_supported_country(monkeypatch):
         created.append(kwargs)
         return NS(id="n1", state="active", phone_number="+1")
 
-    monkeypatch.setattr(group, "included_available", AsyncMock(return_value=1))
-    monkeypatch.setattr(group, "create_number", phone)
+    monkeypatch.setattr(group.CloudPhoneNumber, "capacity", AsyncMock(return_value=1))
+    monkeypatch.setattr(group.CloudPhoneNumber, "create", phone)
     monkeypatch.setattr(
         group.Numbers,
         "retrieve",
@@ -862,8 +860,8 @@ def test_context_ownership_and_idempotent_close(resource):
 def test_unawaited_creation_cannot_be_used(resource):
     instance = resource("existing")
     assert instance.id == "existing"
-    assert not hasattr(instance, "release")
-    assert not hasattr(resource, "create")
+    assert callable(instance.release)
+    assert callable(resource.create)
 
 
 @pytest.mark.parametrize("resource", [Mailbox])
@@ -874,7 +872,7 @@ def test_creation_failure_does_not_claim_ownership(resource):
 
     async def exercise():
         with pytest.raises(ValueError, match="blocked"):
-            await create_mailbox(client=NS(mailboxes=adapter))
+            await CloudMailbox.create(client=NS(mailboxes=adapter))
 
     asyncio.run(exercise())
     adapter.delete.assert_not_awaited()

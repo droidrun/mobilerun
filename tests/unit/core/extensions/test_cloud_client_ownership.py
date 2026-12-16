@@ -8,16 +8,8 @@ import pytest
 
 from mobilerun.clients.cloud.transport import client as transport
 from mobilerun.core.credentials.cloud import CloudCredentials
-from mobilerun.core.mailbox import (
-    included_available as mailbox_capacity,
-)
-from mobilerun.core.mailbox import (
-    list_mailboxes,
-)
 from mobilerun.core.mailbox.cloud import CloudMailbox
-from mobilerun.core.phone_number import CloudPhoneNumber, list_numbers
-from mobilerun.core.phone_number import included_available as number_capacity
-from mobilerun.core.proxy.account import create_connect_proxy, create_rotating_proxy
+from mobilerun.core.phone_number import CloudPhoneNumber
 from mobilerun.core.proxy.cloud_fixed import CloudFixedProxy
 from mobilerun.core.proxy.cloud_rotating import CloudRotatingProxy
 
@@ -89,7 +81,7 @@ def test_extension_connection_ownership_and_credentials(monkeypatch, kind, mode)
         if kind in (CloudMailbox, CloudPhoneNumber):
             assert await extension.messages() == []
         elif kind is CloudCredentials:
-            assert await extension.list() == []
+            assert await extension.list_metadata() == []
         else:
             assert extension.id == "resource-id"
         await extension.close()
@@ -134,12 +126,12 @@ def test_proxy_purchase_and_select_use_the_injected_client(kind):
     )
 
     async def run():
-        purchased = await create_connect_proxy("DE", client=sdk, proxy_type=row.type)
+        purchased = await CloudFixedProxy.create("DE", client=sdk, proxy_type=row.type)
         assert isinstance(purchased, CloudFixedProxy)
         assert purchased.id == "proxy-id"
         await purchased.close()
         if kind is CloudRotatingProxy:
-            selected = await create_rotating_proxy("DE", client=sdk)
+            selected = await CloudRotatingProxy.create("DE", client=sdk)
             assert selected.id == "proxy-id"
 
     asyncio.run(run())
@@ -153,11 +145,11 @@ def test_proxy_purchase_and_select_use_the_injected_client(kind):
 def test_account_functions_reject_removed_connection_options(option):
     async def run():
         for operation, args in (
-            (list_mailboxes, ()),
-            (mailbox_capacity, ()),
-            (list_numbers, ()),
-            (number_capacity, ("US",)),
-            (create_rotating_proxy, ("US",)),
+            (CloudMailbox.list, ()),
+            (CloudMailbox.included_available, ()),
+            (CloudPhoneNumber.list, ()),
+            (CloudPhoneNumber.capacity, ("US",)),
+            (CloudRotatingProxy.create, ("US",)),
         ):
             with pytest.raises(TypeError):
                 await operation(*args, **{option: "not-used"})

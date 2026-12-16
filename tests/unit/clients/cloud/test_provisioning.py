@@ -13,7 +13,7 @@ from mobilerun_sdk import APIStatusError
 from mobilerun.clients.cloud.billing.checkout import PaymentFlow
 from mobilerun.clients.cloud.resources import numbers
 from mobilerun.core.mailbox import CloudMailbox
-from mobilerun.core.phone_number import CloudPhoneNumber, create_number
+from mobilerun.core.phone_number import CloudPhoneNumber
 from mobilerun.errors import (
     CloudConflict,
     CloudError,
@@ -123,19 +123,18 @@ def test_existing_checkout_failure_keeps_resource(resource, failure):
     async def run():
         with pytest.raises(failure):
             if resource is CloudMailbox:
-                from mobilerun.core.mailbox import create_mailbox
 
                 endpoint.create = AsyncMock(
                     return_value=NS(data=NS(id="existing", **vars(data)))
                 )
-                await create_mailbox(
+                await CloudMailbox.create(
                     client=sdk, on_checkout=AsyncMock(side_effect=failure)
                 )
             else:
                 endpoint.create = AsyncMock(
                     return_value=NS(data=NS(number_id="existing", **vars(data)))
                 )
-                await create_number(
+                await CloudPhoneNumber.create(
                     client=sdk, on_checkout=AsyncMock(side_effect=failure)
                 )
         endpoint.delete.assert_not_awaited()
@@ -293,7 +292,7 @@ def test_incompatible_pending_purchase_does_not_open_checkout(plan, country):
 
     async def run():
         with pytest.raises(CloudConflict) as caught:
-            await create_number(
+            await CloudPhoneNumber.create(
                 client=sdk,
                 country=country,
                 billing_preference=plan,
@@ -382,13 +381,12 @@ def test_create_without_checkout_url_returns_usable_resource(monkeypatch, resour
 
     async def run():
         if resource is CloudMailbox:
-            from mobilerun.core.mailbox import create_mailbox
 
-            product = await create_mailbox(client=sdk)
+            product = await CloudMailbox.create(client=sdk)
             assert product.address == "a@example.test"
             endpoint.delete.assert_not_awaited()
             return
-        product = await create_number(client=sdk)
+        product = await CloudPhoneNumber.create(client=sdk)
         assert product.phone_number == "+123"
         endpoint.delete.assert_not_awaited()
 

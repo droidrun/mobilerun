@@ -17,7 +17,6 @@ from mobilerun.clients.cloud.resources.numbers import Numbers
 from mobilerun.clients.cloud.resources.secrets import Vault
 from mobilerun.clients.cloud.transport import client as cloud_connection
 from mobilerun.clients.cloud.transport.error_mapper import CloudErrorMapper
-from mobilerun.core.credentials import account as vault_account
 from mobilerun.core.credentials.cloud import CloudCredentials
 from mobilerun.core.workspace import Workspace
 from mobilerun.errors import (
@@ -309,13 +308,13 @@ def test_credentials_writes_preserve_typed_status(action):
     with pytest.raises(CloudPermissionDenied) as err:
         if action == "update":
             asyncio.run(
-                vault_account.update_credential(
-                    "pkg", "name", "password", "vault-canary", client=sdk
+                CloudCredentials("pkg", client=sdk).update(
+                    "name", "password", "vault-canary"
                 )
             )
         else:
             asyncio.run(
-                vault_account.create_credential(
+                CloudCredentials.create(
                     "pkg", "name", {"password": "vault-canary"}, client=sdk
                 )
             )
@@ -437,17 +436,13 @@ def test_empty_credential_values_reach_sdk():
     async def run():
         fake = FakeVault()
         client = NS(credentials=fake)
-        await vault_account.create_credential(
+        await CloudCredentials.create(
             "app.test", "work", {"password": ""}, client=client
         )
         assert fake.data["app-test"]["work"]["password"] == ""
-        await vault_account.create_credential(
-            "app.test", "work", {"email": ""}, client=client
-        )
+        await CloudCredentials.create("app.test", "work", {"email": ""}, client=client)
         assert fake.data["app-test"]["work"]["email"] == ""
-        await vault_account.update_credential(
-            "app.test", "work", "password", "", client=client
-        )
+        await CloudCredentials("app.test", client=client).update("work", "password", "")
         assert fake.data["app-test"]["work"]["password"] == ""
 
     asyncio.run(run())
@@ -460,10 +455,10 @@ def test_empty_vault_field_does_not_break_list_or_type_secret():
         driver = FakeDriver()
         async with fake_device(driver=driver) as device:
             vault = CloudCredentials("app.test", device=device, client=client)
-            await vault_account.create_credential(
+            await CloudCredentials.create(
                 "app.test", "work", {"email": "", "password": "canary"}, client=client
             )
-            assert await vault.list() == [
+            assert await vault.list_metadata() == [
                 {"package": "app.test", "name": "work", "fields": ["password"]}
             ]
             assert len(vault.secrets()) == 1
@@ -483,14 +478,11 @@ def test_account_writes_create_update_delete(caplog):
 
         async def list_package():
             return [
-                row
-                async for row in vault_account.list_credentials(
-                    "app.test", client=client
-                )
+                row async for row in CloudCredentials.list("app.test", client=client)
             ]
 
         assert await list_package() == []
-        await vault_account.create_credential(
+        await CloudCredentials.create(
             "app.test", "work", {"password": Secret("hidden-value")}, client=client
         )
         assert (await list_package())[0] == {
@@ -498,7 +490,7 @@ def test_account_writes_create_update_delete(caplog):
             "name": "work",
             "fields": ["password"],
         }
-        await vault_account.create_credential(
+        await CloudCredentials.create(
             "app.test",
             "work",
             {
@@ -507,8 +499,8 @@ def test_account_writes_create_update_delete(caplog):
             },
             client=client,
         )
-        await vault_account.update_credential(
-            "app.test", "work", "password", "last-value", client=client
+        await CloudCredentials("app.test", client=client).update(
+            "work", "password", "last-value"
         )
         item = (await list_package())[0]
         assert set(item["fields"]) == {"password", "email"}
@@ -517,11 +509,9 @@ def test_account_writes_create_update_delete(caplog):
             "email": "a@example.com",
         }
         assert "last-value" not in repr(item)
-        await vault_account.delete_credential(
-            "app.test", "work", "email", client=client
-        )
+        await CloudCredentials("app.test", client=client).delete("work", "email")
         assert (await list_package())[0]["fields"] == ["password"]
-        await vault_account.delete_credential("app.test", "work", client=client)
+        await CloudCredentials("app.test", client=client).delete("work")
         assert await list_package() == []
         assert "hidden-value" not in caplog.text and "last-value" not in caplog.text
 
@@ -533,7 +523,7 @@ def test_save_reuses_initialized_empty_package():
         fake = FakeVault()
         fake.data["ai-mobilerun-smoke-test"] = {}
         client = NS(credentials=fake)
-        await vault_account.create_credential(
+        await CloudCredentials.create(
             "ai.mobilerun.smoke.test",
             "work",
             {"password": "dummy-value"},
@@ -550,7 +540,7 @@ def test_package_read_uses_package_endpoint_after_save():
     async def run():
         fake = FakeVault()
         client = NS(credentials=fake)
-        await vault_account.create_credential(
+        await CloudCredentials.create(
             "app.test", "work", {"password": "dummy-value"}, client=client
         )
         original_list = fake.list
@@ -564,7 +554,7 @@ def test_package_read_uses_package_endpoint_after_save():
 
         assert [
             item["name"]
-            async for item in vault_account.list_credentials("app.test", client=client)
+            async for item in CloudCredentials.list("app.test", client=client)
         ] == ["work"]
 
     asyncio.run(run())

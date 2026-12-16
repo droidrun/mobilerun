@@ -342,15 +342,15 @@ mobilerun number release NUMBER_ID  # only a number created for this example
 ```
 
 ```python
-from mobilerun.core.phone_number.account import create_number, release_number
+from mobilerun.core.phone_number import CloudPhoneNumber
 
-number = await create_number("US", billing_preference="included_only")
+number = await CloudPhoneNumber.create("US", billing_preference="included_only")
 try:
     async with number:
         print(number.phone_number)
         code = await number.wait_for_code()
 finally:
-    await release_number(number.id)
+    await number.release()
 ```
 
 | Option | Python / CLI | What it does |
@@ -373,15 +373,15 @@ mobilerun mailbox release MAILBOX_ID  # only a mailbox created for this example
 ```
 
 ```python
-from mobilerun.core.mailbox.account import create_mailbox, delete_mailbox
+from mobilerun.core.mailbox import CloudMailbox
 
-mailbox = await create_mailbox(billing_preference="included_only")
+mailbox = await CloudMailbox.create(billing_preference="included_only")
 try:
     async with mailbox:
         print(mailbox.address)
         code = await mailbox.wait_for_code()
 finally:
-    await delete_mailbox(mailbox.id)
+    await mailbox.release()
 ```
 
 | Option | Python / CLI | What it does |
@@ -410,20 +410,20 @@ mobilerun proxy release PROXY_ID
 Create a standard residential proxy from Python. The returned Connect ID can be used when creating a cloud phone:
 
 ```python
-from mobilerun.core.proxy.account import create_connect_proxy, release_connect_proxy
+from mobilerun.core.proxy import CloudFixedProxy
 
-proxy = await create_connect_proxy("US")  # may charge
+proxy = await CloudFixedProxy.create("US")  # may charge
 try:
     print(proxy.id)
     # Pass proxy.as_device_proxy() when creating a cloud phone.
 finally:
-    await release_connect_proxy(proxy.id)
+    await proxy.release()
 ```
 
 | Option | Create with | Runs on |
 | --- | --- | --- |
-| Standard residential | `await create_connect_proxy("US")` / `proxy create --type residential` | Cloud phone; cloud phone creation |
-| Dedicated residential | `await create_connect_proxy("US", proxy_type="dedicated_residential")` / `proxy create --type dedicated_residential` | Cloud phone; cloud phone creation |
+| Standard residential | `await CloudFixedProxy.create("US")` / `proxy create --type residential` | Cloud phone; cloud phone creation |
+| Dedicated residential | `await CloudFixedProxy.create("US", proxy_type="dedicated_residential")` / `proxy create --type dedicated_residential` | Cloud phone; cloud phone creation |
 | Mobile | `proxy create --type mobile` | Cloud phone; cloud phone creation |
 | Existing Connect ID | `CloudRotatingProxy("PROXY_ID")` / `proxy bind PROXY_ID DEVICE_ID` | Cloud phone; cloud phone creation |
 | Custom SOCKS5 | `CloudSocks5Proxy.from_url(...)` | Cloud phone |
@@ -488,7 +488,9 @@ agent = CloudAgentOperator(extensions=[vault])
 await agent.do(phone, "Sign in to the Shop app")
 ```
 
-This provider supplies vault references only for `com.example.shop`. Use `mobilerun.core.credentials.account` to list account metadata or change credentials.
+This provider supplies vault references only for `com.example.shop`. Use
+`CloudCredentials.list()` for account metadata, and the package-bound
+provider's `update()` and `delete()` methods to change credentials.
 
 | Source | Class / CLI | Works with | When to pick |
 | --- | --- | --- | --- |
@@ -548,21 +550,21 @@ mobilerun proxy release PROXY_ID
 from pydantic import BaseModel
 from mobilerun_core import AsyncMobilerun
 from mobilerun.core.operator.cloud import CloudAgentOperator
-from mobilerun.core.proxy.account import create_connect_proxy, release_connect_proxy
+from mobilerun.core.proxy import CloudFixedProxy
 
 class Price(BaseModel):
     product: str
     price: str
     currency: str
 
-proxy = await create_connect_proxy("DE")
+proxy = await CloudFixedProxy.create("DE")
 try:
     async with AsyncMobilerun(hitl_gate=lambda action, args: action == "device.create_cloud") as run:
         phone = await run.create_cloud(country="DE", plan="minute", proxy=proxy.as_device_proxy())
         result = await CloudAgentOperator().do(phone, "Find the price of a T-shirt on Amazon Germany", output=Price)
         print(result.output)
 finally:
-    await release_connect_proxy(proxy.id)  # after the owned phone terminates
+    await proxy.release()  # after the owned phone terminates
 ```
 
 Phone time, residential traffic and AI usage use included allowances first, then prepaid balances and permitted paid overage.
@@ -593,9 +595,9 @@ mobilerun number release NUMBER_ID
 from datetime import datetime, timezone
 
 from mobilerun.core.operator.cloud import CloudAgentOperator
-from mobilerun.core.phone_number.account import create_number, release_number
+from mobilerun.core.phone_number import CloudPhoneNumber
 
-number = await create_number("US")
+number = await CloudPhoneNumber.create("US")
 try:
     async with number:
         agent = CloudAgentOperator()
@@ -604,7 +606,7 @@ try:
         code = await number.wait_for_code(after=since)
         await agent.do(phone, f"Enter the code {code}")
 finally:
-    await release_number(number.id)
+    await number.release()
 ```
 
 Numbers use included capacity first or require paid checkout; tasks use included AI credits, then prepaid credits and permitted paid overage; attaching is not needed to read the SMS code.

@@ -15,12 +15,6 @@ from mobilerun.clients.cloud.resources import mailboxes, numbers, proxies
 from mobilerun.clients.cloud.transport import client as cloud_connection
 from mobilerun.clients.cloud.transport.client import AsyncMobilerun
 from mobilerun.core.mailbox.cloud import CloudMailbox
-from mobilerun.core.phone_number import (
-    create_number,
-)
-from mobilerun.core.phone_number import (
-    included_available as number_capacity,
-)
 from mobilerun.core.phone_number.cloud import CloudPhoneNumber
 from mobilerun.errors import (
     IncludedCapacityUnavailable,
@@ -142,10 +136,9 @@ def test_core_forwards_plan(monkeypatch, cls, resource, plan):
 
     async def run():
         if cls is CloudMailbox:
-            from mobilerun.core.mailbox import create_mailbox
 
-            return await create_mailbox(billing_preference=plan)
-        return await create_number(billing_preference=plan)
+            return await CloudMailbox.create(billing_preference=plan)
+        return await CloudPhoneNumber.create(billing_preference=plan)
 
     asyncio.run(run())
     assert create.await_args.kwargs["billing_preference"] == plan
@@ -169,11 +162,10 @@ def test_included_available(monkeypatch, cls, resource, status, expected):
     args = ("US",) if cls is CloudPhoneNumber else ()
     client = object()
     if cls is CloudMailbox:
-        from mobilerun.core.mailbox import included_available
 
-        assert asyncio.run(included_available(client=client)) == expected
+        assert asyncio.run(CloudMailbox.included_available(client=client)) == expected
     else:
-        assert asyncio.run(number_capacity(*args, client=client)) == expected
+        assert asyncio.run(CloudPhoneNumber.capacity(*args, client=client)) == expected
     capacity.assert_awaited_once_with(*args)
 
 
@@ -224,11 +216,10 @@ def test_payment_required_preserves_resource(kind):
     async def run():
         with pytest.raises(PaymentRequired) as caught:
             if kind == "number":
-                await create_number(client=sdk)
+                await CloudPhoneNumber.create(client=sdk)
             else:
-                from mobilerun.core.mailbox import create_mailbox
 
-                await create_mailbox(client=cast(AsyncMobilerun, sdk))
+                await CloudMailbox.create(client=cast(AsyncMobilerun, sdk))
         assert caught.value.payment_url == url
         assert url not in str(caught.value)
 
@@ -595,11 +586,10 @@ def test_core_payment_error_resumes_to_resource(monkeypatch, kind):
     async def run():
         with pytest.raises(PaymentRequired) as caught:
             if kind == "mailbox":
-                from mobilerun.core.mailbox import create_mailbox
 
-                await create_mailbox()
+                await CloudMailbox.create()
             else:
-                await create_number()
+                await CloudPhoneNumber.create()
         assert caught.value.checkout == checkout
         resource = await caught.value.wait_until_paid()
         if kind == "mailbox":
@@ -672,9 +662,8 @@ def test_checkout_modes_print_and_wait(mode, monkeypatch, capsys):
 
 def test_checkout_mode_and_callback_conflict():
     with pytest.raises(ValueError, match="on_checkout"):
-        from mobilerun.core.mailbox import create_mailbox
 
-        asyncio.run(create_mailbox(checkout="print", on_checkout=lambda _: None))
+        asyncio.run(CloudMailbox.create(checkout="print", on_checkout=lambda _: None))
 
 
 def test_browser_checkout_headless_still_prints_expiry(monkeypatch, capsys):

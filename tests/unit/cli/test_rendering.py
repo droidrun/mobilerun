@@ -275,24 +275,19 @@ def test_number_and_mailbox_lists_show_metadata_and_json(monkeypatch):
     import mobilerun.cli.mailbox as mailbox
     import mobilerun.cli.phone_number as number
 
-    monkeypatch.setattr(
-        number.Numbers,
-        "list",
-        AsyncMock(
-            return_value=[
-                NS(id="n1", phone_number="+49123", country_code="DE", state="active")
-            ]
-        ),
-        raising=False,
-    )
-    monkeypatch.setattr(
-        mailbox.Mailboxes,
-        "list",
-        AsyncMock(
-            return_value=[NS(id="m1", address="person@example.test", status="active")]
-        ),
-        raising=False,
-    )
+    async def cloudphonenumber_rows():
+        for row in [
+            NS(id="n1", phone_number="+49123", country_code="DE", state="active")
+        ]:
+            yield row
+
+    monkeypatch.setattr(number.CloudPhoneNumber, "list", cloudphonenumber_rows)
+
+    async def cloudmailbox_rows():
+        for row in [NS(id="m1", address="person@example.test", status="active")]:
+            yield row
+
+    monkeypatch.setattr(mailbox.CloudMailbox, "list", cloudmailbox_rows)
     for group, primary in [
         (number.number, "+49123"),
         (mailbox.mailbox, "person@example.test"),
@@ -463,26 +458,24 @@ def test_doctor_summary_uses_status_lines(capsys):
 def test_number_list_plain_and_json(monkeypatch):
     import mobilerun.cli.phone_number as module
 
-    monkeypatch.setattr(
-        module.Numbers,
-        "list",
-        AsyncMock(
-            return_value=[
-                NS(
-                    id="abcdefgh-1234",
-                    phone_number="+49123",
-                    country_code="DE",
-                    state="active",
-                ),
-                NS(
-                    id="only-identifier",
-                    phone_number=None,
-                    country_code=None,
-                    state="released",
-                ),
-            ]
-        ),
-    )
+    async def cloudphonenumber_rows():
+        for row in [
+            NS(
+                id="abcdefgh-1234",
+                phone_number="+49123",
+                country_code="DE",
+                state="active",
+            ),
+            NS(
+                id="only-identifier",
+                phone_number=None,
+                country_code=None,
+                state="released",
+            ),
+        ]:
+            yield row
+
+    monkeypatch.setattr(module.CloudPhoneNumber, "list", cloudphonenumber_rows)
     runner = CliRunner()
     human = runner.invoke(module.number, ["list"], env={"NO_COLOR": "1"})
     assert human.exit_code == 0
@@ -499,7 +492,11 @@ def test_number_list_plain_and_json(monkeypatch):
 def test_mailbox_empty_is_not_warning(monkeypatch):
     import mobilerun.cli.mailbox as module
 
-    monkeypatch.setattr(module.Mailboxes, "list", AsyncMock(return_value=[]))
+    async def cloudmailbox_rows():
+        for row in []:
+            yield row
+
+    monkeypatch.setattr(module.CloudMailbox, "list", cloudmailbox_rows)
     result = CliRunner().invoke(module.mailbox, ["list"], env={"NO_COLOR": "1"})
     assert result.stdout == "No mailboxes yet.\nCreate one: mobilerun mailbox create\n"
 
@@ -593,12 +590,10 @@ def test_mailbox_status_uses_status_dot_and_preserves_json(monkeypatch):
     import mobilerun.cli.mailbox as module
 
     monkeypatch.setattr(
-        module.Mailboxes,
-        "retrieve",
+        module.CloudMailbox,
+        "get",
         AsyncMock(
-            return_value=NS(
-                data=NS(id="mail-1", status="stopped", address="me@example.com")
-            )
+            return_value=NS(id="mail-1", status="stopped", address="me@example.com")
         ),
     )
     runner = CliRunner()
@@ -672,8 +667,10 @@ def test_included_resources_are_labelled_and_json_unchanged(monkeypatch):
     import mobilerun.cli.mailbox as mailbox
     import mobilerun.cli.phone_number as number
 
-    monkeypatch.setattr(number, "included_available", AsyncMock(return_value=2))
-    monkeypatch.setattr(mailbox, "included_available", AsyncMock(return_value=3))
+    monkeypatch.setattr(number.CloudPhoneNumber, "capacity", AsyncMock(return_value=2))
+    monkeypatch.setattr(
+        mailbox.CloudMailbox, "included_available", AsyncMock(return_value=3)
+    )
     runner = CliRunner()
     assert (
         runner.invoke(number.number, ["included", "--country", "US"]).stdout

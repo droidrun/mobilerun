@@ -5,7 +5,54 @@ from unittest.mock import AsyncMock
 import pytest
 
 from mobilerun.clients.cloud.resources.secrets import Vault
+from mobilerun.core.credentials import CloudCredentials
 from mobilerun.errors.base import InvalidParameter
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("stage", "failure"),
+    [
+        ("field", RuntimeError),
+        ("cleanup", TimeoutError),
+        ("field", asyncio.CancelledError),
+    ],
+)
+async def test_create_keeps_credential_id_in_post_write_error_note(
+    monkeypatch, stage, failure
+):
+    row = SimpleNamespace(
+        package_name="example.app", credential_name="login", fields=[]
+    )
+    result = SimpleNamespace(data=row, message="ok", success=True)
+    entries = SimpleNamespace(
+        create=AsyncMock(return_value=result),
+        fields=SimpleNamespace(create=AsyncMock(side_effect=failure)),
+    )
+    client = AsyncMock()
+    client.__aenter__.return_value = client
+    client.credentials = SimpleNamespace(
+        packages=SimpleNamespace(
+            list=AsyncMock(
+                return_value=SimpleNamespace(data=[row] if stage == "field" else [])
+            ),
+            credentials=entries,
+        )
+    )
+    if stage == "cleanup":
+        client.__aexit__.side_effect = failure
+    monkeypatch.setattr(
+        "mobilerun.clients.cloud.transport.client.cloud_client", lambda *_: client
+    )
+
+    with pytest.raises(failure) as error:
+        await CloudCredentials.create(
+            "example.app", "login", {"password": "value-canary"}
+        )
+
+    notes = "\n".join(getattr(error.value, "__notes__", ()))
+    assert "example.app/login" in notes
+    assert "value-canary" not in notes
 
 
 def test_invalid_fields_never_write_or_expose_name():
@@ -14,10 +61,9 @@ def test_invalid_fields_never_write_or_expose_name():
         credentials=SimpleNamespace(packages=SimpleNamespace(list=read))
     )
     with pytest.raises(InvalidParameter) as error:
-        from mobilerun.core.credentials import account
 
         asyncio.run(
-            account.create_credential(
+            CloudCredentials.create(
                 "example.app",
                 "login",
                 {"password": "value", "secret-canary": None},
@@ -38,11 +84,10 @@ def test_invalid_update_rejected_before_io():
         )
     )
     with pytest.raises(InvalidParameter):
-        from mobilerun.core.credentials import account
 
         asyncio.run(
-            account.update_credential(
-                "example.app", "login", "password", None, client=client
+            CloudCredentials("example.app", client=client).update(
+                "login", "password", None
             )
         )
     update.assert_not_awaited()
@@ -58,7 +103,6 @@ def test_vault_validates_fields_without_a_request():
 
 def test_delete_credential_and_field_share_the_borrowed_client():
     async def run():
-        from mobilerun.core.credentials import account
 
         delete_field = AsyncMock()
         delete = AsyncMock()
@@ -70,10 +114,8 @@ def test_delete_credential_and_field_share_the_borrowed_client():
             credentials=SimpleNamespace(packages=SimpleNamespace(credentials=entries)),
             close=close,
         )
-        await account.delete_credential(
-            "example.app", "login", "password", client=client
-        )
-        await account.delete_credential("example.app", "login", client=client)
+        await CloudCredentials("example.app", client=client).delete("login", "password")
+        await CloudCredentials("example.app", client=client).delete("login")
         delete_field.assert_awaited_once_with(
             "password", package_name="example.app", credential_name="login"
         )

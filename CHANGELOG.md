@@ -8,44 +8,49 @@
 
 ### Breaking / Removed
 
-Cloud resource handles now refer to one existing resource. Awaiting a handle
-does not buy anything, and closing it does not release the resource. Account
-functions live in each family's `mobilerun.core.<family>.account` module. All
-accept an optional `client=`; an injected client is borrowed and never closed by the handle.
+Cloud resource classes are now the only Python entry points for their resources.
+Constructors bind an existing resource and never buy it. Creation returns a ready
+instance. Closing an instance never releases it; call `await resource.release()`
+explicitly. An injected `client=` is borrowed.
 
-| Family | Instance signature | Account functions |
+| Class | Class API | Instance API |
 | --- | --- | --- |
-| Mailbox | `CloudMailbox(mailbox_id, *, client=None, name=None)` | `list_mailboxes`, `get_mailbox`, `create_mailbox`, `delete_mailbox`, `included_available` |
-| Phone number | `CloudPhoneNumber(number_id, *, client=None, name=None)` | `list_numbers`, `get_number`, `create_number`, `release_number`, `included_available` |
-| Connect proxy | `CloudFixedProxy(ref, *, client=None, device=None, name=None)` and `CloudRotatingProxy(ref, *, client=None, device=None, name=None)` | `list_connect_proxies`, `get_connect_proxy`, `create_connect_proxy`, `release_connect_proxy`, `create_rotating_proxy` |
-| Credentials | `CloudCredentials(package, *, client=None, device=None, name=None)` | `list_credentials`, `create_credential`, `update_credential`, `delete_credential` |
+| `CloudMailbox` | `create`, `list`, `get`, `included_available` | `release`, email tools |
+| `CloudPhoneNumber` | `create`, `list`, `get`, `capacity` | `release`, `attach`, `detach`, SMS tools |
+| `CloudFixedProxy` | `create`, `list`, `get` | `release`, `as_device_proxy`, device proxy tools |
+| `CloudRotatingProxy` | `create`, `list`, `get`; `create` selects existing active capacity and never buys | `release`, `as_device_proxy`, device proxy tools |
+| `CloudCredentials` | `create`, `list` (all packages or one) | Package-scoped `update`, `delete`, `list_metadata`, `type_secret` |
 
-- **Mailbox:** `mailbox = await create_mailbox()` returns a ready `CloudMailbox`. Use `await delete_mailbox(mailbox.id)` to release it.
-- **Phone number:** `number = await create_number("US")` returns a ready `CloudPhoneNumber`. Use `await release_number(number.id)` to release it. Attach and detach still belong to the handle.
-- **Proxy:** `await create_rotating_proxy("DE", device=phone)` wraps existing active capacity without buying it. `await create_connect_proxy("DE", device=phone)` buys a proxy and returns a ready `CloudFixedProxy`. Use `proxy.as_device_proxy()` for a core Connect reference; release only purchases you own with `await release_connect_proxy(proxy.id)`.
-- **Credentials:** `await account.create_credential(package, credential_name, fields)` writes the fields and returns a package-bound `CloudCredentials`. Close the provider when finished. Use `list_credentials()` to stream metadata across packages and the account write functions instead of instance `save`, `update`, or `delete`.
+List and get return credential-free product rows or metadata. On a credential
+provider instance, use `await vault.list_metadata()` for the bound package; the
+operator tool is still named `list`.
+Connect does not report a fixed-versus-rotating flag. Fixed catalogue reads
+cover all Connect products; rotating catalogue reads include only
+`residential` products, which can also appear in the fixed view.
 
-List and get operations still return credential-free product rows or metadata.
-
-**Payment:** Account create and purchase functions can charge and require no
-approval callback. If payment is needed, the default `checkout="error"` raises
-`PaymentRequired`. An identifiable phone-number purchase already in progress
-also supports resuming when checkout is available. `checkout="print"`, `checkout="browser"`, and
-`on_checkout=` are optional. The CLI still confirms paid actions.
+**Payment:** Creating a mailbox, number, or fixed proxy can incur charges. With
+the default `checkout="error"`, a payment requirement raises `PaymentRequired`.
+No callback is required. `checkout="print"`, `checkout="browser"`, and
+`on_checkout=` are optional. The CLI still asks before paid actions.
 
 ```python
-from mobilerun.core.mailbox.account import create_mailbox
+from mobilerun.core.mailbox import CloudMailbox
 from mobilerun.errors import PaymentRequired
 
 try:
-    mailbox = await create_mailbox()
+    mailbox = await CloudMailbox.create(client=client)
 except PaymentRequired as exc:
     print(exc.checkout.url)  # show the payer privately
     mailbox = await exc.wait_until_paid(timeout=120)
+
+existing = await CloudMailbox("mb_123", client=client)
+async for row in CloudMailbox.list(client=client):
+    print(row.id)
 ```
 
-Resuming returns the ready extension without making another purchase. Timeout does not
-cancel the pending resource.
+Resuming returns the ready instance without another purchase. Timeouts and
+other failures after creation preserve the known resource ID; they do not
+release it automatically.
 
 ## 1.0.1
 

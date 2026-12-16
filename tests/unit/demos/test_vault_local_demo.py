@@ -51,7 +51,7 @@ def test_vault_local_demo_runs_offline(monkeypatch, capsys) -> None:
                 device=device,
             )
 
-        async def list(self, package=None):
+        async def list_metadata(self, package=None):
             events.append("load")
             return await self._credential_metadata(package)
 

@@ -15,10 +15,7 @@ if __package__ in (None, ""):
 
 from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
 from mobilerun.clients.cloud.transport.client import core_session  # noqa: E402
-from mobilerun.core.credentials import (
-    DictCredentials,  # noqa: E402
-    account,  # noqa: E402
-)
+from mobilerun.core.credentials import CloudCredentials, DictCredentials
 from tests.support.demo_cli import add_mode, run_live  # noqa: E402
 from tests.support.devices import FakeDriver, fake_device  # noqa: E402
 from tests.support.settings_search import focus_settings_search  # noqa: E402
@@ -33,14 +30,16 @@ async def main(serial: str | None = None) -> None:
     ):
         serial = await run.local.select_android(serial)
         device = await run.connect(serial, backend="local-android-adb")
-        async for credential in account.list_credentials(PACKAGE):
+        async for credential in CloudCredentials.list(PACKAGE):
             print(
                 f"{credential['package']}: {credential['name']} ({', '.join(credential['fields'])})"
             )
         # Clean up even if the save is applied but the response is lost.
         name = f"mobilerun-demo-{uuid4().hex}"
-        cleanup.push_async_callback(account.delete_credential, PACKAGE, name)
-        vault = await account.create_credential(
+        cleanup_vault = CloudCredentials(PACKAGE)
+        cleanup.push_async_callback(cleanup_vault.close)
+        cleanup.push_async_callback(cleanup_vault.delete, name)
+        vault = await CloudCredentials.create(
             PACKAGE, name, {"username": "demo-user"}, device=device
         )
         cleanup.push_async_callback(vault.close)

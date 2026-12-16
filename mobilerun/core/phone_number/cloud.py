@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
-from collections.abc import Awaitable, Generator
+from collections.abc import AsyncIterator, Awaitable, Callable, Generator
 from datetime import datetime, timezone
+from functools import partial
 from types import TracebackType
 from typing import Any, Self, TypeVar
 
@@ -15,7 +17,7 @@ from mobilerun_sdk.types.numbers.message_list_response import Item as HistoryMes
 from mobilerun_sdk.types.numbers.message_send_response import Data as SentMessage
 
 from mobilerun.clients.cloud.billing.checkout import PaymentFlow
-from mobilerun.clients.cloud.resources.numbers import Numbers
+from mobilerun.clients.cloud.resources.numbers import NumberCreateOptions, Numbers
 from mobilerun.clients.cloud.transport.client import AsyncMobilerun, use_cloud_client
 from mobilerun.clients.cloud.transport.error_mapper import CloudErrorMapper
 from mobilerun.config.settings import get_settings
@@ -25,14 +27,22 @@ from mobilerun.errors import (
     CloudError,
     ExtensionClosed,
     ExtensionNotSupported,
+    PaymentRequired,
+    PurchaseInProgress,
 )
 from mobilerun.errors.cloud import CloudAPIError, NumberAttachmentConflict
 from mobilerun.models import SmsMessage
 from mobilerun.models.checkout import (
+    AWAITING_PAYMENT_STATUSES,
+    CheckoutCallback,
     PaymentSnapshot,
 )
 from mobilerun.models.context import ContextItem
+from mobilerun.models.phone_number import NumberProduct
 from mobilerun.models.tool_call import ToolCallInfo
+from mobilerun.utils.checkout.presentation import CheckoutMode, checkout_callback
+from mobilerun.utils.cloud.errors import account_call, resource_recovery
+from mobilerun.utils.cloud.products import phone_number_product
 from mobilerun.utils.codes import extract_code, wait_for_code
 from mobilerun.utils.tools.dispatch import authorize_tool
 
@@ -353,3 +363,130 @@ class CloudPhoneNumber(PhoneNumber):
                 await self._detach(self._attached_device_id, lookup=False)
             self._device_id = None
             self._resource_closed = True
+
+    @classmethod
+    async def list(
+        cls, *, client: AsyncMobilerun | None = None
+    ) -> AsyncIterator[NumberProduct]:
+        """List account numbers across all pages without checkout details."""
+        for row in await account_call(Numbers(client=client).list()):
+            yield phone_number_product(row)
+
+    @classmethod
+    async def get(
+        cls, number_id: str, *, client: AsyncMobilerun | None = None
+    ) -> NumberProduct:
+        return phone_number_product(
+            (await account_call(Numbers(client=client).retrieve(number_id))).data
+        )
+
+    @classmethod
+    async def capacity(
+        cls, country: str, *, client: AsyncMobilerun | None = None
+    ) -> int:
+        data = (
+            await account_call(Numbers(client=client).capacity(country.strip().upper()))
+        ).data
+        return 0 if data.status == "not_included" else data.remaining
+
+    @classmethod
+    async def create(
+        cls,
+        country: str | None = None,
+        *,
+        billing_preference: str | None = None,
+        label: str | None = None,
+        name: str | None = None,
+        client: AsyncMobilerun | None = None,
+        checkout: CheckoutMode = "error",
+        payment_timeout: float = 600,
+        on_checkout: CheckoutCallback | None = None,
+        _on_created: Callable[[str], None] | None = None,
+    ) -> Self:
+        """Purchase and load a cloud number; this may incur charges."""
+        numbers = Numbers(client=client)
+        callback = checkout_callback(checkout, on_checkout)
+
+        async def state(number_id: str) -> PaymentSnapshot:
+            data = (await account_call(numbers.retrieve(number_id))).data
+            return PaymentSnapshot(data.state, data.checkout_url)
+
+        async def resume(number_id: str, timeout: float) -> Self:
+            with resource_recovery("phone number", lambda: number_id):
+                number = cls(number_id, client=client, name=name)
+                return await account_call(number.wait_until_paid(timeout))
+
+        params: NumberCreateOptions = {}
+        if country is not None:
+            params["country"] = country.strip().upper()
+        if label is not None:
+            params["label"] = label
+        resource_id: str | None = None
+        loop = asyncio.get_running_loop()
+        deadline = asyncio.timeout(None)
+
+        def remember(number_id: str) -> None:
+            nonlocal resource_id
+            resource_id = number_id
+            deadline.reschedule(loop.time() + payment_timeout)
+            if _on_created is not None:
+                _on_created(number_id)
+
+        try:
+            with resource_recovery("phone number", lambda: resource_id):
+                async with deadline:
+                    try:
+                        result = await account_call(
+                            numbers.create(
+                                billing_preference=billing_preference,
+                                on_checkout=callback,
+                                payment_timeout=payment_timeout,
+                                _on_created=remember,
+                                **params,
+                            )
+                        )
+                    except PurchaseInProgress as exc:
+                        if not exc.resource_id:
+                            raise
+                        number_id = resource_id = exc.resource_id
+                        # An existing purchase isn't owned by this call.
+                        deadline.reschedule(loop.time() + payment_timeout)
+                        if exc.checkout is None:
+                            initial = await state(number_id)
+                            if initial.status in AWAITING_PAYMENT_STATUSES:
+                                await PaymentFlow(
+                                    "phone number", number_id, partial(state, number_id)
+                                ).wait_for_payment(
+                                    initial,
+                                    resume=partial(resume, number_id),
+                                    on_checkout=callback,
+                                    timeout=payment_timeout,
+                                )
+                        elif callback is None:
+                            raise PaymentRequired(
+                                exc.checkout, partial(resume, number_id)
+                            ) from None
+                        else:
+                            outcome = callback(exc.checkout)
+                            if inspect.isawaitable(outcome):
+                                await outcome
+                    else:
+                        number_id = result.data.number_id
+                        if resource_id is None:
+                            remember(number_id)
+                    number = cls(number_id, client=client, name=name)
+                    return await account_call(number.wait_until_paid(payment_timeout))
+        except PaymentRequired as exc:
+            pending_checkout = exc.checkout
+
+        async def wait(timeout: float) -> Self:
+            number_id = pending_checkout.resource_id
+            if not number_id:
+                raise ValueError("Checkout is missing a number id")
+            return await resume(number_id, timeout)
+
+        raise PaymentRequired(pending_checkout, wait) from None
+
+    async def release(self) -> str:
+        """Explicitly release this resource; closing alone never releases it."""
+        return (await account_call(self._numbers.delete(self.id))).data.state

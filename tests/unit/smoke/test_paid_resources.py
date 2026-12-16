@@ -12,9 +12,9 @@ from mobilerun.cli.app import cli
 from mobilerun.clients.cloud.resources.mailboxes import Mailboxes
 from mobilerun.clients.cloud.resources.numbers import Numbers
 from mobilerun.clients.cloud.resources.proxies import Proxies
-from mobilerun.core.mailbox import create_mailbox
-from mobilerun.core.phone_number import create_number, get_number
-from mobilerun.core.proxy import create_connect_proxy
+from mobilerun.core.mailbox import CloudMailbox
+from mobilerun.core.phone_number import CloudPhoneNumber
+from mobilerun.core.proxy import CloudFixedProxy
 from mobilerun.errors import (
     CloudValidationError,
     IncludedCapacityUnavailable,
@@ -76,7 +76,7 @@ def test_unsupported_number_capacity_reason(cloud_key):
 def test_paid_mailbox_auto_lifecycle(created_resource):
     async def run():
         async with asyncio.timeout(150):
-            mailbox = await create_mailbox(payment_timeout=30)
+            mailbox = await CloudMailbox.create(payment_timeout=30)
             async with mailbox:
                 assert mailbox.address
 
@@ -96,7 +96,7 @@ def test_paid_number_included_lifecycle(created_resource):
                 )
                 pytest.skip("No number countries in stock")
             try:
-                number = await create_number(
+                number = await CloudPhoneNumber.create(
                     country, billing_preference="included_only", payment_timeout=30
                 )
             except IncludedCapacityUnavailable:
@@ -104,7 +104,7 @@ def test_paid_number_included_lifecycle(created_resource):
                     "Skipping included number: no included number capacity", flush=True
                 )
                 pytest.skip("No included number capacity; no rent fallback")
-            assert (await get_number(number.id)).id == number.id
+            assert (await CloudPhoneNumber.get(number.id)).id == number.id
 
     asyncio.run(run())
 
@@ -113,7 +113,7 @@ def test_paid_proxy_uppercase_country_lifecycle(created_resource):
     async def run():
         async with asyncio.timeout(150):
             try:
-                proxy = await create_connect_proxy("DE", payment_timeout=30)
+                proxy = await CloudFixedProxy.create("DE", payment_timeout=30)
             except PaymentRequired as exc:
                 assert exc.resource_id
             else:

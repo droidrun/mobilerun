@@ -22,9 +22,14 @@ from mobilerun.clients.cloud.transport.client import (
     core_session,
 )  # noqa: E402
 from mobilerun.config.settings import get_settings  # noqa: E402
-from mobilerun.core.credentials import DictCredentials, account  # noqa: E402
+from mobilerun.core.credentials import (
+    CloudCredentials,
+    DictCredentials,  # noqa: E402
+)
 from mobilerun.core.operator.cloud import CloudAgentOperator  # noqa: E402
-from mobilerun.core.proxy import create_rotating_proxy  # noqa: E402
+from mobilerun.core.proxy import CloudRotatingProxy
+
+# noqa: E402
 from mobilerun.core.runs import ActionRecording  # noqa: E402
 from mobilerun.macro import MacroOperator, build_macro  # noqa: E402
 from mobilerun.skills import list_skills  # noqa: E402
@@ -147,18 +152,22 @@ async def vault_demo() -> None:
     package = "ai.mobilerun.demo"
     name = f"demo-{uuid4().hex}"
     try:
-        provider = await account.create_credential(
+        provider = await CloudCredentials.create(
             package, name, {"password": "not-a-real-secret"}
         )
         await provider.close()
         # Step 2: list names without printing values.
         print(
             "vault names:",
-            [item["name"] async for item in account.list_credentials(package)],
+            [item["name"] async for item in CloudCredentials.list(package)],
         )
     finally:
         # Step 3: delete the throwaway credential even if listing fails.
-        await account.delete_credential(package, name)
+        cleanup = CloudCredentials(package)
+        try:
+            await cleanup.delete(name)
+        finally:
+            await cleanup.close()
     print("── vault demo: done ──")
 
 
@@ -203,7 +212,7 @@ async def new_cloud_device_demo(run: AsyncMobilerun) -> None:
     if NEW_CLOUD_DEVICE:
         # Step 1: the phone is automatically terminated when the context ends.
         settings = get_settings()
-        proxy = await create_rotating_proxy(settings.MOBILERUN_CLOUD_PROXY_COUNTRY)
+        proxy = await CloudRotatingProxy.create(settings.MOBILERUN_CLOUD_PROXY_COUNTRY)
         async with await run.create_cloud(
             plan="minute",
             keep=False,

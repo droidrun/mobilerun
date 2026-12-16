@@ -7,9 +7,27 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from mobilerun_core import ConnectProxyRef
 
-from mobilerun.core.proxy import CloudFixedProxy, account
+from mobilerun.clients.cloud.resources.proxies import Proxies
+from mobilerun.core.proxy import CloudFixedProxy
 from mobilerun.errors.cloud import PaymentRequired
 from mobilerun.models.checkout import Checkout
+
+
+def test_create_deadline_preserves_proxy_id_during_checkout(monkeypatch):
+    from mobilerun.clients.cloud.resources.proxies import Proxies
+
+    async def buy(self, *args, **kwargs):
+        kwargs["_on_created"]("pending-id")
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(Proxies, "buy", buy)
+
+    async def exercise():
+        with pytest.raises(TimeoutError, match="pending-id"):
+            async with asyncio.timeout(1):
+                await CloudFixedProxy.create("DE", payment_timeout=0.01)
+
+    asyncio.run(exercise())
 
 
 def test_purchase_checkout_resume_returns_product(
@@ -26,11 +44,11 @@ def test_purchase_checkout_resume_returns_product(
     )
     payment = AsyncMock(return_value=row)
     buy = AsyncMock(side_effect=PaymentRequired(checkout, payment))
-    monkeypatch.setattr(account.Proxies, "buy", buy)
+    monkeypatch.setattr(Proxies, "buy", buy)
 
     async def scenario() -> None:
         with pytest.raises(PaymentRequired) as caught:
-            await account.create_connect_proxy("de")
+            await CloudFixedProxy.create("de")
         assert caught.value.checkout is checkout
         product = await caught.value.wait_until_paid(timeout=10)
         assert isinstance(product, CloudFixedProxy)
@@ -64,7 +82,7 @@ def test_sdk_pending_purchase_without_callback_resumes() -> None:
 
     async def scenario() -> None:
         with pytest.raises(PaymentRequired) as caught:
-            await account.create_connect_proxy("de", client=sdk)
+            await CloudFixedProxy.create("de", client=sdk)
         assert caught.value.checkout.resource_id == "pending-id"
         product = await caught.value.wait_until_paid(timeout=10)
         assert product.as_device_proxy() == ConnectProxyRef("pending-id")

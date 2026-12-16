@@ -591,7 +591,15 @@ def test_proxy_replacement_requires_opt_in(monkeypatch, tty):
 @pytest.mark.parametrize("tty", [True, False])
 def test_confirmed_credential_delete_skips_field_selection(monkeypatch, tty):
     delete = AsyncMock()
-    monkeypatch.setattr(credentials.account, "delete_credential", delete)
+    monkeypatch.setattr(
+        credentials.CloudCredentials,
+        "delete",
+        lambda vault, *args: delete(vault.package, *args),
+    )
+    monkeypatch.setattr(
+        "mobilerun.core.credentials.cloud.cloud_client",
+        lambda: SimpleNamespace(close=AsyncMock()),
+    )
     monkeypatch.setattr(credentials, "is_interactive", lambda: tty)
     prompt = Mock(return_value=None)
     monkeypatch.setattr(credentials, "select_prompt", prompt)
@@ -786,7 +794,11 @@ def test_release_warns_and_yes_skips_confirmation(
     import mobilerun.cli.mailbox as group
 
     release = AsyncMock(return_value="cancel_scheduled")
-    monkeypatch.setattr(group, "delete_mailbox", release)
+    monkeypatch.setattr(
+        group.CloudMailbox,
+        "release",
+        lambda resource, _release=release: _release(resource.id),
+    )
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
     from mobilerun.cli.base import safety
 

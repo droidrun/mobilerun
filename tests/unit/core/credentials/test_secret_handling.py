@@ -83,8 +83,8 @@ def test_cloud_package_cached_and_login_key(monkeypatch):
     provider = CloudCredentials("com.app2")
 
     async def run():
-        assert len(await provider.list()) == 1
-        assert (await provider.list("com.app2"))[0]["name"] == "work"
+        assert len(await provider.list_metadata()) == 1
+        assert (await provider.list_metadata("com.app2"))[0]["name"] == "work"
         for package in (None, "com.app2"):
             for record in await provider._list_credentials(package):
                 assert record.fields == {"password": Secret("private-value")}
@@ -100,7 +100,6 @@ def test_cloud_package_cached_and_login_key(monkeypatch):
 
 def test_account_list_exposes_metadata_only_and_hides_empty_fields():
     async def run():
-        from mobilerun.core.credentials import account
 
         async def list_page(*, page):
             return SimpleNamespace(
@@ -121,7 +120,7 @@ def test_account_list_exposes_metadata_only_and_hides_empty_fields():
             )
 
         client = SimpleNamespace(credentials=SimpleNamespace(list=list_page))
-        assert [row async for row in account.list_credentials(client=client)] == [
+        assert [row async for row in CloudCredentials.list(client=client)] == [
             {"package": "app-1", "name": "work", "fields": ["password"]},
             {
                 "package": "app-2",

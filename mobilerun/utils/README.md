@@ -19,6 +19,7 @@ Standalone helpers for images, verification codes, timestamps and terminal check
 | [`recording/`](recording/README.md) | Task-local recording vetoes and attribution |
 | `screen/` | Typed observation projection and safe fingerprint generation and matching |
 | `checkout/`, `network/` | Checkout presentation and scoped transport log controls |
+| [`cloud/`](cloud/README.md) | Cloud resource error recovery and safe product projections |
 | `tools/` | Task-local dispatch authorization |
 | [`validation/`](validation/README.md) | Shared resource input validation |
 | `webhooks/urls.py` | Validate and canonicalize HTTPS webhook destinations |
@@ -27,6 +28,6 @@ Standalone helpers for images, verification codes, timestamps and terminal check
 Phone operations and native observations live in `mobilerun_core`. The
 framework's [screen helpers](../core/screen/) format observations for display.
 
-Cloud helpers live in [clients/cloud](../clients/cloud/README.md).
+Cloud request adapters live in [clients/cloud](../clients/cloud/README.md).
 
 **Depends on / used by:** Uses standard and third-party libraries; used across the framework.

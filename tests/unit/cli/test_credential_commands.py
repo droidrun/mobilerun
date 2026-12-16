@@ -33,19 +33,25 @@ def mock_vault_account(monkeypatch, store):
             yield item
 
     if hasattr(store, "list"):
-        monkeypatch.setattr(group.account, "list_credentials", list_credentials)
+        monkeypatch.setattr(group.CloudCredentials, "list", list_credentials)
     if hasattr(store, "save"):
 
         async def create_credential(*args):
             await store.save(*args)
             return SimpleNamespace(close=AsyncMock())
 
-        monkeypatch.setattr(group.account, "create_credential", create_credential)
+        monkeypatch.setattr(group.CloudCredentials, "create", create_credential)
     for action in ("update", "delete"):
-        if hasattr(store, action):
+        if method := getattr(store, action, None):
             monkeypatch.setattr(
-                group.account, f"{action}_credential", getattr(store, action)
+                group.CloudCredentials,
+                action,
+                lambda vault, *args, _method=method: _method(vault.package, *args),
             )
+    monkeypatch.setattr(
+        "mobilerun.core.credentials.cloud.cloud_client",
+        lambda: SimpleNamespace(close=AsyncMock()),
+    )
 
 
 def test_account_help_and_commands():
@@ -623,10 +629,10 @@ def test_local_file_create_save_preserve_and_restrict(tmp_path):
     asyncio.run(vault.save("other", "home", {"username": "user"}))
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
-    assert len(asyncio.run(FileCredentials(path).list())) == 2
+    assert len(asyncio.run(FileCredentials(path).list_metadata())) == 2
     asyncio.run(vault.update("app", "work", "password", "new"))
     asyncio.run(vault.delete("other", "home"))
-    assert asyncio.run(FileCredentials(path).list()) == [
+    assert asyncio.run(FileCredentials(path).list_metadata()) == [
         {"package": "app", "name": "work", "fields": ["password"]}
     ]
 
@@ -721,11 +727,11 @@ def test_local_flat_general_update_and_delete(tmp_path):
     path.chmod(0o600)
     store = FileCredentials(path)
     asyncio.run(store.update(None, "legacy", "password", "new"))
-    assert asyncio.run(store.list()) == [
+    assert asyncio.run(store.list_metadata()) == [
         {"package": None, "name": "legacy", "fields": ["password"]}
     ]
     asyncio.run(store.delete(None, "legacy"))
-    assert asyncio.run(store.list()) == []
+    assert asyncio.run(store.list_metadata()) == []
 
 
 def test_interactive_save_picks_store_package_fields_and_default(tmp_path, monkeypatch):
@@ -745,7 +751,7 @@ def test_interactive_save_picks_store_package_fields_and_default(tmp_path, monke
     result = CliRunner().invoke(cli, ["credentials", "save"])
     assert result.exit_code == 0, result.output
     assert "hidden" not in result.output
-    assert asyncio.run(FileCredentials(path).list()) == [
+    assert asyncio.run(FileCredentials(path).list_metadata()) == [
         {"package": "com.device.app", "name": "default", "fields": ["password"]}
     ]
 
@@ -833,7 +839,7 @@ def test_concurrent_file_saves_do_not_lose_entries(tmp_path, monkeypatch):
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         list(executor.map(save, range(2)))
-    assert len(asyncio.run(FileCredentials(path).list())) == 2
+    assert len(asyncio.run(FileCredentials(path).list_metadata())) == 2
 
 
 @pytest.mark.parametrize("private_temp", [False, True])

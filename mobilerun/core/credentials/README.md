@@ -42,7 +42,7 @@ shows the original package and name. A recorder with `extensions=[vault]`
 automatically records a packaged alias as the canonical
 `vault.type_secret` call with the `name` and `package` arguments for replay.
 
-Tool compilation is synchronous: for a cloud vault, `await vault.list()` first
+Tool compilation is synchronous: for a cloud vault, `await vault.list_metadata()` first
 to populate the cached inventory, then compile. Create a fresh provider after
 account writes to see the new inventory. A cloud task needs neither local tools nor a device on the
 vault: `cloud_task_inputs()` returns package/name references only.
@@ -51,19 +51,20 @@ Close the provider when finished.
 ## Cloud account operations
 
 ```python
-from mobilerun.core.credentials import account
+from mobilerun.core.credentials import CloudCredentials
 
-async for entry in account.list_credentials():
+async for entry in CloudCredentials.list():
     print(entry["package"], entry["name"], entry["fields"])
 ```
 
 Pass `package=` to list one package. Both forms return metadata only, omitting
-empty fields. `account.create_credential(package, credential_name, fields)`
+empty fields. `CloudCredentials.create(package, credential_name, fields)`
 saves the fields and returns a package-bound `CloudCredentials`. Close the
 provider when finished. Use
-`account.update_credential(package, name, field, value)` and
-`account.delete_credential(package, name, field=None)` for explicit writes.
-All account functions also accept `client=`; they never close a supplied client.
+`vault.update(name, field, value)` and
+`vault.delete(name, field=None)` for explicit writes.
+The constructor and class methods accept `client=` and never close a supplied
+client. Instance writes use the provider's client.
 
 Local files must be private (`chmod 600 credentials.yaml` on POSIX). Flat
 YAML/JSON dictionaries map a name to a password. Nested dictionaries map app
@@ -106,7 +107,6 @@ Anything your code reads from the screen yourself — screenshots, UI trees, ele
 | `base.py` | Metadata, atomic tool expansion and credential input |
 | `dict.py`, `env.py`, `file.py` | Local stores; files use atomic private writes |
 | `cloud.py` | Cached Cloud and 1Password vault entries and cloud-task references |
-| `account.py` | Account-level Cloud vault metadata and writes |
 
 See [credential models](../../models/credentials.py),
 [credential utilities](../../utils/credentials/README.md),

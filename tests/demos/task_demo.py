@@ -20,11 +20,9 @@ from mobilerun.clients.cloud.transport.client import (
     core_session,
 )  # noqa: E402
 from mobilerun.core.operator.cloud import CloudAgentOperator  # noqa: E402
-from mobilerun.core.proxy import (
-    create_connect_proxy,
-    create_rotating_proxy,
-    release_connect_proxy,
-)  # noqa: E402
+from mobilerun.core.proxy import CloudFixedProxy, CloudRotatingProxy
+
+# noqa: E402
 from tests.support.demo_cli import add_mode, run_live  # noqa: E402
 
 if TYPE_CHECKING:
@@ -57,9 +55,9 @@ async def main(yes: bool = False, plan: str | None = None) -> None:
     # Step 1: Reuse or buy a US proxy, then create a temporary cloud phone.
     purchased = False
     try:
-        proxy = await create_rotating_proxy("US")
+        proxy = await CloudRotatingProxy.create("US")
     except LookupError:
-        proxy = await create_connect_proxy("US")
+        proxy = await CloudFixedProxy.create("US")
         purchased = True
     try:
         async with (
@@ -106,7 +104,7 @@ async def main(yes: bool = False, plan: str | None = None) -> None:
     finally:
         # The phone closes first; release only capacity purchased by this demo.
         if purchased:
-            await release_connect_proxy(proxy.id)
+            await CloudFixedProxy(proxy.id).release()
     print("── cloud phone demo: done ──")
 
 

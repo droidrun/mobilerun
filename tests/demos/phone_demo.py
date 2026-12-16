@@ -17,12 +17,10 @@ from mobilerun_core import ConnectProxyRef  # noqa: E402
 from mobilerun.cli.devices.base.selection import open_client  # noqa: E402
 from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
 from mobilerun.config.settings import get_settings  # noqa: E402
-from mobilerun.core.phone_number import (  # noqa: E402
-    CloudPhoneNumber,
-    create_number,
-    release_number,
-)
-from mobilerun.core.proxy import create_rotating_proxy  # noqa: E402
+from mobilerun.core.phone_number import CloudPhoneNumber
+from mobilerun.core.proxy import CloudRotatingProxy
+
+# noqa: E402
 from mobilerun.errors import PaymentRequired, PurchaseInProgress  # noqa: E402
 from tests.support.demo_cli import add_mode, run_live  # noqa: E402
 
@@ -30,7 +28,7 @@ from tests.support.demo_cli import add_mode, run_live  # noqa: E402
 async def select_phone_proxy() -> ConnectProxyRef:
     """Use existing residential capacity; never purchase a proxy implicitly."""
     country = get_settings().MOBILERUN_CLOUD_PROXY_COUNTRY
-    proxy = await create_rotating_proxy(country)
+    proxy = await CloudRotatingProxy.create(country)
     return proxy.as_device_proxy()
 
 
@@ -70,7 +68,7 @@ async def main(args: argparse.Namespace) -> None:
 
     try:
         if number_id is None:
-            number = await create_number(
+            number = await CloudPhoneNumber.create(
                 args.country or "US",
                 billing_preference=None if number_plan == "auto" else number_plan,
                 checkout="print",
@@ -86,7 +84,7 @@ async def main(args: argparse.Namespace) -> None:
         return
     except BaseException:
         if created_id and not args.keep:
-            await release_number(created_id)
+            await CloudPhoneNumber(created_id).release()
         raise
     try:
         if not number.phone_number:
@@ -114,7 +112,7 @@ async def main(args: argparse.Namespace) -> None:
             await number.close()
         finally:
             if created_id and not args.keep:
-                await release_number(created_id)
+                await CloudPhoneNumber(created_id).release()
         if not created_id:
             print(f"Preserved existing number {number.id}; it may keep costing.")
         elif args.keep:

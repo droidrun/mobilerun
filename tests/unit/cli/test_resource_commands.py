@@ -15,25 +15,6 @@ from mobilerun.cli.mailbox import Mailbox
 from mobilerun.cli.phone_number import PhoneNumber
 
 
-@pytest.fixture
-def fake_resource_retrieval(monkeypatch):
-    data = NS(
-        id="resource-id",
-        phone_number=None,
-        address=None,
-        state="active",
-        status="active",
-    )
-    monkeypatch.setattr(
-        number_commands.Numbers, "retrieve", AsyncMock(return_value=NS(data=data))
-    )
-    monkeypatch.setattr(
-        mailbox_commands.Mailboxes,
-        "retrieve",
-        AsyncMock(return_value=NS(data=data)),
-    )
-
-
 @pytest.mark.parametrize(
     "group,module,constructor",
     [
@@ -42,15 +23,11 @@ def fake_resource_retrieval(monkeypatch):
     ],
     ids=["number", "mailbox"],
 )
-def test_cli_create_without_billing(
-    monkeypatch, fake_resource_retrieval, group, module, constructor
-):
+def test_cli_create_without_billing(monkeypatch, group, module, constructor):
     create = AsyncMock(
         return_value=NS(id="resource-id", address=None, phone_number=None)
     )
-    monkeypatch.setattr(
-        module, "create_mailbox" if group == "mailbox" else "create_number", create
-    )
+    monkeypatch.setattr(getattr(module, constructor), "create", create)
     args = [group, "create", "--yes"]
     result = CliRunner().invoke(cli, args)
     assert result.exit_code == 0, result.output
@@ -62,9 +39,6 @@ def test_cli_create_without_billing(
     "group,resource", [("number", PhoneNumber), ("mailbox", Mailbox)]
 )
 def test_cli_list_and_release(monkeypatch, group, resource):
-    module = (
-        number_commands.Numbers if group == "number" else mailbox_commands.Mailboxes
-    )
     item = NS(
         id="resource-id",
         address=None,
@@ -73,12 +47,24 @@ def test_cli_list_and_release(monkeypatch, group, resource):
         country_code=None,
         state="active",
     )
-    monkeypatch.setattr(module, "list", AsyncMock(return_value=[item]))
+
+    async def listing():
+        yield item
+
+    monkeypatch.setattr(resource, "list", listing)
     release = AsyncMock(return_value="cancel_scheduled")
     if group == "mailbox":
-        monkeypatch.setattr(mailbox_commands, "delete_mailbox", release)
+        monkeypatch.setattr(
+            mailbox_commands.CloudMailbox,
+            "release",
+            lambda resource, _release=release: _release(resource.id),
+        )
     else:
-        monkeypatch.setattr(number_commands, "release_number", release)
+        monkeypatch.setattr(
+            number_commands.CloudPhoneNumber,
+            "release",
+            lambda resource, _release=release: _release(resource.id),
+        )
     assert "resource-id" in CliRunner().invoke(cli, [group, "list"]).output
     assert (
         CliRunner().invoke(cli, [group, "release", "resource-id", "--yes"]).exit_code
@@ -119,7 +105,7 @@ def test_create_rejects_removed_billing_option(group):
     ],
 )
 def test_included_creation_prompts_about_included_capacity(
-    monkeypatch, group, module, name, fake_resource_retrieval
+    monkeypatch, group, module, name
 ):
     from mobilerun.cli.base import menu, safety
 
@@ -127,8 +113,8 @@ def test_included_creation_prompts_about_included_capacity(
         return_value=NS(id="resource-id", address=None, phone_number=None)
     )
     monkeypatch.setattr(
-        module,
-        "create_mailbox" if group == "mailbox" else "create_number",
+        getattr(module, name),
+        "create",
         lambda **kwargs: create(**kwargs),
     )
     monkeypatch.setattr(menu, "is_interactive", lambda: True)

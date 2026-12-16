@@ -14,9 +14,9 @@ from mobilerun_sdk.resources.mailboxes.mailboxes import AsyncMailboxesResource
 from mobilerun_sdk.resources.numbers.numbers import AsyncNumbersResource
 
 from mobilerun.config.settings import get_settings
-from mobilerun.core.mailbox import delete_mailbox
-from mobilerun.core.phone_number import release_number
-from mobilerun.core.proxy import release_connect_proxy
+from mobilerun.core.mailbox import CloudMailbox
+from mobilerun.core.phone_number import CloudPhoneNumber
+from mobilerun.core.proxy import CloudFixedProxy
 from mobilerun.errors import CloudResourceNotFound
 from tests.support.smoke_settings import CLOUD_ID, PROVIDER, SERIAL
 
@@ -85,16 +85,16 @@ def created_resource(monkeypatch, record_property, cloud_key):
     yield created
 
     async def cleanup():
-        release = {
-            "mailbox": delete_mailbox,
-            "number": release_number,
-            "proxy": release_connect_proxy,
+        resources = {
+            "mailbox": CloudMailbox,
+            "number": CloudPhoneNumber,
+            "proxy": CloudFixedProxy,
         }
         failures = []
         for kind, resource_id in reversed(created):
             try:
                 async with asyncio.timeout(60):
-                    await release[kind](resource_id)
+                    await resources[kind](resource_id).release()
             except CloudResourceNotFound:
                 pass
             except Exception as error:

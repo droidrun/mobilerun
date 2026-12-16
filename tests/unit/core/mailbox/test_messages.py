@@ -18,8 +18,8 @@ from mobilerun.cli.app import cli
 from mobilerun.clients.cloud.resources import numbers
 from mobilerun.clients.cloud.resources.mailboxes import Mailboxes
 from mobilerun.core.extensions import ToolInvocationError, compile_tools
-from mobilerun.core.mailbox import CloudMailbox, Mailbox, create_mailbox
-from mobilerun.core.phone_number import create_number, get_number
+from mobilerun.core.mailbox import CloudMailbox, Mailbox
+from mobilerun.core.phone_number import CloudPhoneNumber
 from mobilerun.errors import CloudAPIError, PaymentRequired, PurchaseInProgress
 from mobilerun.models.checkout import Checkout
 
@@ -64,12 +64,14 @@ def test_checkout_timeout_preserves_created_resource_for_retry(kind):
     async def run():
         with pytest.raises(TimeoutError, match="resource-1"):
             if kind == "mailbox":
-                await create_mailbox(client=client, on_checkout=timeout_checkout)
+                await CloudMailbox.create(client=client, on_checkout=timeout_checkout)
             else:
-                await create_number(client=client, on_checkout=timeout_checkout)
+                await CloudPhoneNumber.create(
+                    client=client, on_checkout=timeout_checkout
+                )
         if kind != "mailbox":
             assert (
-                await get_number("resource-1", client=client)
+                await CloudPhoneNumber.get("resource-1", client=client)
             ).phone_number == "+123"
 
     asyncio.run(run())
@@ -230,7 +232,7 @@ async def _payment_error(monkeypatch):
         AsyncMock(side_effect=PaymentRequired(checkout, AsyncMock())),
     )
     with pytest.raises(PaymentRequired) as caught:
-        await create_mailbox()
+        await CloudMailbox.create()
     return caught.value
 
 
@@ -360,7 +362,7 @@ def test_new_mailbox_waits_for_active_address(monkeypatch):
                 )
             ),
         )
-        box = await create_mailbox()
+        box = await CloudMailbox.create()
         assert box.address == "test@example.com"
 
     asyncio.run(run())
@@ -393,7 +395,7 @@ def test_number_resumes_existing_purchase_without_deleting(monkeypatch):
         delete = AsyncMock()
         monkeypatch.setattr(numbers.Numbers, "delete", delete)
         callback = AsyncMock()
-        number = await create_number(on_checkout=callback)
+        number = await CloudPhoneNumber.create(on_checkout=callback)
         assert number.id == "pending-id"
         callback.assert_awaited_once_with(checkout)
         delete.assert_not_awaited()
@@ -418,7 +420,7 @@ def test_resumed_number_timeout_does_not_delete(monkeypatch):
             await asyncio.sleep(1)
 
         with pytest.raises(TimeoutError):
-            await create_number(on_checkout=slow, payment_timeout=0.001)
+            await CloudPhoneNumber.create(on_checkout=slow, payment_timeout=0.001)
         delete.assert_not_awaited()
 
     asyncio.run(run())
@@ -438,7 +440,7 @@ def test_mailbox_readiness_timeout_preserves_resource(monkeypatch):
         delete = AsyncMock()
         monkeypatch.setattr(Mailboxes, "delete", delete)
         with pytest.raises(TimeoutError, match="mailbox"):
-            await create_mailbox(payment_timeout=0.001)
+            await CloudMailbox.create(payment_timeout=0.001)
         delete.assert_not_awaited()
 
     asyncio.run(run())
@@ -481,7 +483,7 @@ def test_sdk_shaped_mailbox_waits_then_reads_otp():
                 otp=AsyncMock(return_value=otp),
             )
         )
-        product = await create_mailbox(client=sdk, payment_timeout=1)
+        product = await CloudMailbox.create(client=sdk, payment_timeout=1)
         mailbox = await CloudMailbox(product.id, client=sdk)
         assert await mailbox.wait_for_code(timeout=1) == "012345"
 
@@ -501,7 +503,7 @@ def test_terminal_mailbox_does_not_wait(monkeypatch, status):
             Mailboxes, "retrieve", AsyncMock(return_value=SimpleNamespace(data=data))
         )
         with pytest.raises(CloudAPIError) as caught:
-            await create_mailbox(payment_timeout=1)
+            await CloudMailbox.create(payment_timeout=1)
         assert caught.value.code == "payment_failed"
         assert caught.value.status == status
 
@@ -535,7 +537,7 @@ def test_terminal_number_without_checkout_raises_payment_failure(monkeypatch):
         from mobilerun.errors import CloudAPIError
 
         with pytest.raises(CloudAPIError) as caught:
-            await create_number(checkout="print")
+            await CloudPhoneNumber.create(checkout="print")
         assert caught.value.code == "payment_failed"
 
     asyncio.run(run())
@@ -599,7 +601,7 @@ def test_cancelled_resume_does_not_delete(monkeypatch):
         monkeypatch.setattr(numbers.Numbers, "delete", delete)
         callback = AsyncMock(side_effect=asyncio.CancelledError())
         with pytest.raises(asyncio.CancelledError):
-            await create_number(on_checkout=callback)
+            await CloudPhoneNumber.create(on_checkout=callback)
         delete.assert_not_awaited()
 
     asyncio.run(run())

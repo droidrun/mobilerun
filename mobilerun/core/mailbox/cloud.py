@@ -1,19 +1,29 @@
 """A resource-bound cloud mailbox extension."""
 
 import asyncio
-from collections.abc import Generator
+from collections.abc import AsyncIterator, Callable, Generator
 from datetime import datetime, timezone
 from types import TracebackType
-from typing import Any, Self
+from typing import Any, Self, TypedDict
 
 from mobilerun.clients.cloud.resources.mailboxes import Mailboxes, MessageItem
 from mobilerun.clients.cloud.transport.client import AsyncMobilerun
 from mobilerun.core.extensions import function
 from mobilerun.core.mailbox.base import Mailbox
 from mobilerun.errors import ExtensionClosed
+from mobilerun.errors.cloud import CloudAPIError, PaymentRequired
+from mobilerun.models.checkout import AWAITING_PAYMENT_STATUSES, CheckoutCallback
 from mobilerun.models.context import ContextItem
+from mobilerun.models.mailbox import MailboxProduct
+from mobilerun.utils.checkout.presentation import CheckoutMode, checkout_callback
+from mobilerun.utils.cloud.errors import account_call, resource_recovery
+from mobilerun.utils.cloud.products import mailbox_product
 from mobilerun.utils.codes import wait_for_code
 from mobilerun.utils.timestamps import to_api_timestamp
+
+
+class _CreateParams(TypedDict, total=False):
+    label: str
 
 
 class CloudMailbox(Mailbox):
@@ -121,3 +131,115 @@ class CloudMailbox(Mailbox):
     async def on_close(self) -> None:
         async with self._lock:
             self._resource_closed = True
+
+    @classmethod
+    async def list(
+        cls, *, client: AsyncMobilerun | None = None
+    ) -> AsyncIterator[MailboxProduct]:
+        """Yield all account mailboxes."""
+        mailboxes = Mailboxes(client=client)
+        page = 1
+        while True:
+            result = await account_call(mailboxes.list_page(page))
+            for row in result.items:
+                yield mailbox_product(row)
+            if not result.pagination.has_next:
+                return
+            page += 1
+
+    @classmethod
+    async def get(
+        cls, mailbox_id: str, *, client: AsyncMobilerun | None = None
+    ) -> MailboxProduct:
+        return mailbox_product(
+            (await account_call(Mailboxes(client=client).retrieve(mailbox_id))).data
+        )
+
+    @classmethod
+    async def included_available(
+        cls, *, client: AsyncMobilerun | None = None
+    ) -> int | None:
+        """Return a capacity snapshot; None means unlimited."""
+        data = (await account_call(Mailboxes(client=client).capacity())).data
+        return 0 if data.status == "not_included" else data.remaining
+
+    @classmethod
+    async def create(
+        cls,
+        *,
+        client: AsyncMobilerun | None = None,
+        billing_preference: str | None = None,
+        label: str | None = None,
+        name: str | None = None,
+        checkout: CheckoutMode = "error",
+        payment_timeout: float = 600,
+        on_checkout: CheckoutCallback | None = None,
+        _on_created: Callable[[str], None] | None = None,
+    ) -> Self:
+        """Create a persistent mailbox; checkout and readiness share a post-create timeout."""
+        params: _CreateParams = {}
+        if label is not None:
+            params["label"] = label
+        mailboxes = Mailboxes(client=client)
+        callback = checkout_callback(checkout, on_checkout)
+
+        async def ready(mailbox_id: str) -> Self:
+            while True:
+                data = (await account_call(mailboxes.retrieve(mailbox_id))).data
+                if data.status == "active" and data.address:
+                    return cls._from_ready(
+                        mailbox_id, data.address, client=client, name=name
+                    )
+                if data.status not in {
+                    *AWAITING_PAYMENT_STATUSES,
+                    "active",
+                    "provisioning",
+                }:
+                    raise CloudAPIError(code="payment_failed", status=data.status)
+                await asyncio.sleep(1)
+
+        created_id: str | None = None
+
+        loop = asyncio.get_running_loop()
+        deadline = asyncio.timeout(None)
+
+        def remember(resource_id: str) -> None:
+            nonlocal created_id
+            created_id = resource_id
+            deadline.reschedule(loop.time() + payment_timeout)
+            if _on_created is not None:
+                _on_created(resource_id)
+
+        try:
+            with resource_recovery("mailbox", lambda: created_id):
+                async with deadline:
+                    result = await account_call(
+                        mailboxes.create(
+                            billing_preference=billing_preference,
+                            on_checkout=callback,
+                            payment_timeout=payment_timeout,
+                            _on_created=remember,
+                            **params,
+                        )
+                    )
+                    data = result.data
+                    if created_id is None:
+                        remember(data.id)
+                    if data.status == "active" and data.address:
+                        return cls._from_ready(
+                            data.id, data.address, client=client, name=name
+                        )
+                    return await ready(data.id)
+        except PaymentRequired as error:
+            pending_checkout = error.checkout
+
+        async def resume(timeout: float) -> Self:
+            with resource_recovery("mailbox", lambda: pending_checkout.resource_id):
+                async with asyncio.timeout(timeout):
+                    return await ready(pending_checkout.resource_id)
+
+        raise PaymentRequired(pending_checkout, resume) from None
+
+    async def release(self) -> str:
+        """Explicitly release this resource; closing alone never releases it."""
+        return (await account_call(self._mailboxes.delete(self.id))).data.status

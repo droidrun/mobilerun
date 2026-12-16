@@ -11,11 +11,10 @@ from mobilerun.cli.base.cleanup import cleanup
 from mobilerun.cli.base.menu import MenuGroup, PromptingArgument
 from mobilerun.cli.base.run import coro
 from mobilerun.cli.base.safety import confirm_paid_action, rental_billing
-from mobilerun.clients.cloud.resources.mailboxes import Mailboxes
 from mobilerun.clients.cloud.resources.numbers import BILLING_PREFERENCES
 from mobilerun.core.extensions import ToolInvocationError
+from mobilerun.core.mailbox import CloudMailbox
 from mobilerun.core.mailbox import CloudMailbox as Mailbox
-from mobilerun.core.mailbox import create_mailbox, delete_mailbox, included_available
 
 
 @click.group(cls=MenuGroup)
@@ -59,7 +58,7 @@ async def mailbox_messages(mailbox_id: str, as_json: bool) -> None:
 @click.option("--json", "as_json", is_flag=True)
 @coro
 async def mailbox_status(mailbox_id: str, as_json: bool) -> None:
-    data = (await Mailboxes().retrieve(mailbox_id)).data
+    data = await CloudMailbox.get(mailbox_id)
     entry = {"id": data.id, "status": data.status, "address": data.address}
     if as_json:
         click.echo(json.dumps(entry))
@@ -79,10 +78,9 @@ async def mailbox_status(mailbox_id: str, as_json: bool) -> None:
 @click.option("--json", "as_json", is_flag=True, help="Output JSON.")
 @coro
 async def mailbox_list(as_json: bool) -> None:
-    items = await Mailboxes().list()
     entries = [
         {"id": item.id, "address": item.address, "status": item.status}
-        for item in items
+        async for item in CloudMailbox.list()
     ]
     if as_json:
         click.echo(json.dumps(entries, ensure_ascii=False))
@@ -127,7 +125,7 @@ async def mailbox_create(
         billing=rental_billing(plan),
     )
     item = await complete_checkout(
-        create_mailbox(
+        CloudMailbox.create(
             billing_preference=plan,
             checkout="browser",
             payment_timeout=payment_timeout,
@@ -144,7 +142,7 @@ async def mailbox_create(
 @click.option("--json", "as_json", is_flag=True, help="Output JSON.")
 @coro
 async def mailbox_included(as_json: bool) -> None:
-    remaining = await included_available()
+    remaining = await CloudMailbox.included_available()
     if as_json:
         click.echo(json.dumps({"remaining": remaining}))
     else:
@@ -172,7 +170,7 @@ async def mailbox_release(
         noun="mailbox",
         yes=yes,
         as_json=as_json,
-        operation=delete_mailbox,
+        operation=lambda mailbox_id: CloudMailbox(mailbox_id).release(),
     )
 
 

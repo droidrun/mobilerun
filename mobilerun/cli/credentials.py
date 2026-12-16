@@ -20,7 +20,7 @@ from mobilerun.cli.base.prompts import (
 )
 from mobilerun.clients.cloud.resources.secrets import FieldType
 from mobilerun.config.settings import get_settings
-from mobilerun.core.credentials import account
+from mobilerun.core.credentials import CloudCredentials
 from mobilerun.core.credentials.file import FileCredentials
 from mobilerun.utils.paths import local_store_path
 
@@ -46,9 +46,9 @@ def _run(local_call, cloud_call, *args, local):
 
 def _entries(package=None, *, local):
     async def cloud_list(package):
-        return [item async for item in account.list_credentials(package)]
+        return [item async for item in CloudCredentials.list(package)]
 
-    return _run(FileCredentials.list, cloud_list, package, local=local)
+    return _run(FileCredentials.list_metadata, cloud_list, package, local=local)
 
 
 def _cancel():
@@ -289,7 +289,7 @@ def save(package, name, fields, json_file, local):
                 raise click.Abort()
 
     async def save_cloud(package, name, values):
-        provider = await account.create_credential(package, name, values)
+        provider = await CloudCredentials.create(package, name, values)
         await provider.close()
 
     _run(
@@ -319,9 +319,17 @@ def update(package, name, field, from_stdin, local):
         if from_stdin
         else click.prompt(field, hide_input=True)
     )
+
+    async def cloud_update(package, name, field, value):
+        vault = CloudCredentials(package)
+        try:
+            await vault.update(name, field, value)
+        finally:
+            await vault.close()
+
     _run(
         FileCredentials.update,
-        account.update_credential,
+        cloud_update,
         package,
         name,
         field,
@@ -362,9 +370,17 @@ def delete(package, name, field, yes, local):
                 f"Delete {name}{' field ' + field if field else ''}?", default=False
             ):
                 raise click.Abort()
+
+    async def cloud_delete(package, name, field):
+        vault = CloudCredentials(package)
+        try:
+            await vault.delete(name, field)
+        finally:
+            await vault.close()
+
     _run(
         FileCredentials.delete,
-        account.delete_credential,
+        cloud_delete,
         package,
         name,
         field,

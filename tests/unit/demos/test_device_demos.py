@@ -96,7 +96,7 @@ def test_intro_temporary_phone_uses_a_borrowed_proxy(monkeypatch, tmp_path):
     run = fake_run(monkeypatch, intro_demo, fake_device(driver=driver))
     proxy = SimpleNamespace(as_device_proxy=lambda: "proxy-reference")
     monkeypatch.setattr(
-        intro_demo, "create_rotating_proxy", AsyncMock(return_value=proxy)
+        intro_demo.CloudRotatingProxy, "create", AsyncMock(return_value=proxy)
     )
     monkeypatch.setattr(intro_demo, "NEW_CLOUD_DEVICE", True)
     asyncio.run(intro_demo.new_cloud_device_demo(run))
@@ -268,8 +268,8 @@ def test_decline_does_not_open_device_client(demo, monkeypatch):
     )
     if demo is task_demo:
         monkeypatch.setattr(
-            demo,
-            "create_rotating_proxy",
+            demo.CloudRotatingProxy,
+            "create",
             Mock(side_effect=AssertionError("unexpected proxy")),
         )
     monkeypatch.setattr("builtins.input", lambda _: "n")
@@ -282,7 +282,7 @@ def test_task_refuses_unterminable_plan(monkeypatch, plan):
     factory = Mock()
     monkeypatch.setattr(task_demo, "core_session", factory)
     proxy = Mock()
-    monkeypatch.setattr(task_demo, "create_rotating_proxy", proxy)
+    monkeypatch.setattr(task_demo.CloudRotatingProxy, "create", proxy)
     with pytest.raises(ValueError, match="--plan"):
         asyncio.run(task_demo.main(yes=True, plan=plan))
     factory.assert_not_called()
@@ -317,9 +317,13 @@ def test_task_passes_phone_to_operator_and_closes_proxy_last(
     release = AsyncMock(side_effect=close_proxy)
     if purchase:
         select.side_effect = LookupError("no capacity")
-    monkeypatch.setattr(task_demo, "create_rotating_proxy", select)
-    monkeypatch.setattr(task_demo, "create_connect_proxy", buy)
-    monkeypatch.setattr(task_demo, "release_connect_proxy", release)
+    monkeypatch.setattr(task_demo.CloudRotatingProxy, "create", select)
+    monkeypatch.setattr(task_demo.CloudFixedProxy, "create", buy)
+    monkeypatch.setattr(
+        task_demo.CloudFixedProxy,
+        "release",
+        lambda resource, _release=release: _release(resource.id),
+    )
     client = object()
     monkeypatch.setattr(task_demo, "cloud_client", lambda **_: nullcontext(client))
     operator = SimpleNamespace(
@@ -437,9 +441,17 @@ def setup_vault_demo(monkeypatch, *, initial="home", typed="demo-user", fail=Fal
         for item in await vault.list(package):
             yield item
 
-    monkeypatch.setattr(vault_demo.account, "list_credentials", list_credentials)
-    monkeypatch.setattr(vault_demo.account, "create_credential", vault.save)
-    monkeypatch.setattr(vault_demo.account, "delete_credential", vault.delete)
+    monkeypatch.setattr(vault_demo.CloudCredentials, "list", list_credentials)
+    monkeypatch.setattr(vault_demo.CloudCredentials, "create", vault.save)
+    monkeypatch.setattr(
+        vault_demo.CloudCredentials,
+        "delete",
+        lambda self, name: vault.delete(self.package, name),
+    )
+    monkeypatch.setattr(
+        "mobilerun.core.credentials.cloud.cloud_client",
+        lambda: SimpleNamespace(close=AsyncMock()),
+    )
     return vault, provider, device, driver, run
 
 

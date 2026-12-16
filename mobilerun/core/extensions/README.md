@@ -20,7 +20,7 @@ from mobilerun.core.credentials import CloudCredentials
 async with AsyncMobilerun(api_key="your-api-key", base_url="https://api.example/v1") as client:
     vault = CloudCredentials("com.example.app", client=client)
     try:
-        entries = await vault.list()
+        entries = await vault.list_metadata()
     finally:
         await vault.close()  # does not close client
 ```

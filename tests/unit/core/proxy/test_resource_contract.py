@@ -5,7 +5,8 @@ from unittest.mock import AsyncMock
 import pytest
 from mobilerun_core import ConnectProxyRef
 
-from mobilerun.core.proxy import CloudFixedProxy, CloudRotatingProxy, account
+from mobilerun.clients.cloud.resources.proxies import Proxies
+from mobilerun.core.proxy import CloudFixedProxy, CloudRotatingProxy
 from tests.support.devices import fake_device
 
 
@@ -13,8 +14,8 @@ from tests.support.devices import fake_device
 def test_resource_requires_ref_and_never_purchases(kind, monkeypatch):
     buy = AsyncMock()
     cancel = AsyncMock()
-    monkeypatch.setattr(account.Proxies, "buy", buy)
-    monkeypatch.setattr(account.Proxies, "cancel", cancel)
+    monkeypatch.setattr(Proxies, "buy", buy)
+    monkeypatch.setattr(Proxies, "cancel", cancel)
     with pytest.raises(TypeError):
         kind()
     with pytest.raises((ValueError, TypeError)):
@@ -42,11 +43,11 @@ def test_select_returns_bound_extension_and_forwards_client(monkeypatch):
             ref=ConnectProxyRef("id"), status="active", type="residential", country="de"
         )
 
-    monkeypatch.setattr(account, "list_connect_proxies", listing)
+    monkeypatch.setattr(CloudRotatingProxy, "list", listing)
 
     async def run():
         async with fake_device() as device:
-            proxy = await account.create_rotating_proxy(
+            proxy = await CloudRotatingProxy.create(
                 " DE ", client=client, device=device, name="rotation"
             )
             proxy.check_bind(device, native=False)
@@ -68,6 +69,6 @@ def test_select_raises_when_no_active_match(monkeypatch):
             country="de",
         )
 
-    monkeypatch.setattr(account, "list_connect_proxies", listing)
+    monkeypatch.setattr(CloudRotatingProxy, "list", listing)
     with pytest.raises(LookupError, match="No active residential"):
-        asyncio.run(account.create_rotating_proxy("de"))
+        asyncio.run(CloudRotatingProxy.create("de"))

@@ -13,7 +13,7 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from mobilerun.core.mailbox import create_mailbox, delete_mailbox
+from mobilerun.core.mailbox import CloudMailbox
 from mobilerun.errors import PaymentRequired
 from tests.support.demo_cli import add_mode, run_live
 
@@ -33,7 +33,7 @@ async def main(args: argparse.Namespace) -> None:
         created_id = resource_id
 
     try:
-        mailbox = await create_mailbox(
+        mailbox = await CloudMailbox.create(
             checkout="print",
             payment_timeout=args.payment_timeout,
             _on_created=remember_created,
@@ -44,7 +44,7 @@ async def main(args: argparse.Namespace) -> None:
         return
     except BaseException:
         if created_id and not args.keep:
-            await delete_mailbox(created_id)
+            await CloudMailbox(created_id).release()
         raise
     try:
         # Capture the start before displaying the address so fast messages count.
@@ -58,7 +58,7 @@ async def main(args: argparse.Namespace) -> None:
             await mailbox.close()
         finally:
             if created_id and not args.keep:
-                await delete_mailbox(created_id)
+                await CloudMailbox(created_id).release()
         if not created_id:
             print(f"Preserved existing mailbox {mailbox.id}.")
         elif not args.keep:

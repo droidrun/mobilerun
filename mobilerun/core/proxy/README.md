@@ -4,10 +4,10 @@ The framework chooses and buys proxy products. `mobilerun_core` validates,
 applies, and verifies proxy bindings on one phone. Nothing is adopted or
 applied automatically when a phone connects.
 
-Cloud proxy extensions and account functions accept a caller-owned
+Cloud proxy constructors and class methods accept a caller-owned
 [cloud client](../extensions/README.md#cloud-connections).
-The Connect extension handles make no account calls; use `client=` on account
-functions to select an account. Creation waits for the purchased proxy to activate.
+Use `client=` to select an account. Creation waits for a purchased proxy to
+activate. Explicit release uses the instance's client.
 
 Use `mobilerun.core.proxy.Proxy` to type code that reads proxy status. Fixed,
 rotating, and SOCKS5 products inherit the same status implementation.
@@ -37,12 +37,12 @@ factory accepts only Connect IDs for cloud creation.
 ```python
 from mobilerun_core import ConnectProxyRef, HttpProxy
 
-from mobilerun.core.proxy import CloudRotatingProxy, list_connect_proxies, create_rotating_proxy
+from mobilerun.core.proxy import CloudFixedProxy, CloudRotatingProxy
 
-async for entry in list_connect_proxies(included_only=True):
+async for entry in CloudFixedProxy.list(included_only=True):
     print(entry.ref.id, entry.status)  # no endpoint or credentials
 
-rotating = await create_rotating_proxy("de", device=phone)  # reuse, never buy
+rotating = await CloudRotatingProxy.create("de", device=phone)  # reuse, never buy
 existing = CloudRotatingProxy("proxy-id")  # borrowed, never released on close
 status = await phone.proxy_status()
 if status.connected and status.protocol == "socks5" and status.reference:
@@ -54,24 +54,29 @@ await local_android.set_proxy(HttpProxy("proxy.example", 8080))
 An unidentified active proxy has no reusable Connect reference.
 Country selection only reuses an active
 residential proxy; it does not request Smart IP or provision implicitly.
+Both Connect classes offer `list()`, `get(id)`, and `release()` on the handle.
+The Connect API has no fixed-versus-rotating flag: `CloudFixedProxy.list/get`
+cover the full catalogue, while `CloudRotatingProxy.list/get` only expose
+`residential` products. Those rows can appear in both views; `create()` on the
+rotating class only selects active capacity and never purchases it.
 `CloudSocks5Proxy.from_url(...)` accepts a SOCKS5 URL with optional percent-encoded
 userinfo; the resolved core value holds credentials as `Secret`.
 
-`create_connect_proxy(...)` **can incur charges**. If purchase raises
+`CloudFixedProxy.create(...)` **can incur charges**. If purchase raises
 `PaymentRequired`, `await error.wait_until_paid(...)` returns a `CloudFixedProxy` without
 another purchase. Extensions wrap existing IDs only, and closing an extension
 never releases the proxy or clears a phone. Use
-`release_connect_proxy(id)` for explicit release. Pass `proxy.as_device_proxy()`
+`proxy.release()` for explicit release. Pass `proxy.as_device_proxy()`
 to `device.set_proxy()` or `run.create_cloud()` to use the Connect reference.
 
 For raw SDK responses and individual catalogue pages, use the
-[bound Proxies adapter](../../clients/cloud/README.md). Prefer the account
-functions above when you only need product details without credentials.
+[bound Proxies adapter](../../clients/cloud/README.md). Prefer class catalogue
+methods when you only need product details without credentials.
 
 | File | Purpose |
 | --- | --- |
 | `base.py` | Core value conversion and three device tools |
-| `account.py` | Safe Connect catalogue, purchase, status and release |
+| `_connect.py` | Shared Connect catalogue reads, handle and explicit release |
 | `cloud_fixed.py`, `cloud_rotating.py` | Wrap existing Connect capacity |
 | `cloud_socks5.py` | Bring your own SOCKS5 endpoint |
 

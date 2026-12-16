@@ -124,8 +124,10 @@ class CredentialProvider(Extension):
             for item in await self._list_credentials(package)
         ]
 
-    @function
-    async def list(self, package: str | None = None) -> list[CredentialMetadata]:
+    @function(name="list")
+    async def list_metadata(
+        self, package: str | None = None
+    ) -> list[CredentialMetadata]:
         """List available credential names and fields without their values."""
         return await self._credential_metadata(package)
 

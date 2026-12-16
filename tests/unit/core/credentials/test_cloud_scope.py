@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 from mobilerun_core import Secret
 
-from mobilerun.core.credentials import CloudCredentials, account
+from mobilerun.core.credentials import CloudCredentials
 from mobilerun.errors.tools import ToolInvocationError
 from mobilerun.models.cloud_task import CloudCredentialReference
 
@@ -42,14 +42,14 @@ async def test_package_scope_applies_to_typing_listing_masking_and_task_referenc
     try:
         for package in ("app.two", "app-one"):
             with pytest.raises(ToolInvocationError) as wrong_list:
-                await vault.list(package)
+                await vault.list_metadata(package)
             assert wrong_list.value.code == "CredentialFieldNotFound"
             with pytest.raises(ToolInvocationError) as wrong:
                 await vault.type_secret("login", package=package)
             assert wrong.value.code == "CredentialFieldNotFound"
         package_read.assert_not_awaited()
 
-        assert await vault.list() == [
+        assert await vault.list_metadata() == [
             {
                 "package": "app.one",
                 "name": "login",
@@ -80,9 +80,7 @@ async def test_account_package_list_does_not_relabel_foreign_rows():
         )
     )
     client = NS(credentials=NS(packages=NS(list=package_read)))
-    assert [
-        row async for row in account.list_credentials("app.one", client=client)
-    ] == [
+    assert [row async for row in CloudCredentials.list("app.one", client=client)] == [
         {"package": "app.one", "name": "mine", "fields": []},
     ]
 
@@ -104,16 +102,16 @@ async def test_account_writes_leave_the_injected_client_open():
             )
         ),
     )
-    provider = await account.create_credential(
+    provider = await CloudCredentials.create(
         "app.one", "mine", {"password": "fake"}, client=client
     )
     assert isinstance(provider, CloudCredentials)
     assert provider.package == "app.one"
     await provider.close()
-    await account.update_credential(
-        "app.one", "mine", "password", "replacement", client=client
+    await CloudCredentials("app.one", client=client).update(
+        "mine", "password", "replacement"
     )
-    await account.delete_credential("app.one", "mine", client=client)
+    await CloudCredentials("app.one", client=client).delete("mine")
     create.assert_awaited_once()
     update.assert_awaited_once()
     delete.assert_awaited_once()

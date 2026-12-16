@@ -9,6 +9,7 @@ from uuid import uuid4
 import pytest
 from mobilerun_core import AsyncDevice, AsyncMobilerun
 
+from mobilerun.core.credentials import CloudCredentials
 from tests.support.smoke_settings import CLOUD_ID, SERIAL
 
 VALUE = "demo-user"
@@ -117,10 +118,9 @@ def test_cloud_wait(cloud_ready):
 
 @pytest.mark.smoke_cloud
 def test_cloud_credentials_list(cloud_ready):
-    from mobilerun.core.credentials import account
 
     async def run():
-        items = [item async for item in account.list_credentials()]
+        items = [item async for item in CloudCredentials.list()]
         if not items:
             pytest.skip("Cloud vault is empty")
         assert all(item["name"] and isinstance(item["package"], str) for item in items)
@@ -131,14 +131,14 @@ def test_cloud_credentials_list(cloud_ready):
 @pytest.mark.smoke_cloud
 def test_missing_vault_field_preserves_http_status(request):
     request.getfixturevalue("real_env")
-    from mobilerun.core.credentials import account
+
     from mobilerun.errors import CloudResourceNotFound
 
     async def run():
         value = uuid4().hex
         with pytest.raises(CloudResourceNotFound) as caught:
-            await account.update_credential(
-                "ai.mobilerun.smoke.test", uuid4().hex, "password", value
+            await CloudCredentials("ai.mobilerun.smoke.test").update(
+                uuid4().hex, "password", value
             )
         assert caught.value.status == 404
         assert value not in "".join(traceback.format_exception(caught.value))
@@ -149,18 +149,17 @@ def test_missing_vault_field_preserves_http_status(request):
 @pytest.mark.smoke_cloud
 def test_cloud_vault_write_and_cleanup(request, record_property):
     request.getfixturevalue("real_env")
-    from mobilerun.core.credentials import account
 
     async def run():
         package = "ai.mobilerun.smoke.test"
         name = f"smoke-{uuid4().hex}"
         record_property("created_vault_credential", f"{package}/{name}")
         try:
-            vault = await account.create_credential(
+            vault = await CloudCredentials.create(
                 package, name, {"password": "smoke-only-value"}
             )
             try:
-                items = await vault.list()
+                items = await vault.list_metadata()
             finally:
                 await vault.close()
             assert any(
@@ -169,27 +168,27 @@ def test_cloud_vault_write_and_cleanup(request, record_property):
                 and set(item["fields"]) == {"password"}
                 for item in items
             )
-            vault = await account.create_credential(
+            vault = await CloudCredentials.create(
                 package,
                 name,
                 {"password": "smoke-updated-value", "username": "smoke-user"},
             )
             await vault.close()
-            await account.update_credential(
-                package, name, "password", "smoke-final-value"
+            await CloudCredentials(package).update(
+                name, "password", "smoke-final-value"
             )
-            items = [item async for item in account.list_credentials(package)]
+            items = [item async for item in CloudCredentials.list(package)]
             item = next(item for item in items if item["name"] == name)
             assert set(item["fields"]) == {"password", "username"}
-            await account.delete_credential(package, name, "username")
-            items = [item async for item in account.list_credentials(package)]
+            await CloudCredentials(package).delete(name, "username")
+            items = [item async for item in CloudCredentials.list(package)]
             assert any(
                 item["name"] == name and set(item["fields"]) == {"password"}
                 for item in items
             )
         finally:
-            await account.delete_credential(package, name)
-            items = [item async for item in account.list_credentials(package)]
+            await CloudCredentials(package).delete(name)
+            items = [item async for item in CloudCredentials.list(package)]
             assert not any(item["name"] == name for item in items)
             record_property("deleted_vault_credential", f"{package}/{name}")
 

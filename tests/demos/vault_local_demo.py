@@ -28,7 +28,7 @@ async def main() -> None:
     async with core_session(hitl_gate=cli_hitl_gate(yes=True)) as run:
         vault = CloudCredentials(PACKAGE)
         try:
-            entries = await vault.list()
+            entries = await vault.list_metadata()
             entry = next(
                 (entry for entry in entries if entry["name"] == CREDENTIAL_NAME), None
             )

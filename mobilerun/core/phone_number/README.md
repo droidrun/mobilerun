@@ -4,25 +4,25 @@
 are explicit account operations. Purchases and SMS sends may incur charges.
 
 ```python
-from mobilerun.core.phone_number import create_number, release_number
+from mobilerun.core.phone_number import CloudPhoneNumber
 
 # May incur charges. Keep the ID to release the number explicitly.
-number = await create_number("US", billing_preference="included_only")
+number = await CloudPhoneNumber.create("US", billing_preference="included_only")
 try:
     async with number:
         await number.attach(phone)  # a mobilerun_core.AsyncDevice
         code = await number.wait_for_code(timeout=60)
 finally:
-    await release_number(number.id)
+    await number.release()
 ```
 
-`list_numbers()` is an async iterator over all account numbers. `get_number(id)`
+`CloudPhoneNumber.list()` is an async iterator over all account numbers. `CloudPhoneNumber.get(id)`
 returns a `NumberProduct`; these products exclude checkout URLs and credentials.
-`included_available(country)` returns a capacity snapshot, not a reservation.
+`CloudPhoneNumber.capacity(country)` returns a capacity snapshot, not a reservation.
 Each account operation accepts an optional borrowed `client`. Without one, the
 usual environment key or saved login is used.
 
-`create_number` accepts `billing_preference`, `label`, `checkout`,
+`CloudPhoneNumber.create` accepts `billing_preference`, `label`, `checkout`,
 `payment_timeout`, and `on_checkout`. A pending payment raises `PaymentRequired`
 with `wait_until_paid`; checkout callback, print and browser modes wait for
 payment. Creation and resumption return an active, loaded `CloudPhoneNumber`.
@@ -45,5 +45,4 @@ Python/CLI operation. Do not print or store verification codes.
 | --- | --- |
 | `base.py` | Number extension interface |
 | `cloud.py` | One number's attachment and SMS tools |
-| `account.py` | Account-level listing, purchase and release |
 | `__init__.py` | Public exports |

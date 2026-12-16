@@ -225,7 +225,7 @@ class CloudError(MobilerunError):
             "payment_failed": "Cloud resource payment failed.",
             "checkout_missing": "Cloud resource left payment state without a checkout URL.",
             "credentials_required": "No Mobilerun Cloud credentials. Run `mobilerun account login`, set MOBILERUN_API_KEY, or pass api_key= (cloud extensions: client=).",
-            "purchase_in_progress": "A purchase is already in progress. Complete checkout or manage it in the dashboard. For a known phone number ID, use await release_number(error.resource_id) to cancel it.",
+            "purchase_in_progress": "A purchase is already in progress. Complete checkout or manage it in the dashboard. For a known phone number ID, use await CloudPhoneNumber(error.resource_id).release() to cancel it.",
             "payment_required": "Payment required. Complete checkout using error.checkout.url. Then call await error.wait_until_paid().",
             "number_unready": "Number cannot become ready; check its status in the dashboard.",
             "proxy_disconnect": "The backend could not disconnect the proxy. Check the phone state or contact support; no retry was attempted.",
