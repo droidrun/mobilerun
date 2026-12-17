@@ -13,6 +13,9 @@ from mobilerun.cli.app import cli
 
 CORE_EXPORTS = {
     "Workspace": "workspace",
+    "CloudCredentials": "credentials.cloud",
+    "CloudMailbox": "mailbox.cloud",
+    "CloudPhoneNumber": "phone_number.cloud",
     "CloudFixedProxy": "proxy.cloud_fixed",
     "CloudRotatingProxy": "proxy.cloud_rotating",
     "CloudSocks5Proxy": "proxy.cloud_socks5",

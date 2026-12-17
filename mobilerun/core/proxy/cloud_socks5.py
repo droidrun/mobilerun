@@ -9,6 +9,8 @@ from mobilerun.core.proxy.base import Proxy
 
 
 class CloudSocks5Proxy(Proxy[Socks5Proxy]):
+    is_cloud = True
+
     def __init__(
         self,
         host: str,

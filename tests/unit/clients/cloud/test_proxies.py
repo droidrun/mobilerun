@@ -11,7 +11,7 @@ from mobilerun_sdk.types.connect.proxy_retrieve_response import ProxyRetrieveRes
 
 from mobilerun.clients.cloud.resources.proxies import Proxies
 from mobilerun.clients.cloud.transport import client as connection
-from mobilerun.core.proxy import list_connect_proxies
+from mobilerun.core.proxy import CloudFixedProxy
 
 
 def test_buy_returns_retrieved_active_proxy_after_payment():
@@ -84,7 +84,7 @@ def test_catalogue_forwards_filters_across_pages(
     )
 
     async def collect() -> None:
-        async for _ in list_connect_proxies(country="de", proxy_type="residential"):
+        async for _ in CloudFixedProxy.list(country="de", proxy_type="residential"):
             pytest.fail("The fake catalogue has no products")
 
     asyncio.run(collect())

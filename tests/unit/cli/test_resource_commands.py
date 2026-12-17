@@ -2,7 +2,7 @@
 
 import json
 from types import SimpleNamespace as NS
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import ANY, AsyncMock, Mock
 
 import click
 import pytest
@@ -15,25 +15,6 @@ from mobilerun.cli.mailbox import Mailbox
 from mobilerun.cli.phone_number import PhoneNumber
 
 
-@pytest.fixture
-def fake_resource_retrieval(monkeypatch):
-    data = NS(
-        id="resource-id",
-        phone_number=None,
-        address=None,
-        state="active",
-        status="active",
-    )
-    monkeypatch.setattr(
-        number_commands.Numbers, "retrieve", AsyncMock(return_value=NS(data=data))
-    )
-    monkeypatch.setattr(
-        mailbox_commands.Mailboxes,
-        "retrieve",
-        AsyncMock(return_value=NS(data=data)),
-    )
-
-
 @pytest.mark.parametrize(
     "group,module,constructor",
     [
@@ -42,26 +23,22 @@ def fake_resource_retrieval(monkeypatch):
     ],
     ids=["number", "mailbox"],
 )
-def test_cli_create_without_billing(
-    monkeypatch, fake_resource_retrieval, group, module, constructor
-):
-    create = AsyncMock(return_value=NS(id="resource-id"))
-    monkeypatch.setattr(module, constructor, create)
+def test_cli_create_without_billing(monkeypatch, group, module, constructor):
+    create = AsyncMock(
+        return_value=NS(id="resource-id", address=None, phone_number=None)
+    )
+    monkeypatch.setattr(getattr(module, constructor), "create", create)
     args = [group, "create", "--yes"]
     result = CliRunner().invoke(cli, args)
     assert result.exit_code == 0, result.output
     assert f"Created {group} resource-id" in result.stdout
     assert "billing" not in create.await_args.kwargs
-    assert create.await_args.kwargs["keep"] is True
 
 
 @pytest.mark.parametrize(
     "group,resource", [("number", PhoneNumber), ("mailbox", Mailbox)]
 )
 def test_cli_list_and_release(monkeypatch, group, resource):
-    module = (
-        number_commands.Numbers if group == "number" else mailbox_commands.Mailboxes
-    )
     item = NS(
         id="resource-id",
         address=None,
@@ -70,11 +47,24 @@ def test_cli_list_and_release(monkeypatch, group, resource):
         country_code=None,
         state="active",
     )
-    monkeypatch.setattr(module, "list", AsyncMock(return_value=[item]))
-    release = AsyncMock(
-        return_value=NS(data=NS(state="cancel_scheduled", status="cancel_scheduled"))
-    )
-    monkeypatch.setattr(resource, "release", release)
+
+    async def listing():
+        yield item
+
+    monkeypatch.setattr(resource, "list", listing)
+    release = AsyncMock(return_value="cancel_scheduled")
+    if group == "mailbox":
+        monkeypatch.setattr(
+            mailbox_commands.CloudMailbox,
+            "release",
+            lambda resource, _release=release: _release(resource.id),
+        )
+    else:
+        monkeypatch.setattr(
+            number_commands.CloudPhoneNumber,
+            "release",
+            lambda resource, _release=release: _release(resource.id),
+        )
     assert "resource-id" in CliRunner().invoke(cli, [group, "list"]).output
     assert (
         CliRunner().invoke(cli, [group, "release", "resource-id", "--yes"]).exit_code
@@ -115,12 +105,18 @@ def test_create_rejects_removed_billing_option(group):
     ],
 )
 def test_included_creation_prompts_about_included_capacity(
-    monkeypatch, group, module, name, fake_resource_retrieval
+    monkeypatch, group, module, name
 ):
     from mobilerun.cli.base import menu, safety
 
-    create = AsyncMock(return_value=NS(id="resource-id"))
-    monkeypatch.setattr(module, name, lambda **kwargs: create(**kwargs))
+    create = AsyncMock(
+        return_value=NS(id="resource-id", address=None, phone_number=None)
+    )
+    monkeypatch.setattr(
+        getattr(module, name),
+        "create",
+        lambda **kwargs: create(**kwargs),
+    )
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
     monkeypatch.setattr(safety, "can_prompt", lambda _: True)
     prompt = AsyncMock(return_value=True)
@@ -322,5 +318,5 @@ def test_proxy_create_omits_credentials(monkeypatch):
         checkout="browser",
         payment_timeout=600,
         on_checkout=None,
-        _on_created=None,
+        _on_created=ANY,
     )

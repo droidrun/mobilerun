@@ -4,6 +4,13 @@ List credential metadata, type a stored value into a focused field, or pass
 vault references to a cloud task. Providers borrow an optional core
 `AsyncDevice`; they never connect to or close it.
 
+`CloudCredentials(package, *, client=None, device=None, name=None)` uses one
+existing vault package. Pass that exact package when typing, or omit `package=`.
+Listing or typing with another package (including an alternate spelling) reports
+not found without making a vault request. The provider
+borrows a [cloud client](../extensions/README.md#cloud-connections) if supplied;
+otherwise it opens and closes its own client using the environment key or saved login.
+
 Use `mobilerun.core.credentials.CredentialProvider` to type code that lists
 metadata or requests credential typing. The base provider starts with an
 empty inventory; it does not require subclasses to implement private methods
@@ -35,12 +42,32 @@ shows the original package and name. A recorder with `extensions=[vault]`
 automatically records a packaged alias as the canonical
 `vault.type_secret` call with the `name` and `package` arguments for replay.
 
-Tool compilation is synchronous: for a cloud vault, `await vault.list()` first
-to populate the cached inventory, then compile. Re-list and recompile after
-mutating the vault. A cloud task needs neither local tools nor a device on the
+Tool compilation is synchronous: for a cloud vault, `await vault.list_metadata()` first
+to populate the cached inventory, then compile. Create a fresh provider after
+account writes to see the new inventory. A cloud task needs neither local tools nor a device on the
 vault: `cloud_task_inputs()` returns package/name references only.
-`CloudCredentials` owns its SDK client; the bound `Vault` adapter borrows it
-for requests. Close the provider when finished.
+Close the provider when finished.
+
+## Cloud account operations
+
+```python
+from mobilerun.core.credentials import CloudCredentials
+
+async for entry in CloudCredentials.list():
+    print(entry["package"], entry["name"], entry["fields"])
+```
+
+Pass `package=` to list one package. Both forms return metadata only, omitting
+empty fields. `CloudCredentials.get(package, credential_name)` returns one
+credential's metadata, or raises `CloudResourceNotFound` if it is missing.
+`CloudCredentials.included_available()` returns `None` (unlimited): the vault
+has no plan quota or capacity endpoint. `CloudCredentials.create(package, credential_name, fields)`
+saves the fields and returns a package-bound `CloudCredentials`. Close the
+provider when finished. Use
+`vault.update(name, field, value)` and
+`vault.delete(name, field=None)` for explicit writes.
+The constructor and class methods accept `client=` and never close a supplied
+client. Instance writes use the provider's client.
 
 Local files must be private (`chmod 600 credentials.yaml` on POSIX). Flat
 YAML/JSON dictionaries map a name to a password. Nested dictionaries map app

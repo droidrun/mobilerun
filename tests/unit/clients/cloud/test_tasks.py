@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from mobilerun_core import AsyncDevice, DeviceDescriptor
+from mobilerun_core import AsyncDevice, DeviceDescriptor, Secret
 from mobilerun_sdk import APIStatusError, APITimeoutError, AsyncMobilerun
 from pydantic import BaseModel
 
@@ -644,10 +644,10 @@ def test_local_credentials_rejected_before_any_api(monkeypatch, cloud_phone):
     read = AsyncMock(side_effect=AssertionError("must not read vault"))
     execute = AsyncMock()
     monkeypatch.setattr(TaskResource, "run", execute)
-    monkeypatch.setattr(cloud_vault.Vault, "list", read)
+    monkeypatch.setattr(cloud_vault.Vault, "list_package", read)
 
     async def run():
-        vault = CloudCredentials(api_key="test")
+        vault = CloudCredentials("com.example", client=SimpleNamespace())
         try:
             operator = CloudAgentOperator(
                 client=cast(AsyncMobilerun, SimpleNamespace()),
@@ -666,19 +666,23 @@ def test_local_credentials_rejected_before_any_api(monkeypatch, cloud_phone):
 
 
 def test_vault_passes_only_references(monkeypatch, cloud_phone):
+    from mobilerun.models.credentials import VaultEntry, VaultField
+
     items = [
-        SimpleNamespace(
+        VaultEntry(
             package_name="com.example",
             credential_name="login",
-            fields=[SimpleNamespace(field_type="password", value="never-send")],
+            fields=[VaultField(field_type="password", value=Secret("never-send"))],
         )
     ]
-    monkeypatch.setattr(cloud_vault.Vault, "list", AsyncMock(return_value=items))
+    monkeypatch.setattr(
+        cloud_vault.Vault, "list_package", AsyncMock(return_value=items)
+    )
     execute = AsyncMock(return_value=SimpleNamespace(id="task-1"))
     monkeypatch.setattr(TaskResource, "run", execute)
 
     async def run():
-        vault = CloudCredentials(api_key="test")
+        vault = CloudCredentials("com.example", client=SimpleNamespace())
         try:
             operator = CloudAgentOperator(
                 client=cast(AsyncMobilerun, SimpleNamespace(tasks=Tasks())),

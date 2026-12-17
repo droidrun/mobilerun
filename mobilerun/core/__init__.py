@@ -4,6 +4,9 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from mobilerun.core.credentials import CloudCredentials
+    from mobilerun.core.mailbox import CloudMailbox
+    from mobilerun.core.phone_number import CloudPhoneNumber
     from mobilerun.core.proxy import (
         CloudFixedProxy,
         CloudRotatingProxy,
@@ -13,6 +16,9 @@ if TYPE_CHECKING:
 
 __all__ = [
     "Workspace",
+    "CloudCredentials",
+    "CloudMailbox",
+    "CloudPhoneNumber",
     "CloudFixedProxy",
     "CloudRotatingProxy",
     "CloudSocks5Proxy",
@@ -21,7 +27,12 @@ __all__ = [
 
 _EXPORT_MODULES = {
     "Workspace": "mobilerun.core.workspace",
-    **{name: "mobilerun.core.proxy" for name in __all__ if name != "Workspace"},
+    "CloudCredentials": "mobilerun.core.credentials",
+    "CloudMailbox": "mobilerun.core.mailbox",
+    "CloudPhoneNumber": "mobilerun.core.phone_number",
+    "CloudFixedProxy": "mobilerun.core.proxy",
+    "CloudRotatingProxy": "mobilerun.core.proxy",
+    "CloudSocks5Proxy": "mobilerun.core.proxy",
 }
 
 

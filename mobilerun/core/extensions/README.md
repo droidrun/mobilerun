@@ -1,5 +1,41 @@
 # Extensions
 
+Extensions provide reusable tools and context for operators.
+
+`is_cloud` indicates eligibility for hosted Mobilerun scripts. `cloud_native`
+indicates whether an extension can be passed to `CloudAgentOperator`. Both default
+to `False` and are independent: `CloudMailbox.is_cloud` is `True`, while
+`CloudMailbox.cloud_native` is `False`.
+
+## Cloud connections
+
+Cloud mailbox, phone number, credential and proxy extensions accept one optional
+connection argument, `client`. For an explicit account, create and close the
+client yourself:
+
+```python
+from mobilerun_sdk import AsyncMobilerun
+from mobilerun.core.credentials import CloudCredentials
+
+async with AsyncMobilerun(api_key="your-api-key", base_url="https://api.example/v1") as client:
+    vault = CloudCredentials("com.example.app", client=client)
+    try:
+        entries = await vault.list_metadata()
+    finally:
+        await vault.close()  # does not close client
+```
+
+Without `client`, cloud extensions resolve `MOBILERUN_API_KEY` first, then the
+saved account login, and close clients they create. Configure their default
+URL with `MOBILERUN_CLOUD_BASE_URL`.
+
+Each cloud handle refers to one existing resource (or one vault package).
+List, purchase and release resources explicitly in the family's `account`
+module. Closing a handle does not release the resource.
+
+A `mobilerun_sdk.AsyncMobilerun` client you build yourself does not read `MOBILERUN_CLOUD_BASE_URL` or
+the saved login. Pass `api_key=` and `base_url=` to it explicitly.
+
 ## Build and record an extension
 
 ```python

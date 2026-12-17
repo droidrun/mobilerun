@@ -36,7 +36,7 @@ async def replay(device: AsyncDevice) -> None:
     )
     print("Stored demo login in DictCredentials (in memory).")
     try:
-        for entry in await vault.list():
+        for entry in await vault.list_metadata():
             print(f"Loaded {entry['name']}: {', '.join(entry['fields'])}")
         steps = load_macro(MACRO_PATH)
         print("Loaded prerecorded Amazon credential macro.")

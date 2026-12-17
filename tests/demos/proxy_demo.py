@@ -22,11 +22,7 @@ from mobilerun_core import (
 
 from mobilerun.cli.devices.base.selection import open_client  # noqa: E402
 from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
-from mobilerun.core.proxy import (  # noqa: E402
-    CloudFixedProxy,
-    CloudRotatingProxy,
-    list_connect_proxies,
-)
+from mobilerun.core.proxy import CloudFixedProxy
 from tests.support.demo_cli import add_mode, choose_cloud, run_live  # noqa: E402
 
 
@@ -92,7 +88,7 @@ async def switch_proxy(phone: AsyncDevice, args: argparse.Namespace) -> int:
     print(
         f"{args.name}: current proxy {old} ({'connected' if status.connected else 'disconnected'})"
     )
-    items = [item async for item in list_connect_proxies()]
+    items = [item async for item in CloudFixedProxy.list()]
     for item in items:
         print(f"  {item.ref.id}: {item.name} ({item.country}, {item.status})")
     if status.connected and status.reference is None:
@@ -138,7 +134,7 @@ async def switch_proxy(phone: AsyncDevice, args: argparse.Namespace) -> int:
         return 1
 
     previous = CloudFixedProxy(ConnectProxyRef(status.reference), device=phone)
-    purchased = await CloudRotatingProxy(country=args.country, device=phone)
+    purchased = await CloudFixedProxy.create(args.country, device=phone)
     try:
         await purchased.apply(replace=True)
         print(
@@ -154,7 +150,7 @@ async def switch_proxy(phone: AsyncDevice, args: argparse.Namespace) -> int:
                 raise ProxyOperationError(
                     "Cannot confirm that the purchased proxy is detached"
                 )
-            await purchased.close()
+            await CloudFixedProxy(purchased.id).release()
             print(f"Released proxy {purchased.id}.")
         except (Exception, asyncio.CancelledError):
             print(

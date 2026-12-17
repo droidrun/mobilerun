@@ -17,7 +17,7 @@ from mobilerun_sdk.types.mailbox_create_response import MailboxCreateResponse
 from mobilerun_sdk.types.mailbox_delete_response import (
     MailboxDeleteResponse as MailboxDeleteResponse,
 )
-from mobilerun_sdk.types.mailbox_list_response import Item
+from mobilerun_sdk.types.mailbox_list_response import Item, MailboxListResponse
 from mobilerun_sdk.types.mailbox_otp_params import MailboxOtpParams
 from mobilerun_sdk.types.mailbox_otp_response import MailboxOtpResponse
 from mobilerun_sdk.types.mailbox_retrieve_response import MailboxRetrieveResponse
@@ -122,14 +122,18 @@ class Mailboxes(CloudResource):
 
     async def list(self) -> builtins.list[Item]:
         """List every mailbox page."""
+        items, page = [], 1
+        while True:
+            response = await self.list_page(page)
+            items.extend(response.items)
+            if not response.pagination.has_next:
+                return items
+            page += 1
+
+    async def list_page(self, page: int) -> MailboxListResponse:
+        """Read one page without retaining the client across pages."""
         async with self._request("Mailboxes.list") as sdk:
-            items, page = [], 1
-            while True:
-                response = await sdk.mailboxes.list(page=page, page_size=100)
-                items.extend(response.items)
-                if not response.pagination.has_next:
-                    return items
-                page += 1
+            return await sdk.mailboxes.list(page=page, page_size=100)
 
     async def retrieve(self, mailbox_id: str) -> MailboxRetrieveResponse:
         """Retrieve a mailbox."""
