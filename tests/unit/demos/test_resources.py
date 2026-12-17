@@ -4,7 +4,7 @@ import asyncio
 from argparse import Namespace
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from mobilerun_core import ConnectProxyRef, ProxyOperationError, ProxyStatus
@@ -20,7 +20,9 @@ def test_payment_checkout_is_printed(monkeypatch, capsys):
     error = PaymentRequired(
         Checkout("https://checkout.test", None, "mailbox", "id"), AsyncMock()
     )
-    monkeypatch.setattr(mailbox_demo, "CloudMailbox", AsyncMock(side_effect=error))
+    monkeypatch.setattr(
+        mailbox_demo.CloudMailbox, "create", AsyncMock(side_effect=error)
+    )
     asyncio.run(
         mailbox_demo.main(
             Namespace(payment_timeout=600, yes=True, keep=False, timeout=1)
@@ -31,7 +33,7 @@ def test_payment_checkout_is_printed(monkeypatch, capsys):
 
 def test_declines_before_creating(monkeypatch):
     create = AsyncMock()
-    monkeypatch.setattr(mailbox_demo, "CloudMailbox", create)
+    monkeypatch.setattr(mailbox_demo.CloudMailbox, "create", create)
     monkeypatch.setattr("builtins.input", lambda prompt: "n")
     asyncio.run(
         mailbox_demo.main(
@@ -48,7 +50,10 @@ def test_confirmation_accepts_y(monkeypatch, capsys):
         wait_for_code=AsyncMock(return_value="1234"),
         close=AsyncMock(),
     )
-    monkeypatch.setattr(mailbox_demo, "CloudMailbox", AsyncMock(return_value=mailbox))
+    monkeypatch.setattr(
+        mailbox_demo.CloudMailbox, "create", AsyncMock(return_value=mailbox)
+    )
+    monkeypatch.setattr(mailbox_demo.CloudMailbox, "release", AsyncMock())
 
     def confirm(prompt):
         print(prompt)
@@ -71,19 +76,84 @@ def test_yes_receives_code_and_releases(monkeypatch, capsys):
         wait_for_code=AsyncMock(return_value="123456"),
         close=AsyncMock(),
     )
-    create = AsyncMock(return_value=mailbox)
-    monkeypatch.setattr(mailbox_demo, "CloudMailbox", create)
+
+    def create_mailbox(*, _on_created, **kwargs):
+        _on_created(mailbox.id)
+        return mailbox
+
+    create = AsyncMock(side_effect=create_mailbox)
+    monkeypatch.setattr(mailbox_demo.CloudMailbox, "create", create)
+    monkeypatch.setattr(mailbox_demo.CloudMailbox, "release", AsyncMock())
     asyncio.run(
         mailbox_demo.main(
             Namespace(payment_timeout=600, yes=True, keep=False, timeout=25)
         )
     )
-    create.assert_called_once_with(keep=False, checkout="print", payment_timeout=600)
+    assert create.await_args.kwargs["checkout"] == "print"
+    assert create.await_args.kwargs["payment_timeout"] == 600
     assert mailbox.wait_for_code.await_args.kwargs["timeout"] == 25
     mailbox.close.assert_awaited_once()
     output = capsys.readouterr().out
     assert "test@example.com" in output and "123456" in output
     assert "Released mailbox box-1." in output
+
+
+def test_mailbox_demo_does_not_release_a_resumed_purchase(monkeypatch):
+    mailbox = SimpleNamespace(
+        id="pending",
+        address="buyer@example.test",
+        wait_for_code=AsyncMock(),
+        close=AsyncMock(),
+    )
+    monkeypatch.setattr(
+        mailbox_demo.CloudMailbox, "create", AsyncMock(return_value=mailbox)
+    )
+    delete = AsyncMock()
+    monkeypatch.setattr(
+        mailbox_demo.CloudMailbox,
+        "release",
+        lambda resource, _release=delete: _release(resource.id),
+    )
+    asyncio.run(
+        mailbox_demo.main(
+            Namespace(payment_timeout=600, yes=True, keep=False, timeout=1)
+        )
+    )
+    delete.assert_not_awaited()
+
+
+@pytest.mark.parametrize("keep", [False, True])
+@pytest.mark.parametrize("family", ["mailbox", "number"])
+def test_demo_cleans_up_known_id_after_purchase_timeout(monkeypatch, keep, family):
+    async def timeout(*args, _on_created, **kwargs):
+        _on_created("created-id")
+        raise TimeoutError("checkout")
+
+    release = AsyncMock()
+    if family == "mailbox":
+        monkeypatch.setattr(mailbox_demo.CloudMailbox, "create", timeout)
+        monkeypatch.setattr(
+            mailbox_demo.CloudMailbox,
+            "release",
+            lambda resource, _release=release: _release(resource.id),
+        )
+        run = mailbox_demo.main(
+            Namespace(payment_timeout=5, yes=True, keep=keep, timeout=1)
+        )
+    else:
+        monkeypatch.setattr(phone_demo.CloudPhoneNumber, "create", timeout)
+        monkeypatch.setattr(
+            phone_demo.CloudPhoneNumber,
+            "release",
+            lambda resource, _release=release: _release(resource.id),
+        )
+        run = phone_demo.main(phone_args(keep=keep))
+    with pytest.raises(TimeoutError, match="checkout"):
+        asyncio.run(run)
+    if keep:
+        release.assert_not_awaited()
+    else:
+        release.assert_awaited_once_with("created-id")
 
 
 def test_timeout_still_releases(monkeypatch):
@@ -93,7 +163,10 @@ def test_timeout_still_releases(monkeypatch):
         wait_for_code=AsyncMock(side_effect=TimeoutError),
         close=AsyncMock(),
     )
-    monkeypatch.setattr(mailbox_demo, "CloudMailbox", AsyncMock(return_value=mailbox))
+    monkeypatch.setattr(
+        mailbox_demo.CloudMailbox, "create", AsyncMock(return_value=mailbox)
+    )
+    monkeypatch.setattr(mailbox_demo.CloudMailbox, "release", AsyncMock())
     with pytest.raises(TimeoutError):
         asyncio.run(
             mailbox_demo.main(
@@ -107,16 +180,30 @@ def test_timeout_still_releases(monkeypatch):
 def test_mailbox_without_phone_polls_then_honors_keep(monkeypatch, capsys, keep):
     from mobilerun.core.mailbox import cloud
 
-    create = AsyncMock(
-        return_value=SimpleNamespace(
+    async def create(self, *, _on_created, **kwargs):
+        _on_created("box-1")
+        return SimpleNamespace(
             data=SimpleNamespace(
                 id="box-1", address="test@example.com", status="active"
             )
         )
-    )
+
     fetch = AsyncMock(return_value=SimpleNamespace(data=SimpleNamespace(code="1234")))
-    delete = AsyncMock()
+    delete = AsyncMock(
+        return_value=SimpleNamespace(data=SimpleNamespace(status="cancel_scheduled"))
+    )
     monkeypatch.setattr(cloud.Mailboxes, "create", create)
+    monkeypatch.setattr(
+        cloud.Mailboxes,
+        "retrieve",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                data=SimpleNamespace(
+                    id="box-1", address="test@example.com", status="active"
+                )
+            )
+        ),
+    )
     monkeypatch.setattr(cloud.Mailboxes, "otp", fetch)
     monkeypatch.setattr(cloud.Mailboxes, "delete", delete)
     asyncio.run(
@@ -140,7 +227,8 @@ def test_mailbox_confirms_possible_charges(monkeypatch):
         close=AsyncMock(),
     )
     create = AsyncMock(return_value=mailbox)
-    monkeypatch.setattr(mailbox_demo, "CloudMailbox", create)
+    monkeypatch.setattr(mailbox_demo.CloudMailbox, "create", create)
+    monkeypatch.setattr(mailbox_demo.CloudMailbox, "release", AsyncMock())
     prompts = []
     monkeypatch.setattr("builtins.input", lambda text: prompts.append(text) or "y")
     asyncio.run(
@@ -178,25 +266,32 @@ def phone_setup(monkeypatch):
         attach=AsyncMock(),
         detach=AsyncMock(),
         close=AsyncMock(),
-        release=AsyncMock(),
-        resumed_existing=False,
     )
-    create = AsyncMock(return_value=number)
-    monkeypatch.setattr(phone_demo, "CloudPhoneNumber", create)
-    return number, create
+
+    def purchase(country, *, _on_created, **kwargs):
+        _on_created(number.id)
+        return number
+
+    create = AsyncMock(side_effect=purchase)
+    release = AsyncMock()
+    number.release = lambda: release(number.id)
+    constructor = Mock(return_value=number)
+    constructor.create = create
+    monkeypatch.setattr(phone_demo, "CloudPhoneNumber", constructor)
+    return number, create, release
 
 
 def test_supplied_number_is_closed_not_released(phone_setup, capsys):
-    number, create = phone_setup
+    number, create, release = phone_setup
     asyncio.run(phone_demo.main(phone_args(number_id="number-1")))
-    create.assert_awaited_once_with(number_id="number-1")
+    create.assert_not_awaited()
     number.close.assert_awaited_once()
-    number.release.assert_not_awaited()
+    release.assert_not_awaited()
     assert "Preserved existing number number-1" in capsys.readouterr().out
 
 
 def test_empty_number_id_does_not_rent_number(phone_setup):
-    _, create = phone_setup
+    _, create, _ = phone_setup
     with pytest.raises(ValueError, match="--number-id"):
         asyncio.run(phone_demo.main(phone_args(number_id="")))
     create.assert_not_called()
@@ -228,10 +323,12 @@ def test_borrowed_number_waits_without_deleting(monkeypatch, capsys):
 
 
 def test_happy_path(phone_setup, capsys):
-    number, create = phone_setup
+    number, create, release = phone_setup
     asyncio.run(phone_demo.main(phone_args()))
-    create.assert_awaited_once_with(country="US", checkout="print", keep=False)
-    number.wait_ready.assert_awaited_once()
+    assert create.await_args.args == ("US",)
+    assert create.await_args.kwargs["checkout"] == "print"
+    release.assert_awaited_once_with("number-1")
+    number.wait_ready.assert_not_awaited()
     number.wait_for_code.assert_awaited_once_with(timeout=30)
     number.close.assert_awaited_once()
     assert "Send an SMS with a code to +15555550100" in capsys.readouterr().out
@@ -241,7 +338,7 @@ def test_pending_checkout_is_printed(phone_setup, capsys):
     from mobilerun.errors import PurchaseInProgress
     from mobilerun.models.checkout import Checkout
 
-    _, create = phone_setup
+    _, create, _ = phone_setup
     create.side_effect = PurchaseInProgress(
         "id", Checkout("https://checkout.test", None, "phone number", "id")
     )
@@ -250,24 +347,26 @@ def test_pending_checkout_is_printed(phone_setup, capsys):
 
 
 def test_decline_avoids_paid_creation(phone_setup, monkeypatch):
-    number, create = phone_setup
+    _, create, _ = phone_setup
     monkeypatch.setattr("builtins.input", lambda _: "n")
     asyncio.run(phone_demo.main(phone_args(yes=False)))
     create.assert_not_called()
 
 
 def test_timeout_releases_number(phone_setup):
-    number, _ = phone_setup
+    number, _, release = phone_setup
     number.wait_for_code.side_effect = TimeoutError
     with pytest.raises(TimeoutError):
         asyncio.run(phone_demo.main(phone_args()))
     number.close.assert_awaited_once()
+    release.assert_awaited_once_with("number-1")
 
 
 def test_keep_does_not_release_phone(phone_setup, capsys):
-    number, create = phone_setup
+    number, create, release = phone_setup
     asyncio.run(phone_demo.main(phone_args(keep=True, country="DE")))
-    create.assert_awaited_once_with(country="DE", checkout="print", keep=True)
+    assert create.await_args.args == ("DE",)
+    release.assert_not_awaited()
     number.close.assert_awaited_once()
     assert "Kept number" in capsys.readouterr().out
 
@@ -299,7 +398,7 @@ def phone_device(monkeypatch):
 
 @pytest.mark.parametrize("timeout", [False, True])
 def test_detaches_before_phone_closes(phone_setup, phone_device, timeout):
-    number, _ = phone_setup
+    number, _, _ = phone_setup
     phone, closed, run = phone_device
 
     async def detach():
@@ -326,7 +425,7 @@ def test_detaches_before_phone_closes(phone_setup, phone_device, timeout):
 def test_attachment_conflict_never_detaches_borrowed_link(phone_setup, phone_device):
     from mobilerun.errors.cloud import NumberAttachmentConflict
 
-    number, _ = phone_setup
+    number, _, _ = phone_setup
     number.attach.side_effect = NumberAttachmentConflict(operation="Attach", status=409)
     with pytest.raises(NumberAttachmentConflict):
         asyncio.run(phone_demo.main(phone_args(bind=True, number_id="number-1")))
@@ -335,16 +434,22 @@ def test_attachment_conflict_never_detaches_borrowed_link(phone_setup, phone_dev
 
 
 def test_readiness_failure_releases_number(phone_setup):
-    number, _ = phone_setup
-    number.wait_ready.side_effect = TimeoutError
+    number, create, release = phone_setup
+
+    def fail(*args, _on_created, **kwargs):
+        _on_created(number.id)
+        raise TimeoutError
+
+    create.side_effect = fail
     with pytest.raises(TimeoutError):
         asyncio.run(phone_demo.main(phone_args()))
     number.wait_for_code.assert_not_awaited()
-    number.close.assert_awaited_once()
+    number.close.assert_not_awaited()
+    release.assert_awaited_once_with("number-1")
 
 
 def test_attachment_refuses_unterminable_phone(phone_setup):
-    _, create = phone_setup
+    _, create, _ = phone_setup
     options = phone_args(bind=True)
     options.plan = "subscription"
     with pytest.raises(ValueError, match="temporary.*minute"):
@@ -353,16 +458,18 @@ def test_attachment_refuses_unterminable_phone(phone_setup):
 
 
 @pytest.mark.parametrize("number_plan", ["auto", "included", "rent"])
-def test_number_plan_cli_reaches_constructor(
+def test_number_plan_cli_reaches_account_purchase(
     phone_setup, monkeypatch, capsys, number_plan
 ):
-    _, create = phone_setup
+    _, create, _ = phone_setup
     monkeypatch.setattr(
         "sys.argv", ["phone_demo", "--yes", "--number-plan", number_plan]
     )
     options = phone_demo.parse_args()
     asyncio.run(phone_demo.main(options))
-    assert create.await_args.kwargs["plan"] == number_plan
+    assert create.await_args.kwargs["billing_preference"] == (
+        None if number_plan == "auto" else number_plan
+    )
     assert f"Number plan: {number_plan}" in capsys.readouterr().out
 
 
@@ -412,7 +519,7 @@ def proxy_setup(monkeypatch):
 
     monkeypatch.setattr(proxy_demo, "open_client", open_client, raising=False)
     monkeypatch.setattr(
-        proxy_demo, "list_connect_proxies", list_connect_proxies, raising=False
+        proxy_demo.CloudFixedProxy, "list", list_connect_proxies, raising=False
     )
     return phone, run, items
 
@@ -460,9 +567,7 @@ def test_country_decline_never_switches(proxy_setup, monkeypatch):
 
 def test_country_reuses_existing_without_purchase(proxy_setup, monkeypatch):
     purchase = AsyncMock(side_effect=AssertionError("should reuse existing proxy"))
-    monkeypatch.setattr(
-        "mobilerun.core.proxy.cloud_fixed.purchase_connect_proxy", purchase
-    )
+    monkeypatch.setattr(proxy_demo.CloudFixedProxy, "create", purchase)
     assert run_proxy_demo("--country", "DE", "--yes") == 0
     proxy_setup[0].set_proxy.assert_awaited_once_with(
         ConnectProxyRef("new-id"), replace=True
@@ -477,26 +582,30 @@ def test_country_purchase_restores_existing_proxy_before_releasing(
 
     phone, _, items = proxy_setup
     items.pop()
-    proxy = proxy_demo.CloudRotatingProxy(ConnectProxyRef("temporary-id"), device=phone)
-    from unittest.mock import Mock
-
-    purchase = Mock(return_value=proxy)
-    monkeypatch.setattr(proxy_demo, "CloudRotatingProxy", purchase)
+    proxy = proxy_demo.CloudFixedProxy(ConnectProxyRef("temporary-id"), device=phone)
+    purchase = AsyncMock(return_value=proxy)
+    monkeypatch.setattr(proxy_demo.CloudFixedProxy, "create", purchase)
     phone.proxy_status.side_effect = [
         ProxyStatus(True, "socks5", "old-id"),
         ProxyStatus(True, "socks5", "temporary-id"),
     ]
 
-    async def close():
+    async def close(proxy_id):
+        assert proxy_id == "temporary-id"
         assert phone.set_proxy.await_args_list == [
             call(ConnectProxyRef("temporary-id"), replace=True),
             call(ConnectProxyRef("old-id"), replace=True),
         ]
 
-    monkeypatch.setattr(proxy, "close", AsyncMock(side_effect=close))
+    release = AsyncMock(side_effect=close)
+    monkeypatch.setattr(
+        proxy_demo.CloudFixedProxy,
+        "release",
+        lambda resource, _release=release: _release(resource.id),
+    )
     assert run_proxy_demo("--country", "DE", "--yes") == 0
-    purchase.assert_called_once_with(country="DE", device=phone)
-    proxy.close.assert_awaited_once()
+    purchase.assert_awaited_once_with("DE", device=phone)
+    release.assert_awaited_once_with("temporary-id")
 
 
 def test_country_purchase_is_not_released_when_restore_fails(
@@ -504,12 +613,18 @@ def test_country_purchase_is_not_released_when_restore_fails(
 ):
     phone, _, items = proxy_setup
     items.pop()
-    proxy = proxy_demo.CloudRotatingProxy(ConnectProxyRef("temporary-id"), device=phone)
-    from unittest.mock import Mock
-
-    monkeypatch.setattr(proxy_demo, "CloudRotatingProxy", Mock(return_value=proxy))
+    proxy = proxy_demo.CloudFixedProxy(ConnectProxyRef("temporary-id"), device=phone)
+    monkeypatch.setattr(
+        proxy_demo.CloudFixedProxy,
+        "create",
+        AsyncMock(return_value=proxy),
+    )
     close = AsyncMock()
-    monkeypatch.setattr(proxy, "close", close)
+    monkeypatch.setattr(
+        proxy_demo.CloudFixedProxy,
+        "release",
+        lambda resource, _release=close: _release(resource.id),
+    )
     phone.proxy_status.side_effect = [
         ProxyStatus(True, "socks5", "old-id"),
         ProxyStatus(True, "socks5", "temporary-id"),
@@ -540,12 +655,9 @@ def test_task_demo_creates_minute_phone_and_closes(monkeypatch, capsys):
     phone = fake_device(driver=driver)
     proxy_status = AsyncMock(return_value=ProxyStatus(False, None, None))
     monkeypatch.setattr(phone, "proxy_status", proxy_status)
-    proxy = SimpleNamespace(
-        as_device_proxy=lambda: ConnectProxyRef("task-proxy"),
-        close=AsyncMock(side_effect=lambda: events.append("proxy")),
-    )
+    proxy = proxy_demo.CloudFixedProxy("task-proxy")
     monkeypatch.setattr(
-        task_demo.CloudRotatingProxy, "select", AsyncMock(return_value=proxy)
+        task_demo.CloudRotatingProxy, "create", AsyncMock(return_value=proxy)
     )
     phone_create = AsyncMock(return_value=phone)
     run = SimpleNamespace(create_cloud=phone_create)
@@ -591,7 +703,7 @@ def test_task_demo_creates_minute_phone_and_closes(monkeypatch, capsys):
     assert phone_create.await_args.kwargs["name"] == "cloud-phone-demo"
     assert phone_create.await_args.kwargs["plan"] == "minute"
     assert phone_create.await_args.kwargs["proxy"] == ConnectProxyRef("task-proxy")
-    assert events == ["phone", "proxy"]
+    assert events == ["phone"]
     proxy_status.assert_awaited_once()
     assert ("press_button", ("home",), {}) in driver.calls
     assert operator.do.await_count == 3
@@ -603,7 +715,7 @@ def test_task_demo_decline_does_not_create(monkeypatch):
     from unittest.mock import Mock
 
     create = Mock()
-    monkeypatch.setattr(task_demo.CloudRotatingProxy, "select", create)
+    monkeypatch.setattr(task_demo.CloudRotatingProxy, "create", create)
     monkeypatch.setattr("builtins.input", lambda _: "n")
     asyncio.run(task_demo.main(yes=False))
     create.assert_not_called()
@@ -611,7 +723,7 @@ def test_task_demo_decline_does_not_create(monkeypatch):
 
 def test_task_demo_subscription_rejected_before_creation(monkeypatch):
     create = AsyncMock()
-    monkeypatch.setattr(task_demo.CloudRotatingProxy, "select", create)
+    monkeypatch.setattr(task_demo.CloudRotatingProxy, "create", create)
     with pytest.raises(ValueError, match="temporary.*minute"):
         asyncio.run(task_demo.main(plan="subscription"))
     create.assert_not_called()

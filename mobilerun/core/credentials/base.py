@@ -124,8 +124,10 @@ class CredentialProvider(Extension):
             for item in await self._list_credentials(package)
         ]
 
-    @function
-    async def list(self, package: str | None = None) -> list[CredentialMetadata]:
+    @function(name="list")
+    async def list_metadata(
+        self, package: str | None = None
+    ) -> list[CredentialMetadata]:
         """List available credential names and fields without their values."""
         return await self._credential_metadata(package)
 
@@ -153,6 +155,8 @@ class CredentialProvider(Extension):
                 and (not unscoped or item.package is None)
                 and (field is None or field in item.fields)
             ]
+        except CredentialFieldNotFound:
+            raise
         except Exception:
             # Resolver errors may contain credential values.
             matches = None

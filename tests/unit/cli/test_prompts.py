@@ -590,10 +590,16 @@ def test_proxy_replacement_requires_opt_in(monkeypatch, tty):
 
 @pytest.mark.parametrize("tty", [True, False])
 def test_confirmed_credential_delete_skips_field_selection(monkeypatch, tty):
-    store = SimpleNamespace(
-        list=AsyncMock(return_value=[]), delete=AsyncMock(), close=AsyncMock()
+    delete = AsyncMock()
+    monkeypatch.setattr(
+        credentials.CloudCredentials,
+        "delete",
+        lambda vault, *args: delete(vault.package, *args),
     )
-    monkeypatch.setattr(credentials, "CloudCredentials", lambda **kwargs: store)
+    monkeypatch.setattr(
+        "mobilerun.core.credentials.cloud.cloud_client",
+        lambda: SimpleNamespace(close=AsyncMock()),
+    )
     monkeypatch.setattr(credentials, "is_interactive", lambda: tty)
     prompt = Mock(return_value=None)
     monkeypatch.setattr(credentials, "select_prompt", prompt)
@@ -602,7 +608,7 @@ def test_confirmed_credential_delete_skips_field_selection(monkeypatch, tty):
     )
     assert result.exit_code == 0, result.output
     prompt.assert_not_called()
-    store.delete.assert_awaited_once_with("app", "work", None)
+    delete.assert_awaited_once_with("app", "work", None)
 
 
 def test_back_returns_to_parent_and_root_says_exit(
@@ -787,11 +793,11 @@ def test_release_warns_and_yes_skips_confirmation(
 ) -> None:
     import mobilerun.cli.mailbox as group
 
-    release = AsyncMock(
-        return_value=SimpleNamespace(data=SimpleNamespace(status="cancel_scheduled"))
-    )
+    release = AsyncMock(return_value="cancel_scheduled")
     monkeypatch.setattr(
-        group, "Mailbox", lambda *args, **kwargs: SimpleNamespace(release=release)
+        group.CloudMailbox,
+        "release",
+        lambda resource, _release=release: _release(resource.id),
     )
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
     from mobilerun.cli.base import safety

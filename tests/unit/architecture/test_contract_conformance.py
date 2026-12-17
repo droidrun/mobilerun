@@ -157,7 +157,7 @@ def test_credential_provider_conformance(implementation):
         drift := differences(
             CredentialProvider,
             implementation,
-            shared_members={"list", "type_secret"},
+            shared_members={"list_metadata", "type_secret"},
         )
     ), drift
 

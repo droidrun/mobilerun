@@ -4,9 +4,12 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from mobilerun.core import CloudCredentials as CloudCredentials
     from mobilerun.core import (
         CloudFixedProxy as CloudFixedProxy,
     )
+    from mobilerun.core import CloudMailbox as CloudMailbox
+    from mobilerun.core import CloudPhoneNumber as CloudPhoneNumber
     from mobilerun.core import (
         CloudRotatingProxy as CloudRotatingProxy,
     )
@@ -39,6 +42,9 @@ _EAGER_EXPORTS = (
 
 _CORE_EXPORTS = (
     "Workspace",
+    "CloudCredentials",
+    "CloudMailbox",
+    "CloudPhoneNumber",
     "CloudFixedProxy",
     "CloudRotatingProxy",
     "CloudSocks5Proxy",

@@ -9,6 +9,7 @@ from uuid import uuid4
 import pytest
 from mobilerun_core import AsyncDevice, AsyncMobilerun
 
+from mobilerun.core.credentials import CloudCredentials
 from tests.support.smoke_settings import CLOUD_ID, SERIAL
 
 VALUE = "demo-user"
@@ -117,21 +118,12 @@ def test_cloud_wait(cloud_ready):
 
 @pytest.mark.smoke_cloud
 def test_cloud_credentials_list(cloud_ready):
-    from mobilerun.core.credentials import CloudCredentials
 
     async def run():
-        provider = CloudCredentials()
-        try:
-            items = await provider.list()
-            if not items:
-                pytest.skip("Cloud vault is empty")
-            assert all(
-                item["name"]
-                and (item["package"] is None or isinstance(item["package"], str))
-                for item in items
-            )
-        finally:
-            await provider.close()
+        items = [item async for item in CloudCredentials.list()]
+        if not items:
+            pytest.skip("Cloud vault is empty")
+        assert all(item["name"] and isinstance(item["package"], str) for item in items)
 
     asyncio.run(run())
 
@@ -139,21 +131,17 @@ def test_cloud_credentials_list(cloud_ready):
 @pytest.mark.smoke_cloud
 def test_missing_vault_field_preserves_http_status(request):
     request.getfixturevalue("real_env")
-    from mobilerun.core.credentials import CloudCredentials
+
     from mobilerun.errors import CloudResourceNotFound
 
     async def run():
-        vault = CloudCredentials()
         value = uuid4().hex
-        try:
-            with pytest.raises(CloudResourceNotFound) as caught:
-                await vault.update(
-                    "ai.mobilerun.smoke.test", uuid4().hex, "password", value
-                )
-            assert caught.value.status == 404
-            assert value not in "".join(traceback.format_exception(caught.value))
-        finally:
-            await vault.close()
+        with pytest.raises(CloudResourceNotFound) as caught:
+            await CloudCredentials("ai.mobilerun.smoke.test").update(
+                uuid4().hex, "password", value
+            )
+        assert caught.value.status == 404
+        assert value not in "".join(traceback.format_exception(caught.value))
 
     asyncio.run(run())
 
@@ -161,46 +149,55 @@ def test_missing_vault_field_preserves_http_status(request):
 @pytest.mark.smoke_cloud
 def test_cloud_vault_write_and_cleanup(request, record_property):
     request.getfixturevalue("real_env")
-    from mobilerun.core.credentials import CloudCredentials
 
     async def run():
-        vault = CloudCredentials()
         package = "ai.mobilerun.smoke.test"
         name = f"smoke-{uuid4().hex}"
         record_property("created_vault_credential", f"{package}/{name}")
+        print(f"Vault credential for cleanup: {package}/{name}")
         try:
-            await vault.save(package, name, {"password": "smoke-only-value"})
-            items = await vault.list(package)
+            vault = await CloudCredentials.create(
+                package, name, {"password": "smoke-only-value"}
+            )
+            try:
+                items = await vault.list_metadata()
+            finally:
+                await vault.close()
             assert any(
                 item["name"] == name
                 and item["package"] == package
                 and set(item["fields"]) == {"password"}
                 for item in items
             )
-            assert any(item["name"] == name for item in await vault.list())
-            await vault.save(
+            metadata = await CloudCredentials.get(package, name)
+            assert metadata == {
+                "package": package,
+                "name": name,
+                "fields": ["password"],
+            }
+            vault = await CloudCredentials.create(
                 package,
                 name,
                 {"password": "smoke-updated-value", "username": "smoke-user"},
             )
-            await vault.update(package, name, "password", "smoke-final-value")
-            item = next(
-                item for item in await vault.list(package) if item["name"] == name
+            await vault.close()
+            await CloudCredentials(package).update(
+                name, "password", "smoke-final-value"
             )
+            items = [item async for item in CloudCredentials.list(package)]
+            item = next(item for item in items if item["name"] == name)
             assert set(item["fields"]) == {"password", "username"}
-            await vault.delete(package, name, "username")
+            await CloudCredentials(package).delete(name, "username")
+            items = [item async for item in CloudCredentials.list(package)]
             assert any(
                 item["name"] == name and set(item["fields"]) == {"password"}
-                for item in await vault.list(package)
+                for item in items
             )
         finally:
-            try:
-                await vault.delete(package, name)
-                assert not any(
-                    item["name"] == name for item in await vault.list(package)
-                )
-                record_property("deleted_vault_credential", f"{package}/{name}")
-            finally:
-                await vault.close()
+            await CloudCredentials(package).delete(name)
+            items = [item async for item in CloudCredentials.list(package)]
+            assert not any(item["name"] == name for item in items)
+            record_property("deleted_vault_credential", f"{package}/{name}")
+            print(f"Vault credential deleted and verified absent: {package}/{name}")
 
     asyncio.run(run())

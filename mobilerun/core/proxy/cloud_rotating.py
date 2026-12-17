@@ -1,32 +1,30 @@
-"""Create or select rotating residential Connect capacity."""
+"""Use existing rotating residential Connect capacity."""
 
-from typing import ClassVar, Self
+from typing import Self
 
 from mobilerun_core import AsyncDevice
 
 from mobilerun.clients.cloud.transport.client import AsyncMobilerun
-from mobilerun.core.proxy.account import _country, list_connect_proxies
-from mobilerun.core.proxy.cloud_fixed import CloudFixedProxy
-from mobilerun.models.proxy import ProxyProductType
+from mobilerun.core.proxy._connect import _CloudConnectProxy
 
 
-class CloudRotatingProxy(CloudFixedProxy):
-    """Await creation or select existing residential proxy capacity."""
+class CloudRotatingProxy(_CloudConnectProxy):
+    """A single existing rotating residential Connect proxy."""
 
-    _purchase_type: ClassVar[ProxyProductType] = "residential"
+    _catalogue_type = "residential"
 
     @classmethod
-    async def select(
+    async def create(
         cls,
         country: str,
         *,
-        device: AsyncDevice | None = None,
         client: AsyncMobilerun | None = None,
+        device: AsyncDevice | None = None,
         name: str | None = None,
     ) -> Self:
-        """Select the first active residential proxy in this country."""
-        country = _country(country)
-        async for item in list_connect_proxies(
+        """Bind an existing active server-side residential proxy; never buy one."""
+        country = country.strip().lower() if isinstance(country, str) else country
+        async for item in cls.list(
             country=country, proxy_type="residential", client=client
         ):
             if (
@@ -34,7 +32,7 @@ class CloudRotatingProxy(CloudFixedProxy):
                 and item.type == "residential"
                 and item.country.lower() == country
             ):
-                return cls(item.ref, device=device, name=name, client=client)
+                return cls(item.ref, client=client, device=device, name=name)
         raise LookupError(
             "No active residential Connect proxy found in the requested country"
         )

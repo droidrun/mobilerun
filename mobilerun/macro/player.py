@@ -182,7 +182,7 @@ class MacroPlayer:
         try:
             # Inventory lookup is preflight, not a replayed tool action.
             with recording_scope(enabled=False):
-                metadata = await vault.list(package)
+                metadata = await vault.list_metadata(package)
         except Exception:
             metadata = None
         if metadata is not None:

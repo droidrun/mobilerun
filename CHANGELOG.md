@@ -6,6 +6,52 @@
 
 - Extensions and operators expose `is_cloud` to identify eligibility for hosted Mobilerun scripts.
 
+### Breaking / Removed
+
+Cloud resource classes are now the only Python entry points for their resources.
+Constructors bind an existing resource and never buy it. Creation returns a ready
+instance. Closing an instance never releases it; call `await resource.release()`
+explicitly. An injected `client=` is borrowed.
+
+| Class | Class API | Instance API |
+| --- | --- | --- |
+| `CloudMailbox` | `create`, `list`, `get`, `included_available` | `release`, email tools |
+| `CloudPhoneNumber` | `create`, `list`, `get`, `included_available(country)` | `release`, `attach`, `detach`, SMS tools |
+| `CloudFixedProxy` | `create`, `list`, `get` | `release`, `as_device_proxy`, device proxy tools |
+| `CloudRotatingProxy` | `create`, `list`, `get`; `create` selects existing active capacity and never buys | `release`, `as_device_proxy`, device proxy tools |
+| `CloudCredentials` | `create`, `list` (all packages or one), `get`, `included_available` | Package-scoped `update`, `delete`, `list_metadata`, `type_secret` |
+
+List and get return credential-free product rows or metadata. On a credential
+provider instance, use `await vault.list_metadata()` for the bound package; the
+operator tool is still named `list`.
+Connect does not report a fixed-versus-rotating flag. Fixed catalogue reads
+cover all Connect products; rotating catalogue reads include only
+`residential` products, which can also appear in the fixed view.
+
+**Payment:** Creating a mailbox, number, or fixed proxy can incur charges. With
+the default `checkout="error"`, a payment requirement raises `PaymentRequired`.
+No callback is required. `checkout="print"`, `checkout="browser"`, and
+`on_checkout=` are optional. The CLI still asks before paid actions.
+
+```python
+from mobilerun.core.mailbox import CloudMailbox
+from mobilerun.errors import PaymentRequired
+
+try:
+    mailbox = await CloudMailbox.create(client=client)
+except PaymentRequired as exc:
+    print(exc.checkout.url)  # show the payer privately
+    mailbox = await exc.wait_until_paid(timeout=120)
+
+existing = await CloudMailbox("mb_123", client=client)
+async for row in CloudMailbox.list(client=client):
+    print(row.id)
+```
+
+Resuming returns the ready instance without another purchase. Timeouts and
+other failures after creation preserve the known resource ID; they do not
+release it automatically.
+
 ## 1.0.1
 
 ### Breaking / Removed
