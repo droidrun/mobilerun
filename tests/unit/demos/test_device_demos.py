@@ -443,7 +443,7 @@ def setup_vault_demo(monkeypatch, *, initial="home", typed="demo-user", fail=Fal
         )
         yield credential
 
-    monkeypatch.setattr(vault_demo, "list_credentials", list_credentials)
+    monkeypatch.setattr(vault_demo.Credentials, "list", list_credentials)
     monkeypatch.setattr(vault_demo, "type_credential", credential.type_field)
     monkeypatch.setattr(vault_demo, "cloud_client", client)
     return store, source, device, driver, run

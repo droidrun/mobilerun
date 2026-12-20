@@ -12,6 +12,7 @@ from mobilerun_sdk.types import TaskGetStatusResponse, TaskStopResponse
 from mobilerun.cli.base import menu, safety
 from mobilerun.clients.cloud.transport import client as connection
 from mobilerun.errors.cloud import CloudAuthRequired
+from tests.support.cloud import REQUEST_DEFAULTS
 
 
 @pytest.fixture
@@ -25,7 +26,7 @@ def cli(monkeypatch):
         phone.aclose = AsyncMock()
         return phone
 
-    monkeypatch.setattr(group.CloudDevices, "get", get)
+    monkeypatch.setattr(group.Devices, "get", get)
     return group
 
 
@@ -55,7 +56,7 @@ def test_status_shows_available_results(cli, remote):
     assert result.exit_code == 0, result.output
     assert "running" in result.output
     assert "Opening Settings" in result.output
-    remote[0].get_status.assert_awaited_once_with("abc")
+    remote[0].get_status.assert_awaited_once_with("abc", **REQUEST_DEFAULTS)
 
 
 def test_status_json_preserves_result_fields(cli, remote):
@@ -77,7 +78,7 @@ def test_status_prompts_for_missing_task_id(cli, remote, monkeypatch):
     monkeypatch.setattr(menu, "text_prompt", lambda label: "prompted-id")
     result = CliRunner().invoke(cli.task, ["status"])
     assert result.exit_code == 0, result.output
-    remote[0].get_status.assert_awaited_once_with("prompted-id")
+    remote[0].get_status.assert_awaited_once_with("prompted-id", **REQUEST_DEFAULTS)
 
 
 def test_run_json_missing_instruction_prompt_does_not_write_stdout(cli, monkeypatch):
@@ -147,8 +148,10 @@ def test_stop_requires_consent_before_opening_client(
     assert result.exit_code == exit_code, result.output
     assert prompt.await_count == int(interactive and not yes)
     if allowed:
-        service.get_status.assert_awaited_once_with("abc")
-        service.stop.assert_awaited_once_with("abc")
+        service.get_status.assert_awaited_once_with("abc", **REQUEST_DEFAULTS)
+        service.stop.assert_awaited_once_with(
+            "abc", idempotency_key=None, **REQUEST_DEFAULTS
+        )
         assert "Stop requested for task abc" in result.output
     else:
         assert not opened

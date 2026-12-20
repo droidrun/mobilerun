@@ -8,6 +8,7 @@ from datetime import datetime
 from functools import partial
 from typing import Literal, Unpack, cast, get_args, get_type_hints
 
+from mobilerun_core import PhoneNumbers
 from mobilerun_core.domains.cloud import (
     CloudClient,
     NumberCapacityResponse,
@@ -199,7 +200,7 @@ class Numbers(CloudResource):
 
     @staticmethod
     async def _payment_snapshot(sdk: CloudClient, number_id: str) -> PaymentSnapshot:
-        data = (await sdk.numbers.retrieve(number_id)).data
+        data = (await PhoneNumbers(client=sdk).from_id(number_id).refresh()).data
         return PaymentSnapshot(data.state, data.checkout_url)
 
     async def _resume_checkout(
@@ -211,7 +212,7 @@ class Numbers(CloudResource):
                 number_id,
                 partial(self._payment_snapshot, sdk, number_id),
             ).wait_until_active(timeout=timeout)
-            return await sdk.numbers.retrieve(number_id)
+            return await PhoneNumbers(client=sdk).from_id(number_id).refresh()
 
     @staticmethod
     async def _list_pages(sdk: CloudClient) -> builtins.list[NumberItem]:
@@ -232,24 +233,24 @@ class Numbers(CloudResource):
         """Retrieve a number."""
         validate_id(number_id, "number_id")
         async with self._request("Numbers.retrieve") as sdk:
-            return await sdk.numbers.retrieve(number_id)
+            return await PhoneNumbers(client=sdk).from_id(number_id).refresh()
 
     async def delete(self, number_id: str) -> NumberDeleteResponse:
         """Release a number."""
         validate_id(number_id, "number_id")
         async with self._request("Numbers.delete") as sdk:
-            return await sdk.numbers.delete(number_id)
+            return await PhoneNumbers(client=sdk).from_id(number_id).delete()
 
     async def countries(self) -> NumberCountriesResponse:
         """List number countries."""
         async with self._request("Numbers.countries") as sdk:
-            return await sdk.numbers.countries()
+            return await PhoneNumbers(client=sdk).countries()
 
     async def capacity(self, country: str) -> NumberCapacityResponse:
         """Retrieve number capacity."""
         self._validate_country(country)
         async with self._request("Numbers.capacity") as sdk:
-            return await sdk.numbers.capacity(country=country)
+            return await PhoneNumbers(client=sdk).capacity(country=country)
 
     async def messages(
         self,

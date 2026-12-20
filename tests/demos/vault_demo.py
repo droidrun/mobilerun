@@ -14,10 +14,9 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 
-from mobilerun_core import LocalDevices, LocalSetup  # noqa: E402
+from mobilerun_core import Credentials, LocalDevices, LocalSetup  # noqa: E402
 from mobilerun_core.domains import (  # noqa: E402
     DictCredentials,
-    list_credentials,
     type_credential,
 )
 
@@ -53,7 +52,7 @@ async def main(serial: str | None = None) -> None:
         # Core opens the one credential the demo selects, by its id.
         credential = await anext(
             c
-            async for c in list_credentials(client, package_name=PACKAGE)
+            async for c in Credentials(client=client).list(package_name=PACKAGE)
             if c.info and c.info.credential_name == name
         )
         print(

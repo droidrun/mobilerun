@@ -12,11 +12,8 @@ if __package__ in (None, ""):
 
 from contextlib import AsyncExitStack  # noqa: E402
 
-from mobilerun_core import LocalDevices  # noqa: E402
-from mobilerun_core.domains import (  # noqa: E402
-    list_credentials,
-    ref,
-)
+from mobilerun_core import Credentials, LocalDevices  # noqa: E402
+from mobilerun_core.domains import ref  # noqa: E402
 
 from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
 from mobilerun.clients.cloud.transport.client import (  # noqa: E402
@@ -34,7 +31,7 @@ async def main() -> None:
     """Use a cloud vault entry on an existing local Android device."""
     print("Opening cloud session (log in with `mobilerun account login` if needed).")
     async with cloud_client() as client, AsyncExitStack() as stack:
-        rows = [item async for item in list_credentials(client)]
+        rows = [item async for item in Credentials(client=client).list()]
         entry = next(
             (
                 row

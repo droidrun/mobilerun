@@ -59,7 +59,7 @@ def test_vault_local_demo_runs_offline(monkeypatch, capsys) -> None:
             async def client():
                 yield "sdk-client"
 
-            monkeypatch.setattr(demo, "list_credentials", credentials)
+            monkeypatch.setattr(demo.Credentials, "list", credentials)
             monkeypatch.setattr(demo, "cloud_client", client)
             monkeypatch.setattr(demo.LocalDevices, "list", inventory)
             monkeypatch.setattr(demo.LocalDevices, "get", get)

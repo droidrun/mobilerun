@@ -211,14 +211,20 @@ def test_demo_imports_reject_retired_core_collections(tmp_path, monkeypatch):
         test_device_imports_use_only_public_core_apis()
 
 
-def test_framework_never_imports_sdk():
+def test_framework_uses_core_collections():
     violations = []
     demos = REPO_ROOT / "tests" / "demos"
     for path in sorted([*ROOT.rglob("*.py"), *demos.glob("*_demo.py")]):
         tree = ast.parse(path.read_text(), filename=str(path))
-        for line, module, _ in _import_references(path, tree):
-            if module.partition(".")[0] == "mobilerun_sdk":
-                violations.append(f"{path.relative_to(REPO_ROOT)}:{line}: {module}")
+        for line, module, member in _import_references(path, tree):
+            target = f"{module}.{member}" if member else module
+            bypasses_collection = target in {
+                "mobilerun_core.domains.CloudDevices",
+                "mobilerun_core.domains.get_credential",
+                "mobilerun_core.domains.list_credentials",
+            }
+            if module.partition(".")[0] == "mobilerun_sdk" or bypasses_collection:
+                violations.append(f"{path.relative_to(REPO_ROOT)}:{line}: {target}")
     assert not violations, violations
 
 
@@ -265,6 +271,9 @@ def test_functions_is_a_separate_device_extra() -> None:
 @pytest.mark.parametrize(
     "source",
     [
+        "from mobilerun_core.domains import CloudDevices",
+        "from mobilerun_core.domains import list_credentials",
+        "from mobilerun_core.domains import get_credential",
         "import mobilerun_sdk",
         "from mobilerun_sdk.types import TaskRunParams",
         "if TYPE_CHECKING:\n    from mobilerun_sdk import APIError",
@@ -282,7 +291,7 @@ def test_sdk_boundary_rejects_imports(tmp_path, monkeypatch, source, target):
     path.parent.mkdir(parents=True)
     path.write_text(source)
     with pytest.raises(AssertionError, match=target):
-        test_framework_never_imports_sdk()
+        test_framework_uses_core_collections()
 
 
 def test_contract_bases_do_not_import_or_accept_billing():

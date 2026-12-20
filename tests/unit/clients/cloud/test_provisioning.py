@@ -21,6 +21,7 @@ from mobilerun.errors import (
 from mobilerun.models.checkout import PaymentSnapshot
 from mobilerun.models.tool_call import ToolCallInfo
 from mobilerun.utils.tools.dispatch import tool_dispatch_guard
+from tests.support.cloud import REQUEST_DEFAULTS
 
 
 @pytest.mark.parametrize("guard", ["deny", "allow", None])
@@ -207,7 +208,7 @@ def test_number_wait_ready_never_handles_payment(monkeypatch):
         asyncio.run(cloud.wait_ready("existing", client=client))
     assert caught.value.status == "awaiting_payment"
     assert "checkout.test" not in str(caught.value)
-    retrieve.assert_awaited_once_with("existing")
+    retrieve.assert_awaited_once_with("existing", **REQUEST_DEFAULTS)
 
 
 @pytest.mark.parametrize(

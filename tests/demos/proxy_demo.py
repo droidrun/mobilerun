@@ -18,10 +18,10 @@ from contextlib import AsyncExitStack  # noqa: E402
 from mobilerun_core import (  # noqa: E402
     ConnectProxyRef,
     Device,
+    Devices,
     HitlDenied,
     ProxyOperationError,
 )  # noqa: E402
-from mobilerun_core.domains import CloudDevices  # noqa: E402
 
 from mobilerun.cli.devices.base.selection import open_client  # noqa: E402
 from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
@@ -65,7 +65,7 @@ async def main(argv: list[str] | None = None) -> int:
             return 1
 
     async with open_client(cloud=True) as run, AsyncExitStack() as stack:
-        devices = CloudDevices(
+        devices = Devices(
             client=run, hitl_gate=cli_hitl_gate(yes=args.yes or bool(args.country))
         )
         if args.name:

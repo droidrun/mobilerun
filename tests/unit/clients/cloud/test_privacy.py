@@ -24,6 +24,7 @@ from mobilerun.errors import (
     CloudPermissionDenied,
     CloudValidationError,
 )
+from tests.support.cloud import REQUEST_DEFAULTS
 
 
 def use_sdk(monkeypatch, sdk):
@@ -153,7 +154,7 @@ def test_number_retrieve_forwards_id():
         await Numbers(client=sdk).retrieve("number-id")
 
     asyncio.run(run())
-    retrieve.assert_awaited_once_with("number-id")
+    retrieve.assert_awaited_once_with("number-id", **REQUEST_DEFAULTS)
 
 
 @pytest.mark.parametrize("operation", ["save", "create_field", "update"])

@@ -15,6 +15,7 @@ import mobilerun.cli.phone_number as number_commands
 from mobilerun.cli.app import cli
 from mobilerun.errors.cloud import PurchaseInProgress
 from mobilerun.models.checkout import Checkout
+from tests.support.cloud import REQUEST_DEFAULTS
 
 
 @pytest.fixture
@@ -251,7 +252,7 @@ def test_unbind_resolves_number_and_outputs_json(cloud):
     )
     assert result.exit_code == 0, result.output
     assert json.loads(result.output) == [{"id": "num-1", "status": "unbound"}]
-    cloud.retrieve.assert_awaited_once_with("num-1")
+    cloud.retrieve.assert_awaited_once_with("num-1", **REQUEST_DEFAULTS)
     cloud.owner.assert_called_once_with()
     cloud.unbind.assert_awaited_once_with("dev-1")
     cloud.current.assert_awaited_once_with("dev-1")

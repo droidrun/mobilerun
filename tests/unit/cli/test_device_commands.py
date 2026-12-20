@@ -64,7 +64,7 @@ def core(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 
     owners = []
     monkeypatch.setattr(connection, "LocalDevices", Factory)
-    monkeypatch.setattr(connection, "CloudDevices", Factory)
+    monkeypatch.setattr(connection, "Devices", Factory)
     monkeypatch.setattr("mobilerun.macro.cli.replay.LocalSetup", lambda **kwargs: local)
     monkeypatch.setattr(
         cloud_transport.LoginStore, "resolve_api_key", lambda self: "fake"

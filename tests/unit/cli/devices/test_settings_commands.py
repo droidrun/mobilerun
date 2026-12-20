@@ -279,7 +279,7 @@ def test_unsupported_backend_is_a_cli_error(
     from mobilerun.cli.devices.utils.connection import device as routes
 
     monkeypatch.setattr(routes, "LocalDevices", Factory)
-    monkeypatch.setattr(routes, "CloudDevices", Factory)
+    monkeypatch.setattr(routes, "Devices", Factory)
     monkeypatch.setenv("MOBILERUN_API_KEY", "test")
     monkeypatch.setattr(approval, "is_interactive", lambda: True)
     prompt = AsyncMock(return_value=True)

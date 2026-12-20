@@ -14,11 +14,11 @@ if __package__ in (None, ""):
 from contextlib import AsyncExitStack  # noqa: E402
 
 from mobilerun_core import (  # noqa: E402
-    Device,  # noqa: E402
+    Device,
+    Devices,
     LocalDevices,
     LocalSetup,
 )
-from mobilerun_core.domains import CloudDevices  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
 from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
@@ -85,7 +85,7 @@ async def main(
             await LocalDevices(hitl_gate=gate).get(serial)
         )
         cloud = await stack.enter_async_context(
-            await CloudDevices(client=client, hitl_gate=gate).get(
+            await Devices(client=client, hitl_gate=gate).get(
                 await choose_cloud(client, cloud_device)
             )
         )

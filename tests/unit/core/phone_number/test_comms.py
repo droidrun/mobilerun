@@ -24,6 +24,7 @@ from mobilerun.utils import codes
 from mobilerun.utils.checkout import presentation
 from mobilerun.utils.codes import extract_code
 from mobilerun.utils.tools.dispatch import tool_dispatch_guard
+from tests.support.cloud import REQUEST_DEFAULTS
 
 
 def run(coro):
@@ -392,7 +393,7 @@ def test_thin_adapter_pagination_and_metadata(sdk):
     ]
     run(numbers.Numbers(client=sdk).countries())
     run(numbers.Numbers(client=sdk).capacity("US"))
-    sdk.numbers.capacity.assert_awaited_once_with(country="US")
+    sdk.numbers.capacity.assert_awaited_once_with(country="US", **REQUEST_DEFAULTS)
 
 
 def test_send_returns_message_body_and_recipient(sdk):

@@ -6,9 +6,8 @@ import asyncio
 from collections.abc import Iterable, Mapping
 from http import HTTPStatus
 
-from mobilerun_core import CloudLifecycleError, Device, Secret
+from mobilerun_core import CloudLifecycleError, Credentials, Device, Secret
 from mobilerun_core.domains import Credential as CoreCredential
-from mobilerun_core.domains import list_credentials
 
 from mobilerun.clients.cloud.resources.secrets import Vault
 from mobilerun.clients.cloud.transport.client import cloud_client
@@ -50,7 +49,8 @@ class CloudCredentials(DictCredentials):
     ) -> list[tuple[CredentialMetadata, Credential | CoreCredential]]:
         entries: list[tuple[CredentialMetadata, Credential | CoreCredential]] = []
         try:
-            async for handle in list_credentials(self._client, package_name=package):
+            credentials = Credentials(client=self._client)
+            async for handle in credentials.list(package_name=package):
                 info = handle.info
                 if info is None or not hasattr(info, "fields"):
                     raise ValueError("Missing credential metadata")

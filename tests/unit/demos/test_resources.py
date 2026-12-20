@@ -457,9 +457,9 @@ def proxy_setup(monkeypatch):
         assert cloud is True
         yield run
 
-    monkeypatch.setattr(proxy_demo.CloudDevices, "get", run.connect)
+    monkeypatch.setattr(proxy_demo.Devices, "get", run.connect)
     monkeypatch.setattr(
-        proxy_demo.CloudDevices, "list", inventory_rows(run.list_cloud_devices)
+        proxy_demo.Devices, "list", inventory_rows(run.list_cloud_devices)
     )
     items = [
         ProxyProduct(

@@ -130,7 +130,7 @@ class StreamedTasks:
     async def iter_lines(self):
         yield "event: progress"
 
-    async def stop(self, task_id):
+    async def stop(self, task_id, **kwargs):
         pass
 
 
@@ -155,7 +155,7 @@ def test_cloud_operator_polls_and_validates_output(monkeypatch, cloud_phone):
             calls.append(kwargs)
             return SimpleNamespace(id="task-z")
 
-        async def get_status(self, task_id):
+        async def get_status(self, task_id, **kwargs):
             assert task_id == "task-z"
             return next(statuses)
 
@@ -191,7 +191,7 @@ def test_cloud_operator_timeout_is_typed(cloud_phone):
         async def run(self, **kwargs):
             return SimpleNamespace(id="task-timeout")
 
-        async def get_status(self, task_id):
+        async def get_status(self, task_id, **kwargs):
             return SimpleNamespace(status="running", terminal=False)
 
     with pytest.raises(CloudTaskTimeout, match="task-timeout.*did not finish"):
@@ -228,7 +228,7 @@ def test_cloud_operator_timeout_bounds_submit_and_status(slow_phase, cloud_phone
                 await asyncio.sleep(0.05)
             return SimpleNamespace(id="slow-task")
 
-        async def get_status(self, task_id):
+        async def get_status(self, task_id, **kwargs):
             if slow_phase == "status":
                 await asyncio.sleep(0.05)
             return SimpleNamespace(
@@ -254,7 +254,7 @@ def test_cloud_invalid_output_returns_failed_typed_result(cloud_phone):
         async def run(self, **kwargs):
             return SimpleNamespace(id="task-invalid")
 
-        async def get_status(self, task_id):
+        async def get_status(self, task_id, **kwargs):
             return SimpleNamespace(
                 status="completed",
                 terminal=True,
@@ -551,7 +551,7 @@ async def test_cloud_do_submits_reference_inputs_without_deprecation(
             submissions.append(kwargs)
             return SimpleNamespace(id="task-x")
 
-        async def get_status(self, task_id):
+        async def get_status(self, task_id, **kwargs):
             assert task_id == "task-x"
             return SimpleNamespace(
                 status="completed",
@@ -610,7 +610,7 @@ class RecordingTasks(StreamedTasks):
         self.submissions.append(kwargs)
         return SimpleNamespace(id="task-x")
 
-    async def get_status(self, task_id):
+    async def get_status(self, task_id, **kwargs):
         return SimpleNamespace(
             status="completed",
             terminal=True,

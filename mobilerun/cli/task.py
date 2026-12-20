@@ -9,7 +9,8 @@ from pathlib import Path
 from typing import Any
 
 import click
-from mobilerun_core.domains import CloudDevices, ResourceNotFound
+from mobilerun_core import Devices
+from mobilerun_core.domains import ResourceNotFound
 
 from mobilerun.cli.base import render
 from mobilerun.cli.base.menu import MenuGroup, PromptingArgument, is_interactive
@@ -142,7 +143,7 @@ async def run(
             )
         assert session is not None
         try:
-            device = await CloudDevices(
+            device = await Devices(
                 client=session, hitl_gate=cli_hitl_gate(yes=yes)
             ).get(device_id)
         except ResourceNotFound:
