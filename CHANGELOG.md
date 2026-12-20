@@ -74,11 +74,13 @@ selectors against selected credentials. Keep the Core domain types,
 - This development build requires `mobilerun-core>=3.0.0,<4`. Core supplies the cloud SDK.
   Core 2 pins and programs importing Core's old `AsyncMobilerun` or `AsyncDevice` need a
   compatible device API before upgrading. Check add-on requirements too.
-- Omitted `extensions` preserves default native actions. Explicit empty lists and tuples
-  currently suppress those defaults. Check plugins that used an empty sequence as their default.
-- Core keeps cloud values private.
-  Masked capture with the 1.0 `CloudCredentials` vault fails before observation because
-  ordinary text fields could expose a value. Local vaults mask held values only.
+- Local operators keep default native actions when you omit `extensions`.
+  Passing `[]` or `()` disables those actions. Plugins that want the defaults should omit the argument.
+- In 1.0, `ScreenProvider` and `ScreenRecording` accepted `mask=True` with `CloudCredentials`
+  and masked values the vault had already fetched. Core 3 keeps cloud values private, so both
+  constructors now raise `ValueError` before observation. Keep screen capture out of cloud vault
+  steps. Turning off masking can expose credentials. See the
+  [masking limits](mobilerun/core/credentials/README.md#limits).
 
 ## 1.0.1
 

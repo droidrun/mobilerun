@@ -301,7 +301,7 @@ def test_number_create_json_picker_runs_before_confirmation_on_stderr(
         events.append("confirm")
         return True
 
-    async def countries():
+    async def countries(**kwargs):
         events.append("countries")
         return NS(
             data=NS(items=[NS(country="us", name="United States", in_stock=True)])
