@@ -6,6 +6,11 @@
 Mobilerun scripts; it defaults to `False`. Extension `cloud_native` instead
 indicates whether it can be passed to `CloudAgentOperator`. Pass standalone
 extensions, domain objects and individual bound methods together in `extensions=[...]`.
+
+The read-only `selection` property preserves the original objects and order in
+a tuple. Omission and `None` give `None`. An empty list or tuple gives `()`.
+The read-only `resources` tuple excludes `Extension` instances. Both properties
+borrow the original objects, including bound methods.
 `tools()` returns extension tools followed by non-device resource tools.
 After preflight, `bound_actions(device, native_names=..., tools_supplied=...,
 wait_duration=...)` binds the supported union of explicit native names and
@@ -21,7 +26,9 @@ make the namespace ineligible for hosted execution.
 
 A shallow copy of an operator with device-bound tools needs its own preflight.
 Explicit device selections still require the original handle. The hosted cloud
-operator rejects device grants and nested task managers.
+operator rejects device grants and nested task managers. It also raises
+`OperatorNotSupported` before submission for an explicit empty selection.
+Omit `extensions` or pass `None` to use hosted defaults.
 
 **What belongs here / what doesn't:** Put the operator interface here, not concrete agent implementations.
 
@@ -132,12 +139,9 @@ response and final status.
 For a negative verdict or a missing verdict, `expect()` raises
 `ExpectationFailed` or `ExpectationInconclusive`, respectively.
 
-Implementers override `_execute(device, ...)` and can override `check(device)`
-to reject incompatible pairings before execution. `do()` calls the public
-`operator.preflight(device)` first. Alternate execution paths, such as a
-recording operator that calls `_execute()` directly, must call `preflight()`
-before executing. It validates each extension's pairing and required device
-actions, then runs the operator's own check. Cloud tasks check lifecycle and
+Override `check(device)` to reject incompatible pairings during preflight.
+Local preflight validates extension pairings and required device actions,
+runs the operator's check and binds resources. Cloud tasks check lifecycle and
 handle identity but do not require native device actions for the remote agent.
 
 Local implementations can use
@@ -148,7 +152,14 @@ order. Cloud submission does not compile tools. For local LLM execution, use
 
 ## Build your own operator
 
-Implement `_execute`; callers use `do`, which checks the device and extensions first.
+Callers use the public `do()` method. The supported hook for subclass
+implementations is `_execute()`. The inherited `do()` calls
+`self.preflight(device)` before invoking that hook.
+
+If you override `do()` to accept extra options, use `await super().do(...)`
+or call `self.preflight(device)` before executing the task. Any path that
+calls `_execute()` directly must run preflight first.
+
 This minimal operator observes the screen and taps a fixed point:
 
 ```python
@@ -164,7 +175,7 @@ class TapOperator(Operator):
 
     async def _execute(self, device, instruction, *, output=None, max_steps=None, timeout=None):
         screen = ScreenProvider(
-            device, extensions=self.extensions, resources=self._resources, mask=True
+            device, extensions=self.extensions, resources=self.resources, mask=True
         )
         await screen.observe()
         await device.tap(10, 20)

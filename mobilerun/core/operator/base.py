@@ -47,10 +47,10 @@ class Operator(ABC):  # noqa: B024 - the base implementation deliberately raises
         *,
         extensions: Sequence[object] | None = None,
     ) -> None:
-        self._selection = tuple(extensions) if extensions is not None else ()
+        self._selection = tuple(extensions) if extensions is not None else None
         classic: list[Extension] = []
         resources: list[object] = []
-        for item in self._selection:
+        for item in self._selection or ():
             if isinstance(item, Extension):
                 classic.append(item)
             else:
@@ -130,6 +130,16 @@ class Operator(ABC):  # noqa: B024 - the base implementation deliberately raises
             if self._device is not None and device is not self._device:
                 raise ExtensionBindError("Resources are bound to a different device")
             self._device = device
+
+    @property
+    def selection(self) -> tuple[object, ...] | None:
+        """Original inputs in order, or None when no selection was supplied."""
+        return self._selection
+
+    @property
+    def resources(self) -> tuple[object, ...]:
+        """Borrowed selections other than Extension instances, in input order."""
+        return self._resources
 
     @property
     def extensions(self) -> tuple[Extension, ...]:
