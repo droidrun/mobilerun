@@ -203,11 +203,12 @@ def test_device_imports_use_only_public_core_apis():
 
 def test_framework_never_imports_sdk():
     violations = []
-    for path in sorted(ROOT.rglob("*.py")):
+    demos = REPO_ROOT / "tests" / "demos"
+    for path in sorted([*ROOT.rglob("*.py"), *demos.glob("*_demo.py")]):
         tree = ast.parse(path.read_text(), filename=str(path))
         for line, module, _ in _import_references(path, tree):
             if module.partition(".")[0] == "mobilerun_sdk":
-                violations.append(f"{path.relative_to(ROOT)}:{line}: {module}")
+                violations.append(f"{path.relative_to(REPO_ROOT)}:{line}: {module}")
     assert not violations, violations
 
 
@@ -259,10 +260,16 @@ def test_functions_is_a_separate_device_extra() -> None:
         '__import__("mobilerun_sdk")',
     ],
 )
-def test_sdk_boundary_rejects_imports(tmp_path, monkeypatch, source):
-    monkeypatch.setitem(globals(), "ROOT", tmp_path)
-    (tmp_path / "consumer.py").write_text(source)
-    with pytest.raises(AssertionError, match="consumer.py"):
+@pytest.mark.parametrize(
+    "target", ["mobilerun/consumer.py", "tests/demos/intro_demo.py"]
+)
+def test_sdk_boundary_rejects_imports(tmp_path, monkeypatch, source, target):
+    monkeypatch.setitem(globals(), "REPO_ROOT", tmp_path)
+    monkeypatch.setitem(globals(), "ROOT", tmp_path / "mobilerun")
+    path = tmp_path / target
+    path.parent.mkdir(parents=True)
+    path.write_text(source)
+    with pytest.raises(AssertionError, match=target):
         test_framework_never_imports_sdk()
 
 

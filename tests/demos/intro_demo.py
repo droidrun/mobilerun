@@ -23,7 +23,7 @@ from mobilerun_core.domains import (  # noqa: E402
     DictCredentials,
     type_credential,
 )
-from mobilerun_sdk import AsyncMobilerun  # noqa: E402
+from mobilerun_core.domains.cloud import CloudClient  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
 from mobilerun import Workspace  # noqa: E402
@@ -202,7 +202,7 @@ async def cloud_app_install_demo(cloud: Device) -> None:
 # ════════════════════════════════════════════════════════════════════════════
 
 
-async def new_cloud_device_demo(run: AsyncMobilerun) -> None:
+async def new_cloud_device_demo(run: CloudClient) -> None:
     print("── new cloud device demo: start ──")
     if NEW_CLOUD_DEVICE:
         # Step 1: the phone is automatically terminated when the context ends.
