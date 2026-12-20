@@ -16,7 +16,7 @@ if __package__ in (None, ""):
 from mobilerun_core import (  # noqa: E402
     ConnectProxyRef,  # noqa: E402
 )
-from mobilerun_sdk import AsyncPhoneNumber  # noqa: E402
+from mobilerun_core.domains import CloudPhoneNumber  # noqa: E402
 
 from mobilerun.cli.devices.base.selection import open_client  # noqa: E402
 from mobilerun.clients.cloud.resources.numbers import Numbers  # noqa: E402
@@ -52,7 +52,7 @@ async def release_number(number_id: str) -> None:
         raise
 
 
-async def receive_code(number: AsyncPhoneNumber, timeout: float) -> None:
+async def receive_code(number: CloudPhoneNumber, timeout: float) -> None:
     print(f"Send an SMS with a code to {number.phone_number} …")
     code = await wait_for_code(number, timeout=timeout)
     print(f"Received code: {code}")
@@ -93,7 +93,7 @@ async def main(args: argparse.Namespace) -> None:
     try:
         ready = await cloud.wait_ready(number_id)
         async with cloud_client() as client:
-            number = AsyncPhoneNumber(client, number_id, ready)
+            number = CloudPhoneNumber(client, number_id, ready)
             if not number.phone_number:
                 raise RuntimeError("The active number has no phone number")
             if phone_plan is not None and proxy is not None:

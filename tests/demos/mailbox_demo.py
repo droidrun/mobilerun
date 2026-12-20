@@ -13,20 +13,17 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from mobilerun_core.domains import Mailbox  # noqa: E402
-from mobilerun_sdk.sdk import AsyncMailboxManager  # noqa: E402
+from mobilerun_core.domains import CloudMailboxes, Mailbox  # noqa: E402
+from mobilerun_core.domains.cloud import CloudClient  # noqa: E402
 
 from mobilerun.cli.mailbox import _wait_until_ready  # noqa: E402
 from mobilerun.clients.cloud.resources.mailboxes import Mailboxes  # noqa: E402
-from mobilerun.clients.cloud.transport.client import (  # noqa: E402
-    AsyncMobilerun,
-    cloud_client,
-)
+from mobilerun.clients.cloud.transport.client import cloud_client  # noqa: E402
 from mobilerun.errors import PaymentRequired  # noqa: E402
 from tests.support.demo_cli import add_mode, run_live  # noqa: E402
 
 
-async def rent_mailbox(client: AsyncMobilerun, payment_timeout: float) -> str:
+async def rent_mailbox(client: CloudClient, payment_timeout: float) -> str:
     """Rent through the SDK adapter and return the ID at once, before any other read."""
     created = await Mailboxes(client=client).create(
         checkout="print", payment_timeout=payment_timeout
@@ -34,13 +31,13 @@ async def rent_mailbox(client: AsyncMobilerun, payment_timeout: float) -> str:
     return created.data.id
 
 
-async def open_mailbox(client: AsyncMobilerun, mailbox_id: str) -> Mailbox:
+async def open_mailbox(client: CloudClient, mailbox_id: str) -> Mailbox:
     """Wait until the rented mailbox is ready, then read it by ID through core."""
     await _wait_until_ready(mailbox_id)
-    return await AsyncMailboxManager(client).get(mailbox_id)
+    return await CloudMailboxes(client).get(mailbox_id)
 
 
-async def release_mailbox(client: AsyncMobilerun, mailbox_id: str, keep: bool) -> None:
+async def release_mailbox(client: CloudClient, mailbox_id: str, keep: bool) -> None:
     if keep:
         print(f"Kept mailbox {mailbox_id}; it may continue to incur charges.")
         return
