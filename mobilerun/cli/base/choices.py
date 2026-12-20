@@ -4,12 +4,12 @@ import asyncio
 
 import click
 from mobilerun_core.domains import CloudDevices
+from mobilerun_core.domains.cloud import CloudClient
 
 from mobilerun.cli.base.prompts import SelectChoice
 from mobilerun.clients.cloud.resources.mailboxes import Mailboxes
 from mobilerun.clients.cloud.resources.numbers import Numbers
 from mobilerun.clients.cloud.resources.proxies import Proxies
-from mobilerun.clients.cloud.transport.client import AsyncMobilerun
 
 
 def country_label(code: str, name: str | None) -> str:
@@ -28,7 +28,7 @@ def cloud_devices(ctx: click.Context) -> list[SelectChoice]:
     return asyncio.run(fetch())
 
 
-async def cloud_device_choices(run: AsyncMobilerun) -> list[SelectChoice]:
+async def cloud_device_choices(run: CloudClient) -> list[SelectChoice]:
     """Read and order cloud phone choices using a caller-owned core client."""
     items = [d.info() async for d in CloudDevices(client=run).list()]
     return [
