@@ -232,7 +232,7 @@ def test_omitted_and_empty_extensions_have_distinct_native_defaults():
     empty = Operator(extensions=[])
     assert not _actions(empty, phone)
     assert not _actions(copy(empty), phone)
-    assert not hasattr(empty, "resources")
+    assert empty.resources == ()
 
 
 def test_mixed_extensions_keep_only_selected_grants_on_copy():
