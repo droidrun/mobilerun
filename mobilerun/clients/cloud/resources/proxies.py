@@ -172,8 +172,10 @@ class Proxies(CloudResource):
         proxy_id: str,
         observed: list[ProxyRetrieveResponse] | None = None,
     ) -> PaymentFlow:
+        proxy = CoreProxies(client=sdk).from_id(proxy_id)
+
         async def fetch() -> PaymentSnapshot:
-            data = await CoreProxies(client=sdk).from_id(proxy_id).refresh()
+            data = await proxy.refresh()
             if observed is not None:
                 observed[:] = [data]
             return PaymentSnapshot(data.status, data.payment_url)

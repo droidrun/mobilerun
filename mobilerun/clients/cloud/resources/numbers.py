@@ -189,9 +189,7 @@ class Numbers(CloudResource):
     ) -> None:
         number_id = response.data.number_id
 
-        await PaymentFlow(
-            "phone number", number_id, partial(self._payment_snapshot, sdk, number_id)
-        ).wait_for_payment(
+        await self._payment_flow(sdk, number_id).wait_for_payment(
             PaymentSnapshot(response.data.state, response.data.checkout_url),
             resume=partial(self._resume_checkout, number_id),
             on_checkout=on_checkout,
@@ -199,19 +197,20 @@ class Numbers(CloudResource):
         )
 
     @staticmethod
-    async def _payment_snapshot(sdk: CloudClient, number_id: str) -> PaymentSnapshot:
-        data = (await PhoneNumbers(client=sdk).from_id(number_id).refresh()).data
-        return PaymentSnapshot(data.state, data.checkout_url)
+    def _payment_flow(sdk: CloudClient, number_id: str) -> PaymentFlow:
+        number = PhoneNumbers(client=sdk).from_id(number_id)
+
+        async def fetch() -> PaymentSnapshot:
+            data = (await number.refresh()).data
+            return PaymentSnapshot(data.state, data.checkout_url)
+
+        return PaymentFlow("phone number", number_id, fetch)
 
     async def _resume_checkout(
         self, number_id: str, timeout: float
     ) -> NumberRetrieveResponse:
         async with self._request("Numbers.resume_checkout") as sdk:
-            await PaymentFlow(
-                "phone number",
-                number_id,
-                partial(self._payment_snapshot, sdk, number_id),
-            ).wait_until_active(timeout=timeout)
+            await self._payment_flow(sdk, number_id).wait_until_active(timeout=timeout)
             return await PhoneNumbers(client=sdk).from_id(number_id).refresh()
 
     @staticmethod

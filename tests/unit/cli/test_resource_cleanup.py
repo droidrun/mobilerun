@@ -158,7 +158,7 @@ def test_batch_commands_process_in_order_with_safe_json(monkeypatch, command):
         client = NS(
             numbers=NS(
                 retrieve=AsyncMock(
-                    side_effect=lambda item_id: NS(
+                    side_effect=lambda item_id, **kwargs: NS(
                         data=NS(device_binding=NS(device_id=f"device-{item_id}"))
                     )
                 )
@@ -367,33 +367,37 @@ def test_workspace_json_operations_and_interactive_confirmation(monkeypatch, tmp
             assert "Continue?" in result.stderr
 
 
-def test_proxy_cancel_wrapper_sdk_and_error_mapping(monkeypatch):
-    import asyncio
-
+@pytest.mark.anyio
+async def test_proxy_cancel_wrapper_sdk_and_error_mapping():
     import httpx
-    import pytest
-    from mobilerun_sdk import APIStatusError
+    from mobilerun_sdk import AsyncMobilerun
 
     from mobilerun.clients.cloud.resources.proxies import Proxies
-    from mobilerun.clients.cloud.transport import client as connection
     from mobilerun.errors.cloud import CloudResourceNotFound
 
-    cancel = AsyncMock()
-    context = AsyncMock()
-    context.__aenter__.return_value = NS(connect=NS(proxies=NS(cancel=cancel)))
-    monkeypatch.setattr(connection, "cloud_client", lambda *a, **k: context)
-    proxies = Proxies()
-    asyncio.run(proxies.cancel("p1"))
-    cancel.assert_awaited_once_with("p1")
-    response = httpx.Response(
-        404, request=httpx.Request("DELETE", "https://example.test/proxy")
-    )
-    cancel.side_effect = APIStatusError(
-        "secret server response", response=response, body=None
-    )
-    with pytest.raises(CloudResourceNotFound) as exc:
-        asyncio.run(proxies.cancel("p1"))
+    requests = []
+
+    def respond(request):
+        requests.append((request.method, request.url.raw_path, request.content))
+        if request.url.path.endswith("/missing"):
+            return httpx.Response(404, json={"message": "secret server response"})
+        return httpx.Response(204)
+
+    async with AsyncMobilerun(
+        api_key="offline",
+        base_url="https://example.test/v1",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+    ) as client:
+        proxies = Proxies(client=client)
+        await proxies.cancel("p1")
+        with pytest.raises(CloudResourceNotFound) as exc:
+            await proxies.cancel("missing")
+        assert not client.is_closed()
     assert "secret server response" not in str(exc.value)
+    assert requests == [
+        ("DELETE", b"/v1/connect/proxies/p1", b""),
+        ("DELETE", b"/v1/connect/proxies/missing", b""),
+    ]
 
 
 def test_confirmed_number_and_mailbox_release_json_is_clean(monkeypatch):

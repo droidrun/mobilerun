@@ -9,7 +9,6 @@ from functools import partial
 from typing import Literal, Unpack, cast
 
 from mobilerun_core import Mailboxes as CoreMailboxes
-from mobilerun_core.domains import CloudMailboxMessages
 from mobilerun_core.domains.cloud import (
     CloudClient,
     MailboxCapacityResponse,
@@ -84,11 +83,7 @@ class Mailboxes(CloudResource):
                 if data.status not in AWAITING_PAYMENT_STATUSES:
                     return response
                 mailbox_id = data.id
-                await PaymentFlow(
-                    "mailbox",
-                    mailbox_id,
-                    partial(self._payment_snapshot, sdk, mailbox_id),
-                ).wait_for_payment(
+                await self._payment_flow(sdk, mailbox_id).wait_for_payment(
                     PaymentSnapshot(
                         data.status, data.checkout_url, data.checkout_expires_at
                     ),
@@ -103,19 +98,22 @@ class Mailboxes(CloudResource):
             raise
 
     @staticmethod
-    async def _payment_snapshot(sdk: CloudClient, mailbox_id: str) -> PaymentSnapshot:
-        data = (await CoreMailboxes(client=sdk).from_id(mailbox_id).refresh()).data
-        return PaymentSnapshot(data.status, data.checkout_url, data.checkout_expires_at)
+    def _payment_flow(sdk: CloudClient, mailbox_id: str) -> PaymentFlow:
+        mailbox = CoreMailboxes(client=sdk).from_id(mailbox_id)
+
+        async def fetch() -> PaymentSnapshot:
+            data = (await mailbox.refresh()).data
+            return PaymentSnapshot(
+                data.status, data.checkout_url, data.checkout_expires_at
+            )
+
+        return PaymentFlow("mailbox", mailbox_id, fetch)
 
     async def _resume_checkout(
         self, mailbox_id: str, timeout: float
     ) -> MailboxRetrieveResponse:
         async with self._request("Mailboxes.resume_checkout") as sdk:
-            await PaymentFlow(
-                "mailbox",
-                mailbox_id,
-                partial(self._payment_snapshot, sdk, mailbox_id),
-            ).wait_until_active(timeout=timeout)
+            await self._payment_flow(sdk, mailbox_id).wait_until_active(timeout=timeout)
             return await CoreMailboxes(client=sdk).from_id(mailbox_id).refresh()
 
     async def list(self) -> builtins.list[MailboxItem]:
@@ -181,7 +179,7 @@ class Mailboxes(CloudResource):
         """List all mailbox message pages."""
         validate_id(mailbox_id, "mailbox_id")
         async with self._request("Mailboxes.messages") as sdk:
+            mailbox = CoreMailboxes(client=sdk).from_id(mailbox_id)
             return [
-                cast(MessageItem, message.info)
-                async for message in CloudMailboxMessages(sdk, mailbox_id).list()
+                cast(MessageItem, item.info) async for item in mailbox.messages.list()
             ]
