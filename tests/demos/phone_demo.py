@@ -12,29 +12,49 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from mobilerun_core import ConnectProxyRef  # noqa: E402
+
+from mobilerun_core import (  # noqa: E402
+    ConnectProxyRef,  # noqa: E402
+)
+from mobilerun_sdk import AsyncPhoneNumber  # noqa: E402
 
 from mobilerun.cli.devices.base.selection import open_client  # noqa: E402
-from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
+from mobilerun.clients.cloud.resources.numbers import Numbers  # noqa: E402
+from mobilerun.clients.cloud.transport.client import cloud_client  # noqa: E402
 from mobilerun.config.settings import get_settings  # noqa: E402
-from mobilerun.core.phone_number import CloudPhoneNumber
-from mobilerun.core.proxy import CloudRotatingProxy
-
-# noqa: E402
+from mobilerun.core.phone_number import cloud, wait_for_code  # noqa: E402
+from mobilerun.core.proxy import select_rotating_proxy  # noqa: E402
 from mobilerun.errors import PaymentRequired, PurchaseInProgress  # noqa: E402
 from tests.support.demo_cli import add_mode, run_live  # noqa: E402
+from tests.support.smoke_phone import open_smoke_phone  # noqa: E402
 
 
 async def select_phone_proxy() -> ConnectProxyRef:
     """Use existing residential capacity; never purchase a proxy implicitly."""
     country = get_settings().MOBILERUN_CLOUD_PROXY_COUNTRY
-    proxy = await CloudRotatingProxy.create(country)
-    return proxy.as_device_proxy()
+    proxy = await select_rotating_proxy(country)
+    return proxy
 
 
-async def receive_code(number: CloudPhoneNumber, timeout: float) -> None:
+async def rent_number(country: str, plan: str | None) -> str:
+    """Rent through the SDK adapter and return the ID at once, before any other read."""
+    options = {} if plan in (None, "auto") else {"billing_preference": plan}
+    response = await Numbers().create(country=country, checkout="print", **options)
+    return response.data.number_id
+
+
+async def release_number(number_id: str) -> None:
+    """Release a rented number, bound or not; name it if the release fails."""
+    try:
+        await Numbers().delete(number_id)
+    except BaseException:
+        print(f"Could not release number {number_id}; it may keep costing.")
+        raise
+
+
+async def receive_code(number: AsyncPhoneNumber, timeout: float) -> None:
     print(f"Send an SMS with a code to {number.phone_number} …")
-    code = await number.wait_for_code(timeout=timeout)
+    code = await wait_for_code(number, timeout=timeout)
     print(f"Received code: {code}")
 
 
@@ -60,65 +80,47 @@ async def main(args: argparse.Namespace) -> None:
             return
     # Resolve capacity before renting a number so a missing proxy cannot cause a charge.
     proxy = await select_phone_proxy() if phone_plan else None
-    created_id = None
-
-    def remember_created(resource_id: str) -> None:
-        nonlocal created_id
-        created_id = resource_id
-
+    rented = not number_id
     try:
-        if number_id is None:
-            number = await CloudPhoneNumber.create(
-                args.country or "US",
-                billing_preference=None if number_plan == "auto" else number_plan,
-                checkout="print",
-                _on_created=remember_created,
-            )
-        else:
-            number = CloudPhoneNumber(number_id)
-            await number.wait_ready()
+        if rented:
+            number_id = await rent_number(args.country or "US", number_plan)
     except (PaymentRequired, PurchaseInProgress) as exc:
         print(str(exc))
         if exc.checkout:
             print(f"Checkout: {exc.checkout.url}")
         return
-    except BaseException:
-        if created_id and not args.keep:
-            await CloudPhoneNumber(created_id).release()
-        raise
+    # Cleanup is bound to the ID before anything else is awaited.
     try:
-        if not number.phone_number:
-            raise RuntimeError("The active number has no phone number")
-        if phone_plan is not None and proxy is not None:
-            async with open_client(
-                hitl_gate=cli_hitl_gate(yes=True), cloud=True
-            ) as run:
-                phone = await run.create_cloud(
-                    plan=phone_plan,
-                    proxy=proxy,
-                )
-                await number.attach(phone)
-                try:
-                    print(
-                        f"Attached number {number.id} to cloud phone {phone.device_id}."
-                    )
-                    await receive_code(number, args.timeout)
-                finally:
-                    await number.detach()
-        else:
-            await receive_code(number, args.timeout)
+        ready = await cloud.wait_ready(number_id)
+        async with cloud_client() as client:
+            number = AsyncPhoneNumber(client, number_id, ready)
+            if not number.phone_number:
+                raise RuntimeError("The active number has no phone number")
+            if phone_plan is not None and proxy is not None:
+                async with (
+                    open_client(cloud=True) as run,
+                    open_smoke_phone(run, name="phone-demo", proxy=proxy) as phone,
+                ):
+                    linked = await cloud.attach(number_id, phone, client=client)
+                    try:
+                        print(f"Attached number {number.id} to cloud phone {phone.id}.")
+                        await receive_code(number, args.timeout)
+                    finally:
+                        if linked:
+                            await cloud.detach(
+                                number_id, device_id=phone.id, client=client
+                            )
+            else:
+                await receive_code(number, args.timeout)
     finally:
-        try:
-            await number.close()
-        finally:
-            if created_id and not args.keep:
-                await CloudPhoneNumber(created_id).release()
-        if not created_id:
-            print(f"Preserved existing number {number.id}; it may keep costing.")
+        if rented and not args.keep:
+            await release_number(number_id)
+        if not rented:
+            print(f"Preserved existing number {number_id}; it may keep costing.")
         elif args.keep:
-            print(f"Kept number {number.id}; it may keep costing.")
+            print(f"Kept number {number_id}; it may keep costing.")
         else:
-            print(f"Released number {number.id}.")
+            print(f"Released number {number_id}.")
 
 
 def parse_args() -> argparse.Namespace:

@@ -83,14 +83,17 @@ class Vault(CloudResource):
     async def list_package(self, package: str) -> builtins.list[VaultEntry]:
         """List credentials in one package."""
         validate_id(package, "package")
+        async with self._request("Vault.list_package") as sdk:
+            response = await sdk.credentials.packages.list(package)
+            return self._package_entries(package, response.data)
+
+    @classmethod
+    def _package_entries(
+        cls, package: str, rows: builtins.list[PackageCredential]
+    ) -> builtins.list[VaultEntry]:
         # A package response may use its storage slug rather than its app ID.
         allowed = {package, package.replace(".", "-")}
-        async with self._request("Vault.list_package") as sdk:
-            return [
-                self._entry(item)
-                for item in (await sdk.credentials.packages.list(package)).data
-                if item.package_name in allowed
-            ]
+        return [cls._entry(item) for item in rows if item.package_name in allowed]
 
     async def create_package(self, package: str) -> PackageCreateResponse:
         """Create a vault package."""

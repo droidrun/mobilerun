@@ -3,6 +3,7 @@
 import asyncio
 import subprocess
 import sys
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -43,50 +44,68 @@ def test_agent_demo_uses_public_operator(monkeypatch):
 
 
 def fake_run(monkeypatch, demo, *devices):
-    """Replace factory I/O and still close every connected core device."""
+    from contextlib import nullcontext
 
-    class FakeMobilerun:
-        def __init__(self):
-            self.connect = AsyncMock(side_effect=devices)
-            self.create_cloud = AsyncMock(side_effect=devices)
-            self.local = SimpleNamespace(select_android=AsyncMock(return_value="usb"))
-            self.closed = False
+    from mobilerun_core import LocalDevices, LocalSetup
+    from mobilerun_core.domains import CloudDevices
 
-        async def __aenter__(self):
-            return self
+    run = SimpleNamespace(
+        connect=AsyncMock(side_effect=devices),
+        create=Mock(return_value=devices[0]),
+        closed=False,
+    )
+    closed = []
 
-        async def __aexit__(self, *exc):
-            for device in devices:
-                await device.aclose()
-            self.closed = True
+    def track(phone):
+        original = phone.aclose
 
-    run = FakeMobilerun()
-    monkeypatch.setattr(demo, "core_session", Mock(return_value=run))
+        async def close():
+            await original()
+            closed.append(phone)
+            run.closed = closed == list(reversed(devices))
+
+        monkeypatch.setattr(phone, "aclose", close)
+
+    for phone in devices:
+        track(phone)
+    monkeypatch.setattr(LocalSetup, "select_android", AsyncMock(return_value="usb"))
+    monkeypatch.setattr(LocalDevices, "get", run.connect)
+    monkeypatch.setattr(CloudDevices, "get", run.connect)
+    monkeypatch.setattr(
+        "tests.demos.intro_demo.cloud_client", Mock(return_value=nullcontext(run))
+    )
+    if hasattr(demo, "open_smoke_phone"):
+        monkeypatch.setattr(demo, "open_smoke_phone", run.create)
     return run
 
 
-def test_main_without_agent_opens_borrowed_devices(monkeypatch):
+def test_main_without_agent_opens_borrowed_devices(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(intro_demo, "ANDROID_AVD", "offline-avd")
+    start = AsyncMock(return_value=fake_device())
+    monkeypatch.setattr(intro_demo.LocalSetup, "start_emulator", start)
     device, cloud = fake_device(), fake_device()
     run = fake_run(monkeypatch, intro_demo, device, cloud)
     monkeypatch.setattr(intro_demo, "AGENT", False)
-    monkeypatch.setattr(intro_demo, "cloud_client", Mock(), raising=False)
+
     monkeypatch.setattr(intro_demo, "print_skills", Mock())
     for name in (
         "local_demos",
         "cloud_demos",
         "multiple_devices_demo",
         "new_cloud_device_demo",
-        "emulator_demo",
     ):
         monkeypatch.setattr(intro_demo, name, AsyncMock(), raising=False)
     asyncio.run(intro_demo.main(cloud_device="borrowed"))
-    assert [call.kwargs["backend"] for call in run.connect.await_args_list] == [
-        "local-android-adb",
-        "cloud",
+    assert [call.args for call in run.connect.await_args_list] == [
+        ("usb",),
+        ("borrowed",),
     ]
     intro_demo.local_demos.assert_awaited_once_with(device)
+    start.assert_awaited_once_with("offline-avd")
+    assert (tmp_path / "emulator-screenshot.png").read_bytes()
     intro_demo.cloud_demos.assert_awaited_once_with(cloud, None)
-    intro_demo.cloud_client.assert_not_called()
+    intro_demo.cloud_client.assert_called_once_with()
     assert run.closed
 
 
@@ -94,19 +113,16 @@ def test_intro_temporary_phone_uses_a_borrowed_proxy(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     driver = FakeDriver(device_id="temporary")
     run = fake_run(monkeypatch, intro_demo, fake_device(driver=driver))
-    proxy = SimpleNamespace(as_device_proxy=lambda: "proxy-reference")
+    proxy = "proxy-reference"
+    rotating = SimpleNamespace(select=AsyncMock(return_value=proxy))
     monkeypatch.setattr(
-        intro_demo.CloudRotatingProxy, "create", AsyncMock(return_value=proxy)
+        intro_demo, "select_rotating_proxy", rotating.select, raising=False
     )
     monkeypatch.setattr(intro_demo, "NEW_CLOUD_DEVICE", True)
     asyncio.run(intro_demo.new_cloud_device_demo(run))
-    run.create_cloud.assert_awaited_once()
-    options = run.create_cloud.await_args.kwargs
-    assert (options["plan"], options["keep"], options["proxy"]) == (
-        "minute",
-        False,
-        "proxy-reference",
-    )
+    run.create.assert_called_once()
+    options = run.create.call_args.kwargs
+    assert options == {"name": "intro-demo", "proxy": "proxy-reference"}
     assert (
         tmp_path / "fresh-cloud-screenshot.png"
     ).read_bytes() == driver.screenshot_bytes
@@ -234,7 +250,7 @@ def test_app_demo_runs_on_both_devices(monkeypatch, capsys, expect_fails):
     asyncio.run(app_demo.main(yes=True, cloud_device="borrowed"))
 
     cloud_operator.assert_called_once_with(client=client)
-    run.create_cloud.assert_not_awaited()
+    run.create.assert_not_called()
     assert run.closed
     for i, (device, driver, operator) in enumerate(
         zip(devices, drivers, operators, strict=True)
@@ -262,14 +278,14 @@ def test_app_demo_runs_on_both_devices(monkeypatch, capsys, expect_fails):
 @pytest.mark.parametrize("demo", [app_demo, task_demo])
 def test_decline_does_not_open_device_client(demo, monkeypatch):
     create = Mock()
-    monkeypatch.setattr(demo, "core_session", create)
+    monkeypatch.setattr("mobilerun_core.LocalDevices.get", create)
     monkeypatch.setattr(
         demo, "cloud_client", Mock(side_effect=AssertionError("unexpected SDK client"))
     )
     if demo is task_demo:
         monkeypatch.setattr(
-            demo.CloudRotatingProxy,
-            "create",
+            demo,
+            "select_rotating_proxy",
             Mock(side_effect=AssertionError("unexpected proxy")),
         )
     monkeypatch.setattr("builtins.input", lambda _: "n")
@@ -280,20 +296,17 @@ def test_decline_does_not_open_device_client(demo, monkeypatch):
 @pytest.mark.parametrize("plan", ["subscription", "auto"])
 def test_task_refuses_unterminable_plan(monkeypatch, plan):
     factory = Mock()
-    monkeypatch.setattr(task_demo, "core_session", factory)
+    monkeypatch.setattr(task_demo, "cloud_client", factory)
     proxy = Mock()
-    monkeypatch.setattr(task_demo.CloudRotatingProxy, "create", proxy)
+    monkeypatch.setattr(task_demo, "select_rotating_proxy", proxy)
     with pytest.raises(ValueError, match="--plan"):
         asyncio.run(task_demo.main(yes=True, plan=plan))
     factory.assert_not_called()
     assert not proxy.mock_calls
 
 
-@pytest.mark.parametrize("purchase", [False, True])
 @pytest.mark.parametrize("fail", [False, True])
-def test_task_passes_phone_to_operator_and_closes_proxy_last(
-    monkeypatch, capsys, purchase, fail
-):
+def test_task_passes_phone_to_operator_and_closes_phone(monkeypatch, capsys, fail):
     from contextlib import nullcontext
 
     from mobilerun_core import ConnectProxyRef
@@ -304,26 +317,10 @@ def test_task_passes_phone_to_operator_and_closes_proxy_last(
         phone, "proxy_status", AsyncMock(return_value=SimpleNamespace(connected=True))
     )
     run = fake_run(monkeypatch, task_demo, phone)
-    released = []
     ref = ConnectProxyRef("demo-proxy")
 
-    async def close_proxy(proxy_id):
-        assert run.closed
-        released.append(proxy_id)
-
-    proxy = SimpleNamespace(id=ref.id, as_device_proxy=lambda: ref)
-    select = AsyncMock(return_value=proxy)
-    buy = AsyncMock(return_value=proxy)
-    release = AsyncMock(side_effect=close_proxy)
-    if purchase:
-        select.side_effect = LookupError("no capacity")
-    monkeypatch.setattr(task_demo.CloudRotatingProxy, "create", select)
-    monkeypatch.setattr(task_demo.CloudFixedProxy, "create", buy)
-    monkeypatch.setattr(
-        task_demo.CloudFixedProxy,
-        "release",
-        lambda resource, _release=release: _release(resource.id),
-    )
+    rotating = AsyncMock(return_value=ref)
+    monkeypatch.setattr(task_demo, "select_rotating_proxy", rotating)
     client = object()
     monkeypatch.setattr(task_demo, "cloud_client", lambda **_: nullcontext(client))
     operator = SimpleNamespace(
@@ -354,12 +351,10 @@ def test_task_passes_phone_to_operator_and_closes_proxy_last(
         assert operator.do.await_args.kwargs == {"timeout": 120}
     operator_factory.assert_called_once_with(client=client)
     assert all(call.args[0] is phone for call in operator.do.await_args_list)
-    assert run.create_cloud.await_args.kwargs["proxy"] == ref
-    assert run.create_cloud.await_args.kwargs["keep"] is False
-    assert run.create_cloud.await_args.kwargs["plan"] == "minute"
-    assert buy.await_count == int(purchase)
-    assert release.await_count == int(purchase)
-    assert released == ([ref.id] if purchase else [])
+    assert run.create.call_args.kwargs["proxy"] == ref
+    assert run.create.call_args.kwargs["name"] == "cloud-phone-demo"
+    rotating.assert_awaited_once_with("US")
+    assert run.closed
 
 
 def test_macro_closes_device_on_success(monkeypatch, tmp_path):
@@ -418,58 +413,54 @@ def setup_vault_demo(monkeypatch, *, initial="home", typed="demo-user", fail=Fal
 
     monkeypatch.setattr(driver, "tap", tap)
 
-    async def type_secret(name, *, package, field):
+    async def type_field(_device, _credential, _field):
         if fail:
             raise RuntimeError("failed")
         edit["text"] = typed
 
-    vault = SimpleNamespace(
-        list=AsyncMock(
-            return_value=[
-                {"package": vault_demo.PACKAGE, "name": "work", "fields": ["username"]}
-            ]
-        ),
-        save=AsyncMock(),
-        delete=AsyncMock(),
-        close=AsyncMock(),
-        type_secret=AsyncMock(side_effect=type_secret),
+    credential = SimpleNamespace(
+        package=vault_demo.PACKAGE,
+        name="work",
+        fields=["username"],
+        type_field=AsyncMock(side_effect=type_field),
     )
-    vault.save.return_value = vault
-    provider = vault.save
+    store = SimpleNamespace(save=AsyncMock(), delete=AsyncMock())
 
-    async def list_credentials(package):
-        for item in await vault.list(package):
-            yield item
+    @asynccontextmanager
+    async def client():
+        yield "sdk-client"
 
-    monkeypatch.setattr(vault_demo.CloudCredentials, "list", list_credentials)
-    monkeypatch.setattr(vault_demo.CloudCredentials, "create", vault.save)
-    monkeypatch.setattr(
-        vault_demo.CloudCredentials,
-        "delete",
-        lambda self, name: vault.delete(self.package, name),
-    )
-    monkeypatch.setattr(
-        "mobilerun.core.credentials.cloud.cloud_client",
-        lambda: SimpleNamespace(close=AsyncMock()),
-    )
-    return vault, provider, device, driver, run
+    monkeypatch.setattr(vault_demo, "VaultStore", Mock(return_value=store))
+
+    source = SimpleNamespace(list=AsyncMock(), credential=credential)
+
+    async def list_credentials(client, *, package_name):
+        await source.list(package_name=package_name)
+        credential.package_name = package_name
+        credential.info = SimpleNamespace(
+            credential_name=store.save.await_args.args[1],
+            fields=[SimpleNamespace(field_type="username")],
+        )
+        yield credential
+
+    monkeypatch.setattr(vault_demo, "list_credentials", list_credentials)
+    monkeypatch.setattr(vault_demo, "type_credential", credential.type_field)
+    monkeypatch.setattr(vault_demo, "cloud_client", client)
+    return store, source, device, driver, run
 
 
 def test_vault_demo_saves_types_and_cleans_up(monkeypatch, capsys):
-    vault, provider, device, driver, run = setup_vault_demo(monkeypatch)
+    store, source, device, driver, run = setup_vault_demo(monkeypatch)
     asyncio.run(vault_demo.main())
-    name = vault.save.await_args.args[1]
-    provider.assert_awaited_once_with(
-        vault_demo.PACKAGE, name, {"username": "demo-user"}, device=device
+    name = store.save.await_args.args[1]
+    source.list.assert_awaited_once_with(package_name=vault_demo.PACKAGE)
+    source.credential.type_field.assert_awaited_once_with(
+        device, source.credential, "username"
     )
-    vault.type_secret.assert_awaited_once_with(
-        name, package=vault_demo.PACKAGE, field="username"
-    )
-    vault.delete.assert_awaited_once_with(vault_demo.PACKAGE, name)
-    vault.close.assert_awaited_once()
+    store.delete.assert_awaited_once_with(vault_demo.PACKAGE, name)
     assert run.closed
     output = capsys.readouterr().out
-    assert "work" in output
+    assert name in output
     assert "demo-password" not in output
     assert "Field now contains: demo-user" in output
     assert driver.calls[0][:2] == ("start_app", ("com.android.settings",))
@@ -481,58 +472,55 @@ def test_vault_demo_saves_types_and_cleans_up(monkeypatch, capsys):
 
 
 def test_vault_cleanup_on_typing_error(monkeypatch):
-    vault, _, _, driver, run = setup_vault_demo(monkeypatch, fail=True)
+    store, _, _, driver, run = setup_vault_demo(monkeypatch, fail=True)
     with pytest.raises(RuntimeError, match="failed"):
         asyncio.run(vault_demo.main())
-    vault.delete.assert_awaited_once()
-    vault.close.assert_awaited_once()
+    store.delete.assert_awaited_once()
     assert driver.calls[-1][:2] == ("press_button", ("home",))
     assert run.closed
 
 
-def test_vault_list_failure_leaves_credentials_untouched(monkeypatch):
-    vault, provider, _, _, run = setup_vault_demo(monkeypatch)
-    vault.list.side_effect = RuntimeError("listing failed")
+def test_vault_cleans_up_after_list_failure(monkeypatch):
+    store, source, _, _, run = setup_vault_demo(monkeypatch)
+    source.list.side_effect = RuntimeError("listing failed")
     with pytest.raises(RuntimeError, match="listing failed"):
         asyncio.run(vault_demo.main())
-    vault.save.assert_not_awaited()
-    vault.delete.assert_not_awaited()
-    provider.assert_not_called()
+    store.save.assert_awaited_once()
+    store.delete.assert_awaited_once()
     assert run.closed
 
 
 def test_vault_closes_device_even_if_delete_fails(monkeypatch):
-    vault, _, _, _, run = setup_vault_demo(monkeypatch)
-    vault.delete.side_effect = RuntimeError("delete failed")
+    store, _, _, _, run = setup_vault_demo(monkeypatch)
+    store.delete.side_effect = RuntimeError("delete failed")
     with pytest.raises(RuntimeError, match="delete failed"):
         asyncio.run(vault_demo.main())
-    vault.close.assert_awaited_once()
     assert run.closed
 
 
 def test_existing_search_is_cleared_before_typing(monkeypatch):
-    vault, _, _, driver, _ = setup_vault_demo(monkeypatch, initial="search")
+    _, source, _, driver, _ = setup_vault_demo(monkeypatch, initial="search")
     asyncio.run(vault_demo.main())
     assert [args for action, args, _ in driver.calls if action == "tap"] == [
         (50, 30),
         (20, 30),
     ]
-    vault.type_secret.assert_awaited_once()
+    source.credential.type_field.assert_awaited_once()
 
 
 def test_missing_search_still_cleans_up(monkeypatch):
-    vault, _, _, driver, run = setup_vault_demo(monkeypatch, initial="missing")
+    store, source, _, driver, run = setup_vault_demo(monkeypatch, initial="missing")
     with pytest.raises(RuntimeError, match="search entry not found"):
         asyncio.run(vault_demo.main())
-    vault.type_secret.assert_not_awaited()
-    vault.delete.assert_awaited_once()
+    source.credential.type_field.assert_not_awaited()
+    store.delete.assert_awaited_once()
     assert driver.calls[-1][:2] == ("press_button", ("home",))
     assert run.closed
 
 
 def test_wrong_focused_text_is_not_printed(monkeypatch, capsys):
-    vault, _, _, _, _ = setup_vault_demo(monkeypatch, typed="private-existing-text")
+    store, _, _, _, _ = setup_vault_demo(monkeypatch, typed="private-existing-text")
     with pytest.raises(RuntimeError, match="not visible"):
         asyncio.run(vault_demo.main())
     assert "private-existing-text" not in capsys.readouterr().out
-    vault.delete.assert_awaited_once()
+    store.delete.assert_awaited_once()

@@ -6,7 +6,7 @@ from contextlib import nullcontext, redirect_stdout
 from typing import cast, get_args
 
 import click
-from mobilerun_core import AsyncDevice, ConnectProxyRef, ProxyAlreadyConfigured
+from mobilerun_core import ConnectProxyRef, Device, ProxyAlreadyConfigured
 
 from mobilerun.cli.base import menu, render
 from mobilerun.cli.base.checkout import complete_checkout
@@ -24,7 +24,11 @@ from mobilerun.cli.devices.base.device import device_command
 from mobilerun.cli.devices.utils.labels import display_label
 from mobilerun.cli.devices.utils.prompts.pickers import choose_value_async
 from mobilerun.clients.cloud.resources.proxies import Proxies
-from mobilerun.core.proxy import CloudFixedProxy
+from mobilerun.core.proxy import (
+    get_connect_proxy,
+    list_connect_proxies,
+    release_connect_proxy,
+)
 from mobilerun.models.proxy import ProxyProductType
 from mobilerun.utils.terminal import can_prompt
 
@@ -45,7 +49,7 @@ def proxy() -> None:
 @coro
 async def proxy_release(proxy_id: tuple[str, ...], yes: bool, as_json: bool) -> None:
     async def release(item_id: str) -> str:
-        await CloudFixedProxy(item_id).release()
+        await release_connect_proxy(item_id)
         return "released"
 
     await cleanup(
@@ -79,13 +83,13 @@ class _BindCommand(click.Command):
 )
 @device_command
 async def proxy_bind(
-    proxy_id: str | None, device: AsyncDevice, force: bool, as_json: bool
+    proxy_id: str | None, device: Device, force: bool, as_json: bool
 ) -> None:
     # Binding an existing ID never buys capacity.
     choices = []
     if proxy_id is None and menu.is_interactive():
         try:
-            entries = [item async for item in CloudFixedProxy.list()]
+            entries = [item async for item in list_connect_proxies()]
         except Exception:
             click.echo("Could not load proxies; enter a proxy ID manually.", err=True)
         else:
@@ -98,7 +102,7 @@ async def proxy_bind(
             ]
     proxy_id = await choose_value_async(proxy_id, "proxy ID", choices)
     ref = ConnectProxyRef(proxy_id)
-    device_id = display_label(device.device_id)
+    device_id = display_label(device.id)
     click.echo(f"Binding proxy {proxy_id} to {device_id}…", err=True)
     try:
         await device.set_proxy(ref, replace=force)
@@ -133,7 +137,7 @@ async def proxy_bind(
 @click.option("--json", "as_json", is_flag=True, help="Output JSON.")
 @coro
 async def proxy_list(as_json: bool, included: bool) -> None:
-    entries = [item async for item in CloudFixedProxy.list(included_only=included)]
+    entries = [item async for item in list_connect_proxies(included_only=included)]
     if as_json:
         click.echo(
             json.dumps(
@@ -218,7 +222,7 @@ async def proxy_countries(proxy_type: ProxyProductType | None, as_json: bool) ->
 @click.argument("proxy_id", cls=PromptingArgument, choices=proxies)
 @coro
 async def proxy_status(proxy_id: str, as_json: bool) -> None:
-    result = await CloudFixedProxy.get(proxy_id)
+    result = await get_connect_proxy(proxy_id)
     if as_json:
         click.echo(
             json.dumps(
@@ -306,16 +310,16 @@ async def proxy_create(
         billing="If payment is needed, a payment link opens before the proxy is active.",
     )
     result = await complete_checkout(
-        CloudFixedProxy.create(
-            country,
-            proxy_type=proxy_type,
+        Proxies().buy(
+            country.strip().lower(),
+            type=proxy_type,
             checkout="browser",
             payment_timeout=payment_timeout,
         )
     )
     if as_json:
         click.echo(
-            json.dumps({"id": result.id, "status": "active", "country": country})
+            json.dumps({"id": result.id, "status": result.status, "country": country})
         )
     else:
         render.success(f"Bought proxy {result.id} ({country})")

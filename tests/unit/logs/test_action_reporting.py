@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from mobilerun_core import ActionEvent, AsyncDevice, Secret
+from mobilerun_core import ActionEvent, Device, Secret
 
 from mobilerun.config.user_config import LoggingConfig
 from mobilerun.core.operator.cloud import CloudAgentOperator
@@ -76,6 +76,7 @@ def test_cloud_progress_reports_only_safe_actions(
     monkeypatch.setattr(logging.getLogger("mobilerun"), "propagate", True)
     with caplog.at_level(logging.INFO, logger="mobilerun.actions"):
         phone = SimpleNamespace(
+            id=device_id,
             device_id=device_id,
             info=lambda: SimpleNamespace(backend="cloud"),
         )
@@ -87,7 +88,7 @@ def test_cloud_progress_reports_only_safe_actions(
 def test_core_hook_uses_bound_public_argument_names() -> None:
     summaries: list[str | None] = []
 
-    async def record(_phone: AsyncDevice, event: ActionEvent) -> None:
+    async def record(_phone: Device, event: ActionEvent) -> None:
         summaries.append(format_action(event.action.name, event.action.arguments))
 
     async def run() -> None:
@@ -104,7 +105,7 @@ def test_core_hook_never_logs_secret_input(caplog, monkeypatch) -> None:
     monkeypatch.setattr(logging.getLogger("mobilerun"), "propagate", True)
     canary = "SECRET-INPUT-CANARY"
 
-    async def report(_phone: AsyncDevice, event: ActionEvent) -> None:
+    async def report(_phone: Device, event: ActionEvent) -> None:
         logger.info("%s", format_action(event.action.name, event.action.arguments))
 
     async def run() -> None:

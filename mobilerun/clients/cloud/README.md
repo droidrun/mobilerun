@@ -1,6 +1,6 @@
 # cloud/
 
-**Purpose:** Cloud adapters for framework-owned account resources, authentication and signed transfers. `mobilerun-core` owns native phone operations and lifecycle.
+**Purpose:** Cloud adapters for framework-owned account resources, authentication and signed transfers. `mobilerun-core` owns native phone operations.
 
 **What belongs here / what doesn't:** Put cloud account access and OAuth flows here, not CLI presentation.
 
@@ -30,38 +30,36 @@ countries = await numbers.countries()
 owned_numbers = await numbers.list()
 ```
 
-**Depends on / used by:** Uses shared configuration, the core async factory and the account SDK; used by framework extensions and CLI commands.
+**Depends on / used by:** Uses shared configuration, device collections and the account SDK; used by framework extensions and CLI commands.
 
 ## Cloud phones
 
-Pass a caller-owned `mobilerun_core.AsyncMobilerun` with an approval gate and a
-preselected `ConnectProxyRef`. The adapter never buys a proxy, changes `keep`,
-substitutes a minute plan, or bypasses core approval.
+Create a phone with the CLI (`mobilerun device cloud create`) or the raw SDK;
+then open it with `CloudDevices` using the same SDK client.
 
 ```python
-from mobilerun_core import ConnectProxyRef
+from mobilerun_sdk import AsyncMobilerun
+from mobilerun_core.domains import CloudDevices
 
-# Can incur per-minute charges. The factory's HITL gate must approve creation.
-phone = await run.create_cloud(proxy=ConnectProxyRef(id=proxy_id), plan="minute")
-async with phone:
-    await phone.observe()
+async with AsyncMobilerun() as sdk:
+    devices = CloudDevices(client=sdk)
+    inventory = [phone.info() async for phone in devices.list()]
+    async with await devices.get(device_id) as phone:
+        await phone.observe()
 ```
 
-Core terminates the phone on close unless you pass `keep=True`. Only
-`plan="minute"` supports `keep=False`. For `plan="subscription"` or `plan="auto"`,
-pass both the explicit plan and `keep=True`. Connecting to an existing ID never transfers phone
-ownership. Use `run.list_cloud_devices()` for discovery and
-`run.cloud_device(id)` for status (`refresh()`), readiness, stop, resume, reboot,
-reset, rename and termination without a UI connection.
+Creating a phone may incur charges. The creator is responsible for terminating
+it. Use `sdk.devices.retrieve(id)` for status and the SDK or CLI for lifecycle
+operations. Opening an existing ID never transfers phone ownership.
 
-Use the core `AsyncDevice` for phone app installation, device file transfers,
+Use the core `Device` for phone app installation, device file transfers,
 and device proxy settings. Use [Workspace](../../core/WORKSPACE.md) for account
 apps and files, and [CloudWebhooks](../../core/webhooks/README.md) for endpoints.
 
 ## App library
 
 `Workspace().upload_app(path)` uses core to inspect an APK with Android build-tools `aapt`,
-hashes it, and uploads it to the cloud library. Install Android SDK build-tools
+then uses the SDK to upload it to the cloud library. Install Android SDK build-tools
 and set `ANDROID_HOME`/`ANDROID_SDK_ROOT` or put `aapt` on `PATH`.
 
 ```python

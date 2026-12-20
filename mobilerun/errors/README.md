@@ -22,10 +22,10 @@ failures such as `UnsupportedOperation` from `mobilerun_core.errors`.
 ## Quick example
 
 ```python
-from mobilerun_core import AsyncDevice
+from mobilerun_core import Device
 from mobilerun_core.errors import UnsupportedOperation
 
-async def read_locale(phone: AsyncDevice) -> str | None:
+async def read_locale(phone: Device) -> str | None:
     try:
         return await phone.get_locale()
     except UnsupportedOperation:

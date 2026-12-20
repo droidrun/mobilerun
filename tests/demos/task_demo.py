@@ -12,18 +12,16 @@ from typing import TYPE_CHECKING
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
+
 from pydantic import BaseModel  # noqa: E402
 
-from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
 from mobilerun.clients.cloud.transport.client import (
     cloud_client,
-    core_session,
 )  # noqa: E402
 from mobilerun.core.operator.cloud import CloudAgentOperator  # noqa: E402
-from mobilerun.core.proxy import CloudFixedProxy, CloudRotatingProxy
-
-# noqa: E402
+from mobilerun.core.proxy import select_rotating_proxy  # noqa: E402
 from tests.support.demo_cli import add_mode, run_live  # noqa: E402
+from tests.support.smoke_phone import open_smoke_phone  # noqa: E402
 
 if TYPE_CHECKING:
     from mobilerun.models.results import ExecutionResult
@@ -52,59 +50,46 @@ async def main(yes: bool = False, plan: str | None = None) -> None:
             return
     print("── cloud phone demo: start ──")
 
-    # Step 1: Reuse or buy a US proxy, then create a temporary cloud phone.
-    purchased = False
-    try:
-        proxy = await CloudRotatingProxy.create("US")
-    except LookupError:
-        proxy = await CloudFixedProxy.create("US")
-        purchased = True
-    try:
-        async with (
-            core_session(
-                hitl_gate=cli_hitl_gate(yes=True),  # Already approved above.
-            ) as run,
-            cloud_client() as client,
-            await run.create_cloud(
-                name="cloud-phone-demo",
-                plan="minute",
-                keep=False,
-                proxy=proxy.as_device_proxy(),
-            ) as phone,
-        ):
-            print("phone:", phone.device_id)
-            status = await phone.proxy_status()
-            print("proxy connected:", status.connected)
-            print("proxy country requested: US")
+    # Step 1: Select an existing US proxy, then create a temporary cloud phone.
+    # Buying one is a CLI action: `mobilerun proxy create --country us`.
+    proxy = await select_rotating_proxy("US")
+    async with (
+        cloud_client() as client,
+        open_smoke_phone(
+            client,
+            name="cloud-phone-demo",
+            proxy=proxy,
+        ) as phone,
+    ):
+        print("phone:", phone.id)
+        status = await phone.proxy_status()
+        print("proxy connected:", status.connected)
+        print("proxy country requested: US")
 
-            # Step 2: Use the cloud task operator to open and check Settings.
-            operator = CloudAgentOperator(client=client)
-            opened: ExecutionResult[BaseModel] = await operator.do(
-                phone, "Open the Settings app"
-            )
-            print("open task:", opened.task_id)
-            check = await operator.expect(phone, "The Settings app is open")
-            print("expect task:", check.task.task_id)
+        # Step 2: Use the cloud task operator to open and check Settings.
+        operator = CloudAgentOperator(client=client)
+        opened: ExecutionResult[BaseModel] = await operator.do(
+            phone, "Open the Settings app"
+        )
+        print("open task:", opened.task_id)
+        check = await operator.expect(phone, "The Settings app is open")
+        print("expect task:", check.task.task_id)
 
-            # Step 3: Ask for typed output, then run a task with a timeout.
-            version = await operator.do(
-                phone, "Find the Android version", output=AndroidVersion
-            )
-            print("version task:", version.task_id)
-            if version.output is None:
-                raise RuntimeError("Android version task returned no output")
-            print("Android version:", version.output.version)
-            timed: ExecutionResult[BaseModel] = await operator.do(
-                phone, "Return to the main Settings screen", timeout=120
-            )
-            print("timed task:", timed.task_id)
+        # Step 3: Ask for typed output, then run a task with a timeout.
+        version = await operator.do(
+            phone, "Find the Android version", output=AndroidVersion
+        )
+        print("version task:", version.task_id)
+        if version.output is None:
+            raise RuntimeError("Android version task returned no output")
+        print("Android version:", version.output.version)
+        timed: ExecutionResult[BaseModel] = await operator.do(
+            phone, "Return to the main Settings screen", timeout=120
+        )
+        print("timed task:", timed.task_id)
 
-            # Step 4: Return home before automatic termination.
-            await phone.key("home")
-    finally:
-        # The phone closes first; release only capacity purchased by this demo.
-        if purchased:
-            await CloudFixedProxy(proxy.id).release()
+        # Step 4: Return home before automatic termination.
+        await phone.key("home")
     print("── cloud phone demo: done ──")
 
 

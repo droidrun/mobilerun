@@ -18,7 +18,7 @@ consent before selecting a device if the selected steps may send SMS; use
 `--yes` to skip the consent prompt. If enabled in the device config, Android
 Portal auto-setup runs before connection and also requires confirmation or
 `--yes`. This flag does not approve gated actions recorded in the macro. The
-CLI passes an opened core `AsyncDevice` to the macro operator.
+CLI passes an opened core `Device` to the macro operator.
 Local credentials come from the selected config; Python callers of `run_replay`
 can also supply `extensions=`. Strict replay denies gated core actions after
 attachment. A handoff can supply a scoped `hitl_gate=` separately from SMS

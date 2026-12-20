@@ -88,7 +88,7 @@ def safe_error_message(error: BaseException) -> str:
         parts: list[str] = []
         if isinstance(error, httpx.HTTPStatusError):
             response = error.response
-            status = response.status_code
+            status: int | None = response.status_code
             parts.append(f"Cloud request failed (HTTP {status}).")
             retry_after = response.headers.get("Retry-After", "").strip()
             if _RETRY_AFTER.fullmatch(retry_after):
@@ -157,3 +157,5 @@ def render_error(error: BaseException, debug: bool = False) -> None:
             render.error(f"{label}{message}")
     else:
         click.echo(f"Error: {safe_error_message(error)}", err=True)
+        for note in getattr(error, "__notes__", ()):
+            click.echo(_line(note), err=True)

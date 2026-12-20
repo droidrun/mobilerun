@@ -4,53 +4,44 @@
 
 ### Added
 
-- Extensions and operators expose `is_cloud` to identify eligibility for hosted Mobilerun scripts.
+- Local operators accept standalone extensions, domain handles and bound methods together.
+  A number handle grants inbound reads. A proxy handle grants cached status.
+  Select `apply_proxy(proxy)` separately to change routing on the preflight device.
+- Declare extension methods with `@tool`. Existing `@function` declarations work with a deprecation warning.
+  Install `mobilerun[functions]` for optional Functions device bindings.
+- Operators and extensions expose `is_cloud` for hosted script eligibility.
+  The 1.0 resource extensions remain local by default.
 
-### Breaking / Removed
+### Compatibility with 1.0
 
-Cloud resource classes are now the only Python entry points for their resources.
-Constructors bind an existing resource and never buy it. Creation returns a ready
-instance. Closing an instance never releases it; call `await resource.release()`
-explicitly. An injected `client=` is borrowed.
+- Keep existing vault, mailbox, number and proxy imports and subclasses.
+  The three cloud proxy classes remain available at the package root.
+  A supplied SDK client takes precedence over `api_key` and `base_url`. Combining them
+  emits a `DeprecationWarning` even for empty strings. The caller still owns the client.
+- Cloud and macro results keep the device class name in `ExecutionResult.device`.
+  Class names may change with Core 3. Use `device.id` to read the identifier.
+- Cloud tasks still accept package and name references in `credentials` through the
+  `cloud_task_inputs()` hook. SDK 6.8.0 lacks generic task `extensions` support.
+  Selected handles fail before submission. Use them with local operators.
+- Device discovery and attachment use Core 3 collections. Cloud lifecycle commands use the SDK.
+  Workspace inspects APKs with Core before uploading.
 
-| Class | Class API | Instance API |
-| --- | --- | --- |
-| `CloudMailbox` | `create`, `list`, `get`, `included_available` | `release`, email tools |
-| `CloudPhoneNumber` | `create`, `list`, `get`, `included_available(country)` | `release`, `attach`, `detach`, SMS tools |
-| `CloudFixedProxy` | `create`, `list`, `get` | `release`, `as_device_proxy`, device proxy tools |
-| `CloudRotatingProxy` | `create`, `list`, `get`; `create` selects existing active capacity and never buys | `release`, `as_device_proxy`, device proxy tools |
-| `CloudCredentials` | `create`, `list` (all packages or one), `get`, `included_available` | Package-scoped `update`, `delete`, `list_metadata`, `type_secret` |
+### Changed
 
-List and get return credential-free product rows or metadata. On a credential
-provider instance, use `await vault.list_metadata()` for the bound package; the
-operator tool is still named `list`.
-Connect does not report a fixed-versus-rotating flag. Fixed catalogue reads
-cover all Connect products; rotating catalogue reads include only
-`residential` products, which can also appear in the fixed view.
+- Core 3 applies stricter protected input checks to 1.0 vaults. Typing requires a known
+  foreground app and a focused editable field. Package-scoped local credentials require
+  a matching foreground package. Cloud credential access remains under the vault service’s control.
 
-**Payment:** Creating a mailbox, number, or fixed proxy can incur charges. With
-the default `checkout="error"`, a payment requirement raises `PaymentRequired`.
-No callback is required. `checkout="print"`, `checkout="browser"`, and
-`on_checkout=` are optional. The CLI still asks before paid actions.
+### Open upgrade issues
 
-```python
-from mobilerun.core.mailbox import CloudMailbox
-from mobilerun.errors import PaymentRequired
-
-try:
-    mailbox = await CloudMailbox.create(client=client)
-except PaymentRequired as exc:
-    print(exc.checkout.url)  # show the payer privately
-    mailbox = await exc.wait_until_paid(timeout=120)
-
-existing = await CloudMailbox("mb_123", client=client)
-async for row in CloudMailbox.list(client=client):
-    print(row.id)
-```
-
-Resuming returns the ready instance without another purchase. Timeouts and
-other failures after creation preserve the known resource ID; they do not
-release it automatically.
+- This development build requires `mobilerun-core>=3.0.0,<4` and `mobilerun-sdk>=6.8.0,<7`.
+  Core 2 pins and programs importing Core's old `AsyncMobilerun` or `AsyncDevice` need a
+  compatible device API before upgrading. Check add-on requirements too.
+- Omitted `extensions` preserves default native actions. Explicit empty lists and tuples
+  currently suppress those defaults. Check plugins that used an empty sequence as their default.
+- Core keeps cloud values private.
+  Masked capture with the 1.0 `CloudCredentials` vault fails before observation because
+  ordinary text fields could expose a value. Local vaults mask held values only.
 
 ## 1.0.1
 
@@ -110,7 +101,7 @@ The framework uses `mobilerun-core[local]>=2.0.0,<3`. Import native devices, val
 | `DevicePool`, `DeviceWrapper` | No drop-in replacements. Manage core handles directly and loop over them instead of using a pool. |
 | `RecordingDevice`, `StealthDevice` | Use `ActionRecording(device)` or `ScreenRecording(device)` from `mobilerun.core.runs` on the original device. Keep actions outside the recording scope to omit them. There is no stealth wrapper. |
 | `DriverDevice(driver)` | `AsyncDevice.from_driver(driver)` for a caller-owned driver; declare supported verbs with `supported`. |
-| `AndroidDevice(avd=...)` | `await run.start_emulator(avd, ...)`. |
+| `AndroidDevice(avd=...)` | `await LocalSetup().start_emulator(avd, ...)`. |
 | `device.close()` | `await device.aclose()` or an async context manager. The `AsyncMobilerun` context also closes its handles. |
 | `device.input_text(...)`, `device.press_button(...)`, `device.press_key_code(...)` | `await device.type(...)`, `await device.key(name_or_code)`. Tap, swipe and drag are core verbs; `swipe` and `drag` use `ms=` and `wait` uses `seconds`. |
 | `device.start_app(package, activity)`, `device.install_apk(path)`, `device.open_url(url)`, `InstallOptions`, `Workspace.install_app(app, device)` | Use `await device.start_app(app_id, activity=...)` and `await device.open_deep_link(url)`. Install a local artifact with `await device.install_app(Path(...))` or install from the cloud library on a cloud phone with `await device.install_app(CloudAppRef(...))`. Pass install options as keywords. |

@@ -64,7 +64,6 @@ class Tasks(CloudResource):
             "internal",
             "reasoning",
             "recording_enabled",
-            "stealth",
             "vision",
         ):
             if key in options and not isinstance(options[key], bool):

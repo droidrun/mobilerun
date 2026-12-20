@@ -3,38 +3,32 @@
 import json
 import logging
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import click
 import pytest
 from click.testing import CliRunner
-from mobilerun_core import AsyncDevice, DeviceDescriptor
+from mobilerun_core import Device, DeviceInfo
 
 from mobilerun.cli.app import cli
 from mobilerun.cli.base.prompts import SelectChoice
 from mobilerun.cli.devices import device
 from mobilerun.cli.devices import set_default as connect
 from mobilerun.cli.devices.base import device as device_base
-from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.utils import approval
-from mobilerun.cli.devices.utils.connection import discovery
-from mobilerun.clients.cloud.transport import client as cloud_transport
 
 
 @pytest.fixture
 def inventory(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     adb = AsyncMock(
         return_value=[
-            DeviceDescriptor("off", "local-android-adb", "android", state="offline"),
-            DeviceDescriptor("online", "local-android-adb", "android", state="device"),
-            DeviceDescriptor(
-                "locked", "local-android-adb", "android", state="unauthorized"
-            ),
-            DeviceDescriptor(
+            DeviceInfo("off", "local-android-adb", "android", state="offline"),
+            DeviceInfo("online", "local-android-adb", "android", state="device"),
+            DeviceInfo("locked", "local-android-adb", "android", state="unauthorized"),
+            DeviceInfo(
                 "inventory-only-ready", "local-android-adb", "android", state="device"
             ),
-            DeviceDescriptor(
+            DeviceInfo(
                 "https://user:secret@not-an-adb-target.test",
                 "local-android-adb",
                 "android",
@@ -43,41 +37,9 @@ def inventory(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
         ]
     )
 
-    class FakeMobilerun:
-        def __init__(self, **kwargs: object) -> None:
-            self.local = SimpleNamespace(list_android_devices=adb)
+    from tests.support.devices import inventory_rows
 
-        async def __aenter__(self) -> "FakeMobilerun":
-            return self
-
-        async def __aexit__(self, *exc: object) -> None:
-            pass
-
-        async def connect(self, serial: str, **kwargs: object) -> SimpleNamespace:
-            return SimpleNamespace(device_id=serial)
-
-        async def list_devices(
-            self, *, scope: str, ready_only: bool = True
-        ) -> list[SimpleNamespace]:
-            await adb()
-            assert scope == "local"
-            return [
-                SimpleNamespace(
-                    info=lambda: DeviceDescriptor(
-                        "online", "local-android-adb", "android", state="device"
-                    )
-                ),
-                SimpleNamespace(
-                    info=lambda: DeviceDescriptor(
-                        "https://user:secret@portal.test", "local-ios-http", "ios"
-                    )
-                ),
-            ]
-
-    monkeypatch.setattr(selection, "AsyncMobilerun", FakeMobilerun)
-
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", FakeMobilerun)
-    monkeypatch.setattr(discovery.LoginStore, "resolve_api_key", lambda self: None)
+    monkeypatch.setattr("mobilerun_core.LocalDevices.list", inventory_rows(adb))
     monkeypatch.setattr(
         approval,
         "confirm_prompt_async",
@@ -132,12 +94,13 @@ def test_command_without_target_does_not_auto_select_non_ready_android(
     inventory: AsyncMock,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    inventory.return_value = inventory.return_value[:3]
     monkeypatch.setattr(device_base, "is_interactive", lambda: True)
 
     @click.command()
     @device_base.device_command
-    async def show_target(device: AsyncDevice) -> None:
-        click.echo(device.device_id)
+    async def show_target(device: Device) -> None:
+        click.echo(device.id)
 
     result = CliRunner().invoke(show_target, ["--android"])
     assert result.exit_code == 0, result.output
@@ -191,3 +154,40 @@ def test_list_debug_logs_exception(
     inventory.side_effect = TimeoutError("inventory broke")
     CliRunner().invoke(cli, ["--debug", "device", "list"])
     assert any("TimeoutError: inventory broke" in record for record in records)
+
+
+@pytest.mark.anyio
+async def test_bad_portal_keeps_other_routes_and_adb(inventory, monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    from mobilerun.cli.devices.utils.connection.discovery import discover_devices
+
+    async def listing(self):
+        for row in await inventory():
+            yield SimpleNamespace(info=lambda row=row: row)
+        yield SimpleNamespace(info=lambda: DeviceInfo("phone", "local-ios-http"))
+        raise ValueError("private-canary")
+
+    monkeypatch.setattr("mobilerun_core.LocalDevices.list", listing)
+    devices = await discover_devices(cloud=False)
+    assert [d.id for d in devices] == [
+        "off",
+        "online",
+        "locked",
+        "inventory-only-ready",
+        "phone",
+    ]
+    warning = capsys.readouterr().err
+    assert "Local inventory unavailable" in warning and "private-canary" not in warning
+
+
+@pytest.mark.anyio
+async def test_configured_portal_is_listed_once_without_lookup(inventory, monkeypatch):
+    from mobilerun.cli.devices.utils.connection.device import pick_device
+
+    monkeypatch.setenv("MOBILERUN_IOS_PORTAL_URL", "http://phone")
+    inventory.return_value = [DeviceInfo("phone", "local-ios-http")]
+    lookup = AsyncMock(side_effect=ValueError("unexpected duplicate lookup"))
+    monkeypatch.setattr("mobilerun_core.LocalDevices.get", lookup)
+    assert (await pick_device(None, "ios")).id == "phone"
+    lookup.assert_not_awaited()

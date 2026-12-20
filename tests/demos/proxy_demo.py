@@ -13,16 +13,23 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from mobilerun_core import (
-    AsyncDevice,
+from contextlib import AsyncExitStack  # noqa: E402
+
+from mobilerun_core import (  # noqa: E402
     ConnectProxyRef,
+    Device,
     HitlDenied,
     ProxyOperationError,
 )  # noqa: E402
+from mobilerun_core.domains import CloudDevices  # noqa: E402
 
 from mobilerun.cli.devices.base.selection import open_client  # noqa: E402
 from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
-from mobilerun.core.proxy import CloudFixedProxy
+from mobilerun.clients.cloud.resources.proxies import Proxies  # noqa: E402
+from mobilerun.core.proxy import (  # noqa: E402
+    list_connect_proxies,
+    release_connect_proxy,
+)
 from tests.support.demo_cli import add_mode, choose_cloud, run_live  # noqa: E402
 
 
@@ -57,11 +64,12 @@ async def main(argv: list[str] | None = None) -> int:
             print("Cancelled; no proxy was changed.", file=sys.stderr)
             return 1
 
-    async with open_client(
-        cloud=True, hitl_gate=cli_hitl_gate(yes=args.yes or bool(args.country))
-    ) as run:
+    async with open_client(cloud=True) as run, AsyncExitStack() as stack:
+        devices = CloudDevices(
+            client=run, hitl_gate=cli_hitl_gate(yes=args.yes or bool(args.country))
+        )
         if args.name:
-            phones = await run.list_cloud_devices()
+            phones = [d.info() async for d in devices.list()]
             matches = [item for item in phones if item.name == args.name]
             if len(matches) != 1:
                 names = ", ".join(str(item.name) for item in phones) or "(none)"
@@ -70,10 +78,10 @@ async def main(argv: list[str] | None = None) -> int:
                     file=sys.stderr,
                 )
                 return 1
-            identifier = matches[0].device_id
+            identifier = matches[0].id
         else:
             identifier = await choose_cloud(run, args.cloud_device)
-        phone = await run.connect(identifier, backend="cloud")
+        phone = await stack.enter_async_context(await devices.get(identifier))
         args.name = args.name or "Selected phone"
         try:
             return await switch_proxy(phone, args)
@@ -82,13 +90,13 @@ async def main(argv: list[str] | None = None) -> int:
             return 1
 
 
-async def switch_proxy(phone: AsyncDevice, args: argparse.Namespace) -> int:
+async def switch_proxy(phone: Device, args: argparse.Namespace) -> int:
     status = await phone.proxy_status()
     old = status.reference or "unknown"
     print(
         f"{args.name}: current proxy {old} ({'connected' if status.connected else 'disconnected'})"
     )
-    items = [item async for item in CloudFixedProxy.list()]
+    items = [item async for item in list_connect_proxies()]
     for item in items:
         print(f"  {item.ref.id}: {item.name} ({item.country}, {item.status})")
     if status.connected and status.reference is None:
@@ -111,9 +119,8 @@ async def switch_proxy(phone: AsyncDevice, args: argparse.Namespace) -> int:
         None,
     )
     if chosen is not None:
-        proxy = CloudFixedProxy(chosen.ref, device=phone)
-        await proxy.apply(replace=True)
-        new_status = await proxy.status()
+        await phone.set_proxy(chosen.ref, replace=True)
+        new_status = await phone.proxy_status()
         print(
             f"{args.name}: proxy {old} → {chosen.ref.id} ({chosen.country}, "
             f"{'connected' if new_status.connected else 'disconnected'})"
@@ -133,10 +140,11 @@ async def switch_proxy(phone: AsyncDevice, args: argparse.Namespace) -> int:
         )
         return 1
 
-    previous = CloudFixedProxy(ConnectProxyRef(status.reference), device=phone)
-    purchased = await CloudFixedProxy.create(args.country, device=phone)
+    previous = ConnectProxyRef(status.reference)
+    bought = await Proxies().buy(args.country.strip().lower())
+    purchased = ConnectProxyRef(bought.id)
     try:
-        await purchased.apply(replace=True)
+        await phone.set_proxy(purchased, replace=True)
         print(
             f"{args.name}: temporarily switched {old} → {purchased.id} ({args.country})."
         )
@@ -144,13 +152,13 @@ async def switch_proxy(phone: AsyncDevice, args: argparse.Namespace) -> int:
         try:
             current = await phone.proxy_status()
             if current.reference == purchased.id:
-                await previous.apply(replace=True)
+                await phone.set_proxy(previous, replace=True)
                 print(f"Restored proxy {old}.")
             elif current.reference is None:
                 raise ProxyOperationError(
                     "Cannot confirm that the purchased proxy is detached"
                 )
-            await CloudFixedProxy(purchased.id).release()
+            await release_connect_proxy(purchased.id)
             print(f"Released proxy {purchased.id}.")
         except (Exception, asyncio.CancelledError):
             print(

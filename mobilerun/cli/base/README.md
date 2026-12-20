@@ -12,6 +12,7 @@ mobilerun completion --help
 | `checkout.py`, `safety.py` | Checkout and explicit confirmation for chargeable or destructive actions. |
 | `errors.py`, `handling.py`, `render.py` | Safe errors, exit behavior and output. |
 | `cleanup.py`, `run.py` | Cleanup reporting and async entry points. |
+| `vault_store.py` | The cloud credential vault for `credentials` commands: metadata listing and writes. |
 | `completion.py` | Shell completion. |
 
 See [CLI overview](../README.md).

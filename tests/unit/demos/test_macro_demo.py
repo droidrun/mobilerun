@@ -95,12 +95,14 @@ def test_macro_demo_resolves_device_and_reports_connection_failure(
             yield Run()
 
     monkeypatch.setattr("mobilerun.cli.devices.base.device.open_client", open_client)
+    monkeypatch.setattr("mobilerun_core.LocalDevices.get", Run.connect)
+    monkeypatch.setattr("mobilerun_core.domains.CloudDevices.get", Run.connect)
     args = ["--device", explicit] if explicit else []
     result = CliRunner().invoke(macro_demo.cli, args, env={"ANDROID_SERIAL": serial})
     target = explicit or serial or device_id
     assert Run.connect.await_count == 1
     assert Run.connect.await_args.args == (target,)
-    assert Run.connect.await_args.kwargs["backend"] == backend
+    assert Run.connect.await_args.kwargs.get("backend") == backend
     if reachable:
         assert result.exit_code == 0, result.output
         assert "Replayed 4 actions" in result.output

@@ -1,38 +1,27 @@
-"""Use existing rotating residential Connect capacity."""
+"""Create or select rotating residential Connect capacity."""
 
-from typing import Self
+from typing import ClassVar, Self
 
-from mobilerun_core import AsyncDevice
+from mobilerun_core import Device
 
-from mobilerun.clients.cloud.transport.client import AsyncMobilerun
-from mobilerun.core.proxy._connect import _CloudConnectProxy
+from mobilerun.core.proxy.account import select_rotating_proxy
+from mobilerun.core.proxy.cloud_fixed import CloudFixedProxy
+from mobilerun.models.proxy import ProxyProductType
 
 
-class CloudRotatingProxy(_CloudConnectProxy):
-    """A single existing rotating residential Connect proxy."""
+class CloudRotatingProxy(CloudFixedProxy):
+    """Await creation or select existing residential proxy capacity."""
 
-    _catalogue_type = "residential"
+    _purchase_type: ClassVar[ProxyProductType] = "residential"
 
     @classmethod
-    async def create(
+    async def select(
         cls,
         country: str,
         *,
-        client: AsyncMobilerun | None = None,
-        device: AsyncDevice | None = None,
+        device: Device | None = None,
         name: str | None = None,
     ) -> Self:
-        """Bind an existing active server-side residential proxy; never buy one."""
-        country = country.strip().lower() if isinstance(country, str) else country
-        async for item in cls.list(
-            country=country, proxy_type="residential", client=client
-        ):
-            if (
-                item.status == "active"
-                and item.type == "residential"
-                and item.country.lower() == country
-            ):
-                return cls(item.ref, client=client, device=device, name=name)
-        raise LookupError(
-            "No active residential Connect proxy found in the requested country"
-        )
+        """Select the first active residential proxy in this country."""
+        ref = await select_rotating_proxy(country)
+        return cls(ref, device=device, name=name)

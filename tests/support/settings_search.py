@@ -1,6 +1,6 @@
 """Focus the native Android Settings search field for demos."""
 
-from mobilerun_core import AsyncDevice, Element
+from mobilerun_core import Device, Element
 
 
 def search_input(elements: tuple[Element, ...]) -> Element | None:
@@ -15,7 +15,7 @@ def search_input(elements: tuple[Element, ...]) -> Element | None:
     )
 
 
-async def focus_settings_search(device: AsyncDevice) -> None:
+async def focus_settings_search(device: Device) -> None:
     """Open Settings search if needed, then clear it and focus its input."""
     elements = (await device.observe()).elements or ()
     edit = search_input(elements)

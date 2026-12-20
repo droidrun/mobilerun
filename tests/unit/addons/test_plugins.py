@@ -471,7 +471,7 @@ def test_bundled_entry_modules_declare_supported_plugin_api_version():
 def test_fake_addon_operator_and_macro_handoff(monkeypatch, tmp_path, make_entry):
     from importlib import metadata
 
-    from mobilerun_core import AsyncMobilerun
+    from mobilerun_core import LocalDevices
 
     from mobilerun.config.loader import ConfigLoader
     from mobilerun.config.user_config import MobileConfig
@@ -495,7 +495,7 @@ def test_fake_addon_operator_and_macro_handoff(monkeypatch, tmp_path, make_entry
     config = MobileConfig()
     config.device.auto_setup = False
     monkeypatch.setattr(ConfigLoader, "load", lambda _: config)
-    monkeypatch.setattr(AsyncMobilerun, "connect", open_target)
+    monkeypatch.setattr(LocalDevices, "get", open_target)
 
     received = {}
 

@@ -18,37 +18,27 @@ from mobilerun.cli.base.prompts import (
     select_prompt,
     text_prompt,
 )
+from mobilerun.cli.base.vault_store import VaultStore
 from mobilerun.clients.cloud.resources.secrets import FieldType
 from mobilerun.config.settings import get_settings
-from mobilerun.core.credentials import CloudCredentials
-from mobilerun.core.credentials.file import FileCredentials
+from mobilerun.core.credentials.file import LocalCredentialStore
 from mobilerun.utils.paths import local_store_path
 
 FIELD_ORDER = get_args(FieldType)
 FIELD_TYPES = frozenset(FIELD_ORDER)
 
 
-def _run(local_call, cloud_call, *args, local):
+def _run(operation, *, local=False):
     async def invoke():
         if not local:
-            return await cloud_call(*args)
-        store = FileCredentials(get_settings().local_credentials_path)
-        try:
-            return await local_call(store, *args)
-        finally:
-            await store.close()
+            return await operation(VaultStore())
+        vault = LocalCredentialStore(get_settings().local_credentials_path)
+        return await operation(vault)
 
     try:
         return asyncio.run(invoke())
     except PermissionError as exc:
         raise click.ClickException(str(exc)) from None
-
-
-def _entries(package=None, *, local):
-    async def cloud_list(package):
-        return [item async for item in CloudCredentials.list(package)]
-
-    return _run(FileCredentials.list_metadata, cloud_list, package, local=local)
 
 
 def _cancel():
@@ -71,7 +61,7 @@ def _resolve(package, name, field=None, *, need_field=False, local=False):
         return package, name, field
     if not is_interactive():
         raise click.UsageError("Missing required package, name, or field.")
-    entries = _entries(local=local)
+    entries = _run(lambda vault: vault.list(), local=local)
     if not package:
         choices = [
             SelectChoice(item, item)
@@ -98,7 +88,7 @@ def _resolve(package, name, field=None, *, need_field=False, local=False):
 
 def _installed_packages() -> list[str]:
     async def fetch() -> list[str]:
-        from mobilerun_core import AsyncMobilerun
+        from mobilerun_core import LocalDevices
 
         from mobilerun.config.loader import ConfigLoader
 
@@ -106,21 +96,20 @@ def _installed_packages() -> list[str]:
         serial = config.serial
         if not serial:
             return []
-        async with AsyncMobilerun() as run:
-            if serial.lower().startswith(("http://", "https://")):
-                token = config.resolve_auth_token("android")
-                if not token:
-                    return []
-                device = await run.connect(
-                    backend="local-android-http", url=serial, token=token
-                )
-            else:
-                device = await run.connect(
-                    serial,
-                    backend="local-android-adb",
-                    use_tcp=config.use_tcp,
-                    portal_mode=config.portal_mode,
-                )
+        local = LocalDevices()
+        if serial.lower().startswith(("http://", "https://")):
+            token = config.resolve_auth_token("android")
+            if not token:
+                return []
+            device = await local.get(serial, backend="local-android-http", token=token)
+        else:
+            device = await local.get(
+                serial,
+                backend="local-android-adb",
+                use_tcp=config.use_tcp,
+                portal_mode=config.portal_mode,
+            )
+        async with device:
             return [item.identity.app_id for item in await device.list_apps()]
 
     try:
@@ -130,7 +119,7 @@ def _installed_packages() -> list[str]:
 
 
 def _save_package(local):
-    entries = _entries(local=local)
+    entries = _run(lambda vault: vault.list(), local=local)
     packages = {item["package"] for item in entries if item["package"]}
     packages.update(_installed_packages())
     choices = [SelectChoice(package, package) for package in sorted(packages)]
@@ -182,7 +171,7 @@ def list_credentials(package, as_json, local, vault):
         raise click.UsageError("Choose --local or --vault, not both.")
     safe = []
     for source in (["local"] if local else ["vault"] if vault else ["vault", "local"]):
-        entries = _entries(package, local=source == "local")
+        entries = _run(lambda store: store.list(package), local=source == "local")
         safe.extend(
             {
                 "source": item.get("source", source) if source == "vault" else source,
@@ -280,26 +269,14 @@ def save(package, name, fields, json_file, local):
             )
     else:
         values = {field: click.prompt(field, hide_input=True) for field in fields}
-    existing = _entries(package, local=local)
+    existing = _run(lambda store: store.list(package), local=local)
     if any(item["name"] == name and item["package"] == package for item in existing):
         with redirect_stdout(sys.stderr):
             if not interactive or not confirm_prompt(
                 f"Update existing credential {name}?", default=False
             ):
                 raise click.Abort()
-
-    async def save_cloud(package, name, values):
-        provider = await CloudCredentials.create(package, name, values)
-        await provider.close()
-
-    _run(
-        FileCredentials.save,
-        save_cloud,
-        package,
-        name,
-        values,
-        local=local,
-    )
+    _run(lambda store: store.save(package, name, values), local=local)
     render.success("Credential saved.")
 
 
@@ -319,23 +296,7 @@ def update(package, name, field, from_stdin, local):
         if from_stdin
         else click.prompt(field, hide_input=True)
     )
-
-    async def cloud_update(package, name, field, value):
-        vault = CloudCredentials(package)
-        try:
-            await vault.update(name, field, value)
-        finally:
-            await vault.close()
-
-    _run(
-        FileCredentials.update,
-        cloud_update,
-        package,
-        name,
-        field,
-        value,
-        local=local,
-    )
+    _run(lambda store: store.update(package, name, field, value), local=local)
     render.success("Credential updated.")
 
 
@@ -349,7 +310,7 @@ def delete(package, name, field, yes, local):
     """Delete a credential or one field."""
     package, name, field = _resolve(package, name, field, local=local)
     if field is None and not yes and is_interactive():
-        entries = _entries(package, local=local)
+        entries = _run(lambda store: store.list(package), local=local)
         fields = [
             f
             for item in entries
@@ -370,20 +331,5 @@ def delete(package, name, field, yes, local):
                 f"Delete {name}{' field ' + field if field else ''}?", default=False
             ):
                 raise click.Abort()
-
-    async def cloud_delete(package, name, field):
-        vault = CloudCredentials(package)
-        try:
-            await vault.delete(name, field)
-        finally:
-            await vault.close()
-
-    _run(
-        FileCredentials.delete,
-        cloud_delete,
-        package,
-        name,
-        field,
-        local=local,
-    )
+    _run(lambda store: store.delete(package, name, field), local=local)
     render.success("Credential deleted.")

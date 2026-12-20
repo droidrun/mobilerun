@@ -1,11 +1,30 @@
 """Mask credential and password content in framework-owned observations."""
 
+from collections.abc import Sequence
 from dataclasses import replace
+from inspect import unwrap
 from io import BytesIO
 from math import ceil, floor, isfinite
+from typing import Any, cast
 
 from mobilerun_core import Element, Observation, Secret
+from mobilerun_core.domains import FileCredential, masking_secrets
 from PIL import Image, ImageDraw
+
+
+def masking_resources(resources: Sequence[object], *, mask: bool) -> tuple[object, ...]:
+    """Freeze the capture inputs and reject file-backed rows before observation."""
+    selected = tuple(resources)
+    if mask:
+        for resource in selected:
+            # Functions bindings expose their underlying resource via __wrapped__.
+            item = unwrap(cast(Any, resource))
+            if isinstance(item, FileCredential) and not masking_secrets(resource):
+                raise ValueError(
+                    "Screen masking cannot cover file-backed credentials. "
+                    "Select a credential from DictCredentials instead."
+                )
+    return selected
 
 
 def is_password_field(node: Element) -> bool:
@@ -59,7 +78,7 @@ def mask_observation(
         sensitive = node.node_id in secure_ids or any(
             contains_secret(getattr(node, name)) for name in (*fields, *metadata)
         )
-        changes: dict[str, object] = {
+        changes: dict[str, Any] = {
             name: "***" for name in metadata if contains_secret(getattr(node, name))
         }
         if sensitive:
@@ -133,14 +152,12 @@ def mask_observation(
         focused_text = "***"
     phone = observation.phone_state
     if phone is not None:
-        phone = replace(
-            phone,
-            **{
-                name: "***"
-                for name in ("current_app", "package_name", "activity_name")
-                if contains_secret(getattr(phone, name))
-            },
-        )
+        masked_fields: dict[str, Any] = {
+            name: "***"
+            for name in ("current_app", "package_name", "activity_name")
+            if contains_secret(getattr(phone, name))
+        }
+        phone = replace(phone, **masked_fields)
     return replace(
         observation,
         elements=(

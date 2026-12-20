@@ -1,11 +1,13 @@
-"""Manage smoke phones without inferring ownership from inventory names."""
+"""Manage disposable minute phones by confirmed ID only."""
 
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from uuid import uuid4
 
-from mobilerun_core import AsyncDevice, AsyncMobilerun, ConnectProxyRef
-from mobilerun_core.config import DEFAULT_CLOUD_READY_TIMEOUT_S
+from mobilerun_core import ConnectProxyRef, Device, HitlGate
+from mobilerun_core.domains import CloudDevices
+from mobilerun_sdk import AsyncMobilerun
 
 _VERIFY_TIMEOUT_S = 30.0
 
@@ -17,38 +19,45 @@ async def open_smoke_phone(
     device_id: str | None = None,
     name: str | None = None,
     proxy: ConnectProxyRef | None = None,
-    ready_timeout: float = DEFAULT_CLOUD_READY_TIMEOUT_S,
-) -> AsyncIterator[AsyncDevice]:
-    """Borrow by ID, or create a minute phone and verify its lease cleanup."""
+    ready_timeout: float = 300,
+    hitl_gate: HitlGate | None = None,
+) -> AsyncIterator[Device]:
+    """Borrow by ID or create, wait and always terminate a newly owned ID."""
+    devices = CloudDevices(client=run, hitl_gate=hitl_gate)
     if device_id is not None:
         if name is not None or proxy is not None:
             raise ValueError("A borrowed smoke phone takes only a device ID")
-        async with await run.connect(device_id, backend="cloud") as borrowed:
+        async with await devices.get(device_id) as borrowed:
             yield borrowed
         return
-    if name is None or proxy is None:
+    if not name or proxy is None:
         raise ValueError("A disposable smoke phone requires a name and Connect proxy")
-
-    # Core rolls back known IDs if create cannot return a lease. An ambiguous
-    # create must never lead to an inventory search or deletion by name.
-    device = await run.create_cloud(
+    writes = run.with_options(max_retries=0).devices
+    created = await writes.create(
         name=name,
-        proxy=proxy,
-        plan="minute",
-        keep=False,
-        ready_timeout=ready_timeout,
+        proxy={"connect": {"id": proxy.id}},
+        billing="minute",
+        device_type="android_cloud_phone",
+        idempotency_key=str(uuid4()),
     )
-    owned_id = device.device_id
+    owned_id = created.id
     try:
         try:
-            yield device
+            async with asyncio.timeout(ready_timeout):
+                ready = await run.devices.wait_ready(owned_id, timeout=ready_timeout)
+                if ready.id != owned_id or ready.state != "ready":
+                    raise RuntimeError("Unexpected phone readiness response")
+            async with await devices.get(owned_id) as phone:
+                yield phone
         finally:
-            await device.aclose()
+            await writes.terminate(owned_id)
             try:
                 async with asyncio.timeout(_VERIFY_TIMEOUT_S):
                     while any(
-                        item.device_id == owned_id and item.state != "terminated"
-                        for item in await run.list_cloud_devices()
+                        [
+                            item.id == owned_id and item.info().state != "terminated"
+                            async for item in devices.list()
+                        ]
                     ):
                         await asyncio.sleep(1)
             except TimeoutError as exc:

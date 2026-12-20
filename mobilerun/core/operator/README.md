@@ -1,11 +1,27 @@
 # operator/
 
-**Purpose:** Execute tasks on a `mobilerun_core.AsyncDevice` with caller-owned extensions.
+**Purpose:** Execute tasks on a `mobilerun_core.Device` with caller-owned extensions.
 
 `is_cloud` indicates whether an operator or extension is eligible for hosted
 Mobilerun scripts; it defaults to `False`. Extension `cloud_native` instead
-indicates whether it can be passed to `CloudAgentOperator`. For example,
-`CloudMailbox.is_cloud` is `True`, but `CloudMailbox.cloud_native` is `False`.
+indicates whether it can be passed to `CloudAgentOperator`. Pass standalone
+extensions, domain objects and individual bound methods together in `extensions=[...]`.
+`tools()` returns extension tools followed by non-device resource tools.
+After preflight, `bound_actions(device, native_names=..., tools_supplied=...,
+wait_duration=...)` binds the supported union of explicit native names and
+device selections in native order. Pass whether tools were supplied, even
+when empty. With native names and tools omitted, the default native actions
+are available when you omit `extensions` or pass only standalone extension
+instances. An explicit `extensions=[]` or any domain selection disables those
+defaults. See [resources](../extensions/README.md#resources).
+
+Use `blocked_sends()` for the canonical tool names that require host
+authorization. Resource sends stay blocked when device or task grants
+make the namespace ineligible for hosted execution.
+
+A shallow copy of an operator with device-bound tools needs its own preflight.
+Explicit device selections still require the original handle. The hosted cloud
+operator rejects device grants and nested task managers.
 
 **What belongs here / what doesn't:** Put the operator interface here, not concrete agent implementations.
 
@@ -16,6 +32,7 @@ indicates whether it can be passed to `CloudAgentOperator`. For example,
 | `__init__.py` | Operator and plugin loader exports. |
 | `base.py` | Operator interface, borrowed extensions, tool compilation and context. |
 | `cloud.py` | Server-side task operator. |
+| `bindings.py` | Native action grants, run facts and observations. |
 | `helpers/plugins.py` | Lazy loader for installed operator classes. |
 
 **Examples:**
@@ -23,7 +40,7 @@ indicates whether it can be passed to `CloudAgentOperator`. For example,
 ```python
 from mobilerun.core.operator.cloud import CloudAgentOperator
 
-# Given a core cloud phone, SDK client, and cloud credentials:
+# Given a cloud phone, an open SDK client and a framework CloudCredentials vault:
 # Cloud tasks may incur pay-as-you-go charges.
 operator = CloudAgentOperator(client=client, extensions=[vault])
 result = await operator.do(phone, "Open the inventory screen", max_steps=10)
@@ -35,9 +52,15 @@ The operator borrows an explicitly supplied SDK client and extensions; the calle
 Without a client, it opens and closes SDK clients using the configured login or
 `api_key` and `base_url` constructor arguments. It streams progress,
 polls for the result and attempts to stop the task on cancellation or timeout
-through its bound `Tasks` adapter. Cloud tasks use only reference
-inputs from supplied cloud-native extensions. Other extensions raise
-`OperatorNotSupported` before any task is submitted. An optional
+through its bound `Tasks` adapter. Use the same account for the vault and the task.
+The existing `cloud_task_inputs()` hook supplies
+package and name references in `credentials`. SDK 6.8.0 has no task `extensions`
+field. Selected handles and nonempty `cloud_task_resources()` results cause
+submission to fail, including when mixed with a vault. The operator never
+silently discards a selected resource.
+
+Cloud and macro operators return the class name in `ExecutionResult.device`.
+Core 3 may use different class names. Use `phone.id` for the device identifier. An optional
 `on_task_started(task_id)` callback receives the submitted task ID.
 An optional `on_task_warning(message)` callback receives cancellation warnings;
 the operator also logs them. If submission is interrupted before an ID arrives,
@@ -79,11 +102,16 @@ from mobilerun.core.screen import ScreenProvider
 from mobilerun.models.results import ExecutionResult
 
 class TapOperator(Operator):
+    def __init__(self, *, extensions=None):
+        super().__init__(extensions=extensions)
+
     async def _execute(self, device, instruction, *, output=None, max_steps=None, timeout=None):
-        screen = ScreenProvider(device, extensions=self.extensions, mask=True)
+        screen = ScreenProvider(
+            device, extensions=self.extensions, resources=self._resources, mask=True
+        )
         await screen.observe()
         await device.tap(10, 20)
-        return ExecutionResult(success=True, answer=instruction, device=device.info().device_id)
+        return ExecutionResult(success=True, answer=instruction, device=type(device).__name__)
 ```
 
 Call `await TapOperator(extensions=[extension]).do(phone, "tap")` with a
@@ -103,15 +131,23 @@ instance for each concurrent recorded run, or disable recording on all but one.
 
 ## Installed operators
 
-Register a concrete `Operator` subclass under `mobilerun.operators`. The class
-must accept `extensions=` without any other required arguments. The loader
-imports only the selected entry and does not construct it:
+Register a concrete `Operator` subclass under `mobilerun.operators`. Inherit
+the base constructor or accept `extensions=None` with no other required
+arguments, as in `TapOperator` above. Forward the value unchanged to
+`super().__init__(extensions=extensions)`. Omitting the argument preserves
+default native actions. An explicit `extensions=[]` grants no defaults.
+Avoid `tuple(extensions)` because `tuple(None)` raises `TypeError`, and
+avoid `extensions or ()` because it turns omission into an empty selection.
+
+The loader imports only the selected entry and checks whether its signature
+binds with `extensions=None`. It never constructs the operator or checks how
+the constructor handles the value. The caller creates the instance:
 
 ```python
 from mobilerun.core.operator import load_operator
 
 operator_type = load_operator("inventory")
-operator = operator_type(extensions=[vault, mailbox])
+operator = operator_type(extensions=[credential, mailbox])
 ```
 
 Unknown names, invalid entries, and failed imports raise `OperatorPluginError`

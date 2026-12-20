@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import click
+from mobilerun_core.domains import CloudDevices, ResourceNotFound
 
 from mobilerun.cli.base import render
 from mobilerun.cli.base.menu import MenuGroup, PromptingArgument, is_interactive
@@ -126,12 +127,10 @@ async def run(
         session = None
         if device_id is None:
             session = await stack.enter_async_context(
-                open_client(
-                    base_url=base_url, cloud=True, hitl_gate=cli_hitl_gate(yes=yes)
-                )
+                open_client(base_url=base_url, cloud=True)
             )
             with redirect_stdout(sys.stderr) if as_json else nullcontext():
-                device_id = (await pick_device(session, "cloud")).device_id
+                device_id = (await pick_device(session, "cloud")).id
         await confirm_paid_action(
             f"Run cloud task on {device_id}: {task_instruction}",
             yes=yes,
@@ -139,13 +138,18 @@ async def run(
         )
         if session is None:
             session = await stack.enter_async_context(
-                open_client(
-                    base_url=base_url, cloud=True, hitl_gate=cli_hitl_gate(yes=yes)
-                )
+                open_client(base_url=base_url, cloud=True)
             )
         assert session is not None
-        device = await session.connect(device_id, backend="cloud")
+        try:
+            device = await CloudDevices(
+                client=session, hitl_gate=cli_hitl_gate(yes=yes)
+            ).get(device_id)
+        except ResourceNotFound:
+            raise click.ClickException(f"Device not found: {device_id}") from None
+        stack.push_async_callback(device.aclose)
         operator = CloudAgentOperator(
+            client=session,
             base_url=base_url,
             on_task_started=lambda task_id: click.echo(f"Task ID: {task_id}", err=True),
             on_task_warning=lambda message: click.echo(f"Warning: {message}", err=True),

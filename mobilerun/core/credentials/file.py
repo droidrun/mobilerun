@@ -5,34 +5,46 @@ import shlex
 import stat
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
+from types import ModuleType
 from typing import Any
 
-try:
-    import fcntl
-except ImportError:  # Advisory locks are unavailable on non-POSIX platforms.
-    fcntl = None
-from pathlib import Path
-
 import yaml
-from mobilerun_core import AsyncDevice
+from mobilerun_core import Device
+from mobilerun_core.domains import DictCredentials as CoreDictCredentials
 
 from mobilerun.core.credentials.dict import DictCredentials
-from mobilerun.models.credentials import Credential
+from mobilerun.models.credentials import Credential, CredentialMetadata
 from mobilerun.utils.credentials.private import private_credential_writer
 
+fcntl: ModuleType | None
+try:
+    import fcntl as _fcntl
 
-class FileCredentials(DictCredentials):
+    fcntl = _fcntl
+except ImportError:  # Advisory locks are unavailable on non-POSIX platforms.
+    fcntl = None
+
+
+class LocalCredentialStore:
     """Atomically replace the credential file with a new owner-only file."""
 
-    def __init__(
-        self,
-        path: str | Path,
-        *,
-        device: AsyncDevice | None = None,
-        name: str | None = None,
-    ) -> None:
+    def __init__(self, path: str | Path) -> None:
         self.path = Path(path).expanduser()
-        super().__init__(self._read(), device=device, name=name)
+
+    def credentials(self) -> CoreDictCredentials:
+        """Read the private file, including flat and unscoped CLI entries."""
+        return CoreDictCredentials(self._read())
+
+    async def list(self, package: str | None = None) -> list[CredentialMetadata]:
+        return [
+            {
+                "package": item.package_name or None,
+                "name": item.info.credential_name,
+                "fields": [field.field_type for field in item.info.fields],
+            }
+            async for item in self.credentials().list(package_name=package)
+        ]
 
     def _read(self) -> dict[str | None, Any]:
         try:
@@ -59,7 +71,7 @@ class FileCredentials(DictCredentials):
 
     def _read_for_edit(self, package: str | None, name: str) -> dict[str | None, Any]:
         data = self._read()
-        Credential.from_mapping(data)
+        CoreDictCredentials(data)
         if package is None and isinstance(data.get(name), str):
             data.setdefault(None, {})[name] = {"password": data.pop(name)}
         return data
@@ -81,10 +93,9 @@ class FileCredentials(DictCredentials):
             os.close(fd)
 
     def _write(self, data: dict[str | None, Any]) -> None:
-        normalized = Credential.from_mapping(data)
+        CoreDictCredentials(data)
         with private_credential_writer(self.path) as stream:
             yaml.safe_dump(data, stream, sort_keys=False)
-        self._credentials = normalized
 
     async def save(
         self, package: str | None, name: str, fields: dict[str, str]
@@ -127,3 +138,18 @@ class FileCredentials(DictCredentials):
             if not data[package]:
                 del data[package]
             self._write(data)
+
+
+class FileCredentials(DictCredentials, LocalCredentialStore):
+    """Private file snapshot refreshed after each successful atomic edit."""
+
+    def __init__(
+        self, path: str | Path, *, device: Device | None = None, name: str | None = None
+    ) -> None:
+        LocalCredentialStore.__init__(self, path)
+        super().__init__(self._read(), device=device, name=name)
+
+    def _write(self, data: dict[str | None, Any]) -> None:
+        snapshot = Credential.from_mapping(data)
+        super()._write(data)
+        self._credentials = snapshot

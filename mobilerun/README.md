@@ -1,6 +1,6 @@
 # mobilerun/
 
-The framework adds operators, extensions, prompt-ready screens, recording, macros and a CLI to the async device API in [mobilerun-core](https://github.com/droidrun/mobilerun-core). Use `mobilerun_core.AsyncMobilerun` to open an `AsyncDevice`. Pass that handle to the framework code that needs it.
+The framework adds operators, extensions, prompt-ready screens, recording, macros and a CLI to the async device API in [mobilerun-core](https://pypi.org/project/mobilerun-core/). Use `LocalDevices().get(serial)` or `CloudDevices(client=sdk).get(id)` to open a `Device`. Pass that handle to the framework code that needs it.
 
 See [cloud extension connections](core/extensions/README.md#cloud-connections) to
 share a caller-owned `mobilerun_sdk.AsyncMobilerun` client.
@@ -44,13 +44,12 @@ Use only the public `mobilerun_core` API for device access. The [architecture te
 Project the native state of a connected device into a prompt view. No LLM is called.
 
 ```python
-from mobilerun_core import AsyncMobilerun
+from mobilerun_core import LocalDevices
 
 from mobilerun.core.screen import ScreenProvider
 
 async def show_screen(serial: str):
-    async with AsyncMobilerun() as run:
-        phone = await run.connect(serial, backend="local-android-adb")
+    async with await LocalDevices().get(serial) as phone:
         snapshot = await ScreenProvider(phone).observe()
         print(snapshot.formatted_text)
 ```

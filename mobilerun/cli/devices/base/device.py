@@ -2,10 +2,11 @@
 
 from collections.abc import Callable, Coroutine
 from functools import update_wrapper
+from inspect import signature
 from typing import Any, Literal
 
 import click
-from mobilerun_core import AsyncDevice, CloudDeviceHandle
+from mobilerun_core import LocalSetup
 
 from mobilerun.cli.base.menu import is_interactive
 from mobilerun.cli.base.run import coro
@@ -13,6 +14,7 @@ from mobilerun.cli.devices.base.selection import open_client
 from mobilerun.cli.devices.utils.approval import cli_hitl_gate
 from mobilerun.cli.devices.utils.connection.default import device_target
 from mobilerun.cli.devices.utils.connection.device import connect_device, pick_device
+from mobilerun.clients.cloud.resources.base import CloudResource
 from mobilerun.config.loader import ConfigLoader
 
 Handler = Callable[..., Coroutine[Any, Any, None]]
@@ -23,11 +25,11 @@ _KIND_FLAGS = ("android", "ios", "cloud", "remote")
 def _command(handler: Handler, *, mode: Literal["device", "cloud", "run"]) -> Command:
     @coro
     async def invoke(*, base_url: str | None, yes: bool, **kwargs: Any) -> None:
+        gate = cli_hitl_gate(yes=yes)
         if mode == "run":
-            async with open_client(
-                base_url=base_url, hitl_gate=cli_hitl_gate(yes=yes)
-            ) as run:
-                await handler(run=run, **kwargs)
+            if "base_url" in signature(handler).parameters:
+                kwargs["base_url"] = base_url
+            await handler(local=LocalSetup(hitl_gate=gate), **kwargs)
             return
 
         arg, flag = kwargs.pop("device_arg"), kwargs.pop("device_option")
@@ -47,18 +49,28 @@ def _command(handler: Handler, *, mode: Literal["device", "cloud", "run"]) -> Co
             )
 
         async with open_client(
-            base_url=base_url, cloud=kind == "cloud", hitl_gate=cli_hitl_gate(yes=yes)
+            base_url=base_url,
+            cloud=kind == "cloud",
+            local_only=kind in ("ios", "android", "remote"),
         ) as run:
             discovered = None
             if not identifier:
                 selection = await pick_device(run, kind)
-                identifier, discovered = selection.device_id, selection.backend
-            device: CloudDeviceHandle | AsyncDevice
+                identifier, discovered = selection.id, selection.backend
             if mode == "cloud":
-                device = run.cloud_device(identifier)
+                assert run is not None
+                with CloudResource._errors(f"Devices.{handler.__name__}"):
+                    await handler(
+                        client=run, device_id=identifier, approve=gate, **kwargs
+                    )
             else:
-                device = await connect_device(run, identifier, kind, config, discovered)
-            await handler(device=device, **kwargs)
+                device = await connect_device(
+                    run, identifier, kind, config, discovered, gate
+                )
+                try:
+                    await handler(device=device, **kwargs)
+                finally:
+                    await device.aclose()
 
     # Click reads the handler's help, name, and parameters from its wrapper.
     command = update_wrapper(invoke, handler)
@@ -84,15 +96,15 @@ def _command(handler: Handler, *, mode: Literal["device", "cloud", "run"]) -> Co
 
 
 def device_command(handler: Handler) -> Command:
-    """Inject a connected core AsyncDevice as ``device``."""
+    """Inject a connected core Device as ``device``."""
     return _command(handler, mode="device")
 
 
 def cloud_command(handler: Handler) -> Command:
-    """Inject a borrowed core CloudDeviceHandle as ``device``."""
+    """Inject a guarded SDK client, phone ID and command approval."""
     return _command(handler, mode="cloud")
 
 
 def run_command(handler: Handler) -> Command:
-    """Inject a core AsyncMobilerun as ``run``, without choosing a device."""
+    """Inject local setup without opening a device."""
     return _command(handler, mode="run")

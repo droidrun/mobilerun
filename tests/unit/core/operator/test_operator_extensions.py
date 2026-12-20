@@ -1,6 +1,6 @@
 import asyncio
 
-from mobilerun.core.extensions import Extension, function
+from mobilerun.core.extensions import Extension, tool
 from mobilerun.core.operator import Operator
 from mobilerun.models.context import ContextItem
 
@@ -29,7 +29,7 @@ def test_operator_snapshots_borrowed_extensions_and_collects_ordered_context():
 
 def test_operator_compiles_tools_from_its_own_extensions() -> None:
     class Echo(Extension):
-        @function
+        @tool
         async def echo(self, value: str) -> str:
             return value
 

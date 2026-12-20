@@ -11,11 +11,19 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from mobilerun_core import AsyncDevice  # noqa: E402
+from contextlib import AsyncExitStack  # noqa: E402
+
+from mobilerun_core import (  # noqa: E402
+    Device,  # noqa: E402
+)
+from mobilerun_core.domains import (
+    CloudDevices,  # noqa: E402
+    DictCredentials,  # noqa: E402
+)
 
 from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
-from mobilerun.clients.cloud.transport.client import core_session  # noqa: E402
-from mobilerun.core.credentials import DictCredentials  # noqa: E402
+from mobilerun.clients.cloud.transport.client import cloud_client  # noqa: E402
+from mobilerun.core.operator import Operator  # noqa: E402
 from mobilerun.macro import MacroPlayer, load_macro  # noqa: E402
 from tests.support.devices import FakeDriver, fake_device  # noqa: E402
 
@@ -28,48 +36,40 @@ PASSWORD = "demo-password-123"
 MACRO_PATH = Path(__file__).parent / "macros" / "amazon_credential_macro.jsonl"
 
 
-async def replay(device: AsyncDevice) -> None:
+async def replay(device: Device) -> None:
     """Replay only when the recorded tap still falls inside the Amazon field."""
     vault = DictCredentials(
         {None: {CREDENTIAL_NAME: {"username": USERNAME, "password": PASSWORD}}},
-        device=device,
     )
     print("Stored demo login in DictCredentials (in memory).")
-    try:
-        for entry in await vault.list_metadata():
-            print(f"Loaded {entry['name']}: {', '.join(entry['fields'])}")
-        steps = load_macro(MACRO_PATH)
-        print("Loaded prerecorded Amazon credential macro.")
-        observation = await device.observe()
-        if observation.focused_app != "com.amazon.mShop.android.shopping":
-            raise RuntimeError("Open the Amazon sign-in page before running this demo.")
-        field = next(
-            (
-                element
-                for element in observation.elements or ()
-                if element.resource_id == "ap_email_login"
-                and element.bounds is not None
-            ),
-            None,
-        )
-        if field is None or field.bounds is None:
-            raise RuntimeError(
-                "Amazon email field not found; open its sign-in page first."
-            )
-        left, top, right, bottom = field.bounds
-        if not (left <= 539 < right and top <= 347 < bottom):
-            raise RuntimeError(
-                "Amazon email field moved; update the prerecorded macro."
-            )
-        player = MacroPlayer(device, extensions=[vault])
-        await player.replay_macro(steps)
-        print(f"Replayed {player.executed_steps} macro steps; no form was submitted.")
-        assert (
-            PASSWORD not in MACRO_PATH.read_text()
-            and USERNAME not in MACRO_PATH.read_text()
-        )
-    finally:
-        await vault.close()
+    credentials = [item async for item in vault.list()]
+    operator = Operator(extensions=credentials)
+    operator.preflight(device)
+    steps = load_macro(MACRO_PATH)
+    print("Loaded prerecorded Amazon credential macro.")
+    observation = await device.observe()
+    if observation.focused_app != "com.amazon.mShop.android.shopping":
+        raise RuntimeError("Open the Amazon sign-in page before running this demo.")
+    field = next(
+        (
+            element
+            for element in observation.elements or ()
+            if element.resource_id == "ap_email_login" and element.bounds is not None
+        ),
+        None,
+    )
+    if field is None or field.bounds is None:
+        raise RuntimeError("Amazon email field not found; open its sign-in page first.")
+    left, top, right, bottom = field.bounds
+    if not (left <= 539 < right and top <= 347 < bottom):
+        raise RuntimeError("Amazon email field moved; update the prerecorded macro.")
+    player = MacroPlayer(device, extensions=operator.extensions, resources=credentials)
+    await player.replay_macro(steps)
+    print(f"Replayed {player.executed_steps} macro steps; no form was submitted.")
+    assert (
+        PASSWORD not in MACRO_PATH.read_text()
+        and USERNAME not in MACRO_PATH.read_text()
+    )
 
 
 async def run_offline() -> None:
@@ -108,27 +108,26 @@ async def run_offline() -> None:
 
 async def main() -> None:
     """Use an existing running cloud phone without creating or resuming one."""
-    async with core_session(hitl_gate=cli_hitl_gate(yes=True)) as run:
-        phones = await run.list_cloud_devices()
+    async with cloud_client() as client, AsyncExitStack() as stack:
+        run = CloudDevices(client=client, hitl_gate=cli_hitl_gate(yes=True))
+        phones = [d.info() async for d in run.list()]
         selected = next(
             (
                 phone
                 for phone in phones
                 if phone.state == "ready"
-                and (DEVICE_ID is None or phone.device_id == DEVICE_ID)
+                and (DEVICE_ID is None or phone.id == DEVICE_ID)
             ),
             None,
         )
         if selected is None:
-            inventory = (
-                ", ".join(f"{p.device_id} ({p.state})" for p in phones) or "none"
-            )
+            inventory = ", ".join(f"{p.id} ({p.state})" for p in phones) or "none"
             raise RuntimeError(
                 f"No matching running cloud phone. Devices: {inventory}. "
                 "Start one with `mobilerun device cloud resume ID`."
             )
-        print(f"Using cloud phone: {selected.device_id}")
-        device = await run.connect(selected.device_id, backend="cloud")
+        print(f"Using cloud phone: {selected.id}")
+        device = await stack.enter_async_context(await run.get(selected.id))
         await replay(device)
         observation = await device.observe(screenshot=False)
         if not any(

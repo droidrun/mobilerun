@@ -6,20 +6,20 @@ import json
 import logging
 import subprocess
 import sys
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import click
 import pytest
 from click.testing import CliRunner
-from mobilerun_core import AsyncMobilerun, DeviceDescriptor, LocalDevices
+from mobilerun_core import DeviceInfo, LocalDevices, LocalSetup
+from mobilerun_core.testing import FakeMailbox
 
 from mobilerun.cli.app import cli
-from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.utils import approval
 from mobilerun.cli.devices.utils.connection import discovery
-from mobilerun.clients.cloud.transport import client as cloud_transport
 from mobilerun.config.user_config import MobileConfig
+from mobilerun.core.extensions import Extension
+from mobilerun.macro import MacroOperator
 from mobilerun.macro.cli import macro
 from mobilerun.macro.utils import configure_macro_logging
 from mobilerun.models.results import ExecutionResult
@@ -32,13 +32,12 @@ replay_module = importlib.import_module("mobilerun.macro.cli.replay")
 def test_replay_requests_portal_setup_before_connecting(monkeypatch, tmp_path):
     events = []
 
-    class Core(AsyncMobilerun):
+    class Core:
         def __init__(self, *, hitl_gate, **kwargs):
-            super().__init__(hitl_gate=hitl_gate, **kwargs)
-            self.gate = hitl_gate
-            self._local = SimpleNamespace(ensure_portal_ready=self.setup)
 
-        async def setup(self, serial, *, client_version):
+            self.gate = hitl_gate
+
+        async def ensure_portal_ready(self, serial, *, client_version):
             await self.gate(
                 "local.ensure_portal_ready",
                 dict(
@@ -50,13 +49,15 @@ def test_replay_requests_portal_setup_before_connecting(monkeypatch, tmp_path):
             )
             events.append(("setup", serial))
 
-        async def connect(self, serial, **kwargs):
+        async def get(self, serial, **kwargs):
             events.append(("connect", serial))
             return fake_device()
 
-    monkeypatch.setattr(selection, "AsyncMobilerun", Core)
+    monkeypatch.setattr(
+        "mobilerun.cli.devices.utils.connection.device.LocalDevices", Core
+    )
 
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", Core)
+    monkeypatch.setattr(replay_module, "LocalSetup", Core)
     monkeypatch.setattr(approval, "is_interactive", lambda: False)
     args = ["replay", str(write_macro(tmp_path)), "serial"]
     result = CliRunner().invoke(macro, args)
@@ -78,7 +79,6 @@ def test_macro_group_exposes_list_and_replay():
 
 def test_macro_replay_discovery_and_exclusive_flags(tmp_path, monkeypatch):
 
-    monkeypatch.setattr(AsyncMobilerun, "list_devices", AsyncMock(return_value=[]))
     monkeypatch.setattr(replay_module, "is_interactive", lambda: True)
     path = write_macro(tmp_path)
     runner = CliRunner()
@@ -100,8 +100,8 @@ def fake_device_factory(monkeypatch):
         targets.append(target)
         return fake_device(driver=driver)
 
-    monkeypatch.setattr(AsyncMobilerun, "connect", create)
-    monkeypatch.setattr(LocalDevices, "ensure_portal_ready", AsyncMock())
+    monkeypatch.setattr(LocalDevices, "get", create)
+    monkeypatch.setattr(LocalSetup, "ensure_portal_ready", AsyncMock())
     return driver, targets
 
 
@@ -179,7 +179,7 @@ def test_versioned_targets_list_and_replay(tmp_path, monkeypatch):
 @pytest.mark.parametrize("flags", [[], ["--yes"], ["--on-mismatch", "agent"]])
 def test_invalid_macro_fails_before_device_discovery(tmp_path, monkeypatch, flags):
     discovery = AsyncMock(side_effect=AssertionError("must not discover"))
-    monkeypatch.setattr(AsyncMobilerun, "list_devices", discovery)
+    monkeypatch.setattr(LocalDevices, "list", discovery)
     path = tmp_path / "v1.jsonl"
     path.write_text("not a macro\n")
     result = CliRunner().invoke(macro, ["replay", str(path), *flags])
@@ -189,33 +189,34 @@ def test_invalid_macro_fails_before_device_discovery(tmp_path, monkeypatch, flag
 
 
 def test_adb_failure_does_not_hide_cloud_devices(monkeypatch):
+    from tests.support.devices import inventory_rows
+
+    monkeypatch.setenv("MOBILERUN_API_KEY", "test")
     monkeypatch.setattr(
-        AsyncMobilerun,
-        "list_devices",
-        AsyncMock(side_effect=RuntimeError("adb unavailable")),
+        LocalDevices,
+        "list",
+        inventory_rows(AsyncMock(side_effect=RuntimeError("adb unavailable"))),
     )
     monkeypatch.setattr(
-        discovery.LoginStore, "resolve_api_key", lambda self: "offline-fixture"
-    )
-    monkeypatch.setattr(
-        AsyncMobilerun,
-        "list_cloud_devices",
-        AsyncMock(
-            return_value=[
-                DeviceDescriptor(
-                    "cloud-id", "cloud", "android", name="phone", state="ready"
-                )
-            ]
+        "mobilerun_core.domains.CloudDevices.list",
+        inventory_rows(
+            AsyncMock(
+                return_value=[
+                    DeviceInfo(
+                        "cloud-id", "cloud", "android", name="phone", state="ready"
+                    )
+                ]
+            )
         ),
     )
     devices = asyncio.run(discovery.discover_devices())
-    assert [d.device_id for d in devices] == ["cloud-id"]
+    assert [d.id for d in devices] == ["cloud-id"]
 
 
 def test_macro_dry_run_never_discovers_device(monkeypatch, tmp_path):
 
     discovery = AsyncMock(side_effect=AssertionError("must not discover"))
-    monkeypatch.setattr(AsyncMobilerun, "list_devices", discovery)
+    monkeypatch.setattr(LocalDevices, "list", discovery)
     path = write_macro(
         tmp_path, rows=[{"i": 1, "action": "wait", "args": {"seconds": 0}}]
     )
@@ -266,8 +267,8 @@ def test_replay_config_reaches_device_connection(monkeypatch, tmp_path):
     monkeypatch.setattr(replay_module.ConfigLoader, "load", lambda *args: config)
     connect = AsyncMock(return_value=fake_device())
     setup = AsyncMock(side_effect=AssertionError("Portal auto-setup is disabled"))
-    monkeypatch.setattr(AsyncMobilerun, "connect", connect)
-    monkeypatch.setattr(LocalDevices, "ensure_portal_ready", setup)
+    monkeypatch.setattr(LocalDevices, "get", connect)
+    monkeypatch.setattr(LocalSetup, "ensure_portal_ready", setup)
     monkeypatch.setattr(
         replay_module.MacroOperator,
         "do",
@@ -348,3 +349,88 @@ def test_macro_logging_uses_debug_format_when_requested(monkeypatch, capsys):
         assert capsys.readouterr().err == "INFO mobilerun-macro hello\n"
     finally:
         logger.setLevel(level)
+
+
+@pytest.mark.parametrize("source", ["file", "mapping"])
+def test_cli_replays_legacy_reference_with_core_credentials(
+    source, monkeypatch, tmp_path
+):
+    driver, targets = fake_device_factory(monkeypatch)
+    config = MobileConfig()
+    if source == "file":
+        path = tmp_path / "credentials.yaml"
+        path.write_text("login: synthetic-fixture\n")
+        path.chmod(0o600)
+        config.credentials = {"enabled": True, "file_path": str(path)}
+    else:
+        config.credentials = {"login": "synthetic-fixture"}
+    monkeypatch.setattr(replay_module.ConfigLoader, "load", lambda *args: config)
+    path = write_macro(
+        tmp_path,
+        rows=[
+            {
+                "i": 1,
+                "action": "extension_call",
+                "args": {"name": "vault.type_secret", "arguments": {"name": "login"}},
+            }
+        ],
+    )
+    result = CliRunner().invoke(macro, ["replay", str(path), "-d", "serial"])
+    assert result.exit_code == 0, repr(result.exception)
+    assert targets == ["serial"]
+    assert [args for name, args, _ in driver.calls if name == "input_text"] == [
+        ("synthetic-fixture",)
+    ]
+    assert "synthetic-fixture" not in result.output
+
+
+@pytest.fixture
+def replay_with_configured_login(monkeypatch, tmp_path):
+    fake_device_factory(monkeypatch)
+    config = MobileConfig()
+    config.credentials = {"login": "synthetic-fixture"}
+    monkeypatch.setattr(replay_module.ConfigLoader, "load", lambda *args: config)
+
+    def replay(extensions):
+        operator = Mock(wraps=MacroOperator)
+        replay_module.run_replay(
+            operator,
+            path=str(write_macro(tmp_path)),
+            target="serial",
+            delay=0,
+            start_from=1,
+            max_steps=None,
+            debug=False,
+            dry_run=False,
+            state_timeout=0,
+            state_threshold=0,
+            config_path=None,
+            extensions=extensions,
+        )
+        return operator.call_args.kwargs["extensions"]
+
+    return replay
+
+
+def test_replay_appends_configured_login_after_classic_extensions(
+    replay_with_configured_login,
+):
+    classic = [Extension(name="first"), Extension(name="second")]
+    selected = replay_with_configured_login(classic.copy())
+    assert selected[:-1] == classic
+    assert selected[-1].id == "/login"
+
+
+@pytest.mark.parametrize(
+    "selection",
+    [
+        pytest.param([], id="empty"),
+        pytest.param([FakeMailbox()], id="domain"),
+        pytest.param([FakeMailbox().wait_for_otp], id="method"),
+        pytest.param([Extension(), FakeMailbox()], id="mixed"),
+    ],
+)
+def test_explicit_replay_selections_exclude_configured_login(
+    replay_with_configured_login, selection
+):
+    assert replay_with_configured_login(selection.copy()) == selection

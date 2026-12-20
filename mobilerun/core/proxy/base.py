@@ -5,14 +5,14 @@ from functools import wraps
 from typing import Concatenate, Generic, ParamSpec, TypeVar
 
 from mobilerun_core import (
-    AsyncDevice,
     ConnectProxyRef,
+    Device,
     HttpProxy,
     ProxyStatus,
     Socks5Proxy,
 )
 
-from mobilerun.core.extensions import Extension, function
+from mobilerun.core.extensions import Extension, tool
 from mobilerun.errors.operators import ExtensionBindError
 from mobilerun.models.context import ContextItem
 
@@ -33,7 +33,7 @@ def _device_tool(
     ) -> _Result:
         return await getattr(self, method.__name__)(*args, **kwargs)
 
-    return function(dispatch)
+    return tool(dispatch)
 
 
 class Proxy(Extension, Generic[P]):
@@ -43,13 +43,13 @@ class Proxy(Extension, Generic[P]):
     requires = frozenset({"set_proxy", "proxy_status"})
 
     def __init__(
-        self, value: P, *, device: AsyncDevice | None = None, name: str | None = None
+        self, value: P, *, device: Device | None = None, name: str | None = None
     ) -> None:
         super().__init__(name=name)
         self._phone = device
         self._value = value
 
-    def check_bind(self, device: AsyncDevice, *, native: bool = True) -> None:
+    def check_bind(self, device: Device, *, native: bool = True) -> None:
         """Validate that this device can use the selected proxy value."""
         super().check_bind(device, native=native)
         if self._phone is None or self._phone is not device:
@@ -68,7 +68,7 @@ class Proxy(Extension, Generic[P]):
         """Return the core value without connecting a phone or buying capacity."""
         return self._value
 
-    def _require_phone(self) -> AsyncDevice:
+    def _require_phone(self) -> Device:
         if self._phone is None:
             raise ValueError(
                 "Pass device= when creating a proxy extension to use its phone tools"

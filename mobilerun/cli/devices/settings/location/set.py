@@ -1,5 +1,5 @@
 import click
-from mobilerun_core import AsyncDevice
+from mobilerun_core import Device
 
 from mobilerun.cli.base import render
 from mobilerun.cli.devices.base.device import device_command
@@ -12,7 +12,7 @@ from mobilerun.cli.devices.utils.prompts.pickers import require_text
 @click.argument("longitude", type=float, required=False)
 @device_command
 async def location_set(
-    latitude: float | None, longitude: float | None, device: AsyncDevice
+    latitude: float | None, longitude: float | None, device: Device
 ) -> None:
     """Set latitude and longitude."""
     if latitude is None:
@@ -23,5 +23,5 @@ async def location_set(
         )
     await device.set_location(latitude, longitude)
     render.success(
-        f"Location set to {latitude}, {longitude} on {display_label(device.device_id)}"
+        f"Location set to {latitude}, {longitude} on {display_label(device.id)}"
     )

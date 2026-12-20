@@ -1,18 +1,22 @@
 """Choose a ready device and attach core to the selected target."""
 
 import click
-from mobilerun_core import AsyncDevice, AsyncMobilerun, BackendKind, DeviceDescriptor
+from mobilerun_core import BackendKind, Device, DeviceInfo, LocalDevices
+from mobilerun_core.domains import CloudDevices
 
 from mobilerun.cli.base.prompts import SelectChoice, select_prompt_async
+from mobilerun.cli.devices.utils.approval import AsyncHitlGate
 from mobilerun.cli.devices.utils.connection.discovery import discover_devices
 from mobilerun.cli.devices.utils.labels import display_label
 from mobilerun.cli.devices.utils.targets import classify_target
+from mobilerun.clients.cloud.transport.client import AsyncMobilerun
 from mobilerun.config.user_config import DeviceConfig
+from mobilerun.errors.cloud import CloudAuthRequired
 
 _ANDROID = {"local-android-adb", "local-android-http"}
 
 
-async def pick_device(run: AsyncMobilerun, kind: str | None) -> DeviceDescriptor:
+async def pick_device(run: AsyncMobilerun | None, kind: str | None) -> DeviceInfo:
     """Select an existing device, preserving its backend."""
     if kind == "remote":
         raise click.UsageError("Pass a URL with --remote.")
@@ -21,7 +25,6 @@ async def pick_device(run: AsyncMobilerun, kind: str | None) -> DeviceDescriptor
         run=run,
         local=kind != "cloud",
         cloud=kind in (None, "cloud"),
-        include_portal=True,
         strict=kind == "cloud",
     ):
         backend = info.backend
@@ -44,13 +47,11 @@ async def pick_device(run: AsyncMobilerun, kind: str | None) -> DeviceDescriptor
             "No devices found. Pass a DEVICE or run `mobilerun device setup`."
         )
     if len(entries) == 1:
-        click.echo(f"Using {display_label(entries[0].device_id)}", err=True)
+        click.echo(f"Using {display_label(entries[0].id)}", err=True)
         return entries[0]
     # Index choices so equal public IDs (e.g. two backends on one host) stay distinct.
     choices = [
-        SelectChoice(
-            str(i), f"{display_label(info.device_id)} ({info.name or info.backend})"
-        )
+        SelectChoice(str(i), f"{display_label(info.id)} ({info.name or info.backend})")
         for i, info in enumerate(entries)
     ]
     try:
@@ -63,12 +64,13 @@ async def pick_device(run: AsyncMobilerun, kind: str | None) -> DeviceDescriptor
 
 
 async def connect_device(
-    run: AsyncMobilerun,
+    run: AsyncMobilerun | None,
     identifier: str,
     kind: str | None,
     config: DeviceConfig,
     discovered: BackendKind | None,
-) -> AsyncDevice:
+    gate: AsyncHitlGate,
+) -> Device:
     """Connect using the selected backend and applicable device config."""
     target_kind = classify_target(identifier)
     is_url = target_kind == "http"
@@ -78,8 +80,12 @@ async def connect_device(
         )
     backend = discovered
     if kind == "remote":
-        return await run.connect(
-            config.device_id, backend="visual-remote", url=identifier
+        if config.device_id and config.device_id != "auto":
+            return await LocalDevices(hitl_gate=gate).get(
+                config.device_id, backend="visual-remote", url=identifier
+            )
+        return await LocalDevices(hitl_gate=gate).get(
+            identifier, backend="visual-remote"
         )
     if kind == "ios":
         backend = "local-ios-http"
@@ -93,13 +99,13 @@ async def connect_device(
         platform = "ios" if backend == "local-ios-http" else "android"
         # The public ID of a discovered Portal endpoint omits dial credentials.
         # Discovery reads core's configured URL; let core read the same URL back.
-        return await run.connect(
+        return await LocalDevices(hitl_gate=gate).get(
             backend=backend,
-            url=None if discovered else identifier,
+            id=None if discovered else identifier,
             token=config.resolve_auth_token(platform),
         )
     if backend == "local-android-adb":
-        return await run.connect(
+        return await LocalDevices(hitl_gate=gate).get(
             identifier,
             backend=backend,
             portal_mode=config.portal_mode,
@@ -109,4 +115,6 @@ async def connect_device(
         raise click.UsageError(
             "URL target: add --ios, --android (Portal HTTP), or --remote."
         )
-    return await run.connect(identifier, backend=backend)
+    if run is None:
+        raise CloudAuthRequired("No cloud API key found.")
+    return await CloudDevices(client=run, hitl_gate=gate).get(identifier)

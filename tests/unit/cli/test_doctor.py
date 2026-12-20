@@ -7,8 +7,8 @@ from unittest.mock import ANY, AsyncMock
 import pytest
 from click.testing import CliRunner
 from mobilerun_core import (
-    AsyncMobilerun,
     DiagnosticResult,
+    LocalDevices,
     PortalRelease,
     PortalUnavailable,
     SetupResult,
@@ -16,10 +16,8 @@ from mobilerun_core import (
 
 from mobilerun.cli.app import cli
 from mobilerun.cli.base.prompts import SelectChoice
-from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.utils import approval
 from mobilerun.cli.doctor import doctor
-from mobilerun.clients.cloud.transport import client as cloud_transport
 from tests.support.doctor import checks as checks
 
 doctor_module = importlib.import_module("mobilerun.cli.doctor")
@@ -70,8 +68,8 @@ def test_doctor_no_target_only_runs_adb_check_even_with_an_environment_serial(
 ) -> None:
     monkeypatch.setenv("ANDROID_SERIAL", "ignored-serial")
     monkeypatch.setattr(
-        AsyncMobilerun,
-        "list_devices",
+        LocalDevices,
+        "list",
         AsyncMock(side_effect=AssertionError("discovery")),
     )
     result = CliRunner().invoke(cli, ["doctor"])
@@ -270,14 +268,14 @@ def test_doctor_fix_installs_and_rechecks(checks: SimpleNamespace, monkeypatch) 
 
     gates = []
 
-    class ProbeClient(AsyncMobilerun):
+    from mobilerun_core import LocalSetup
+
+    class ProbeClient(LocalSetup):
         def __init__(self, *, hitl_gate, **kwargs):
             super().__init__(hitl_gate=hitl_gate, **kwargs)
             gates.append(hitl_gate)
 
-    monkeypatch.setattr(selection, "AsyncMobilerun", ProbeClient)
-
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", ProbeClient)
+    monkeypatch.setattr("mobilerun.cli.devices.base.device.LocalSetup", ProbeClient)
     monkeypatch.setattr(approval, "is_interactive", lambda: False)
 
     async def repair(serial: str, **options: object) -> SetupResult:

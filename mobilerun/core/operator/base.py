@@ -1,19 +1,28 @@
 """Base interface for device operators."""
 
 from abc import ABC
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterator, Sequence
 from functools import partial
-from typing import ClassVar, TypeVar
+from inspect import isfunction
+from typing import ClassVar, Self, TypeVar
 
-from mobilerun_core import AsyncDevice
+from mobilerun_core import Device
 from pydantic import BaseModel
 
-from mobilerun.core.extensions import Extension, Tool, compile_tools
+from mobilerun.core.extensions import (
+    Extension,
+    Tool,
+    compile_tools,
+    get_function_declaration,
+)
+from mobilerun.core.extensions.resources import _resource_tools
+from mobilerun.core.operator.bindings import NATIVE_NAMES, BoundAction, bind_actions
 from mobilerun.errors import (
     ExpectationFailed,
     ExpectationInconclusive,
     OperatorNotAvailable,
 )
+from mobilerun.errors.operators import ExtensionBindError
 from mobilerun.models.context import ContextItem
 from mobilerun.models.results import (
     ExecutionResult,
@@ -33,28 +42,133 @@ class Operator(ABC):  # noqa: B024 - the base implementation deliberately raises
 
     is_cloud: ClassVar[bool] = False
 
-    def __init__(self, *, extensions: Sequence[Extension] = ()) -> None:
-        self._extensions = tuple(extensions)
+    def __init__(
+        self,
+        *,
+        extensions: Sequence[object] | None = None,
+    ) -> None:
+        self._selection = tuple(extensions) if extensions is not None else ()
+        classic: list[Extension] = []
+        resources: list[object] = []
+        for item in self._selection:
+            if isinstance(item, Extension):
+                classic.append(item)
+            else:
+                resources.append(item)
+        self._extensions = tuple(classic)
+        self._resources = tuple(resources)
+        self._default_native = extensions is None or (bool(classic) and not resources)
+        self._selected_device: Device | None = None
+        self._selected_actions: set[str] = set()
+        self._device: Device | None = None
+        namespace, self._context, self._needs_device = _resource_tools(
+            self._resources, self._bound_device, self._select_device
+        )
+        self._needs_device = self._needs_device or self._selected_device is not None
+        self._tools: tuple[Tool, ...] = ()
+        self._recording_extensions = self._extensions
+        if self._resources:
+            if any(e.name == namespace.name for e in self._extensions):
+                raise ValueError("Duplicate extensions namespace")
+            self._recording_extensions = (*self._extensions, namespace)
+            self._tools = compile_tools([namespace])
+
+    def __copy__(self) -> Self:
+        """Keep caller selections but rebuild device-injecting closures on the copy."""
+        clone = object.__new__(type(self))
+        clone.__dict__.update(self.__dict__)
+        if self._needs_device:
+            Operator.__init__(clone, extensions=self._selection)
+            # Rebuilding closures must not retarget a grant if a borrowed SDK handle changed.
+            if (
+                clone._recording_extensions[-1]._grant_ids
+                != self._recording_extensions[-1]._grant_ids
+            ):
+                raise ExtensionBindError(
+                    "Selected resource IDs changed since operator construction"
+                )
+        return clone
+
+    def _select_device(self, device: Device, name: str | None) -> None:
+        if self._selected_device is not None and self._selected_device is not device:
+            raise ExtensionBindError("Select actions from a single device handle")
+        if name is not None and name not in NATIVE_NAMES:
+            raise TypeError("Method is outside the native action set")
+        self._selected_device = device
+        self._selected_actions.update(NATIVE_NAMES if name is None else (name,))
+
+    def bound_actions(
+        self,
+        device: Device,
+        *,
+        native_names: Collection[str] | None,
+        tools_supplied: bool,
+        wait_duration: float,
+    ) -> Iterator[BoundAction]:
+        """Bind supported native grants after preflight, in native action order."""
+        if self._needs_device and self._bound_device() is not device:
+            raise ExtensionBindError("Resources are bound to a different device")
+        if native_names is None:
+            native_names = (
+                NATIVE_NAMES if self._default_native and not tools_supplied else ()
+            )
+        return bind_actions(
+            device,
+            self._selected_actions.union(native_names),
+            wait_duration=wait_duration,
+        )
+
+    def _bound_device(self) -> Device:
+        if self._device is None:
+            raise ExtensionBindError("Run preflight before using a device-bound tool")
+        return self._device
+
+    def _bind_resources(self, device: Device) -> None:
+        if self._selected_device is not None and self._selected_device is not device:
+            raise ExtensionBindError("Resources select a different device")
+        if self._needs_device:
+            if self._device is not None and device is not self._device:
+                raise ExtensionBindError("Resources are bound to a different device")
+            self._device = device
 
     @property
     def extensions(self) -> tuple[Extension, ...]:
-        """Borrowed extension instances, in caller-provided order."""
-        return self._extensions
+        """Borrowed extensions and the namespace used to record resource calls."""
+        return self._recording_extensions
 
     def tools(self) -> tuple[Tool, ...]:
         """Compile operator-visible tools; expand atomics once per call."""
-        return compile_tools(self.extensions)
+        return (*compile_tools(self._extensions), *self._tools)
+
+    def blocked_sends(self) -> frozenset[str]:
+        """Return canonical send names that require host authorization."""
+        sends: set[str] = set()
+        for owner in self.extensions:
+            if not (owner._resource_device is not None or owner.cloud_native):
+                continue
+            sends.update(
+                f"{owner.name}.{name}"
+                for name in ("send", "mailbox_send", "phone_number_send")
+            )
+            for base in type(owner).__mro__:
+                send = vars(base).get("send")
+                if (
+                    isfunction(send)
+                    and (decl := get_function_declaration(send)) is not None
+                ):
+                    sends.add(f"{owner.name}.{decl.name}")
+        return frozenset(sends)
 
     async def context(self) -> tuple[ContextItem, ...]:
         """Collect extension context without changing resource ownership."""
         items: list[ContextItem] = []
         for extension in self.extensions:
             items.extend(await extension.context())
-        return tuple(items)
+        return (*items, *self._context)
 
     async def do(
         self,
-        device: AsyncDevice,
+        device: Device,
         instruction: str,
         *,
         output: type[T] | None = None,
@@ -68,7 +182,7 @@ class Operator(ABC):  # noqa: B024 - the base implementation deliberately raises
         )
 
     async def expect(
-        self, device: AsyncDevice, condition: str, *, timeout: float | None = None
+        self, device: Device, condition: str, *, timeout: float | None = None
     ) -> ExpectationResult:
         """Verify a condition, distinguishing a negative verdict from no verdict."""
         return await self._expect(
@@ -97,18 +211,19 @@ class Operator(ABC):  # noqa: B024 - the base implementation deliberately raises
             raise ExpectationFailed(result)
         return result
 
-    def preflight(self, device: AsyncDevice) -> None:
+    def preflight(self, device: Device) -> None:
         """Validate extensions and the operator before executing on a device."""
         for extension in self.extensions:
             extension.check_bind(device)
         self.check(device)
+        self._bind_resources(device)
 
-    def check(self, device: AsyncDevice) -> None:  # noqa: B027
+    def check(self, device: Device) -> None:  # noqa: B027
         """Validate a pairing before use."""
 
     async def _execute(
         self,
-        device: AsyncDevice,
+        device: Device,
         instruction: str,
         *,
         output: type[T] | None = None,

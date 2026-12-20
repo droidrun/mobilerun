@@ -12,19 +12,21 @@ from mobilerun_core import (
     ActionEvent,
     ActionHookError,
     ActionHooksAlreadyInstalledError,
-    AsyncDevice,
+    Device,
     HitlDenied,
     Secret,
     Socks5Proxy,
     UnsupportedOperation,
 )
+from mobilerun_core.domains import DictCredentials
+from mobilerun_core.testing import FakeMailbox
+from mobilerun_sdk import AsyncPhoneNumber
 from pydantic import BaseModel
 
-from mobilerun.clients.cloud.resources import mailboxes, numbers
-from mobilerun.core.credentials import DictCredentials
-from mobilerun.core.extensions import Extension, compile_tools, function
-from mobilerun.core.mailbox import CloudMailbox
-from mobilerun.core.phone_number import CloudPhoneNumber
+from mobilerun.clients.cloud.resources import numbers
+from mobilerun.core.extensions import Extension, compile_tools, tool
+from mobilerun.core.operator import Operator
+from mobilerun.core.phone_number import messages, wait_for_code
 from mobilerun.core.runs import (
     ActionRecording,
     ScreenRecording,
@@ -117,25 +119,29 @@ async def test_vault_typing_records_only_outer_tool_reference(tmp_path, mode):
     canary = "vault-recording-canary"
     driver = FakeDriver()
     phone = fake_device(driver=driver)
-    vault = DictCredentials({"login": canary}, device=phone)
+    operator = Operator(
+        extensions=[await DictCredentials({"login": canary}).get("/login")]
+    )
+    operator.preflight(phone)
+    (operation,) = operator.tools()
     reference = {
-        "name": "vault.type_secret",
-        "arguments": {"name": "login"},
+        "name": "extensions.credential_type_field",
+        "arguments": {"id": "/login", "field": "password"},
     }
-    extensions = [] if mode == "unregistered" else [vault]
+    extensions = [] if mode == "unregistered" else operator.extensions
     async with ActionRecording(phone, runs_dir=tmp_path, extensions=extensions) as rec:
         if mode == "replay":
-            await MacroPlayer(phone, extensions=[vault]).play_step(
+            await MacroPlayer(phone, extensions=operator.extensions).play_step(
                 MacroStep(
                     schema_version=3, i=1, action="extension_call", args=reference
                 )
             )
         else:
             with recording_scope(enabled=mode != "veto"):
-                await vault.type_secret("login")
+                await operation.invoke(reference["arguments"])
         await phone.tap(1, 2)
-    await vault.type_secret("login")
-    assert vault.recorder is None
+    await operation.invoke(reference["arguments"])
+    assert operator.extensions[0].recorder is None
     assert [args for name, args, _ in driver.calls if name == "input_text"] == [
         (canary,),
         (canary,),
@@ -178,7 +184,7 @@ async def test_decorated_extension_records_failed_outcome(tmp_path, raises):
     phone = fake_device()
 
     class Example(Extension):
-        @function
+        @tool
         async def run(self) -> bool:
             if raises:
                 raise ValueError("private error details")
@@ -202,13 +208,8 @@ async def test_decorated_extension_records_failed_outcome(tmp_path, raises):
 
 
 @pytest.fixture
-def mailbox_with_code(monkeypatch: pytest.MonkeyPatch) -> CloudMailbox:
-    monkeypatch.setattr(
-        mailboxes.Mailboxes,
-        "otp",
-        AsyncMock(return_value=SimpleNamespace(data=SimpleNamespace(code="761823"))),
-    )
-    return CloudMailbox("existing")
+def mailbox_with_code() -> FakeMailbox:
+    return FakeMailbox(codes=["761823"])
 
 
 @pytest.mark.anyio
@@ -216,7 +217,7 @@ def mailbox_with_code(monkeypatch: pytest.MonkeyPatch) -> CloudMailbox:
 async def test_verification_code_is_recorded_and_replayed(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    mailbox_with_code: CloudMailbox,
+    mailbox_with_code: FakeMailbox,
     channel: str,
 ) -> None:
     canary = "761823"
@@ -224,6 +225,7 @@ async def test_verification_code_is_recorded_and_replayed(
     message = numbers.MessageItem.model_validate(
         {
             "id": "sms",
+            "kind": "message",
             "direction": "inbound",
             "body": f"Your code is {canary}",
             "status": "received",
@@ -231,13 +233,18 @@ async def test_verification_code_is_recorded_and_replayed(
             "occurredAt": datetime.now(UTC),
         }
     )
-    monkeypatch.setattr(numbers.Numbers, "messages", AsyncMock(return_value=[message]))
-    resource = mailbox_with_code if channel == "email" else CloudPhoneNumber("existing")
+    resource = (
+        mailbox_with_code if channel == "email" else _number_with_message(message)
+    )
 
     phone = fake_device()
     async with ActionRecording(phone, runs_dir=tmp_path) as rec:
         await phone.tap(1, 2)
-        await phone.type(await resource.wait_for_code())
+        await phone.type(
+            (await resource.wait_for_otp()).code
+            if channel == "email"
+            else await wait_for_code(resource)
+        )
     _, typed = rows(rec.run_dir)
     assert typed["ok"] and typed["args"]["text"] == canary
     macro = build_macro(rec.run_dir / "steps.jsonl", "tap-only")
@@ -250,20 +257,17 @@ async def test_verification_code_is_recorded_and_replayed(
 @pytest.mark.anyio
 async def test_recording_keeps_code_in_mapped_message(tmp_path, monkeypatch):
     canary = "761823"
-    item = SimpleNamespace(
+    item = numbers.MessageItem.model_construct(
         id="sms",
         direction="inbound",
         body=f"Your code is {canary}",
-        peer_number=None,
-        detected_sender=None,
         status="received",
-        occurred_at=datetime.now(UTC),
+        occurredAt=datetime.now(UTC),
     )
-    monkeypatch.setattr(numbers.Numbers, "messages", AsyncMock(return_value=[item]))
-    number = CloudPhoneNumber("existing")
+    number = _number_with_message(item)
     phone = fake_device()
     async with ActionRecording(phone, runs_dir=tmp_path) as rec:
-        (message,) = await number.messages()
+        (message,) = await messages(number)
         assert isinstance(message, SmsMessage)
         await phone.type(canary)
     assert rows(rec.run_dir)[0]["args"]["text"] == canary
@@ -271,7 +275,7 @@ async def test_recording_keeps_code_in_mapped_message(tmp_path, monkeypatch):
 
 @pytest.mark.anyio
 async def test_code_read_does_not_change_other_recordings(
-    tmp_path: Path, mailbox_with_code: CloudMailbox
+    tmp_path: Path, mailbox_with_code: FakeMailbox
 ) -> None:
     first, second, other = (fake_device() for _ in range(3))
     other_started = asyncio.Event()
@@ -290,7 +294,7 @@ async def test_code_read_does_not_change_other_recordings(
         await asyncio.wait_for(other_started.wait(), timeout=2)
         async with ActionRecording(first, runs_dir=tmp_path) as outer:
             async with ActionRecording(second, runs_dir=tmp_path) as inner:
-                code = await mailbox_with_code.wait_for_code()
+                code = (await mailbox_with_code.wait_for_otp()).code
                 read_ready.set()
                 await second.type(f"code: {code}")
             await first.type(code)
@@ -454,7 +458,7 @@ async def test_exit_releases_hooks_without_closing_device(tmp_path: Path) -> Non
 @pytest.mark.anyio
 async def test_custom_after_hook_and_explicit_failed_finish(tmp_path: Path) -> None:
     class CustomRecording(ActionRecording):
-        async def after_action(self, device: AsyncDevice, event: ActionEvent) -> None:
+        async def after_action(self, device: Device, event: ActionEvent) -> None:
             if event.action.name == "wait":
                 raise LookupError("sink failed after dispatch")
             await super().after_action(device, event)
@@ -497,13 +501,13 @@ async def test_extension_call_suppresses_nested_rows_and_keeps_args(
     phone = fake_device()
 
     class Mail(Extension):
-        @function
+        @tool
         async def confirm(self, text: str) -> str:
             await asyncio.create_task(phone.tap(1, 2))
             await self.helper()
             return "do not persist this service response"
 
-        @function
+        @tool
         async def helper(self) -> None:
             await phone.wait(0)
 
@@ -525,16 +529,16 @@ async def test_tool_records_no_nested_input(tmp_path):
     phone = fake_device()
 
     class Form(Extension):
-        @function()
+        @tool()
         async def fill(self, text: str) -> None:
             await phone.type(text)
             await phone.tap(1, 2)
 
     form = Form(name="form")
-    (tool,) = compile_tools([form])
+    (compiled,) = compile_tools([form])
     canary = "sensitive-tool-input"
     async with ActionRecording(phone, runs_dir=tmp_path, extensions=[form]) as rec:
-        await tool.invoke({"text": canary})
+        await compiled.invoke({"text": canary})
     (row,) = rows(rec.run_dir)
     assert row["action"] == "extension_call"
     assert row["args"]["arguments"] == {"text": canary}
@@ -693,7 +697,7 @@ async def test_core_protected_action_and_screen_pixels_are_still_saved(
         await phone.type("scoped-canary")
     first, second = rows(rec.run_dir)
     assert first["action"] == "type_secret" and first["ok"] is True
-    assert first["args"] == {"secret": "***", "clear": False}
+    assert first["args"] == {"secret": "***", "clear": False, "package": None}
     assert second["args"]["text"] == "scoped-canary"
     for row in (first, second):
         assert row["after"] is not None
@@ -740,7 +744,7 @@ async def test_explicit_failed_finish_after_first_custom_hook_failure(
     tmp_path: Path,
 ) -> None:
     class BrokenRecording(ActionRecording):
-        async def after_action(self, device: AsyncDevice, event: ActionEvent) -> None:
+        async def after_action(self, device: Device, event: ActionEvent) -> None:
             raise LookupError("first post hook failed")
 
     phone = fake_device()
@@ -801,3 +805,15 @@ async def test_screen_json_captures_native_values(
         state = (rec.run_dir / evidence["json"]).read_text()
         assert "prefilled-pass" in state and "482 913" in state
         assert "png" in evidence
+
+
+def _number_with_message(item):
+    page = SimpleNamespace(
+        items=[item], pagination=SimpleNamespace(page=1, pages=1, has_next=False)
+    )
+    sdk = SimpleNamespace(
+        numbers=SimpleNamespace(
+            messages=SimpleNamespace(list=AsyncMock(return_value=page))
+        )
+    )
+    return AsyncPhoneNumber(sdk, "existing")

@@ -150,7 +150,7 @@ security checks (`bandit -r mobilerun`, `safety scan`) and external docs updates
 - Do not add speculative functions: add code used by a caller or public API.
 - Use type hints and explicit contracts. For device access, import only public
   `mobilerun_core` APIs, not its driver packages or `adbutils`. Open handles with
-  `AsyncMobilerun`; use `AsyncDevice.from_driver()` for caller-owned drivers or
+  `LocalDevices.get` or `CloudDevices.get`. Use `DriverDevice.from_driver()` for caller-owned drivers or
   fakes. Check `device.supports(verb)` where needed. Use native errors from
   `mobilerun_core.errors`, or `UnsupportedOperation` from `mobilerun_core`.
 - Pass devices to operators per call and extensions to the operator constructor.

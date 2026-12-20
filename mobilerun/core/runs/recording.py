@@ -18,7 +18,7 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Self
 from uuid import uuid4
 
-from mobilerun_core import Action, ActionCall, ActionEvent, AsyncDevice
+from mobilerun_core import Action, ActionCall, ActionEvent, Device
 from pydantic import JsonValue
 from pydantic_core import to_jsonable_python
 
@@ -54,7 +54,7 @@ class ActionRecording:
 
     def __init__(
         self,
-        device: AsyncDevice,
+        device: Device,
         *,
         runs_dir: Path | None = None,
         kind: RunKind = "recording",
@@ -86,7 +86,7 @@ class ActionRecording:
                 ),
                 device=DeviceInfo(
                     platform=self._safe_text(info.platform),
-                    identifier=self._safe_text(info.device_id),
+                    identifier=self._safe_text(info.id),
                 ),
                 started_at=self._start or datetime.now(UTC),
             )
@@ -183,12 +183,12 @@ class ActionRecording:
         scope = self._extension.get()
         return scope is not None and scope.active
 
-    async def before_action(self, device: AsyncDevice, call: ActionCall) -> None:
+    async def before_action(self, device: Device, call: ActionCall) -> None:
         """Reject new actions on a faulted writer before they dispatch."""
         if self._allowed() and self._faulted:
             raise RuntimeError("Recording sink failed; finish the run")
 
-    async def after_action(self, device: AsyncDevice, event: ActionEvent) -> None:
+    async def after_action(self, device: Device, event: ActionEvent) -> None:
         """Persist one native outcome. Override and call super to add a custom mode."""
         if not self._allowed() or self._in_extension():
             return

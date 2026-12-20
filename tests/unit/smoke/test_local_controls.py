@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
-from mobilerun_core import AsyncMobilerun, HitlDenied
+from mobilerun_core import HitlDenied, LocalDevices, LocalSetup
 
 from mobilerun import __version__
 from mobilerun.config.migrations import CURRENT_VERSION
@@ -57,10 +57,9 @@ def test_grouped_app_list_discovers_only_android(single_local_android, tmp_path)
 
 def test_doctor_checks_existing_tcp_forward(local_ready):
     async def forward_port() -> int | None:
-        async with AsyncMobilerun() as core:
-            results = await core.local.diagnose_android(
-                SERIAL, client_version=__version__, checks=("TCP Mode",)
-            )
+        results = await LocalSetup().diagnose_android(
+            SERIAL, client_version=__version__, checks=("TCP Mode",)
+        )
         for result in results:
             if result.check == "TCP Mode" and result.status == "pass":
                 port = result.facts.get("forward_port")
@@ -108,15 +107,13 @@ def test_reuse_running_emulator(local_ready):
 
     async def run() -> None:
         # The default gate denies starting a new process; a running AVD is borrowed.
-        async with AsyncMobilerun() as core:
-            try:
-                device = await core.start_emulator(avd, keep=False)
-            except HitlDenied:
-                pytest.fail("Configured smoke AVD is not already running")
-            async with device:
-                assert device.device_id == SERIAL
-            assert SERIAL in {
-                device.device_id for device in await core.list_devices(scope="local")
-            }
+        core = LocalDevices()
+        try:
+            device = await LocalSetup().start_emulator(avd, keep=False)
+        except HitlDenied:
+            pytest.fail("Configured smoke AVD is not already running")
+        async with device:
+            assert device.id == SERIAL
+        assert SERIAL in {device.id async for device in core.list()}
 
     asyncio.run(run())

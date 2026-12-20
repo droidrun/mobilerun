@@ -11,13 +11,19 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from mobilerun_core import AsyncDevice  # noqa: E402
+from contextlib import AsyncExitStack  # noqa: E402
+
+from mobilerun_core import (  # noqa: E402
+    Device,  # noqa: E402
+    LocalDevices,
+    LocalSetup,
+)
+from mobilerun_core.domains import CloudDevices  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
 from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
 from mobilerun.clients.cloud.transport.client import (
     cloud_client,
-    core_session,
 )  # noqa: E402
 from mobilerun.config.settings import get_settings  # noqa: E402
 from mobilerun.core.operator.base import Operator  # noqa: E402
@@ -48,7 +54,7 @@ def local_operator() -> Operator:
     return AgentOperator()
 
 
-async def install_and_open(device: AsyncDevice) -> None:
+async def install_and_open(device: Device) -> None:
     # Core uploads the APK before installation when this is the cloud phone.
     app = await device.install_app(APK)
     await device.start_app(app.identity.app_id)
@@ -70,15 +76,18 @@ async def main(
 
     # The demo prompt (or --yes) already approved the operations below.
     async with (
-        core_session(
-            hitl_gate=cli_hitl_gate(yes=True),
-        ) as run,
         cloud_client() as client,
+        AsyncExitStack() as stack,
     ):
-        serial = await run.local.select_android(serial)
-        local = await run.connect(serial, backend="local-android-adb")
-        cloud = await run.connect(
-            await choose_cloud(run, cloud_device), backend="cloud"
+        gate = cli_hitl_gate(yes=True)
+        serial = await LocalSetup(hitl_gate=gate).select_android(serial)
+        local = await stack.enter_async_context(
+            await LocalDevices(hitl_gate=gate).get(serial)
+        )
+        cloud = await stack.enter_async_context(
+            await CloudDevices(client=client, hitl_gate=gate).get(
+                await choose_cloud(client, cloud_device)
+            )
         )
         devices = (
             ("local", local, local_operator()),

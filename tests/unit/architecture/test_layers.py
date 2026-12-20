@@ -154,7 +154,9 @@ def test_shared_layers_do_not_contain_or_import_features():
 
 def test_device_imports_use_only_public_core_apis():
     import mobilerun_core
+    import mobilerun_core.domains
     import mobilerun_core.errors
+    import mobilerun_core.testing
 
     forbidden = {
         "adbutils",
@@ -164,7 +166,8 @@ def test_device_imports_use_only_public_core_apis():
     }
     public = {
         "mobilerun_core": {*mobilerun_core.__all__, "config", "errors"},
-        "mobilerun_core.config": {"DEFAULT_CLOUD_READY_TIMEOUT_S"},
+        "mobilerun_core.domains": set(mobilerun_core.domains.__all__),
+        "mobilerun_core.testing": set(mobilerun_core.testing.__all__),
         "mobilerun_core.errors": set(mobilerun_core.errors.__all__),
     }
     violations = []
@@ -188,6 +191,37 @@ def test_sdk_imports_stay_at_cloud_boundaries():
         ROOT / "core" / "workspace.py",
         ROOT / "core" / "webhooks" / "cloud.py",
         ROOT / "core" / "webhooks" / "helpers" / "requests.py",
+        # The CLI creates cloud phones through the SDK: creating is a human action.
+        ROOT / "cli" / "devices" / "cloud" / "create.py",
+    }
+    number_imports = {
+        ROOT
+        / "cli"
+        / "phone_number.py": {
+            "mobilerun_sdk",
+            "mobilerun_sdk.AsyncPhoneNumber",
+            "mobilerun_sdk.APIError",
+        },
+        ROOT
+        / "core"
+        / "phone_number"
+        / "messages.py": {
+            "mobilerun_sdk",
+            "mobilerun_sdk.AsyncPhoneNumber",
+            "mobilerun_sdk.AsyncPhoneNumberManager",
+            "mobilerun_sdk.omit",
+            "mobilerun_sdk.types.numbers.message_list_response",
+            "mobilerun_sdk.types.numbers.message_list_response.Item",
+        },
+        ROOT
+        / "core"
+        / "phone_number"
+        / "cloud.py": {
+            "mobilerun_sdk",
+            "mobilerun_sdk.APIError",
+            "mobilerun_sdk.types",
+            "mobilerun_sdk.types.NumberRetrieveResponse",
+        },
     }
     for path in ROOT.rglob("*.py"):
         if path in account_boundaries or path.is_relative_to(
@@ -196,17 +230,35 @@ def test_sdk_imports_stay_at_cloud_boundaries():
             continue
         for line, target in _references(path):
             if target == "mobilerun_sdk" or target.startswith("mobilerun_sdk."):
-                if path == ROOT / "core" / "phone_number" / "cloud.py" and target in {
-                    "mobilerun_sdk",
-                    "mobilerun_sdk.APIError",
-                    "mobilerun_sdk.types.numbers.message_list_response",
-                    "mobilerun_sdk.types.numbers.message_list_response.Item",
-                    "mobilerun_sdk.types.numbers.message_send_response",
-                    "mobilerun_sdk.types.numbers.message_send_response.Data",
-                }:
-                    continue  # The cloud number maps SDK errors and message types.
+                if target in number_imports.get(path, ()):
+                    continue
                 violations.append(f"{path.relative_to(ROOT)}:{line}")
     assert not violations, violations
+
+
+def test_framework_never_imports_mobilerun_functions():
+    violations = []
+    for path in sorted(ROOT.rglob("*.py")):
+        for line, target in _references(path):
+            if target == "mobilerun_functions" or target.startswith(
+                "mobilerun_functions."
+            ):
+                violations.append(f"{path.relative_to(ROOT)}:{line}: {target}")
+    assert not violations, violations
+
+
+def test_functions_is_a_separate_device_extra() -> None:
+    import tomllib
+
+    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
+    dependencies = pyproject["project"]["dependencies"]
+    extras = pyproject["project"]["optional-dependencies"]
+    dev = pyproject["dependency-groups"]["dev"]
+    for requirement in [*dependencies, *extras["dev"], *dev]:
+        assert not requirement.startswith("mobilerun-functions")
+    assert extras["functions"] == ["mobilerun-functions[device]>=0.3.0,<0.4"]
+    assert "mobilerun-core[local]>=3.0.0,<4" in dependencies
+    assert "mobilerun-sdk>=6.8.0,<7" in dependencies
 
 
 def test_sdk_boundary_rejects_type_only_imports_in_phone_contract(
@@ -263,11 +315,6 @@ def test_root_import_scanner_detects_both_import_forms(tmp_path):
 def test_utils_import_only_utils_from_mobilerun():
     """Standalone utilities must not depend on domain packages."""
     typed_boundaries = {
-        "utils/cloud/errors.py": (
-            "mobilerun.errors.cloud",
-            "CloudAPIError",
-            "PaymentRequired",
-        ),
         "utils/recording/policy.py": ("mobilerun.models.recording", "Actor"),
         "utils/screen/fingerprint.py": ("mobilerun.models.recording", "Fingerprint"),
         "utils/tools/dispatch.py": ("mobilerun.models.tool_call", "ToolCallInfo"),
@@ -290,10 +337,6 @@ def test_utils_import_only_utils_from_mobilerun():
             }:
                 continue  # Preserve public cloud error types at this boundary.
             if path == ROOT / "utils" / "cloud" / "products.py" and target in {
-                "mobilerun.models.mailbox",
-                "mobilerun.models.mailbox.MailboxProduct",
-                "mobilerun.models.phone_number",
-                "mobilerun.models.phone_number.NumberProduct",
                 "mobilerun.models.proxy",
                 "mobilerun.models.proxy.ProxyProduct",
                 "mobilerun.models.proxy.ProxyProductType",
@@ -623,14 +666,13 @@ def test_resource_folder_contracts():
         folder = ROOT / "core" / name
         assert (folder / "README.md").is_file()
         assert (folder / "base.py").is_file()
-    for name in ("phone_number", "mailbox", "operator", "webhooks"):
+    for name in ("credentials", "mailbox", "phone_number", "operator", "webhooks"):
         assert (ROOT / "core" / name / "cloud.py").is_file()
     assert not any((ROOT / "core" / "comms").glob("*.py"))
 
 
 def test_local_client_layout_and_import_boundaries():
     assert (LOCAL / "login_store.py").is_file()
-    # File credentials are a core provider, not a local-client adapter.
     assert (ROOT / "core" / "credentials" / "file.py").is_file()
     for path in LOCAL.glob("*.py"):
         tree = ast.parse(path.read_text())

@@ -7,9 +7,12 @@ from collections.abc import Awaitable, Callable, Iterable
 from re import fullmatch
 from typing import cast
 
-from mobilerun_core import AsyncDevice, Secret
+from mobilerun_core import Device, Secret
+from mobilerun_core.domains import Credential as CoreCredential
+from mobilerun_core.domains import DictCredentials as CoreDictCredentials
+from mobilerun_core.domains import type_credential
 
-from mobilerun.core.extensions import Extension, bind_atomic, function
+from mobilerun.core.extensions import Extension, bind_atomic, tool
 from mobilerun.errors.credentials import (
     CredentialDeviceRequired,
     CredentialFieldNotFound,
@@ -35,7 +38,8 @@ def _secret_tools(
         name: str, package: str | None, *, qualified: bool
     ) -> Callable[[], Awaitable[None]]:
         arguments: dict[str, JSONValue] = {"name": name}
-        if qualified:
+        # A cloud alias discovered via a package query must stay in that package.
+        if qualified or vault.cloud_native:
             if package is None:
                 arguments["unscoped"] = True
             else:
@@ -78,18 +82,18 @@ class CredentialProvider(Extension):
     requires = frozenset({"type_secret"})
 
     def __init__(
-        self, *, device: AsyncDevice | None = None, name: str | None = None
+        self, *, device: Device | None = None, name: str | None = None
     ) -> None:
         super().__init__(name=name)
         self._target = device
         self._credentials: list[Credential] = []
 
     @property
-    def device(self) -> AsyncDevice | None:
+    def device(self) -> Device | None:
         """The device bound to this vault for ordinary typing, if any."""
         return self._target
 
-    def check_bind(self, device: AsyncDevice, *, native: bool = True) -> None:
+    def check_bind(self, device: Device, *, native: bool = True) -> None:
         """Require ordinary typing only when the vault has a typing target."""
         target = self.device
         super().check_bind(device, native=native and target is not None)
@@ -116,22 +120,32 @@ class CredentialProvider(Extension):
             if package is None or item.package == package
         ]
 
-    async def _credential_metadata(
-        self, package: str | None = None
-    ) -> list[CredentialMetadata]:
+    async def _entries(
+        self, package: str | None
+    ) -> list[tuple[CredentialMetadata, Credential | CoreCredential]]:
         return [
-            {"package": item.package, "name": item.name, "fields": list(item.fields)}
+            (
+                {
+                    "package": item.package,
+                    "name": item.name,
+                    "fields": list(item.fields),
+                },
+                item,
+            )
             for item in await self._list_credentials(package)
         ]
 
-    @function(name="list")
-    async def list_metadata(
+    async def _credential_metadata(
         self, package: str | None = None
     ) -> list[CredentialMetadata]:
+        return [metadata for metadata, _ in await self._entries(package)]
+
+    @tool
+    async def list(self, package: str | None = None) -> list[CredentialMetadata]:
         """List available credential names and fields without their values."""
         return await self._credential_metadata(package)
 
-    @function(to_atomic=_secret_tools)
+    @tool(to_atomic=_secret_tools)
     async def type_secret(
         self,
         name: str,
@@ -141,24 +155,33 @@ class CredentialProvider(Extension):
         unscoped: bool = False,
     ) -> None:
         """Type a password or sole field, or select a field explicitly."""
-        if unscoped and package is not None:
-            raise CredentialFieldNotFound("An unscoped credential has no package")
-        device = self._target
+        device = self.device
         if device is None:
             raise CredentialDeviceRequired("Pass device= when constructing the vault")
-        matches: list[Credential] | None
+        self.check_bind(device)
+        item, selected = await self._resolve(name, package, field, unscoped)
+        if isinstance(item, Credential):
+            # Preserve the package on the Core handle, even for name-only calls.
+            local = CoreDictCredentials({item.package: {item.name: item.fields}})
+            item = await anext(local.list())
+        await type_credential(device, item, selected)
+
+    async def _resolve(
+        self, name: str, package: str | None, field: str | None, unscoped: bool
+    ) -> tuple[Credential | CoreCredential, str]:
+        """Resolve a selector for preflight or dispatch without reading cloud values."""
+        if unscoped and package is not None:
+            raise CredentialFieldNotFound("An unscoped credential has no package")
         try:
             matches = [
-                item
-                for item in await self._list_credentials(package)
-                if item.name == name
-                and (not unscoped or item.package is None)
-                and (field is None or field in item.fields)
+                (item, meta["fields"])
+                for meta, item in await self._entries(package)
+                if meta["name"] == name
+                and (package is None or meta["package"] == package)
+                and (not unscoped or meta["package"] is None)
+                and (field is None or field in meta["fields"])
             ]
-        except CredentialFieldNotFound:
-            raise
         except Exception:
-            # Resolver errors may contain credential values.
             matches = None
         if matches is None:
             raise CredentialReadError("Credential lookup failed") from None
@@ -166,15 +189,15 @@ class CredentialProvider(Extension):
             raise CredentialFieldNotFound(
                 "Credential not found or ambiguous; specify its package and field"
             )
-        credential = matches[0]
+        item, fields = matches[0]
         if field is None:
-            if "password" in credential.fields:
+            if "password" in fields:
                 field = "password"
-            elif len(credential.fields) == 1:
-                field = next(iter(credential.fields))
+            elif len(fields) == 1:
+                field = fields[0]
             else:
                 raise CredentialFieldNotFound("Specify the credential field to type")
-        await device.type_secret(credential.fields[field])
+        return item, field
 
     async def context(self) -> tuple[ContextItem, ...]:
         return (

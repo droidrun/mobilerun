@@ -4,9 +4,16 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from mobilerun.core.credentials import CloudCredentials
-    from mobilerun.core.mailbox import CloudMailbox
-    from mobilerun.core.phone_number import CloudPhoneNumber
+    from mobilerun_core.domains import (
+        Credential,
+        Mailbox,
+        PhoneNumber,
+        PhoneNumbers,
+        Proxies,
+        Proxy,
+        ResourceRef,
+    )
+
     from mobilerun.core.proxy import (
         CloudFixedProxy,
         CloudRotatingProxy,
@@ -15,24 +22,32 @@ if TYPE_CHECKING:
     from mobilerun.core.workspace import Workspace
 
 __all__ = [
-    "Workspace",
-    "CloudCredentials",
-    "CloudMailbox",
-    "CloudPhoneNumber",
     "CloudFixedProxy",
     "CloudRotatingProxy",
     "CloudSocks5Proxy",
+    "Workspace",
+    "PhoneNumber",
+    "PhoneNumbers",
+    "Proxy",
+    "Proxies",
+    "Mailbox",
+    "Credential",
+    "ResourceRef",
 ]
 
-
 _EXPORT_MODULES = {
-    "Workspace": "mobilerun.core.workspace",
-    "CloudCredentials": "mobilerun.core.credentials",
-    "CloudMailbox": "mobilerun.core.mailbox",
-    "CloudPhoneNumber": "mobilerun.core.phone_number",
     "CloudFixedProxy": "mobilerun.core.proxy",
     "CloudRotatingProxy": "mobilerun.core.proxy",
     "CloudSocks5Proxy": "mobilerun.core.proxy",
+    "Workspace": "mobilerun.core.workspace",
+    # Core's domain types, re-exported so extension authors import from one place.
+    "PhoneNumber": "mobilerun_core.domains",
+    "PhoneNumbers": "mobilerun_core.domains",
+    "Proxy": "mobilerun_core.domains",
+    "Proxies": "mobilerun_core.domains",
+    "Mailbox": "mobilerun_core.domains",
+    "Credential": "mobilerun_core.domains",
+    "ResourceRef": "mobilerun_core.domains",
 }
 
 

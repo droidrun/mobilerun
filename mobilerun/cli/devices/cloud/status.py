@@ -1,28 +1,33 @@
 import json
 
 import click
-from mobilerun_core import CloudDeviceHandle
+from mobilerun_core.domains import CloudDevices
 
 from mobilerun.cli.base import render
 from mobilerun.cli.devices.base.device import cloud_command
+from mobilerun.cli.devices.utils.approval import AsyncHitlGate
 from mobilerun.cli.devices.utils.labels import display_label
+from mobilerun.clients.cloud.transport.client import AsyncMobilerun
 
 
 @click.command(short_help="Show whether phone is running or stopped.")
 @click.option("--json", "as_json", is_flag=True)
 @cloud_command
-async def status(device: CloudDeviceHandle, as_json: bool) -> None:
+async def status(
+    client: AsyncMobilerun, device_id: str, approve: AsyncHitlGate, as_json: bool
+) -> None:
     """Show whether a cloud phone is running or stopped."""
-    info = await device.refresh()
+    async with await CloudDevices(client=client).get(device_id) as phone:
+        info = phone.info()
     if as_json:
         click.echo(
             json.dumps(
                 {
-                    "id": info.device_id,
+                    "id": info.id,
                     "name": info.name,
                     "platform": info.platform,
                     "state": info.state,
-                    "type": info.device_type,
+                    "type": info.type,
                     "billing_strategy": info.billing_strategy,
                     "stop_reason": info.stop_reason,
                 },
@@ -32,7 +37,7 @@ async def status(device: CloudDeviceHandle, as_json: bool) -> None:
         )
     else:
         name = info.name
-        label = display_label(device.device_id)
+        label = display_label(device_id)
         render.table(
             [
                 [

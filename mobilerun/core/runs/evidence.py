@@ -12,7 +12,7 @@ from typing import Literal
 from uuid import uuid4
 
 from mobilerun_core import (
-    AsyncDevice,
+    Device,
     FocusEvidence,
     Observation,
     ScreenGeometry,
@@ -39,7 +39,7 @@ class ScreenSample:
     @classmethod
     async def capture(
         cls,
-        device: AsyncDevice,
+        device: Device,
         secrets: tuple[Secret, ...] = (),
         *,
         mask: bool = False,

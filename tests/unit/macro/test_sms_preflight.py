@@ -6,16 +6,15 @@ from unittest.mock import AsyncMock
 import pytest
 from click import Context
 from click.testing import CliRunner
-from mobilerun_core import AsyncMobilerun, HitlDenied
+from mobilerun_core import HitlDenied, LocalDevices
+from mobilerun_core.domains import CloudDevices
 
 from mobilerun.cli.base import safety
 from mobilerun.cli.base.safety import ConsentError
-from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.utils import approval
-from mobilerun.clients.cloud.transport import client as cloud_transport
 from mobilerun.config.loader import ConfigLoader
 from mobilerun.config.user_config import MobileConfig
-from mobilerun.core.extensions import Extension, function
+from mobilerun.core.extensions import Extension, tool
 from mobilerun.macro import MacroOperator
 from mobilerun.macro.cli import macro
 from mobilerun.macro.cli.replay import run_replay
@@ -68,14 +67,16 @@ def test_replay_only_approves_automatic_portal_setup(monkeypatch, tmp_path, flag
             assert not await self.gate(action, {**args, "serial": "other"})
             assert await self.gate(action, args)
 
-        async def connect(self, serial, **kwargs):
+        async def get(self, serial, **kwargs):
             if flags is not None:
                 assert not await self.gate("device.delete_file", {"device_id": serial})
             return fake_device(driver=driver, hitl_gate=self.gate)
 
-    monkeypatch.setattr(selection, "AsyncMobilerun", Core)
+    monkeypatch.setattr(
+        "mobilerun.cli.devices.utils.connection.device.LocalDevices", Core
+    )
 
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", Core)
+    monkeypatch.setattr(import_module("mobilerun.macro.cli.replay"), "LocalSetup", Core)
     if flags is None:
         run_replay(
             ReplayWithUninstall,
@@ -132,7 +133,7 @@ class Outbox(Extension):
         super().__init__(name=name)
         self.messages = []
 
-    @function
+    @tool
     async def send(self, to: str, text: str) -> None:
         """Record the message without sending it."""
         self.messages.append((to, text))
@@ -166,13 +167,15 @@ def replay_sms(tmp_path, monkeypatch, request):
         ],
     )
 
+    monkeypatch.setenv("MOBILERUN_API_KEY", "test")
+
     async def open_fake(run, target, **kwargs):
         return fake_device(driver=driver)
 
     def cli_operator(**kwargs):
         return MacroOperator(**(kwargs | {"extensions": [outbox]}))
 
-    monkeypatch.setattr(AsyncMobilerun, "connect", open_fake)
+    monkeypatch.setattr(CloudDevices, "get", open_fake)
     monkeypatch.setattr(
         import_module("mobilerun.macro.cli.replay"), "MacroOperator", cli_operator
     )
@@ -279,8 +282,8 @@ def test_sms_refusal_never_discovers_or_opens_device(
         opened.append(target)
         return fake_device(driver=device)
 
-    monkeypatch.setattr(AsyncMobilerun, "list_devices", discoveries)
-    monkeypatch.setattr(AsyncMobilerun, "connect", fake_open)
+    monkeypatch.setattr(LocalDevices, "list", discoveries)
+    monkeypatch.setattr(CloudDevices, "get", fake_open)
     monkeypatch.setattr(safety, "can_prompt", lambda _stream: interactive)
     for explicit_target in (True, False):
         result = invoke(explicit_target=explicit_target)
@@ -331,7 +334,7 @@ def test_replay_uses_the_recording_checked_before_open(
         (path.parent / "v2.jsonl").write_text(replacement)
         return fake_device(driver=device)
 
-    monkeypatch.setattr(AsyncMobilerun, "connect", fake_open)
+    monkeypatch.setattr(CloudDevices, "get", fake_open)
     result = invoke("--max-steps", "1", *flags, parent=parent)
 
     assert result.exit_code == 0, result.output
@@ -384,7 +387,7 @@ def direct_replay(replay_sms, monkeypatch):
         opened.append(target)
         return fake_device(driver=device)
 
-    monkeypatch.setattr(AsyncMobilerun, "connect", fake_open)
+    monkeypatch.setattr(CloudDevices, "get", fake_open)
 
     def invoke(**overrides):
         arguments = dict(

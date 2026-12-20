@@ -1,7 +1,7 @@
 """Choose a default device, optionally connecting an ADB network address."""
 
 import click
-from mobilerun_core import AsyncMobilerun, HitlDenied
+from mobilerun_core import HitlDenied, LocalSetup
 
 from mobilerun.cli.base import render
 from mobilerun.cli.base.errors import safe_error_message
@@ -23,17 +23,17 @@ from mobilerun.cli.devices.utils.targets import adb_tcp_address, classify_target
 @click.option("--config", "config_path", type=click.Path(exists=True, dir_okay=False))
 @run_command
 async def connect(
-    target: str | None, config_path: str | None, run: AsyncMobilerun
+    target: str | None, config_path: str | None, local: LocalSetup, base_url: str | None
 ) -> None:
     """Choose the device Mobilerun uses by default (picker, ID, or host:port for network devices)."""
     if target is None and not is_interactive():
         raise click.ClickException("Pass a device id or host:port.")
-    devices = await discover_devices(run=run)
+    devices = await discover_devices(base_url=base_url)
     if target is None:
         choices = [
             SelectChoice(
-                device.device_id,
-                display_label(device.device_id)
+                device.id,
+                display_label(device.id)
                 + (f" ({device.name})" if device.name else "")
                 + (f" [{device.state}]" if device.state else "")
                 + (" cloud" if device.backend == "cloud" else " local")
@@ -52,14 +52,14 @@ async def connect(
                 target = await text_prompt("Device address (host[:port])")
         except (KeyboardInterrupt, click.Abort, EOFError):
             click.get_current_context().exit(130)
-    if not any(device.device_id == target for device in devices):
+    if not any(device.id == target for device in devices):
         address = adb_tcp_address(target, default_port=5555)
         if address is None or classify_target(target) == "cloud":
             raise click.ClickException(
                 f"Device {display_label(target)} is not available."
             )
         try:
-            result = await run.local.connect_android(address)
+            result = await local.connect_android(address)
         except HitlDenied:
             raise
         except Exception as exc:

@@ -9,13 +9,12 @@ from unittest.mock import AsyncMock
 import click
 import pytest
 from click.testing import CliRunner
-from mobilerun_core import DeviceDescriptor
+from mobilerun_core import DeviceInfo
 
 from mobilerun.cli.app import cli
 from mobilerun.cli.base import menu
 from mobilerun.cli.base.prompts import SelectChoice
 from mobilerun.cli.devices.base import device as device_base
-from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.group import device
 from mobilerun.cli.devices.utils.connection import device as connection
 from mobilerun.cli.devices.utils.prompts import pickers
@@ -42,28 +41,33 @@ def core(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         def __init__(
             self,
             *,
-            base_url: str,
+            client=None,
             hitl_gate: Callable[..., Awaitable[bool]],
             **kwargs: object,
         ) -> None:
-            self.base_url = base_url
+            self.base_url = str(client.base_url).rstrip("/") if client else None
             self.phone = fake_device(driver=driver, hitl_gate=hitl_gate)
             self.local = local
             self.connect = AsyncMock(return_value=self.phone)
             owners.append(self)
 
-        async def __aenter__(self) -> "Factory":
-            return self
+            original = self.phone.aclose
 
-        async def __aexit__(self, *exc: object) -> None:
-            await self.phone.aclose()
-            await closed()
+            async def close():
+                await original()
+                await closed()
 
-    owners: list[Factory] = []
-    monkeypatch.setattr(selection, "AsyncMobilerun", Factory)
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", Factory)
+            monkeypatch.setattr(self.phone, "aclose", close)
+
+        async def get(self, *args, **kwargs):
+            return await self.connect(*args, **kwargs)
+
+    owners = []
+    monkeypatch.setattr(connection, "LocalDevices", Factory)
+    monkeypatch.setattr(connection, "CloudDevices", Factory)
+    monkeypatch.setattr("mobilerun.macro.cli.replay.LocalSetup", lambda **kwargs: local)
     monkeypatch.setattr(
-        cloud_transport.LoginStore, "resolve_api_key", lambda self: None
+        cloud_transport.LoginStore, "resolve_api_key", lambda self: "fake"
     )
     return SimpleNamespace(driver=driver, owners=owners, local=local, closed=closed)
 
@@ -325,7 +329,7 @@ def test_tap_passes_portal_url_and_platform_token(
     assert result.exit_code == 0, (result.output, result.exception)
     (owner,) = core.owners
     owner.connect.assert_awaited_once_with(
-        backend=f"local-{platform}-http", url="http://phone", token="test-token"
+        backend=f"local-{platform}-http", id="http://phone", token="test-token"
     )
     core.local.ensure_portal_ready.assert_not_awaited()
 
@@ -347,7 +351,7 @@ def test_tap_forwards_cloud_and_visual_remote_connection_options(
     (owner,) = core.owners
     if backend == "cloud":
         assert owner.base_url == "https://cloud.test"
-        owner.connect.assert_awaited_once_with(CLOUD_ID, backend=None)
+        owner.connect.assert_awaited_once_with(CLOUD_ID)
     else:
         owner.connect.assert_awaited_once_with(
             "remote-id", backend="visual-remote", url="http://remote"
@@ -361,9 +365,7 @@ def test_autoselection_ignores_obsolete_device_environment_variable(
         connection,
         "discover_devices",
         AsyncMock(
-            return_value=[
-                DeviceDescriptor("emulator", "local-android-adb", state="device")
-            ]
+            return_value=[DeviceInfo("emulator", "local-android-adb", state="device")]
         ),
     )
     monkeypatch.setenv("MOBILERUN_DEFAULT_DEVICE", "obsolete")
@@ -405,3 +407,12 @@ def test_display_label_without_device_id() -> None:
     from mobilerun.cli.devices.utils.labels import display_label
 
     assert display_label(None) == "unknown device"
+
+
+def test_visual_remote_url_without_id(core):
+    result = CliRunner().invoke(
+        device, ["input", "tap", "1", "2", "http://remote", "--remote"]
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    (owner,) = core.owners
+    owner.connect.assert_awaited_once_with("http://remote", backend="visual-remote")

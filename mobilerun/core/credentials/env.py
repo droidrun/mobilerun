@@ -2,7 +2,7 @@
 
 import os  # The vault deliberately enumerates an arbitrary caller-specified prefix.
 
-from mobilerun_core import AsyncDevice
+from mobilerun_core import Device
 
 from mobilerun.core.credentials.dict import DictCredentials
 
@@ -12,7 +12,7 @@ class EnvCredentials(DictCredentials):
         self,
         prefix: str = "MOBILERUN_SECRET_",
         *,
-        device: AsyncDevice | None = None,
+        device: Device | None = None,
         name: str | None = None,
     ) -> None:
         super().__init__(

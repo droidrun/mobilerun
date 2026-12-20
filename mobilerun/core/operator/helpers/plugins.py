@@ -40,7 +40,7 @@ def load_operator_entry(entry: EntryPoint) -> type[Operator]:
     ):
         raise OperatorPluginError(f"{label} must export a concrete Operator subclass.")
     try:
-        signature(operator).bind(extensions=())
+        signature(operator).bind(extensions=None)
     except (TypeError, ValueError):
         raise OperatorPluginError(
             f"{label} must be constructible with extensions= alone."

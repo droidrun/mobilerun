@@ -4,14 +4,14 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 
-from mobilerun_core import AsyncDevice, DeviceDisconnectedError
+from mobilerun_core import Device, DeviceDisconnectedError
 
 from mobilerun.core.credentials import CredentialProvider
+from mobilerun.core.credentials.masking import masking_providers
 from mobilerun.core.extensions import Extension, Tool, compile_tools
-from mobilerun.core.runs import recording_scope
 from mobilerun.core.screen import ScreenProvider
 from mobilerun.errors.operators import ExtensionBindError, ExtensionClosed
 from mobilerun.errors.tools import ToolArgumentsError, ToolCompilationError
@@ -23,7 +23,11 @@ from mobilerun.macro.errors import (
     MacroSecretError,
 )
 from mobilerun.macro.models import MacroStep
-from mobilerun.macro.replay_actions import ExtensionCall, validate_action
+from mobilerun.macro.replay_actions import (
+    ExtensionCall,
+    LegacyCredential,
+    validate_action,
+)
 from mobilerun.macro.settings import get_macro_settings
 from mobilerun.macro.utils import compare_states
 from mobilerun.models import Fingerprint
@@ -44,18 +48,22 @@ class MacroPlayer:
 
     def __init__(
         self,
-        device: AsyncDevice,
+        device: Device,
         delay_between_actions: float | None = None,
         state_timeout: float | None = None,
         state_threshold: float | None = None,
         state_poll_interval: float | None = None,
         *,
         extensions: Sequence[Extension] = (),
+        resources: Sequence[object] = (),
+        legacy_credential_namespace: str = "vault",
     ) -> None:
         settings = get_macro_settings()
         self.device = device
         self.extensions = tuple(extensions)
-        self._screen = ScreenProvider(device, extensions=self.extensions)
+        self._legacy_credential_namespace = legacy_credential_namespace
+        self._resources = tuple(resources)
+        self._screen: ScreenProvider | None = None
         self.delay_between_actions = (
             settings.MOBILERUN_MACRO_DELAY
             if delay_between_actions is None
@@ -81,6 +89,10 @@ class MacroPlayer:
     async def get_current_fingerprint(self) -> Fingerprint | None:
         """Read the same structural guard as the screen recorder."""
         try:
+            if self._screen is None:
+                self._screen = ScreenProvider(
+                    self.device, extensions=self.extensions, resources=self._resources
+                )
             return (await self._screen.observe(screenshot=False)).fingerprint
         except (DeviceDisconnectedError, OSError, NotImplementedError):
             return None
@@ -103,6 +115,15 @@ class MacroPlayer:
         self, steps: Sequence[MacroStep], *, defer_missing_extensions: bool = False
     ) -> list[_PreparedAction]:
         parsed = [(step, validate_action(step)) for step in steps]
+        # A later fingerprint guard uses every supplied vault, even on native-only runs.
+        try:
+            providers = masking_providers(
+                self.device, (*self.extensions, *self._resources), mask=False
+            )
+        except (ExtensionBindError, ExtensionClosed):
+            providers = None
+        if providers is None:
+            raise MacroSecretError("Credential provider unavailable for replay")
         tools: dict[str, Tool] = {}
         if any(isinstance(args, ExtensionCall) for _, args in parsed):
             try:
@@ -114,10 +135,11 @@ class MacroPlayer:
                 raise MacroPreflightError(
                     "Could not compile macro extensions"
                 ) from None
+        namespace = next((e for e in self.extensions if e._credential_refs), None)
         vaults = {
-            f"{extension.name}.type_secret": extension
-            for extension in self.extensions
-            if isinstance(extension, CredentialProvider)
+            f"{ext.name}.type_secret": ext
+            for ext in self.extensions
+            if isinstance(ext, CredentialProvider)
         }
         extension_names = {extension.name for extension in self.extensions}
         prepared = []
@@ -125,7 +147,42 @@ class MacroPlayer:
             if not isinstance(args, ExtensionCall):
                 prepared.append(_PreparedAction(step, dict(args)))
                 continue
+            arguments: dict[str, object] = dict(args.arguments)
             tool = tools.get(args.name)
+            if args.name in {"extensions.tasks_run", "extensions.proxy_apply"}:
+                for extension in self.extensions:
+                    if (
+                        extension._resource_device is None
+                        or extension.name != "extensions"
+                    ):
+                        continue
+                    try:
+                        if extension._resource_device() is not self.device:
+                            raise ExtensionBindError
+                    except ExtensionBindError:
+                        raise MacroPreflightError(
+                            f"{args.name} must use the replay device at step {step.i}"
+                        ) from None
+            legacy = args.name == f"{self._legacy_credential_namespace}.type_secret"
+            if (
+                legacy
+                and namespace is not None
+                and self._legacy_credential_namespace in extension_names
+            ):
+                raise MacroSecretError(
+                    f"Credential namespace unavailable at step {step.i}: "
+                    "already used by an extension"
+                )
+            if namespace is not None and (
+                legacy or args.name == "extensions.credential_type_field"
+            ):
+                tool = tools["extensions.credential_type_field"]
+                arguments = self._credential_arguments(namespace, args, step.i, legacy)
+                if legacy:
+                    # Preserve the validated historical row only for recording.
+                    # Dispatch and authorization still use the selected resource.
+                    tool = replace(tool, _record_as=(args.name, args.arguments))
+
             if tool is None:
                 if args.name.partition(".")[0] not in extension_names:
                     missing = MacroMissingExtension(step.i, args.name)
@@ -142,60 +199,70 @@ class MacroPlayer:
                 )
                 raise error(f"Extension tool is unavailable at step {step.i}")
             try:
-                values = dict(tool.validate_arguments(args.arguments))
+                validated = tool.validate_arguments(arguments)
             except ToolArgumentsError:
                 raise MacroPreflightError(
                     f"Invalid extension arguments at step {step.i}"
                 ) from None
             vault = vaults.get(args.name)
             if vault is not None:
-                if vault.device is None:
-                    raise MacroSecretError(
-                        f"Credential provider must use the same device at step {step.i}"
-                    )
+                failure = f"Could not resolve the credential at step {step.i}"
+                name = arguments.get("name")
+                valid_name = isinstance(name, str) and name.strip()
+                if vault.device is None or not valid_name:
+                    raise MacroSecretError(failure)
                 try:
+                    # An override can have a different schema from the persisted selector.
+                    if type(vault).type_secret is not CredentialProvider.type_secret:
+                        validated = LegacyCredential.model_validate(arguments)
                     vault.check_bind(self.device)
-                except (ExtensionBindError, ExtensionClosed) as exc:
-                    raise MacroSecretError(f"{exc} at step {step.i}") from None
-                await self._validate_credential(vault, values, step.i)
-            prepared.append(_PreparedAction(step, dict(args.arguments), tool))
+                    await vault._resolve(**dict(validated))
+                except Exception:
+                    raise MacroSecretError(failure) from None
+            prepared.append(_PreparedAction(step, arguments, tool))
         return prepared
 
-    @staticmethod
-    async def _validate_credential(
-        vault: CredentialProvider, values: dict[str, object], index: int
-    ) -> None:
-        name, package, field_name = (
-            values.get("name"),
-            values.get("package"),
-            values.get("field"),
-        )
-        unscoped = values.get("unscoped") is True
-        if (
-            not isinstance(name, str)
-            or not name.strip()
-            or (package is not None and not isinstance(package, str))
-            or (field_name is not None and not isinstance(field_name, str))
-            or (unscoped and package is not None)
-        ):
-            raise MacroSecretError(f"Invalid credential reference at step {index}")
+    def _credential_arguments(
+        self, namespace: Extension, args: ExtensionCall, index: int, legacy: bool
+    ) -> dict[str, object]:
+        """Resolve only selected credentials before any device action."""
         try:
-            # Inventory lookup is preflight, not a replayed tool action.
-            with recording_scope(enabled=False):
-                metadata = await vault.list_metadata(package)
-        except Exception:
-            metadata = None
-        if metadata is not None:
-            match_package = unscoped or package is not None
+            bound = namespace._resource_device
+            if bound is None or bound() is not self.device:
+                raise ExtensionBindError
+        except ExtensionBindError:
+            raise MacroSecretError(
+                f"Credentials must use the same device at step {index}"
+            ) from None
+        if not legacy:
+            for identifier, _, _, fields in namespace._credential_refs:
+                if (
+                    args.arguments.get("id") == identifier
+                    and args.arguments.get("field") in fields
+                ):
+                    return dict(args.arguments)
+        else:
+            try:
+                selector = LegacyCredential.model_validate(args.arguments)
+            except ValueError:
+                raise MacroSecretError(
+                    f"Invalid credential reference at step {index}"
+                ) from None
+            if not selector.name.strip() or (
+                selector.unscoped and selector.package is not None
+            ):
+                raise MacroSecretError(f"Invalid credential reference at step {index}")
             matches = [
-                item
-                for item in metadata
-                if item["name"] == name
-                and (not match_package or item["package"] == package)
-                and (field_name is None or field_name in item["fields"])
+                (identifier, fields)
+                for identifier, package, name, fields in namespace._credential_refs
+                if name == selector.name
+                and (not selector.unscoped or package is None)
+                and (selector.package is None or selector.package == package)
+                and (selector.field is None or selector.field in fields)
             ]
             if len(matches) == 1:
-                fields = matches[0]["fields"]
+                identifier, fields = matches[0]
+                field_name = selector.field
                 if field_name is None:
                     field_name = (
                         "password"
@@ -203,8 +270,7 @@ class MacroPlayer:
                         else (fields[0] if len(fields) == 1 else None)
                     )
                 if field_name is not None:
-                    return
-        # Resolver errors can include values: do not attach an exception chain.
+                    return {"id": identifier, "field": field_name}
         raise MacroSecretError(f"Could not resolve the credential at step {index}")
 
     async def _play_step(self, action: _PreparedAction, *, delay: bool = False) -> None:

@@ -24,7 +24,7 @@ def test_credential_input_demo_runs_offline(capsys, caplog) -> None:
 def test_live_rejects_missing_running_device(monkeypatch, requested) -> None:
     run = SimpleNamespace(
         list_cloud_devices=AsyncMock(
-            return_value=[SimpleNamespace(device_id="stopped", state="stopped")]
+            return_value=[SimpleNamespace(id="stopped", state="stopped")]
         ),
         connect=AsyncMock(),
     )
@@ -40,7 +40,13 @@ def test_live_rejects_missing_running_device(monkeypatch, requested) -> None:
         async def __aexit__(self, *args):
             pass
 
-    monkeypatch.setattr(cloud_client, "CoreMobilerun", Run)
+    from tests.support.devices import inventory_rows
+
+    monkeypatch.setattr(cloud_client, "_GuardedCloudClient", Run)
+    monkeypatch.setattr(
+        demo.CloudDevices, "list", inventory_rows(run.list_cloud_devices)
+    )
+    monkeypatch.setattr(demo.CloudDevices, "get", run.connect)
     monkeypatch.setattr(
         cloud_client,
         "LoginStore",
@@ -52,7 +58,7 @@ def test_live_rejects_missing_running_device(monkeypatch, requested) -> None:
     with pytest.raises(Exception, match="mobilerun device cloud resume ID") as error:
         asyncio.run(demo.main())
     assert "stopped" in str(error.value)
-    assert options["bearer"] == "test-token"
+    assert options["api_key"] == "test-token"
     run.connect.assert_not_awaited()
 
 

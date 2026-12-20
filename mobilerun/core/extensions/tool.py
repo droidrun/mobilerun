@@ -31,6 +31,9 @@ class Tool:
     _call: Callable[..., Awaitable[Any]] = field(repr=False)
     _atomic: bool = field(repr=False)
     _bound_json: str | None = field(default=None, repr=False)
+    _record_as: tuple[str, Mapping[str, object]] | None = field(
+        default=None, repr=False
+    )
 
     @property
     def is_atomic(self) -> bool:
@@ -52,7 +55,8 @@ class Tool:
         if not self._atomic:
             # Keep the original wire keys and omit defaults in recordings,
             # without changing the validated values delivered to Python.
-            token = tool_input_context.set((self._call, arguments))
+            wire = self._record_as or (self.canonical_name, arguments)
+            token = tool_input_context.set((self._call, *wire))
             try:
                 result = await self._call(**dict(parsed))
             finally:

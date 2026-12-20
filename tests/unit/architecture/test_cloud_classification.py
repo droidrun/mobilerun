@@ -5,64 +5,55 @@ import inspect
 import pkgutil
 
 import mobilerun.core
-from mobilerun.core.credentials.cloud import CloudCredentials
-from mobilerun.core.credentials.dict import DictCredentials
+from mobilerun.core.credentials import (
+    CloudCredentials,
+    DictCredentials,
+    EnvCredentials,
+    FileCredentials,
+)
 from mobilerun.core.extensions import Extension
-from mobilerun.core.mailbox.cloud import CloudMailbox
+from mobilerun.core.mailbox import CloudMailbox
 from mobilerun.core.operator.base import Operator
 from mobilerun.core.operator.cloud import CloudAgentOperator
-from mobilerun.core.phone_number.cloud import CloudPhoneNumber
-from mobilerun.core.proxy.cloud_fixed import CloudFixedProxy
-from mobilerun.core.proxy.cloud_rotating import CloudRotatingProxy
-from mobilerun.core.proxy.cloud_socks5 import CloudSocks5Proxy
+from mobilerun.core.phone_number import CloudPhoneNumber
+from mobilerun.core.proxy import CloudFixedProxy, CloudRotatingProxy, CloudSocks5Proxy
 from mobilerun.macro.operator import MacroOperator
 
 
 def test_cloud_defaults_and_local_classes():
-    for cls in (Extension, Operator, DictCredentials, MacroOperator):
+    for cls in (Extension, Operator, MacroOperator):
         assert cls.is_cloud is False
 
 
-def test_cloud_classes():
+def test_only_the_vault_provides_legacy_cloud_task_inputs() -> None:
     for cls in (
         CloudCredentials,
+        DictCredentials,
+        EnvCredentials,
+        FileCredentials,
         CloudMailbox,
         CloudPhoneNumber,
         CloudFixedProxy,
         CloudRotatingProxy,
         CloudSocks5Proxy,
-        CloudAgentOperator,
     ):
-        assert cls.is_cloud is True, cls.__name__
+        assert cls.is_cloud is False, cls.__name__
+        assert cls.cloud_native is (cls is CloudCredentials), cls.__name__
 
 
-def test_cloud_mailbox_flags_are_independent():
-    assert CloudMailbox.is_cloud is True
-    assert CloudMailbox.cloud_native is False
-
-
-def test_concrete_cloud_classes_are_classified():
-    found = set()
+def test_only_the_cloud_operator_is_eligible_for_hosted_scripts() -> None:
+    hosted = set()
     for module_info in pkgutil.walk_packages(
         mobilerun.core.__path__, mobilerun.core.__name__ + "."
     ):
         module = importlib.import_module(module_info.name)
         for _, cls in inspect.getmembers(module, inspect.isclass):
-            if (
-                cls.__module__ == module.__name__
-                and cls.__name__.startswith("Cloud")
-                and issubclass(cls, (Extension, Operator))
-                and not inspect.isabstract(cls)
-            ):
-                found.add(cls)
-                assert cls.is_cloud is True, f"{module.__name__}.{cls.__name__}"
+            defined_here = cls.__module__ == module.__name__
+            if not defined_here or inspect.isabstract(cls):
+                continue
+            if issubclass(cls, (Extension, Operator)):
+                assert isinstance(cls.is_cloud, bool), cls.__name__
+                if cls.is_cloud:
+                    hosted.add(cls)
 
-    assert {
-        CloudCredentials,
-        CloudMailbox,
-        CloudPhoneNumber,
-        CloudFixedProxy,
-        CloudRotatingProxy,
-        CloudSocks5Proxy,
-        CloudAgentOperator,
-    } <= found
+    assert hosted == {CloudAgentOperator}

@@ -1,7 +1,7 @@
 """Clear the default device or disconnect a specific ADB TCP device."""
 
 import click
-from mobilerun_core import AsyncMobilerun, HitlDenied
+from mobilerun_core import HitlDenied, LocalSetup
 
 from mobilerun.cli.base import render
 from mobilerun.cli.base.errors import safe_error_message
@@ -19,7 +19,7 @@ from mobilerun.config.loader import ConfigLoader
 @click.option("--config", "config_path", type=click.Path(exists=True, dir_okay=False))
 @run_command
 async def disconnect(
-    target: str | None, config_path: str | None, run: AsyncMobilerun
+    target: str | None, config_path: str | None, local: LocalSetup
 ) -> None:
     """Clear the default, or disconnect a specific network device."""
     default = ConfigLoader.load(config_path).device.serial
@@ -34,7 +34,7 @@ async def disconnect(
         raise click.ClickException(f"{label} is not a TCP device address.")
     if address is not None:
         try:
-            result = await run.local.disconnect_android(address)
+            result = await local.disconnect_android(address)
         except HitlDenied:
             raise
         except Exception as exc:

@@ -1,5 +1,5 @@
 import click
-from mobilerun_core import AsyncDevice, UnsupportedOperation
+from mobilerun_core import Device, UnsupportedOperation
 
 from mobilerun.cli.base import render
 from mobilerun.cli.devices.base.device import device_command
@@ -10,14 +10,14 @@ from mobilerun.cli.devices.utils.prompts.pickers import require_text
 @click.command("set")
 @click.argument("text", required=False)
 @device_command
-async def clipboard_set(text: str | None, device: AsyncDevice) -> None:
+async def clipboard_set(text: str | None, device: Device) -> None:
     """Set the device's clipboard text."""
     if text is None and not device.supports("set_clipboard"):
         raise UnsupportedOperation(
             verb="set_clipboard",
-            backend=device.info().backend,
+            backend=device.info().backend or "caller",
             reason="the connected device does not advertise clipboard writes",
         )
     text = await require_text(text, "text")
     await device.set_clipboard(text)
-    render.success(f"Clipboard set on {display_label(device.device_id)}")
+    render.success(f"Clipboard set on {display_label(device.id)}")

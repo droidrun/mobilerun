@@ -518,10 +518,10 @@ def test_symlinked_config_preserved(tmp_path, monkeypatch):
 def test_atomic_write_uses_portable_chmod(tmp_path, monkeypatch):
     import os
 
-    from mobilerun.core.credentials.file import FileCredentials
+    from mobilerun.core.credentials.file import LocalCredentialStore
 
     monkeypatch.delattr(os, "fchmod", raising=False)
-    credentials = FileCredentials(tmp_path / "credentials.yaml")
+    credentials = LocalCredentialStore(tmp_path / "credentials.yaml")
     asyncio.run(credentials.save(None, "account", {"password": "private"}))
     assert (tmp_path / "credentials.yaml").is_file()
 

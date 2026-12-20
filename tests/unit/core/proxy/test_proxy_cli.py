@@ -1,20 +1,18 @@
 """CLI coverage of product projection, billing and the core device seam."""
 
 import json
-from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 from click.testing import CliRunner
 from mobilerun_core import (
-    AsyncDevice,
     ConnectProxyRef,
+    DriverDevice,
     ProxyStatus,
 )
 
 import mobilerun.cli.proxy as group
-from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.utils import approval
 from mobilerun.clients.cloud.resources.proxies import Proxies
 from mobilerun.clients.cloud.transport import client as cloud_transport
@@ -191,7 +189,7 @@ def test_cli_bind_uses_core_approval_and_separate_replacement_consent(
     phone_id = "818c5ba1-e22a-4cc8-8408-aeef33d443cf"
     occupied = case in {"force", "approve", "unapproved"}
 
-    class ProxyDevice(AsyncDevice):
+    class ProxyDevice(DriverDevice):
         proxy_types = (ConnectProxyRef,)
 
         async def _prepare_proxy_set(self, proxy):
@@ -208,25 +206,23 @@ def test_cli_bind_uses_core_approval_and_separate_replacement_consent(
         async def _proxy_status(self):
             return ProxyStatus(True, "socks5", "id-1")
 
-    @asynccontextmanager
-    async def owner(*, hitl_gate: approval.AsyncHitlGate, **kwargs):
+    async def get(collection, identifier):
+        assert identifier == phone_id
+        hitl_gate = collection._hitl_gate
         phone = ProxyDevice.from_driver(
             FakeDriver(device_id=phone_id), hitl_gate=hitl_gate
         )
 
-        async def connect(identifier, *, backend):
-            assert identifier == phone_id and backend == "cloud"
-            return phone
+        original = phone.aclose
 
-        try:
-            yield SimpleNamespace(connect=connect)
-        finally:
-            await phone.aclose()
+        async def release():
+            await original()
             closed.append(phone_id)
 
-    monkeypatch.setattr(selection, "AsyncMobilerun", owner)
+        monkeypatch.setattr(phone, "aclose", release)
+        return phone
 
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", owner)
+    monkeypatch.setattr("mobilerun_core.domains.CloudDevices.get", get)
     monkeypatch.setattr(
         cloud_transport.LoginStore, "resolve_api_key", lambda self: "test-bearer"
     )

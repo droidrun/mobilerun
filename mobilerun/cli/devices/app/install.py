@@ -1,5 +1,5 @@
 import click
-from mobilerun_core import AppIdentity, AsyncDevice
+from mobilerun_core import AppIdentity, Device
 
 from mobilerun.cli.base import render
 from mobilerun.cli.base.safety import STORAGE_BILLING, confirm_paid_action
@@ -25,7 +25,7 @@ async def install(
     app_id: str | None,
     reinstall: bool,
     grant: bool,
-    device: AsyncDevice,
+    device: Device,
 ) -> None:
     """Install an app on a device."""
     base_url = click.get_current_context().params.get("base_url")
@@ -35,7 +35,7 @@ async def install(
             "Workspace app IDs require a cloud device. "
             "Pass a local APK path instead of --app-id."
         )
-    label = display_label(device.device_id)
+    label = display_label(device.id)
     source: str | AppIdentity
     if app_id:
         app = await Workspace(base_url=base_url).get_app(app_id)

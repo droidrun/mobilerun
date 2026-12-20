@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -15,7 +14,6 @@ from mobilerun_core import AppIdentity, InstalledApp
 import mobilerun.cli.workspace as group
 from mobilerun.cli.app import cli
 from mobilerun.cli.devices import device
-from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.utils import approval
 from mobilerun.cli.devices.utils.prompts import source
 from mobilerun.clients.cloud.transport import client as cloud_transport
@@ -77,24 +75,11 @@ def test_workspace_current_requires_login(monkeypatch):
 def core_owner(monkeypatch):
     connect = AsyncMock(side_effect=AssertionError("unexpected device connection"))
 
-    @asynccontextmanager
-    async def owner(*, hitl_gate, **kwargs):
-        phones = []
+    async def get(collection, *args, **kwargs):
+        return await connect(collection._hitl_gate, *args, **kwargs)
 
-        async def attach(*args, **kwargs):
-            phone = await connect(hitl_gate, *args, **kwargs)
-            phones.append(phone)
-            return phone
-
-        try:
-            yield SimpleNamespace(connect=attach)
-        finally:
-            for phone in phones:
-                await phone.aclose()
-
-    monkeypatch.setattr(selection, "AsyncMobilerun", owner)
-
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", owner)
+    monkeypatch.setattr("mobilerun_core.LocalDevices.get", get)
+    monkeypatch.setattr("mobilerun_core.domains.CloudDevices.get", get)
     monkeypatch.setattr(
         cloud_transport.LoginStore, "resolve_api_key", lambda self: "test"
     )

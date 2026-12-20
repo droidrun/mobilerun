@@ -6,12 +6,13 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 
 import pytest
-from mobilerun_core import AsyncDevice
+from mobilerun_core import Device
+from mobilerun_core.domains import CloudDevices
 from mobilerun_sdk import AsyncMobilerun as CloudSDK
 from pydantic import BaseModel
 
 from mobilerun.clients.cloud.resources.tasks import Tasks
-from mobilerun.clients.cloud.transport.client import cloud_client, core_session
+from mobilerun.clients.cloud.transport.client import cloud_client
 from mobilerun.core.operator.cloud import CloudAgentOperator
 from mobilerun.errors import CloudTaskTimeout
 from tests.support.smoke_settings import CLOUD_ID
@@ -24,11 +25,10 @@ class VisibleScreen(BaseModel):
 
 
 @asynccontextmanager
-async def _task_phone() -> AsyncIterator[tuple[AsyncDevice, CloudSDK]]:
+async def _task_phone() -> AsyncIterator[tuple[Device, CloudSDK]]:
     async with (
         cloud_client() as client,
-        core_session() as core,
-        await core.connect(CLOUD_ID, backend="cloud") as device,
+        await CloudDevices(client=client).get(CLOUD_ID) as device,
     ):
         try:
             yield device, client

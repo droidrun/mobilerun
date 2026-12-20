@@ -69,6 +69,8 @@ def test_easy_macro_demo_runs_on_the_given_device(
             yield Run()
 
     monkeypatch.setattr("mobilerun.cli.devices.base.device.open_client", open_client)
+    monkeypatch.setattr("mobilerun_core.LocalDevices.get", Run.connect)
+    monkeypatch.setattr("mobilerun_core.domains.CloudDevices.get", Run.connect)
 
     result = CliRunner().invoke(easy_macro_demo.cli, ["adb-1"])
 

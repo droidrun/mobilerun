@@ -1,28 +1,28 @@
-"""Cloud number lifetime, explicit phone attachment and SMS."""
+"""Cloud phone extensions and explicit host actions for existing numbers."""
 
 from __future__ import annotations
 
 import asyncio
+import builtins
 import inspect
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Generator
-from datetime import datetime, timezone
-from functools import partial
+from collections.abc import Awaitable, Callable, Generator
+from datetime import datetime
 from types import TracebackType
 from typing import Any, Self, TypeVar
 
-from mobilerun_core import AsyncDevice
+from mobilerun_core import Device
 from mobilerun_sdk import APIError
-from mobilerun_sdk.types.numbers.message_list_response import Item as HistoryMessage
-from mobilerun_sdk.types.numbers.message_send_response import Data as SentMessage
+from mobilerun_sdk.types import NumberRetrieveResponse
 
 from mobilerun.clients.cloud.billing.checkout import PaymentFlow
-from mobilerun.clients.cloud.resources.numbers import NumberCreateOptions, Numbers
+from mobilerun.clients.cloud.resources.numbers import Numbers
 from mobilerun.clients.cloud.transport.client import AsyncMobilerun, use_cloud_client
 from mobilerun.clients.cloud.transport.error_mapper import CloudErrorMapper
 from mobilerun.config.settings import get_settings
-from mobilerun.core.extensions import function
+from mobilerun.core.extensions import tool
 from mobilerun.core.phone_number.base import PhoneNumber
+from mobilerun.core.phone_number.messages import poll_code, to_sms
 from mobilerun.errors import (
     CloudError,
     ExtensionClosed,
@@ -33,41 +33,243 @@ from mobilerun.errors import (
 from mobilerun.errors.cloud import CloudAPIError, NumberAttachmentConflict
 from mobilerun.models import SmsMessage
 from mobilerun.models.checkout import (
-    AWAITING_PAYMENT_STATUSES,
+    AWAITING_PAYMENT,
     CheckoutCallback,
     PaymentSnapshot,
 )
 from mobilerun.models.context import ContextItem
-from mobilerun.models.phone_number import NumberProduct
 from mobilerun.models.tool_call import ToolCallInfo
 from mobilerun.utils.checkout.presentation import CheckoutMode, checkout_callback
-from mobilerun.utils.cloud.errors import account_call, resource_recovery
-from mobilerun.utils.cloud.products import phone_number_product
-from mobilerun.utils.codes import extract_code, wait_for_code
+from mobilerun.utils.cloud.errors import account_call
 from mobilerun.utils.tools.dispatch import authorize_tool
 
 logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
 
 
+async def wait_ready(
+    number_id: str,
+    *,
+    timeout: float | None = None,
+    client: AsyncMobilerun | None = None,
+) -> NumberRetrieveResponse:
+    """Wait for GET number data.state=active; payment is never handled here."""
+    return await _wait_ready(number_id, timeout, Numbers(client=client).retrieve)
+
+
+async def _wait_ready(
+    number_id: str,
+    timeout: float | None,
+    retrieve: Callable[[str], Awaitable[NumberRetrieveResponse]],
+) -> NumberRetrieveResponse:
+    timeout = (
+        get_settings().MOBILERUN_CLOUD_NUMBER_READY_TIMEOUT_SECONDS
+        if timeout is None
+        else timeout
+    )
+    if timeout <= 0:
+        raise ValueError("timeout must be positive")
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    state = "unknown"
+    try:
+        async with asyncio.timeout(timeout):
+            while True:
+                result = await retrieve(number_id)
+                state = result.data.state
+                logger.debug(
+                    "Number %s readiness state=%s elapsed=%.1fs",
+                    number_id,
+                    state,
+                    loop.time() - started,
+                )
+                if state == "active":
+                    return result
+                if state != "provisioning":
+                    raise CloudError(code="number_unready", status=state)
+                await asyncio.sleep(2)
+    except TimeoutError as exc:
+        raise TimeoutError(
+            f"Number {number_id} did not become active within {timeout:g}s; last state={state}"
+        ) from exc
+
+
+async def send(
+    number_id: str, to: str, text: str, *, client: AsyncMobilerun | None = None
+) -> SmsMessage:
+    """Send an SMS message to a phone number."""
+    label = "extensions.phone_number_send"
+    authorize_tool(ToolCallInfo(label, label))
+    response = await account_call(Numbers(client=client).send(number_id, to, text))
+    return to_sms(response)
+
+
+async def _telephony_request(request: Awaitable[_T], operation: str) -> _T:
+    try:
+        return await request
+    except APIError as exc:
+        failure = CloudErrorMapper.from_exception(exc, label=operation, device=True)
+    raise failure from None
+
+
+async def attach(
+    number_id: str,
+    device: Device | str,
+    *,
+    replace: bool = False,
+    client: AsyncMobilerun | None = None,
+) -> bool:
+    """Return whether this call created the link. A matching existing link stays borrowed."""
+    device_id = device if isinstance(device, str) else _cloud_id(device)
+    created, _ = await _attach(number_id, device_id, replace, client)
+    return created
+
+
+def _cloud_id(device: Device) -> str:
+    info = device.info()
+    if info.backend != "cloud" or not info.id:
+        raise ExtensionNotSupported("This device does not support cloud telephony")
+    return info.id
+
+
+async def _attach(
+    number_id: str,
+    device_id: str,
+    replace: bool,
+    client: AsyncMobilerun | None,
+    api_key: str | None = None,
+    base_url: str | None = None,
+) -> tuple[bool, str | None]:
+    async with use_cloud_client(client, api_key, base_url) as client:
+        capabilities = await _telephony_request(
+            client.devices.retrieve_capabilities(device_id),
+            "Retrieve cloud phone capabilities",
+        )
+        if not capabilities.capabilities.telephony:
+            raise ExtensionNotSupported("This device does not support cloud telephony")
+        number = client.devices.number
+        current = (
+            await _telephony_request(
+                number.retrieve(device_id), "Retrieve phone number binding"
+            )
+        ).binding
+        if current is not None:
+            if current.number_id == number_id:
+                return False, current.phone_number
+            if not replace:
+                raise NumberAttachmentConflict(
+                    operation="Bind phone number", status=409
+                )
+            await _telephony_request(number.unbind(device_id), "Unbind phone number")
+        try:
+            result = await _telephony_request(
+                number.bind(device_id, number_id=number_id), "Bind phone number"
+            )
+        except CloudAPIError as exc:
+            # The SDK has no atomic replace. Compensate only after a definite
+            # rejection, and only if the displaced slot is still empty.
+            if current is not None and exc.status in {400, 404, 409, 422}:
+                try:
+                    if (
+                        await _telephony_request(
+                            number.retrieve(device_id),
+                            "Retrieve phone number binding",
+                        )
+                    ).binding is None:
+                        await _telephony_request(
+                            number.bind(device_id, number_id=current.number_id),
+                            "Bind phone number",
+                        )
+                except Exception:
+                    exc.add_note(
+                        "The previous number could not be restored; check the phone's current attachment."
+                    )
+            raise
+    return True, result.binding.phone_number if result.binding else None
+
+
+async def detach(
+    number_id: str,
+    *,
+    device_id: str | None = None,
+    client: AsyncMobilerun | None = None,
+) -> bool:
+    """Remove only a matching link, looking up the current phone if unspecified."""
+    async with use_cloud_client(client, None, None) as client:
+        return await _detach(number_id, device_id, client)
+
+
+async def _detach(
+    number_id: str,
+    device_id: str | None,
+    client: AsyncMobilerun,
+    forget: Callable[[], None] | None = None,
+) -> bool:
+    if device_id is None:
+        data = (await Numbers(client=client).retrieve(number_id)).data
+        if data.device_binding is not None:
+            device_id = data.device_binding.device_id
+    if device_id is None:
+        if forget is not None:
+            forget()
+        return False
+    number = client.devices.number
+    current = (
+        await _telephony_request(
+            number.retrieve(device_id), "Retrieve phone number binding"
+        )
+    ).binding
+    # Keep ownership if a read failed, but never replay an ambiguous write on close.
+    if forget is not None:
+        forget()
+    if current is None or current.number_id != number_id:
+        return False
+    await _telephony_request(number.unbind(device_id), "Unbind phone number")
+    return True
+
+
 class CloudPhoneNumber(PhoneNumber):
-    is_cloud = True
+    """Manage a cloud number and only the phone link created by this extension."""
 
     def __init__(
         self,
-        number_id: str,
+        number_id: str | None = None,
         *,
-        client: AsyncMobilerun | None = None,
+        country: str | None = None,
+        billing_preference: str | None = None,
+        label: str | None = None,
+        keep: bool = False,
+        on_checkout: CheckoutCallback | None = None,
+        checkout: CheckoutMode = "error",
+        payment_timeout: float = 600,
         name: str | None = None,
+        **connection: Any,
     ) -> None:
         super().__init__(name=name)
-        if not isinstance(number_id, str) or not number_id.strip():
+        self._numbers = Numbers(**connection)
+        if number_id == "":
             raise ValueError("Resource id must not be empty")
         self._id = number_id
-        self._sdk = client
-        self._numbers = Numbers(client=client)
+        self._billing_preference = billing_preference
+        self._sdk: AsyncMobilerun | None = connection.get("client")
+        self._api_key: str | None = connection.get("api_key")
+        self._base_url: str | None = connection.get("base_url")
+        self._params: dict[str, Any] = {
+            key: value
+            for key, value in {
+                "country": (
+                    country.strip().upper() if isinstance(country, str) else country
+                ),
+                "label": label,
+            }.items()
+            if value is not None
+        }
+        self._keep = keep
+        self._on_checkout = checkout_callback(checkout, on_checkout)
+        self._payment_timeout = payment_timeout
+        self._owned = False
+        self.resumed_existing = False
         self._phone_number: str | None = None
-        self._loaded = False
         self._device_id: str | None = None
         self._attached_device_id: str | None = None
         self._resource_closed = False
@@ -75,6 +277,8 @@ class CloudPhoneNumber(PhoneNumber):
 
     @property
     def id(self) -> str:
+        if self._id is None:
+            raise RuntimeError("Await CloudPhoneNumber(...) before using it")
         return self._id
 
     @property
@@ -91,23 +295,65 @@ class CloudPhoneNumber(PhoneNumber):
     async def _ready(self) -> Self:
         async with self._lock:
             self._ensure_open()
-            if not self._loaded:
+            if self._id is None:
+                try:
+                    response = await self._numbers.create(
+                        billing_preference=self._billing_preference,
+                        on_checkout=self._on_checkout,
+                        payment_timeout=self._payment_timeout,
+                        _on_created=self._remember_created,
+                        **self._params,
+                    )
+                except PurchaseInProgress as exc:
+                    if self._on_checkout is None or exc.checkout is None:
+                        raise
+                    self._id = exc.resource_id
+                    self.resumed_existing = True
+                    async with asyncio.timeout(self._payment_timeout):
+                        result = self._on_checkout(exc.checkout)
+                        if inspect.isawaitable(result):
+                            await result
+                        await self.wait_until_paid(timeout=self._payment_timeout)
+                    return self
+                except PaymentRequired as exc:
+                    self._remember_created(exc.checkout.resource_id)
+                    raise PaymentRequired(exc.checkout, self.wait_until_paid) from exc
+                created = response.data
+                self._remember_created(created.number_id)
+                state = PaymentSnapshot(created.state, created.checkout_url)
+                self._phone_number = None
+                if self._on_checkout is not None and created.state == AWAITING_PAYMENT:
+                    ready = (await self._numbers.retrieve(self.id)).data
+                    self._phone_number = ready.phone_number
+                    state = PaymentSnapshot(ready.state, ready.checkout_url)
+                self._device_id = None
+            else:
                 data = (await self._numbers.retrieve(self.id)).data
+                state = PaymentSnapshot(data.state, data.checkout_url)
                 self._phone_number = data.phone_number
-                self._device_id = (
-                    data.device_binding.device_id if data.device_binding else None
-                )
+                binding = data.device_binding
+                self._device_id = binding.device_id if binding else None
+        if state.status == AWAITING_PAYMENT:
+            await PaymentFlow(
+                "phone number",
+                self.id,
+                self._payment_state,
+            ).wait_for_payment(
+                state,
+                resume=self.wait_until_paid,
+                on_checkout=self._on_checkout,
+                timeout=self._payment_timeout,
+            )
         return self
+
+    def _remember_created(self, resource_id: str) -> None:
+        self._id = resource_id
+        self._owned = True
 
     async def _payment_state(self) -> PaymentSnapshot:
         self._ensure_open()
         data = (await self._numbers.retrieve(self.id)).data
         self._phone_number = data.phone_number
-        if data.state == "active":
-            self._device_id = (
-                data.device_binding.device_id if data.device_binding else None
-            )
-            self._loaded = True
         return PaymentSnapshot(data.state, data.checkout_url)
 
     async def wait_until_paid(self, timeout: float = 600) -> Self:
@@ -134,74 +380,73 @@ class CloudPhoneNumber(PhoneNumber):
     async def wait_ready(self, *, timeout: float | None = None) -> Self:
         """Wait for GET number data.state=active; payment is never automated."""
         self._ensure_open()
-        timeout = (
-            get_settings().MOBILERUN_CLOUD_NUMBER_READY_TIMEOUT_SECONDS
-            if timeout is None
-            else timeout
-        )
-        if timeout <= 0:
-            raise ValueError("timeout must be positive")
-        loop = asyncio.get_running_loop()
-        started = loop.time()
-        state = "unknown"
-        try:
-            async with asyncio.timeout(timeout):
-                while True:
-                    async with self._lock:
-                        self._ensure_open()
-                        data = (await self._numbers.retrieve(self.id)).data
-                    state = data.state
-                    snapshot = await PaymentFlow(
-                        "phone number", self.id, self._payment_state
-                    ).wait_for_payment(
-                        PaymentSnapshot(data.state, data.checkout_url),
-                        resume=self.wait_until_paid,
-                    )
-                    state = snapshot.status
-                    logger.debug(
-                        "Number %s readiness state=%s elapsed=%.1fs",
-                        self.id,
-                        state,
-                        loop.time() - started,
-                    )
-                    if state == "active":
-                        if data.state == "active":
-                            self._phone_number = data.phone_number
-                        return self
-                    if state != "provisioning":
-                        raise CloudError(code="number_unready", status=state)
-                    await asyncio.sleep(2)
-        except TimeoutError as exc:
-            raise TimeoutError(
-                f"Number {self.id} did not become active within {timeout:g}s; last state={state}"
-            ) from exc
 
-    @function
-    async def messages(self, *, after: datetime | None = None) -> list[SmsMessage]:
+        async def retrieve(number_id: str) -> NumberRetrieveResponse:
+            async with self._lock:
+                self._ensure_open()
+                result = await self._numbers.retrieve(number_id)
+            data = result.data
+            if data.state != AWAITING_PAYMENT:
+                return result
+
+            async def refresh() -> PaymentSnapshot:
+                nonlocal result
+                self._ensure_open()
+                result = await self._numbers.retrieve(number_id)
+                self._phone_number = result.data.phone_number
+                return PaymentSnapshot(result.data.state, result.data.checkout_url)
+
+            await PaymentFlow("phone number", number_id, refresh).wait_for_payment(
+                PaymentSnapshot(data.state, data.checkout_url),
+                resume=self.wait_until_paid,
+            )
+            return result
+
+        result = await _wait_ready(self.id, timeout, retrieve)
+        self._phone_number = result.data.phone_number
+        return self
+
+    @classmethod
+    async def included_available(cls, country: str, **connection: Any) -> int:
+        """Return a capacity snapshot, not a reservation."""
+        data = (
+            await Numbers(**connection).capacity(
+                country.strip().upper() if isinstance(country, str) else country
+            )
+        ).data
+        return 0 if data.status == "not_included" else data.remaining
+
+    @classmethod
+    async def list(cls, **connection: Any) -> list[Self]:
+        result = []
+        account = Numbers(**connection)
+        connection = account.listed_connection(connection)
+        for item in await account.list():
+            number = cls(item.id, **connection)
+            number._phone_number = item.phone_number
+            binding = item.device_binding
+            number._device_id = binding.device_id if binding else None
+            result.append(number)
+        return result
+
+    @tool
+    async def messages(
+        self, *, after: datetime | None = None
+    ) -> builtins.list[SmsMessage]:
         """List inbound messages received by this number."""
         async with self._lock:
             self._ensure_open()
             return await self._incoming_messages(after)
 
-    async def _incoming_messages(self, after: datetime | None) -> list[SmsMessage]:
+    async def _incoming_messages(
+        self, after: datetime | None
+    ) -> builtins.list[SmsMessage]:
         items = await self._numbers.messages(
             self.id,
             after=after,
             direction="inbound",
         )
-        return [self._to_sms(item) for item in items]
-
-    @staticmethod
-    def _to_sms(item: HistoryMessage | SentMessage) -> SmsMessage:
-        return SmsMessage(
-            id=item.id,
-            direction=item.direction,
-            status=item.status,
-            occurred_at=item.occurred_at,
-            body=item.body,
-            peer_number=item.peer_number,
-            detected_sender=item.detected_sender,
-        )
+        return [to_sms(item) for item in items if item.direction == "inbound"]
 
     async def send(self, to: str, text: str) -> SmsMessage:
         """Send an SMS message to a phone number."""
@@ -209,18 +454,10 @@ class CloudPhoneNumber(PhoneNumber):
         authorize_tool(ToolCallInfo(label, label))
         async with self._lock:
             self._ensure_open()
-            try:
-                response = await self._numbers.send(self.id, to, text)
-                message = self._to_sms(response.data)
-            except CloudAPIError as exc:
-                failure = exc
-            else:
-                return message
-        # Preserve cloud error types, without the SDK error body.
-        failure.__context__ = None
-        raise failure.with_traceback(None) from None
+            response = await account_call(self._numbers.send(self.id, to, text))
+            return to_sms(response)
 
-    @function
+    @tool
     async def wait_for_code(
         self,
         *,
@@ -229,265 +466,63 @@ class CloudPhoneNumber(PhoneNumber):
         after: datetime | None = None,
     ) -> str:
         """Wait for a verification code sent to this number."""
-        after = after if after is not None else datetime.now(timezone.utc)
-
-        async def fetch(sender: str | None) -> str | None:
-            for message in await self._incoming_messages(after):
-                if sender and not any(
-                    sender.casefold() in (value or "").casefold()
-                    for value in (message.detected_sender, message.peer_number)
-                ):
-                    continue
-                code = extract_code(message.body)
-                if code:
-                    return code
-            return None
-
         async with self._lock:
             self._ensure_open()
-            return await wait_for_code(fetch, timeout=timeout, sender=sender)
+            return await poll_code(self._incoming_messages, sender, timeout, after)
 
     def _ensure_open(self) -> None:
         if self._resource_closed:
             raise ExtensionClosed("Phone number is closed")
 
-    @staticmethod
-    async def _telephony_request(request: Awaitable[_T], operation: str) -> _T:
-        try:
-            return await request
-        except APIError as exc:
-            failure = CloudErrorMapper.from_exception(exc, label=operation, device=True)
-        raise failure from None
-
-    async def attach(self, device: AsyncDevice, *, replace: bool = False) -> None:
-        """Attach to a core cloud device using its public identity."""
-        info = device.info()
-        if info.backend != "cloud" or not info.device_id:
-            raise ExtensionNotSupported("This device does not support cloud telephony")
-        await self.attach_to_cloud_phone(info.device_id, replace=replace)
+    async def attach(self, device: Device, *, replace: bool = False) -> None:
+        """Attach to a cloud device using its public identity."""
+        await self.attach_to_cloud_phone(_cloud_id(device), replace=replace)
 
     async def attach_to_cloud_phone(
         self, device_id: str, *, replace: bool = False
     ) -> None:
-        """Attach by cloud ID without opening a UI transport (e.g. in the CLI)."""
+        """Attach by cloud ID without opening a device transport."""
         async with self._lock:
             self._ensure_open()
-            number_id = self.id
-            async with use_cloud_client(self._sdk, None, None) as client:
-                info = await self._telephony_request(
-                    client.devices.retrieve_capabilities(device_id),
-                    "Retrieve cloud phone capabilities",
-                )
-                if not info.capabilities.telephony:
-                    raise ExtensionNotSupported(
-                        "This device does not support cloud telephony"
-                    )
-                number = client.devices.number
-                current = (
-                    await self._telephony_request(
-                        number.retrieve(device_id), "Retrieve phone number binding"
-                    )
-                ).binding
-                if current is not None:
-                    if current.number_id == number_id:
-                        self._device_id = device_id
-                        self._phone_number = current.phone_number
-                        return  # Observing a link does not claim ownership of it.
-                    if not replace:
-                        raise NumberAttachmentConflict(
-                            operation="Bind phone number", status=409
-                        )
-                    await self._telephony_request(
-                        number.unbind(device_id), "Unbind phone number"
-                    )
-                try:
-                    result = await self._telephony_request(
-                        number.bind(device_id, number_id=number_id), "Bind phone number"
-                    )
-                except CloudAPIError as exc:
-                    # The SDK has no atomic replace. Compensate only after a definite
-                    # rejection, and only if the displaced slot is still empty.
-                    if current is not None and exc.status in {400, 404, 409, 422}:
-                        try:
-                            if (
-                                await self._telephony_request(
-                                    number.retrieve(device_id),
-                                    "Retrieve phone number binding",
-                                )
-                            ).binding is None:
-                                await self._telephony_request(
-                                    number.bind(device_id, number_id=current.number_id),
-                                    "Bind phone number",
-                                )
-                        except Exception:
-                            exc.add_note(
-                                "The previous number could not be restored; check the phone's current attachment."
-                            )
-                    raise
-                self._device_id = self._attached_device_id = device_id
-                if result.binding is not None:
-                    self._phone_number = result.binding.phone_number
+            created, phone_number = await _attach(
+                self.id, device_id, replace, self._sdk, self._api_key, self._base_url
+            )
+            self._device_id = device_id
+            if created:
+                self._attached_device_id = device_id
+            if phone_number is not None:
+                self._phone_number = phone_number
 
     async def detach(self) -> bool:
-        """Detach this number if currently attached; return whether a link was removed."""
+        """Detach this number if it is still attached."""
         async with self._lock:
             self._ensure_open()
-            return await self._detach(self._attached_device_id, lookup=True)
+            return await self._detach()
 
-    async def _detach(self, device_id: str | None, *, lookup: bool) -> bool:
-        async with use_cloud_client(self._sdk, None, None) as client:
-            if device_id is None and lookup:
-                data = (await Numbers(client=client).retrieve(self.id)).data
-                if data.device_binding is not None:
-                    device_id = data.device_binding.device_id
-            if device_id is not None:
-                number = client.devices.number
-                current = (
-                    await self._telephony_request(
-                        number.retrieve(device_id), "Retrieve phone number binding"
-                    )
-                ).binding
-                if current is not None and current.number_id == self.id:
-                    # Do not retry this write automatically if the response is lost.
-                    self._attached_device_id = self._device_id = None
-                    await self._telephony_request(
-                        number.unbind(device_id), "Unbind phone number"
-                    )
-                    return True
-            self._attached_device_id = self._device_id = None
-            return False
+    async def _detach(self) -> bool:
+        async with use_cloud_client(self._sdk, self._api_key, self._base_url) as client:
+            return await _detach(
+                self.id, self._attached_device_id, client, self._forget_link
+            )
+
+    def _forget_link(self) -> None:
+        self._attached_device_id = self._device_id = None
+
+    async def release(self) -> Any:
+        async with self._lock:
+            self._ensure_open()
+            if self._attached_device_id is not None:
+                await self._detach()
+            result = await self._numbers.delete(self.id)
+            self._owned = False
+            return result
 
     async def on_close(self) -> None:
         async with self._lock:
             if self._attached_device_id is not None:
-                await self._detach(self._attached_device_id, lookup=False)
+                await self._detach()
+            if self._owned and not self._keep:
+                await self._numbers.delete(self.id)
+                self._owned = False
             self._device_id = None
             self._resource_closed = True
-
-    @classmethod
-    async def list(
-        cls, *, client: AsyncMobilerun | None = None
-    ) -> AsyncIterator[NumberProduct]:
-        """List account numbers across all pages without checkout details."""
-        for row in await account_call(Numbers(client=client).list()):
-            yield phone_number_product(row)
-
-    @classmethod
-    async def get(
-        cls, number_id: str, *, client: AsyncMobilerun | None = None
-    ) -> NumberProduct:
-        return phone_number_product(
-            (await account_call(Numbers(client=client).retrieve(number_id))).data
-        )
-
-    @classmethod
-    async def included_available(
-        cls, country: str, *, client: AsyncMobilerun | None = None
-    ) -> int:
-        """Return how many numbers the plan still includes for this country."""
-        data = (
-            await account_call(Numbers(client=client).capacity(country.strip().upper()))
-        ).data
-        return 0 if data.status == "not_included" else data.remaining
-
-    @classmethod
-    async def create(
-        cls,
-        country: str | None = None,
-        *,
-        billing_preference: str | None = None,
-        label: str | None = None,
-        name: str | None = None,
-        client: AsyncMobilerun | None = None,
-        checkout: CheckoutMode = "error",
-        payment_timeout: float = 600,
-        on_checkout: CheckoutCallback | None = None,
-        _on_created: Callable[[str], None] | None = None,
-    ) -> Self:
-        """Purchase and load a cloud number; this may incur charges."""
-        numbers = Numbers(client=client)
-        callback = checkout_callback(checkout, on_checkout)
-
-        async def state(number_id: str) -> PaymentSnapshot:
-            data = (await account_call(numbers.retrieve(number_id))).data
-            return PaymentSnapshot(data.state, data.checkout_url)
-
-        async def resume(number_id: str, timeout: float) -> Self:
-            with resource_recovery("phone number", lambda: number_id):
-                number = cls(number_id, client=client, name=name)
-                return await account_call(number.wait_until_paid(timeout))
-
-        params: NumberCreateOptions = {}
-        if country is not None:
-            params["country"] = country.strip().upper()
-        if label is not None:
-            params["label"] = label
-        resource_id: str | None = None
-        loop = asyncio.get_running_loop()
-        deadline = asyncio.timeout(None)
-
-        def remember(number_id: str) -> None:
-            nonlocal resource_id
-            resource_id = number_id
-            deadline.reschedule(loop.time() + payment_timeout)
-            if _on_created is not None:
-                _on_created(number_id)
-
-        try:
-            with resource_recovery("phone number", lambda: resource_id):
-                async with deadline:
-                    try:
-                        result = await account_call(
-                            numbers.create(
-                                billing_preference=billing_preference,
-                                on_checkout=callback,
-                                payment_timeout=payment_timeout,
-                                _on_created=remember,
-                                **params,
-                            )
-                        )
-                    except PurchaseInProgress as exc:
-                        if not exc.resource_id:
-                            raise
-                        number_id = resource_id = exc.resource_id
-                        # An existing purchase isn't owned by this call.
-                        deadline.reschedule(loop.time() + payment_timeout)
-                        if exc.checkout is None:
-                            initial = await state(number_id)
-                            if initial.status in AWAITING_PAYMENT_STATUSES:
-                                await PaymentFlow(
-                                    "phone number", number_id, partial(state, number_id)
-                                ).wait_for_payment(
-                                    initial,
-                                    resume=partial(resume, number_id),
-                                    on_checkout=callback,
-                                    timeout=payment_timeout,
-                                )
-                        elif callback is None:
-                            raise PaymentRequired(
-                                exc.checkout, partial(resume, number_id)
-                            ) from None
-                        else:
-                            outcome = callback(exc.checkout)
-                            if inspect.isawaitable(outcome):
-                                await outcome
-                    else:
-                        number_id = result.data.number_id
-                        if resource_id is None:
-                            remember(number_id)
-                    number = cls(number_id, client=client, name=name)
-                    return await account_call(number.wait_until_paid(payment_timeout))
-        except PaymentRequired as exc:
-            pending_checkout = exc.checkout
-
-        async def wait(timeout: float) -> Self:
-            number_id = pending_checkout.resource_id
-            if not number_id:
-                raise ValueError("Checkout is missing a number id")
-            return await resume(number_id, timeout)
-
-        raise PaymentRequired(pending_checkout, wait) from None
-
-    async def release(self) -> str:
-        """Explicitly release this resource; closing alone never releases it."""
-        return (await account_call(self._numbers.delete(self.id))).data.state

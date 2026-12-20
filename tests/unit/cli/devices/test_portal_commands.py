@@ -8,11 +8,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 from click.testing import CliRunner
-from mobilerun_core import LocalDevices, PortalStatus, SetupResult
+from mobilerun_core import LocalSetup, PortalStatus, SetupResult
 
 from mobilerun.cli.app import cli
 from mobilerun.cli.devices.utils import approval
-from mobilerun.clients.cloud.transport import client as cloud_transport
 
 
 @pytest.mark.parametrize(
@@ -35,7 +34,7 @@ def test_ping_uses_requested_transport(
 ) -> None:
     monkeypatch.setenv("MOBILERUN_DEVICE_TOKEN", "test-token")
     probe = AsyncMock(return_value=PortalStatus(transport, True))
-    monkeypatch.setattr(LocalDevices, "ping_portal", probe)
+    monkeypatch.setattr(LocalSetup, "ping_portal", probe)
     result = CliRunner().invoke(cli, ["device", "ping", *args])
     assert result.exit_code == 0, result.output
     probe.assert_awaited_once_with(*expected[0], **expected[1])
@@ -44,7 +43,7 @@ def test_ping_uses_requested_transport(
 
 def test_ping_not_reachable_exits_one(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        LocalDevices,
+        LocalSetup,
         "ping_portal",
         AsyncMock(return_value=PortalStatus("content", False)),
     )
@@ -60,7 +59,6 @@ def test_setup_gate(
 ) -> None:
     setup = importlib.import_module("mobilerun.cli.devices.setup")
     monkeypatch.setattr(setup, "adb_missing", lambda: False)
-    selection = importlib.import_module("mobilerun.cli.devices.base.selection")
     monkeypatch.setattr(approval, "is_interactive", lambda: interactive)
     prompts: list[str] = []
 
@@ -121,9 +119,8 @@ def test_setup_gate(
                 {"install_completed": True, "accessibility": True},
             )
 
-    monkeypatch.setattr(selection, "AsyncMobilerun", Core)
+    monkeypatch.setattr("mobilerun.cli.devices.base.device.LocalSetup", Core)
 
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", Core)
     result = CliRunner().invoke(cli, ["device", "setup", "serial", "-pv", "0.7.1"])
     assert result.exit_code == 1, (result.output, result.exception)
     assert ("not approved" if interactive else "pass --yes") in result.output
@@ -144,7 +141,7 @@ def test_setup_manual_accessibility_is_not_success(
     setup = importlib.import_module("mobilerun.cli.devices.setup")
     monkeypatch.setattr(setup, "adb_missing", lambda: False)
     monkeypatch.setattr(
-        LocalDevices,
+        LocalSetup,
         "setup_portal",
         AsyncMock(
             return_value=SetupResult(

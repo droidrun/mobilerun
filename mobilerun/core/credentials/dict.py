@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 
-from mobilerun_core import AsyncDevice
+from mobilerun_core import Device
 
 from mobilerun.core.credentials.base import CredentialProvider
 from mobilerun.models.credentials import Credential
@@ -13,7 +13,7 @@ class DictCredentials(CredentialProvider):
         self,
         mapping: Mapping[str, object] | Mapping[str | None, object],
         *,
-        device: AsyncDevice | None = None,
+        device: Device | None = None,
         name: str | None = None,
     ) -> None:
         super().__init__(device=device, name=name)

@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 import yaml
 from click.testing import CliRunner
-from mobilerun_core import DeviceDescriptor, SetupResult
+from mobilerun_core import DeviceInfo, SetupResult
 
 from mobilerun.cli.devices import (
     device,
@@ -18,7 +18,6 @@ from mobilerun.cli.devices import (
     unset_default as disconnect,
 )
 from mobilerun.cli.devices.base import device as device_base
-from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.utils import approval
 from mobilerun.cli.devices.utils.connection import device as connection
 from mobilerun.clients.cloud.transport import client as cloud_transport
@@ -80,11 +79,20 @@ def core(monkeypatch):
     disconnect_android = AsyncMock(
         side_effect=AssertionError("unexpected ADB disconnect")
     )
-    attach = AsyncMock(return_value=SimpleNamespace(device_id="phone", tap=AsyncMock()))
+    attach = AsyncMock(
+        return_value=SimpleNamespace(id="phone", tap=AsyncMock(), aclose=AsyncMock())
+    )
     inventory = AsyncMock(return_value=[])
     cloud_inventory = AsyncMock(return_value=[])
-    monkeypatch.setattr(selection, "AsyncMobilerun", Factory)
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", Factory)
+    monkeypatch.setattr("mobilerun.cli.devices.base.device.LocalSetup", Factory)
+    monkeypatch.setattr("mobilerun_core.LocalDevices.get", attach)
+    monkeypatch.setattr("mobilerun_core.domains.CloudDevices.get", attach)
+    from tests.support.devices import inventory_rows
+
+    monkeypatch.setattr(
+        "mobilerun_core.domains.CloudDevices.list", inventory_rows(cloud_inventory)
+    )
+    monkeypatch.setattr("mobilerun_core.LocalDevices.list", inventory_rows(inventory))
     return SimpleNamespace(
         connect=connect_android,
         disconnect=disconnect_android,
@@ -99,9 +107,7 @@ def test_connect_discovered_sets_default(monkeypatch, core):
     monkeypatch.setattr(
         connect,
         "discover_devices",
-        AsyncMock(
-            return_value=[DeviceDescriptor("usb", "local-android-adb", "android")]
-        ),
+        AsyncMock(return_value=[DeviceInfo("usb", "local-android-adb", "android")]),
     )
     saved = []
     monkeypatch.setattr(
@@ -189,9 +195,7 @@ def test_connect_disconnect_preserve_config(monkeypatch, tmp_path, via_flag):
     monkeypatch.setattr(
         connect,
         "discover_devices",
-        AsyncMock(
-            return_value=[DeviceDescriptor("usb", "local-android-adb", "android")]
-        ),
+        AsyncMock(return_value=[DeviceInfo("usb", "local-android-adb", "android")]),
     )
     runner = CliRunner()
     result = runner.invoke(device, ["set-default", "usb", *args])
@@ -255,9 +259,7 @@ def test_connect_picker_selects_discovered_device(monkeypatch):
     monkeypatch.setattr(
         connect,
         "discover_devices",
-        AsyncMock(
-            return_value=[DeviceDescriptor("usb", "local-android-adb", "android")]
-        ),
+        AsyncMock(return_value=[DeviceInfo("usb", "local-android-adb", "android")]),
     )
     monkeypatch.setattr(connect, "select_prompt", AsyncMock(return_value="usb"))
     saved = []
@@ -321,16 +323,16 @@ def test_interactive_discovery_honors_kind(monkeypatch, core, kind, expected):
         "android": "local-android-adb",
         "cloud": "cloud",
     }[kind]
-    record = DeviceDescriptor(
+    record = DeviceInfo(
         expected, backend, state="device" if kind == "android" else None
     )
     if kind == "cloud":
         core.cloud_inventory.return_value = [record]
     else:
-        core.inventory.return_value = [SimpleNamespace(info=lambda: record)]
+        core.inventory.return_value = [record]
     if kind == "ios":
-        adb = DeviceDescriptor("usb", "local-android-adb", "android", state="device")
-        core.inventory.return_value.insert(0, SimpleNamespace(info=lambda: adb))
+        adb = DeviceInfo("usb", "local-android-adb", "android", state="device")
+        core.inventory.return_value.insert(0, adb)
         monkeypatch.setenv("ANDROID_SERIAL", "usb")
     monkeypatch.setattr(device_base, "is_interactive", lambda: True)
     monkeypatch.setattr(
@@ -345,10 +347,13 @@ def test_interactive_discovery_honors_kind(monkeypatch, core, kind, expected):
     assert result.exit_code == 0, result.output
     if kind == "ios":
         # Core rediscovers the configured endpoint rather than dialing a public URL.
-        assert core.attach.await_args.kwargs["url"] is None
+        assert core.attach.await_args.kwargs["id"] is None
     else:
         assert core.attach.await_args.args == (expected,)
-    assert core.attach.await_args.kwargs["backend"] == backend
+    if kind == "cloud":
+        core.attach.assert_awaited_once_with(expected)
+    else:
+        assert core.attach.await_args.kwargs["backend"] == backend
 
 
 def test_remote_does_not_fall_back_to_adb(monkeypatch, core):
@@ -370,11 +375,7 @@ def test_picker_does_not_persist_a_default(monkeypatch, tmp_path, core):
     monkeypatch.setattr(device_base, "is_interactive", lambda: True)
     monkeypatch.setattr(connection, "select_prompt_async", AsyncMock(return_value="1"))
     core.inventory.return_value = [
-        SimpleNamespace(
-            info=lambda serial=serial: DeviceDescriptor(
-                serial, "local-android-adb", "android", state="device"
-            )
-        )
+        DeviceInfo(serial, "local-android-adb", "android", state="device")
         for serial in ("usb-a", "usb-b")
     ]
     result = CliRunner().invoke(

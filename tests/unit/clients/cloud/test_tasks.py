@@ -6,7 +6,8 @@ import json
 import logging
 import traceback
 from contextlib import asynccontextmanager
-from dataclasses import FrozenInstanceError, asdict
+from dataclasses import FrozenInstanceError, asdict, replace
+from functools import update_wrapper
 from http import HTTPStatus
 from types import SimpleNamespace
 from typing import cast
@@ -14,18 +15,23 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from mobilerun_core import AsyncDevice, DeviceDescriptor, Secret
-from mobilerun_sdk import APIStatusError, APITimeoutError, AsyncMobilerun
+from mobilerun_core import Device, DeviceInfo
+from mobilerun_core.domains import DictCredentials
+from mobilerun_core.testing import FakeCredential, FakeMailbox
+from mobilerun_sdk import (
+    APIStatusError,
+    APITimeoutError,
+    AsyncConnectProxy,
+    AsyncMobilerun,
+    AsyncPhoneNumber,
+)
 from pydantic import BaseModel
 
-import mobilerun.core.credentials.cloud as cloud_vault
 from mobilerun.clients.cloud.resources.tasks import Tasks as TaskResource
 from mobilerun.clients.cloud.transport.error_mapper import CloudErrorMapper
-from mobilerun.core.credentials import CloudCredentials, DictCredentials
-from mobilerun.core.extensions import Extension, function
-from mobilerun.core.mailbox import CloudMailbox
+from mobilerun.core.extensions import Extension, tool
 from mobilerun.core.operator.cloud import CloudAgentOperator
-from mobilerun.core.phone_number import CloudPhoneNumber
+from mobilerun.core.proxy import apply_proxy
 from mobilerun.errors import (
     CloudAPIError,
     CloudResourceNotFound,
@@ -45,16 +51,19 @@ from mobilerun.models.results import (
     ExpectationResult,
     ExpectationVerdict,
 )
+from tests.support.devices import FakeDriver, fake_device
 from tests.support.paths import REPO_ROOT
 
 
 @pytest.fixture
-def cloud_phone() -> AsyncDevice:
+def cloud_phone() -> Device:
     # The task operator uses only public device identity and backend metadata.
     return cast(
-        AsyncDevice,
+        Device,
         SimpleNamespace(
-            device_id="phone", info=lambda: DeviceDescriptor("phone", "cloud")
+            id="phone",
+            device_id="phone",
+            info=lambda: DeviceInfo("phone", "cloud"),
         ),
     )
 
@@ -62,17 +71,21 @@ def cloud_phone() -> AsyncDevice:
 @pytest.mark.parametrize(
     "factory",
     [
-        pytest.param(lambda: DictCredentials({}), id="local-vault"),
-        pytest.param(lambda: CloudMailbox("m"), id="mailbox"),
-        pytest.param(lambda: CloudPhoneNumber("number"), id="phone-number"),
-        pytest.param(lambda: Extension(name="custom"), id="custom"),
+        pytest.param(
+            lambda: {"extensions": [FakeMailbox().wait_for_otp]}, id="bound-method"
+        ),
+        pytest.param(
+            lambda: {"extensions": [apply_proxy(AsyncConnectProxy(None, "proxy"))]},
+            id="apply-proxy",
+        ),
+        pytest.param(lambda: {"extensions": [Extension(name="custom")]}, id="custom"),
     ],
 )
 def test_cloud_task_rejects_non_native_extensions(factory, cloud_phone, monkeypatch):
     execute = AsyncMock()
     monkeypatch.setattr(TaskResource, "run", execute)
     operator = CloudAgentOperator(
-        client=cast(AsyncMobilerun, SimpleNamespace()), extensions=[factory()]
+        client=cast(AsyncMobilerun, SimpleNamespace()), **factory()
     )
     with pytest.raises(OperatorNotSupported, match="non-cloud-native extensions"):
         asyncio.run(operator.do(cloud_phone, "task"))
@@ -81,7 +94,10 @@ def test_cloud_task_rejects_non_native_extensions(factory, cloud_phone, monkeypa
 
 def test_default_cloud_task_contract_and_reference_only_models():
     assert Extension.cloud_native is False
-    assert CloudCredentials.cloud_native is True
+    login = FakeCredential("app", "login", ["password"])
+    (namespace,) = CloudAgentOperator(extensions=[login]).extensions
+    assert namespace.name == "extensions"
+    assert asyncio.run(namespace.cloud_task_resources()) == ()
     assert asyncio.run(Extension().cloud_task_inputs()) == CloudTaskInputs()
     inputs = CloudTaskInputs((CloudCredentialReference("app", "login"),))
     assert json.loads(json.dumps(asdict(inputs))) == {
@@ -127,6 +143,7 @@ def test_task_progress_streams():
     assert asyncio.run(consume()) == ["data: {}"]
 
 
+@pytest.mark.filterwarnings("error::DeprecationWarning")
 def test_cloud_operator_merges_only_opted_in_extensions(monkeypatch, cloud_phone):
     class Contribution(Extension):
         cloud_native = True
@@ -157,7 +174,7 @@ def test_cloud_operator_merges_only_opted_in_extensions(monkeypatch, cloud_phone
 
 def test_tool_errors_stay_wrapped_without_backend_details():
     class Failing(Extension):
-        @function
+        @tool
         async def fail(self) -> None:
             """Demonstrate safe tool error conversion."""
             raise RuntimeError("private backend details")
@@ -167,8 +184,8 @@ def test_tool_errors_stay_wrapped_without_backend_details():
         operator = CloudAgentOperator(
             client=cast(AsyncMobilerun, SimpleNamespace()), extensions=[extension]
         )
-        (tool,) = operator.tools()
-        for call in (extension.fail, lambda: tool.invoke({})):
+        (compiled,) = operator.tools()
+        for call in (extension.fail, lambda: compiled.invoke({})):
             with pytest.raises(ToolInvocationError) as raised:
                 await call()
             assert "private backend details" not in "".join(
@@ -467,7 +484,9 @@ def test_stream_output_and_lazy_artifacts(caplog, monkeypatch):
                 client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
             ).do(
                 SimpleNamespace(
-                    device_id="device", info=lambda: SimpleNamespace(backend="cloud")
+                    id="device",
+                    device_id="device",
+                    info=lambda: SimpleNamespace(backend="cloud"),
                 ),
                 "go",
                 output=Output,
@@ -517,7 +536,9 @@ def test_timeout_and_cancellation_stop_remote_task(cancel, stop_fails):
                 client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
             ).do(
                 SimpleNamespace(
-                    device_id="device", info=lambda: SimpleNamespace(backend="cloud")
+                    id="device",
+                    device_id="device",
+                    info=lambda: SimpleNamespace(backend="cloud"),
                 ),
                 "go",
                 timeout=10 if cancel else 0.02,
@@ -561,7 +582,9 @@ def test_remote_stop_completes_despite_cancellation_during_cleanup(
                 client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
             ).do(
                 SimpleNamespace(
-                    device_id="device", info=lambda: SimpleNamespace(backend="cloud")
+                    id="device",
+                    device_id="device",
+                    info=lambda: SimpleNamespace(backend="cloud"),
                 ),
                 "go",
                 timeout=10 if cancel_first else 0,
@@ -611,7 +634,9 @@ def test_status_error_does_not_stop_remote_task(
                 client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
             ).do(
                 SimpleNamespace(
-                    device_id="device", info=lambda: SimpleNamespace(backend="cloud")
+                    id="device",
+                    device_id="device",
+                    info=lambda: SimpleNamespace(backend="cloud"),
                 ),
                 "go",
             )
@@ -631,7 +656,9 @@ def test_keyboard_interrupt_stops_remote_task() -> None:
                 client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
             ).do(
                 SimpleNamespace(
-                    device_id="device", info=lambda: SimpleNamespace(backend="cloud")
+                    id="device",
+                    device_id="device",
+                    info=lambda: SimpleNamespace(backend="cloud"),
                 ),
                 "go",
             )
@@ -641,63 +668,15 @@ def test_keyboard_interrupt_stops_remote_task() -> None:
 
 
 def test_local_credentials_rejected_before_any_api(monkeypatch, cloud_phone):
-    read = AsyncMock(side_effect=AssertionError("must not read vault"))
     execute = AsyncMock()
     monkeypatch.setattr(TaskResource, "run", execute)
-    monkeypatch.setattr(cloud_vault.Vault, "list_package", read)
-
-    async def run():
-        vault = CloudCredentials("com.example", client=SimpleNamespace())
-        try:
-            operator = CloudAgentOperator(
-                client=cast(AsyncMobilerun, SimpleNamespace()),
-                extensions=[vault, DictCredentials({"secret": "value"}, name="local")],
-            )
-            with pytest.raises(
-                OperatorNotSupported, match="non-cloud-native extensions"
-            ):
-                await operator.do(cloud_phone, "go")
-        finally:
-            await vault.close()
-
-    asyncio.run(run())
-    read.assert_not_awaited()
-    execute.assert_not_awaited()
-
-
-def test_vault_passes_only_references(monkeypatch, cloud_phone):
-    from mobilerun.models.credentials import VaultEntry, VaultField
-
-    items = [
-        VaultEntry(
-            package_name="com.example",
-            credential_name="login",
-            fields=[VaultField(field_type="password", value=Secret("never-send"))],
-        )
-    ]
-    monkeypatch.setattr(
-        cloud_vault.Vault, "list_package", AsyncMock(return_value=items)
+    operator = CloudAgentOperator(
+        client=cast(AsyncMobilerun, SimpleNamespace()),
+        extensions=[asyncio.run(DictCredentials({"secret": "value"}).get("/secret"))],
     )
-    execute = AsyncMock(return_value=SimpleNamespace(id="task-1"))
-    monkeypatch.setattr(TaskResource, "run", execute)
-
-    async def run():
-        vault = CloudCredentials("com.example", client=SimpleNamespace())
-        try:
-            operator = CloudAgentOperator(
-                client=cast(AsyncMobilerun, SimpleNamespace(tasks=Tasks())),
-                extensions=[vault],
-            )
-            assert (await operator.do(cloud_phone, "go")).success
-            assert "never-send" not in repr(await vault.cloud_task_inputs())
-        finally:
-            await vault.close()
-
-    asyncio.run(run())
-    assert execute.await_args.kwargs["credentials"] == [
-        {"package_name": "com.example", "credential_names": ["login"]}
-    ]
-    assert "never-send" not in repr(execute.await_args)
+    with pytest.raises(OperatorNotSupported, match="non-cloud-native resources"):
+        asyncio.run(operator.do(cloud_phone, "go"))
+    execute.assert_not_awaited()
 
 
 def test_expectation_retains_task_id_without_transport_context():
@@ -712,17 +691,30 @@ def test_expectation_retains_task_id_without_transport_context():
     assert not hasattr(task, "_cloud_client") and not hasattr(task, "_billing")
 
 
-def test_real_sdk_stream_and_wire_credentials():
+@pytest.fixture
+def cloud_device(monkeypatch: pytest.MonkeyPatch) -> Device:
+    """A real device object that reports the cloud backend and a device ref."""
+    phone = fake_device(driver=FakeDriver(device_id="phone"))
+    metadata = replace(phone.info(), backend="cloud")
+    monkeypatch.setattr(phone, "info", lambda: metadata)
+    monkeypatch.setattr(phone, "cloud_resolvable", True)
+    return phone
+
+
+CREDENTIAL_ID = "3f2c1c0e-5d0b-4c53-9a58-8e4c4f2a7b11"
+
+
+@pytest.mark.filterwarnings("error::DeprecationWarning")
+def test_real_sdk_stream_and_wire_credentials(cloud_device):
     seen = []
+    bodies = []
 
     def handler(request):
         seen.append(request.url.path)
         if request.url.path == "/v1/tasks":
             body = json.loads(request.content)
+            bodies.append(body)
             assert body["outputSchema"] == Output.model_json_schema()
-            assert body["credentials"] == [
-                {"packageName": "com.example", "credentialNames": ["login"]}
-            ]
             return httpx.Response(
                 200, json={"id": "task-1", "status": "queued", "streamUrl": ""}
             )
@@ -758,18 +750,107 @@ def test_real_sdk_stream_and_wire_credentials():
         ) as client:
             result = await CloudAgentOperator(
                 client=client, extensions=[References()]
-            ).do(
-                SimpleNamespace(
-                    device_id="device", info=lambda: SimpleNamespace(backend="cloud")
-                ),
-                "go",
-                output=Output,
-            )
+            ).do(cloud_device, "go", output=Output)
             assert result.output is not None
             assert result.success and result.output.ok
 
     asyncio.run(run())
     assert seen == ["/v1/tasks", "/v1/tasks/task-1/attach", "/v1/tasks/task-1/status"]
+    (body,) = bodies
+    assert body["deviceId"] == "phone"
+    assert body["credentials"] == [
+        {"packageName": "com.example", "credentialNames": ["login"]}
+    ]
+    assert "password" not in json.dumps(body)
+    assert "extensions" not in body
+    assert "credentialIds" not in body
+    assert "resources" not in body
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("source", ["credential", "mixed", "handles", "hook"])
+async def test_selected_resources_rejected_before_io(cloud_device, source):
+    requests = []
+
+    def reject(request):
+        requests.append(request.url.path)
+        return httpx.Response(422, json={"detail": "Unsupported resource"})
+
+    class References(Extension):
+        cloud_native = True
+
+        async def cloud_task_inputs(self):
+            pytest.fail("A mixed request must fail before reading legacy inputs")
+
+    class Selected(Extension):
+        cloud_native = True
+
+        async def cloud_task_resources(self):
+            return [
+                FakeMailbox(id="mail-2"),
+                AsyncPhoneNumber(None, "number-2"),
+                AsyncConnectProxy(None, "proxy-2"),
+            ]
+
+    credential = FakeCredential("com.example", "login", ["password"], id=CREDENTIAL_ID)
+    selections = {
+        "credential": [credential],
+        "mixed": [References(), credential],
+        "handles": [
+            FakeMailbox(id="mail-1"),
+            AsyncPhoneNumber(None, "number-1"),
+            AsyncConnectProxy(None, "proxy-1"),
+        ],
+        "hook": [Selected()],
+    }
+    async with AsyncMobilerun(
+        api_key="offline",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(reject)),
+    ) as client:
+        operator = CloudAgentOperator(client=client, extensions=selections[source])
+        with pytest.raises(OperatorNotSupported, match="selected resources") as error:
+            await operator.do(cloud_device, "go")
+    assert CREDENTIAL_ID not in str(error.value)
+    assert requests == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "grant",
+    [
+        pytest.param(
+            lambda phone: update_wrapper(
+                apply_proxy(AsyncConnectProxy(None, "proxy")),
+                AsyncConnectProxy(None, "proxy"),
+                assigned=(),
+                updated=(),
+            ),
+            id="wrapped-partial",
+        ),
+        pytest.param(lambda phone: phone, id="device"),
+        pytest.param(lambda phone: phone.tap, id="device-method"),
+        pytest.param(lambda phone: FakeMailbox().wait_for_otp, id="mailbox-method"),
+        pytest.param(
+            lambda phone: apply_proxy(AsyncConnectProxy(None, "proxy")),
+            id="apply-proxy",
+        ),
+    ],
+)
+async def test_extension_cannot_turn_local_grants_into_references(
+    grant, cloud_device, monkeypatch
+):
+    class Selected(Extension):
+        cloud_native = True
+
+        async def cloud_task_resources(self):
+            return [grant(cloud_device)]
+
+    execute = AsyncMock()
+    monkeypatch.setattr(TaskResource, "run", execute)
+    operator = CloudAgentOperator(extensions=[Selected()])
+    with pytest.raises(OperatorNotSupported):
+        await operator.do(cloud_device, "go")
+    execute.assert_not_awaited()
 
 
 def test_local_results_have_no_cloud_artifacts():

@@ -28,8 +28,8 @@ async with ScreenRecording(phone, runs_dir=Path("runs")) as rec:
 and after each action; ordinary reads generate no rows. Post-action capture uses an
 unrecorded host timer set by `MOBILERUN_RUN_SETTLE_SECONDS` (`0` disables it).
 Persisted screen guards redact detected password values and credentials supplied
-via `extensions=`, even when `mask=False` leaves the screen files unmasked.
-Supply the same credential providers when replaying the macro.
+via `resources=`, even when `mask=False` leaves the screen files unmasked.
+Supply the same credentials when replaying the macro.
 
 Drive each device from only one task at a time while recording. Core does not
 queue actions; concurrent actions can interleave. Hooks must not call device
@@ -53,12 +53,17 @@ failure, catch core's `ActionHookError` and finalize with `rec.finish("failed")`
 Pass the same extension instances to the recorder and the caller:
 
 ```python
-async with ActionRecording(phone, extensions=[vault]) as rec:
-    await vault.type_secret("login")
+from mobilerun.core.operator import Operator
+
+operator = Operator(extensions=[credential])
+operator.preflight(phone)
+(operation,) = operator.tools()
+async with ActionRecording(phone, extensions=operator.extensions) as rec:
+    await operation.invoke({"id": credential.id, "field": "password"})
     rec.finish("succeeded")
 ```
 
-Authorized `@function` calls, invoked directly or through a tool, produce one
+Authorized `@tool` calls, invoked directly or through a tool, produce one
 `extension_call` row. Nested tool calls and actions on the recorder's phone
 are folded into that row. The recorder keeps literal `False` as a failed
 outcome, not other response payloads. An extension can belong to only one
@@ -77,7 +82,7 @@ children. A nested scope cannot lift an ancestor's veto. `recording_scope(by="ag
 overrides attribution. `rec.collect_steps()` collects committed row indices from
 the current context and children awaited within it.
 
-Screen views and recordings are raw by default. Set `mask=True` on `ScreenProvider` or `ScreenRecording` independently to replace password and held credential values in UI tree text, descriptions and hints with `***` and black out those regions in screenshots. Pass credential providers in `extensions=`.
+Screen views and recordings are raw by default. Set `mask=True` on `ScreenProvider` or `ScreenRecording` independently to replace password and held credential values in UI tree text, descriptions and hints with `***` and black out those regions in screenshots. Pass held credentials in `resources=[credential]`.
 When masking is enabled, screenshots are withheld if the tree is unavailable or a sensitive region has unusable bounds. The tree and screenshot are separate device reads, so other sensitive content can still appear. Raw tap targets (for example `snapshot.element(i).text`) are not masked.
 See [credential masking limits](../credentials/README.md#limits).
 

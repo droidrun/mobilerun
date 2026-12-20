@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 
 import click
-from mobilerun_core import AsyncMobilerun, DiagnosticResult, HitlDenied, LocalDevices
+from mobilerun_core import DiagnosticResult, HitlDenied, LocalSetup
 
 from mobilerun.cli.base import render
 from mobilerun.cli.base.errors import render_error
@@ -46,7 +46,7 @@ class DoctorCommand(click.Command):
 )
 @run_command
 async def doctor(
-    run: AsyncMobilerun,
+    local: LocalSetup,
     serial: str | None,
     debug: bool | None,
     fix: bool,
@@ -67,7 +67,7 @@ async def doctor(
             render.warn("doctor: device checks support Android only; ran local checks")
             serial = None
     try:
-        await run_doctor(run.local, serial, bool(debug), fix=fix)
+        await run_doctor(local, serial, bool(debug), fix=fix)
     except HitlDenied as exc:
         raise click.ClickException(exc.reason or "Portal repair denied.") from exc
     except click.exceptions.Exit:
@@ -89,7 +89,7 @@ def _print_result(result: CheckResult, debug: bool = False) -> None:
 
 
 async def run_doctor(
-    local: LocalDevices,
+    local: LocalSetup,
     device_serial: str | None = None,
     debug: bool = False,
     *,

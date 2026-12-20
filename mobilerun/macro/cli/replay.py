@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable, Sequence
+from contextlib import AsyncExitStack
 from contextvars import ContextVar
 from dataclasses import replace
 from functools import wraps
@@ -9,6 +10,8 @@ from pathlib import Path
 from typing import Any, NotRequired, TypedDict, TypeVar, Unpack, cast
 
 import click
+from mobilerun_core import LocalSetup
+from mobilerun_core.domains import DictCredentials
 
 from mobilerun.cli.base import render
 from mobilerun.cli.base.menu import is_interactive
@@ -20,7 +23,7 @@ from mobilerun.cli.devices.utils.connection.device import connect_device, pick_d
 from mobilerun.cli.devices.utils.targets import classify_target
 from mobilerun.config.loader import ConfigLoader
 from mobilerun.config.settings import get_settings
-from mobilerun.core.credentials import DictCredentials, FileCredentials
+from mobilerun.core.credentials.file import LocalCredentialStore
 from mobilerun.core.extensions import Extension
 from mobilerun.macro import MacroOperator, MacroStep, load_macro, resolve_macro_path
 from mobilerun.macro.builder import _replay_snapshot
@@ -248,7 +251,7 @@ def run_replay(
     device_kind: str | None = None,
     tcp: bool | None = None,
     base_url: str | None = None,
-    extensions: Sequence[Extension] = (),
+    extensions: Sequence[object] | None = None,
     hitl_gate: AsyncHitlGate | None = None,
     **operator_options: object,
 ) -> None:
@@ -296,12 +299,12 @@ def run_replay(
                 )
             return hitl_gate is not None and await hitl_gate(action, args)
 
-        async with open_client(base_url=base_url, hitl_gate=gate) as run:
+        async with open_client(base_url=base_url) as run, AsyncExitStack() as stack:
             if identifier:
                 selected_id, backend = identifier, None
             else:
                 selected = await pick_device(run, kind)
-                selected_id, backend = selected.device_id, selected.backend
+                selected_id, backend = selected.id, selected.backend
             target_kind = classify_target(selected_id)
             android_adb = target_kind != "http" and (
                 backend == "local-android-adb"
@@ -314,33 +317,44 @@ def run_replay(
             ):
                 setup_serial = selected_id
                 try:
-                    await run.local.ensure_portal_ready(
+                    await LocalSetup(hitl_gate=gate).ensure_portal_ready(
                         selected_id, client_version=__version__
                     )
                 finally:
                     setup_serial = None
             device = await connect_device(
-                run, selected_id, "android" if android_adb else kind, settings, backend
+                run,
+                selected_id,
+                "android" if android_adb else kind,
+                settings,
+                backend,
+                gate,
             )
-            supplied = list(extensions)
-            configured = config.credentials
+            stack.push_async_callback(device.aclose)
+            credentials = None
+            use_config = extensions is None or (
+                bool(extensions)
+                and all(isinstance(item, Extension) for item in extensions)
+            )
+            configured = config.credentials if use_config else {}
             if configured.get("enabled"):
-                supplied.append(
-                    FileCredentials(
-                        configured.get(
-                            "file_path", str(get_settings().local_credentials_path)
-                        ),
-                        device=device,
+                credentials = LocalCredentialStore(
+                    configured.get(
+                        "file_path", str(get_settings().local_credentials_path)
                     )
-                )
+                ).credentials()
             elif configured and "enabled" not in configured:
-                supplied.append(DictCredentials(configured, device=device))
+                credentials = DictCredentials(configured)
+            selections = extensions
+            if credentials is not None:
+                configured_logins = [c async for c in credentials.list()]
+                selections = [*(extensions or ()), *configured_logins]
             operator = operator_type(
                 start_from_step=start_from - 1,
                 delay_between_actions=delay,
                 state_timeout=state_timeout,
                 state_threshold=state_threshold,
-                extensions=supplied,
+                extensions=selections,
                 **operator_options,
             )
             return await operator.do(device, str(resolved), max_steps=max_steps)

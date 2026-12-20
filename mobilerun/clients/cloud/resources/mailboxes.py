@@ -8,7 +8,8 @@ from datetime import datetime
 from functools import partial
 from typing import Literal, Unpack, cast
 
-from mobilerun_sdk import AsyncMobilerun, omit
+from mobilerun_sdk import AsyncMobilerun
+from mobilerun_sdk.sdk import AsyncMailboxManager, AsyncMailboxMessageManager
 from mobilerun_sdk.types.mailbox_capacity_response import MailboxCapacityResponse
 from mobilerun_sdk.types.mailbox_create_params import (
     MailboxCreateParams as MailboxCreateParams,
@@ -17,7 +18,7 @@ from mobilerun_sdk.types.mailbox_create_response import MailboxCreateResponse
 from mobilerun_sdk.types.mailbox_delete_response import (
     MailboxDeleteResponse as MailboxDeleteResponse,
 )
-from mobilerun_sdk.types.mailbox_list_response import Item, MailboxListResponse
+from mobilerun_sdk.types.mailbox_list_response import Item
 from mobilerun_sdk.types.mailbox_otp_params import MailboxOtpParams
 from mobilerun_sdk.types.mailbox_otp_response import MailboxOtpResponse
 from mobilerun_sdk.types.mailbox_retrieve_response import MailboxRetrieveResponse
@@ -122,18 +123,11 @@ class Mailboxes(CloudResource):
 
     async def list(self) -> builtins.list[Item]:
         """List every mailbox page."""
-        items, page = [], 1
-        while True:
-            response = await self.list_page(page)
-            items.extend(response.items)
-            if not response.pagination.has_next:
-                return items
-            page += 1
-
-    async def list_page(self, page: int) -> MailboxListResponse:
-        """Read one page without retaining the client across pages."""
         async with self._request("Mailboxes.list") as sdk:
-            return await sdk.mailboxes.list(page=page, page_size=100)
+            return [
+                cast(Item, box.info)
+                async for box in AsyncMailboxManager(sdk).list(page=1, page_size=100)
+            ]
 
     async def retrieve(self, mailbox_id: str) -> MailboxRetrieveResponse:
         """Retrieve a mailbox."""
@@ -175,17 +169,22 @@ class Mailboxes(CloudResource):
         except CloudResourceNotFound:
             return None
 
+    async def wait_for_otp(
+        self, mailbox_id: str, sender: str | None, timeout: float
+    ) -> str:
+        """Wait for a new email code using the SDK mailbox."""
+        from mobilerun.utils.codes import wait_for_otp
+
+        validate_id(mailbox_id, "mailbox_id")
+        async with self._request("Mailboxes.wait_for_otp") as sdk:
+            mailbox = await AsyncMailboxManager(sdk).get(mailbox_id)
+            return await wait_for_otp(mailbox, sender=sender, timeout=timeout)
+
     async def messages(self, mailbox_id: str) -> builtins.list[MessageItem]:
         """List all mailbox message pages."""
         validate_id(mailbox_id, "mailbox_id")
         async with self._request("Mailboxes.messages") as sdk:
-            items: list[MessageItem] = []
-            cursor = None
-            while True:
-                response = await sdk.mailboxes.messages.list(
-                    mailbox_id, cursor=cursor or omit
-                )
-                items.extend(response.items)
-                cursor = response.next_cursor
-                if not cursor:
-                    return items
+            return [
+                cast(MessageItem, message.info)
+                async for message in AsyncMailboxMessageManager(sdk, mailbox_id).list()
+            ]

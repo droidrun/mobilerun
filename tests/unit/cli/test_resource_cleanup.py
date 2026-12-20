@@ -19,11 +19,7 @@ from mobilerun.cli.app import cli
 
 def test_proxy_release_continues_after_failure_and_returns_json_array(monkeypatch):
     cancel = AsyncMock(side_effect=[RuntimeError("secret"), None])
-    monkeypatch.setattr(
-        proxy.CloudFixedProxy,
-        "release",
-        lambda resource, _release=cancel: _release(resource.id),
-    )
+    monkeypatch.setattr(proxy, "release_connect_proxy", cancel)
     result = CliRunner().invoke(
         cli, ["proxy", "release", "one", "two", "--yes", "--json"]
     )
@@ -45,11 +41,7 @@ def test_proxy_release_selects_multiple_and_confirms_once(monkeypatch):
 
     cancel = AsyncMock()
     confirm = AsyncMock(return_value=True)
-    monkeypatch.setattr(
-        proxy.CloudFixedProxy,
-        "release",
-        lambda resource, _release=cancel: _release(resource.id),
-    )
+    monkeypatch.setattr(proxy, "release_connect_proxy", cancel)
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
     argument = proxy.proxy.commands["release"].params[0]
     monkeypatch.setattr(
@@ -75,11 +67,7 @@ def test_proxy_release_empty_selection_aborts(monkeypatch):
     from mobilerun.cli.base.prompts import SelectChoice
 
     cancel = AsyncMock()
-    monkeypatch.setattr(
-        proxy.CloudFixedProxy,
-        "release",
-        lambda resource, _release=cancel: _release(resource.id),
-    )
+    monkeypatch.setattr(proxy, "release_connect_proxy", cancel)
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
     argument = proxy.proxy.commands["release"].params[0]
     monkeypatch.setattr(argument, "choices", lambda ctx: [SelectChoice("one", "one")])
@@ -97,11 +85,7 @@ def test_proxy_release_empty_selection_aborts(monkeypatch):
 )
 def test_click_signal_stops_batch(monkeypatch, signal, code):
     cancel = AsyncMock(side_effect=[signal, None])
-    monkeypatch.setattr(
-        proxy.CloudFixedProxy,
-        "release",
-        lambda resource, _release=cancel: _release(resource.id),
-    )
+    monkeypatch.setattr(proxy, "release_connect_proxy", cancel)
     result = CliRunner().invoke(cli, ["proxy", "release", "one", "two", "--yes"])
     assert result.exit_code == code
     assert cancel.await_count == 1
@@ -109,11 +93,7 @@ def test_click_signal_stops_batch(monkeypatch, signal, code):
 
 def test_duplicate_ids_are_processed_once(monkeypatch):
     cancel = AsyncMock()
-    monkeypatch.setattr(
-        proxy.CloudFixedProxy,
-        "release",
-        lambda resource, _release=cancel: _release(resource.id),
-    )
+    monkeypatch.setattr(proxy, "release_connect_proxy", cancel)
     result = CliRunner().invoke(
         cli, ["proxy", "release", "one", "two", "one", "--yes", "--json"]
     )
@@ -126,7 +106,7 @@ def test_picker_output_does_not_contaminate_json(monkeypatch):
     from mobilerun.cli.base import menu
     from mobilerun.cli.base.prompts import SelectChoice
 
-    monkeypatch.setattr(proxy.CloudFixedProxy, "release", AsyncMock())
+    monkeypatch.setattr(proxy, "release_connect_proxy", AsyncMock())
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
     argument = proxy.proxy.commands["release"].params[0]
     monkeypatch.setattr(argument, "choices", lambda ctx: [SelectChoice("one", "one")])
@@ -164,31 +144,16 @@ def test_batch_commands_process_in_order_with_safe_json(monkeypatch, command):
         calls.append((item_id, kwargs))
         if item_id in ("one", "device-one"):
             raise RuntimeError("private server detail")
-        return (
-            "released"
-            if command in (("number", "release"), ("mailbox", "release"))
-            else NS(data=NS(state="released", status="released"))
-        )
+        return NS(data=NS(state="released", status="released"))
 
     operation = AsyncMock(side_effect=process)
     if command == ("proxy", "release"):
-        monkeypatch.setattr(
-            proxy.CloudFixedProxy,
-            "release",
-            lambda resource, _release=operation: _release(resource.id),
-        )
+        monkeypatch.setattr(proxy, "release_connect_proxy", operation)
     elif command == ("mailbox", "release"):
-        monkeypatch.setattr(
-            mailbox.CloudMailbox,
-            "release",
-            lambda resource, _release=operation: _release(resource.id),
-        )
+        monkeypatch.setattr(mailbox.Mailboxes, "delete", operation)
     elif command == ("number", "release"):
-        monkeypatch.setattr(
-            number.CloudPhoneNumber,
-            "release",
-            lambda resource, _release=operation: _release(resource.id),
-        )
+
+        monkeypatch.setattr(number.Numbers, "delete", operation)
     elif command == ("number", "unbind"):
         client = NS(
             numbers=NS(
@@ -253,13 +218,9 @@ def test_number_release_reports_not_cancellable_per_item(monkeypatch):
     async def release(item):
         if item == "one":
             raise NumberNotCancellable(operation="Release number", status=409)
-        return "released"
+        return NS(data=NS(state="released"))
 
-    monkeypatch.setattr(
-        number.CloudPhoneNumber,
-        "release",
-        lambda resource, _release=release: _release(resource.id),
-    )
+    monkeypatch.setattr(number.Numbers, "delete", staticmethod(release))
     result = CliRunner().invoke(
         cli, ["number", "release", "one", "two", "--yes", "--json"]
     )
@@ -323,11 +284,7 @@ def test_workspace_download_and_rm_alias(monkeypatch):
 
 def test_proxy_release_confirmation_and_json(monkeypatch):
     cancel = AsyncMock()
-    monkeypatch.setattr(
-        proxy.CloudFixedProxy,
-        "release",
-        lambda resource, _release=cancel: _release(resource.id),
-    )
+    monkeypatch.setattr(proxy, "release_connect_proxy", cancel)
     runner = CliRunner()
     assert runner.invoke(proxy.proxy, ["release", "p1"]).exit_code != 0
     cancel.assert_not_awaited()
@@ -337,23 +294,23 @@ def test_proxy_release_confirmation_and_json(monkeypatch):
     cancel.assert_awaited_once()
 
 
+def patch_release(monkeypatch, module):
+    """Make releasing a number or a mailbox succeed with a scheduled cancel."""
+    released = AsyncMock(
+        return_value=NS(data=NS(state="cancel_scheduled", status="cancel_scheduled"))
+    )
+    if module is number:
+        monkeypatch.setattr(module.Numbers, "delete", released)
+    else:
+        monkeypatch.setattr(module.Mailboxes, "delete", released)
+
+
 def test_release_json(monkeypatch):
     for module, group, resource in (
         (number, number.number, "n1"),
         (mailbox, mailbox.mailbox, "m1"),
     ):
-        if module is mailbox:
-            monkeypatch.setattr(
-                mailbox.CloudMailbox,
-                "release",
-                AsyncMock(return_value="cancel_scheduled"),
-            )
-        else:
-            monkeypatch.setattr(
-                module.CloudPhoneNumber,
-                "release",
-                AsyncMock(return_value="cancel_scheduled"),
-            )
+        patch_release(monkeypatch, module)
         result = CliRunner().invoke(group, ["release", resource, "--yes", "--json"])
         assert result.exit_code == 0, result.output
         assert json.loads(result.stdout) == [
@@ -454,18 +411,7 @@ def test_confirmed_number_and_mailbox_release_json_is_clean(monkeypatch):
         (number, number.number),
         (mailbox, mailbox.mailbox),
     ):
-        if module is mailbox:
-            monkeypatch.setattr(
-                mailbox.CloudMailbox,
-                "release",
-                AsyncMock(return_value="cancel_scheduled"),
-            )
-        else:
-            monkeypatch.setattr(
-                module.CloudPhoneNumber,
-                "release",
-                AsyncMock(return_value="cancel_scheduled"),
-            )
+        patch_release(monkeypatch, module)
         result = CliRunner().invoke(group, ["release", "r1", "--json"], input="y\n")
         assert result.exit_code == 0, result.output
         assert json.loads(result.stdout) == [{"id": "r1", "status": "cancel_scheduled"}]

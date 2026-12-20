@@ -1,7 +1,7 @@
 """Install and enable Android Portal using core's approval gate."""
 
 import click
-from mobilerun_core import AsyncMobilerun, HitlDenied
+from mobilerun_core import HitlDenied, LocalSetup
 
 from mobilerun.cli.base import render
 from mobilerun.cli.base.errors import render_error
@@ -32,7 +32,7 @@ from mobilerun.version import __version__
 @click.option("--debug", is_flag=True, help="Enable verbose debug logging")
 @run_command
 async def setup(
-    run: AsyncMobilerun,
+    local: LocalSetup,
     serial: str | None,
     device_option: str | None,
     config: str | None,
@@ -57,7 +57,7 @@ async def setup(
     if adb_missing():
         raise click.ClickException(adb_missing_message())
     if not serial:
-        inventory = await discover_devices(run=run, cloud=False)
+        inventory = await discover_devices(cloud=False)
         devices = [
             item
             for item in inventory
@@ -72,15 +72,12 @@ async def setup(
                 "Phone found but not authorized: accept the USB debugging prompt on the phone."
             )
         if is_interactive() and len(devices) == 1:
-            serial = devices[0].device_id
+            serial = devices[0].id
             click.echo(f"Using {display_label(serial)}", err=True)
         elif is_interactive() and devices:
             serial = await select_prompt_async(
                 "Select a device",
-                [
-                    SelectChoice(item.device_id, display_label(item.device_id))
-                    for item in devices
-                ],
+                [SelectChoice(item.id, display_label(item.id)) for item in devices],
             )
             if serial is None:
                 raise click.exceptions.Exit(0)
@@ -96,7 +93,7 @@ async def setup(
             "Cloud phones don't need setup."
         )
     try:
-        result = await run.local.setup_portal(
+        result = await local.setup_portal(
             serial,
             client_version=__version__,
             apk_path=path,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import re
+import warnings
 from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import wraps
@@ -71,13 +72,11 @@ def bind_atomic(
 
 
 @overload
-def function(
-    fn: Callable[P, Awaitable[R]], /
-) -> Callable[P, Coroutine[Any, Any, R]]: ...
+def tool(fn: Callable[P, Awaitable[R]], /) -> Callable[P, Coroutine[Any, Any, R]]: ...
 
 
 @overload
-def function(
+def tool(
     *,
     name: str | None = None,
     description: str | None = None,
@@ -85,7 +84,7 @@ def function(
 ) -> Callable[[Callable[P, Awaitable[R]]], Callable[P, Coroutine[Any, Any, R]]]: ...
 
 
-def function(
+def tool(
     fn: Callable[P, Awaitable[R]] | None = None,
     /,
     *,
@@ -121,6 +120,7 @@ def function(
             )
             label = declaration.name
             recorder = None
+            recording_name = None
             arguments: Mapping[str, object] | None = None
             if isinstance(receiver, Extension):
                 label = f"{receiver.name}.{declaration.name}"
@@ -130,7 +130,7 @@ def function(
                 if tool_input is not None and tool_input[0] == MethodType(
                     guarded, receiver
                 ):
-                    arguments = tool_input[1]
+                    recording_name, arguments = tool_input[1:]
                     # The input belongs only to this dispatch, not to calls it spawns.
                     tool_input_context.set(None)
             if recorder is not None:
@@ -152,7 +152,9 @@ def function(
                         pass
                 method_failed = False
                 try:
-                    async with recorder.record_extension(label, arguments) as outcome:
+                    async with recorder.record_extension(
+                        recording_name or label, arguments
+                    ) as outcome:
                         try:
                             result = await method(*args, **kwargs)
                         except Exception:
@@ -180,3 +182,40 @@ def function(
         return guarded
 
     return decorate if fn is None else decorate(fn)
+
+
+@overload
+def function(
+    fn: Callable[P, Awaitable[R]], /
+) -> Callable[P, Coroutine[Any, Any, R]]: ...
+
+
+@overload
+def function(
+    *,
+    name: str | None = None,
+    description: str | None = None,
+    to_atomic: AtomicFactory | None = None,
+) -> Callable[[Callable[P, Awaitable[R]]], Callable[P, Coroutine[Any, Any, R]]]: ...
+
+
+def function(
+    fn: Callable[P, Awaitable[R]] | None = None,
+    /,
+    *,
+    name: str | None = None,
+    description: str | None = None,
+    to_atomic: AtomicFactory | None = None,
+) -> (
+    Callable[P, Coroutine[Any, Any, R]]
+    | Callable[[Callable[P, Awaitable[R]]], Callable[P, Coroutine[Any, Any, R]]]
+):
+    """Deprecated alias of ``tool``."""
+    warnings.warn(
+        "use @tool; @function is removed in mobilerun 2.0",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    if fn is None:
+        return tool(name=name, description=description, to_atomic=to_atomic)
+    return tool(fn)

@@ -10,13 +10,19 @@ from typing import TypeVar, cast
 
 import httpx
 import pytest
-from mobilerun_core import ActionEvent, AsyncDevice
+from mobilerun_core import ActionEvent, Device
+from mobilerun_core.domains import (
+    DictCredentials,
+    FileCredentials,
+    NotCloudResolvable,
+    list_credentials,
+)
+from mobilerun_core.testing import FakeCredential, FakeMailbox
 from mobilerun_sdk import AsyncMobilerun, NotFoundError, UnprocessableEntityError
 from pydantic import BaseModel
 
 from mobilerun.clients.cloud.resources.tasks import Tasks as TaskResource
-from mobilerun.core.credentials import CloudCredentials, DictCredentials
-from mobilerun.core.extensions import Extension, function
+from mobilerun.core.extensions import Extension, tool
 from mobilerun.core.operator import Operator
 from mobilerun.core.operator.cloud import CloudAgentOperator
 from mobilerun.errors import (
@@ -283,17 +289,15 @@ class InputOperator(Operator):
     ) -> None:
         super().__init__(extensions=extensions)
         self.task = task
-        self.checked: list[AsyncDevice] = []
-        self.executed: list[
-            tuple[AsyncDevice, str, object, int | None, float | None]
-        ] = []
+        self.checked: list[Device] = []
+        self.executed: list[tuple[Device, str, object, int | None, float | None]] = []
 
-    def check(self, device: AsyncDevice) -> None:
+    def check(self, device: Device) -> None:
         self.checked.append(device)
 
     async def _execute(
         self,
-        device: AsyncDevice,
+        device: Device,
         instruction: str,
         *,
         output: type[T] | None = None,
@@ -319,10 +323,10 @@ async def test_do_rejects_vault_bound_to_a_different_handle() -> None:
     class SecretOperator(Operator):
         async def _execute(self, device, instruction, **kwargs):
             tool = next(
-                tool for tool in self.tools() if tool.name == "vault.type_secret_login"
+                tool for tool in self.tools() if tool.name == "credential_type_field"
             )
-            await tool.invoke({})
-            return ExecutionResult(success=True, device="AsyncDevice")
+            await tool.invoke({"id": "/login", "field": "password"})
+            return ExecutionResult(success=True, device="Device")
 
     async with (
         fake_device(driver=driver) as first,
@@ -330,8 +334,9 @@ async def test_do_rejects_vault_bound_to_a_different_handle() -> None:
         first.use_action_hooks(after=record),
     ):
         assert first.device_id == second.device_id
-        vault = DictCredentials({"login": "synthetic-password"}, device=first)
-        operator = SecretOperator(extensions=[vault])
+        vault = DictCredentials({"login": "synthetic-password"})
+        operator = SecretOperator(extensions=[await vault.get("/login")])
+        operator.preflight(first)
         with pytest.raises(ExtensionBindError, match="different device"):
             await operator.do(second, "enter credential")
     assert typed == []
@@ -343,7 +348,7 @@ async def test_do_rejects_missing_verb_before_check_or_execution() -> None:
     class ClipboardExtension(Extension):
         requires = frozenset({"get_clipboard"})
 
-    task = ExecutionResult[ExpectationVerdict](success=True, device="AsyncDevice")
+    task = ExecutionResult[ExpectationVerdict](success=True, device="Device")
     operator = InputOperator(task, extensions=[ClipboardExtension()])
     async with fake_device() as phone:
         with pytest.raises(ExtensionBindError, match="get_clipboard"):
@@ -365,18 +370,22 @@ def test_unbound_vault_preflight_does_not_require_typing() -> None:
     phone = fake_device(driver=FakeDriver(supported=()))
     assert not phone.supports("type_secret")
     vault = DictCredentials({"login": "synthetic-password"})
-    Operator(extensions=[vault]).preflight(phone)
-    assert vault.device is None
+    operator = Operator(extensions=[])
+    operator.preflight(phone)
+    assert not operator.tools() and not hasattr(vault, "device")
+    selected = Operator(extensions=[asyncio.run(vault.get("/login"))])
+    with pytest.raises(ExtensionBindError, match="type_secret"):
+        selected.preflight(phone)
 
 
 @pytest.mark.anyio
 async def test_do_keeps_device_identity_and_core_hooks() -> None:
     driver = FakeDriver()
-    task = ExecutionResult[ExpectationVerdict](success=True, device="AsyncDevice")
+    task = ExecutionResult[ExpectationVerdict](success=True, device="Device")
     operator = InputOperator(task)
-    recorded: list[tuple[AsyncDevice, str]] = []
+    recorded: list[tuple[Device, str]] = []
 
-    async def record(device: AsyncDevice, event: ActionEvent) -> None:
+    async def record(device: Device, event: ActionEvent) -> None:
         recorded.append((device, event.action.name))
 
     async with fake_device(driver=driver) as phone:
@@ -403,7 +412,7 @@ async def test_expect_requests_structured_verdict(passed: bool) -> None:
     task = ExecutionResult[ExpectationVerdict](
         success=True,
         output=ExpectationVerdict(passed=passed, reason="evidence"),
-        device="AsyncDevice",
+        device="Device",
     )
     operator = InputOperator(task)
     async with fake_device() as phone:
@@ -433,7 +442,7 @@ async def test_expect_without_verdict_is_inconclusive(
     success: bool, answer: str
 ) -> None:
     task = ExecutionResult[ExpectationVerdict](
-        success=success, answer=answer, device="AsyncDevice"
+        success=success, answer=answer, device="Device"
     )
     async with fake_device() as phone:
         with pytest.raises(ExpectationInconclusive) as caught:
@@ -460,14 +469,15 @@ class NativeExtension(Extension):
     async def on_close(self) -> None:
         pytest.fail("operator must not close borrowed extensions")
 
-    @function(to_atomic=lambda _: pytest.fail("cloud must not expand tools"))
+    @tool(to_atomic=lambda _: pytest.fail("cloud must not expand tools"))
     async def local_tool(self) -> None:
         pytest.fail("cloud must not invoke local tools")
 
 
 @pytest.fixture
-def cloud_phone(monkeypatch: pytest.MonkeyPatch) -> AsyncDevice:
+def cloud_phone(monkeypatch: pytest.MonkeyPatch) -> Device:
     phone = fake_device(driver=FakeDriver(device_id="cloud-phone"))
+    monkeypatch.setattr(phone, "cloud_resolvable", True)
     metadata = replace(phone.info(), backend="cloud")
     monkeypatch.setattr(phone, "info", lambda: metadata)
     return phone
@@ -475,12 +485,12 @@ def cloud_phone(monkeypatch: pytest.MonkeyPatch) -> AsyncDevice:
 
 @pytest.mark.anyio
 async def test_cloud_do_rejects_pairing_from_cloud_native_override(
-    cloud_phone: AsyncDevice,
+    cloud_phone: Device,
 ) -> None:
     bound_phone = fake_device()
 
     class BoundExtension(NativeExtension):
-        def check_bind(self, device: AsyncDevice, *, native: bool = True) -> None:
+        def check_bind(self, device: Device, *, native: bool = True) -> None:
             super().check_bind(device, native=native)
             if device is not bound_phone:
                 raise ExtensionBindError("extension is bound to another handle")
@@ -501,35 +511,37 @@ async def test_cloud_do_rejects_pairing_from_cloud_native_override(
 @pytest.mark.anyio
 @pytest.mark.parametrize("binding", ["unbound", "same", "different", "closed"])
 async def test_cloud_vault_preflight_ignores_only_native_verbs(
-    monkeypatch: pytest.MonkeyPatch, cloud_phone: AsyncDevice, binding: str
+    monkeypatch: pytest.MonkeyPatch, cloud_phone: Device, binding: str
 ) -> None:
     def supports(verb: str) -> bool:
         return False
 
     monkeypatch.setattr(cloud_phone, "supports", supports)
     target = {"same": cloud_phone, "different": fake_device()}.get(binding)
-    vault = CloudCredentials("com.example", client=SimpleNamespace(), device=target)
+    vault = Extension(name="vault")
+    vault.cloud_native = True
     operator = CloudAgentOperator(
-        client=cast(AsyncMobilerun, object()), extensions=[vault]
+        client=cast(AsyncMobilerun, object()),
+        extensions=[vault, FakeCredential("app", "work", ["password"])],
     )
-    try:
-        if binding == "closed":
-            await vault.close()
-            with pytest.raises(ExtensionClosed):
-                operator.preflight(cloud_phone)
-        elif binding == "different":
-            with pytest.raises(ExtensionBindError, match="different device"):
-                operator.preflight(cloud_phone)
-        else:
-            operator.preflight(cloud_phone)
-        assert vault.device is target
-    finally:
+    if target is not None:
+        operator._bind_resources(target)
+    if binding == "closed":
         await vault.close()
+        with pytest.raises(ExtensionClosed):
+            operator.preflight(cloud_phone)
+    elif binding == "different":
+        with pytest.raises(ExtensionBindError, match="different device"):
+            operator.preflight(cloud_phone)
+    else:
+        operator.preflight(cloud_phone)
+        assert operator._bound_device() is cloud_phone
 
 
 @pytest.mark.anyio
-async def test_cloud_do_submits_only_explicit_reference_inputs(
-    cloud_phone: AsyncDevice,
+@pytest.mark.filterwarnings("error::DeprecationWarning")
+async def test_cloud_do_submits_reference_inputs_without_deprecation(
+    cloud_phone: Device,
 ) -> None:
     submissions = []
     started: list[str] = []
@@ -568,12 +580,6 @@ async def test_cloud_do_submits_only_explicit_reference_inputs(
     result = await operator.do(
         cloud_phone, "instruction", output=ExampleOutput, max_steps=6, timeout=1
     )
-    assert (result.task_id, result.success, result.output, result.device) == (
-        "task-x",
-        True,
-        ExampleOutput(ok=True),
-        "AsyncDevice",
-    )
     assert started == ["task-x"]
     assert (first.reads, second.reads) == (1, 1)
     assert submissions == [
@@ -588,11 +594,175 @@ async def test_cloud_do_submits_only_explicit_reference_inputs(
             ],
         }
     ]
+    assert (result.task_id, result.success, result.output, result.device) == (
+        "task-x",
+        True,
+        ExampleOutput(ok=True),
+        type(cloud_phone).__name__,
+    )
+
+
+class RecordingTasks(StreamedTasks):
+    def __init__(self) -> None:
+        self.submissions: list[dict] = []
+
+    async def run(self, **kwargs):
+        self.submissions.append(kwargs)
+        return SimpleNamespace(id="task-x")
+
+    async def get_status(self, task_id):
+        return SimpleNamespace(
+            status="completed",
+            terminal=True,
+            succeeded=True,
+            message="done",
+            output=None,
+            steps=1,
+        )
+
+
+@pytest.mark.anyio
+async def test_cloud_do_rejects_mixed_resource_sources_before_submission(
+    cloud_phone: Device,
+) -> None:
+    tasks = RecordingTasks()
+    work = FakeCredential("app", "work", ["password"], id="shared")
+    mailbox = FakeMailbox("a@b.c", id="shared")
+
+    class Selected(Extension):
+        cloud_native = True
+
+        async def cloud_task_resources(self):
+            return [work, FakeMailbox("other@b.c", id="other"), mailbox]
+
+    operator = CloudAgentOperator(
+        client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
+        extensions=[work, Selected(), mailbox],
+    )
+    with pytest.raises(OperatorNotSupported, match="selected resources"):
+        await operator.do(cloud_phone, "instruction", timeout=1)
+    assert tasks.submissions == []
+
+
+@pytest.mark.anyio
+async def test_cloud_do_rejects_all_thirty_three_selected_rows_before_submission(
+    monkeypatch: pytest.MonkeyPatch, cloud_phone: Device
+) -> None:
+    from uuid import UUID
+
+    ids = [str(UUID(int=n + 1)) for n in range(33)]
+    requests = []
+
+    def page(request):
+        requests.append(dict(request.url.params))
+        number = int(request.url.params["page"])
+        rows = [
+            {
+                "id": uid,
+                "packageName": f"com.app{n}",
+                "credentialName": "login",
+                "fields": [{"fieldType": "password", "value": "value-canary"}],
+            }
+            for n, uid in enumerate(ids)
+        ]
+        return httpx.Response(
+            200,
+            json={
+                "items": rows[(number - 1) * 20 : number * 20],
+                "pagination": {
+                    "page": number,
+                    "hasNext": number == 1,
+                    "hasPrev": number > 1,
+                    "pages": 2,
+                    "total": 33,
+                    "pageSize": 20,
+                },
+            },
+        )
+
+    async with AsyncMobilerun(
+        api_key="offline",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(page)),
+    ) as sdk:
+        selected = [row async for row in list_credentials(sdk)]
+    assert requests == [{"page": str(i), "values": "false"} for i in (1, 2)]
+    tasks = RecordingTasks()
+    operator = CloudAgentOperator(
+        client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
+        extensions=selected,
+    )
+    (tool,) = operator.tools()
+    assert tool.name == "credential_type_field"
+    assert tool.input_schema["properties"]["id"]["enum"] == ids
+    assert "value-canary" not in repr(await operator.context())
+    with pytest.raises(OperatorNotSupported, match="selected resources"):
+        await operator.do(cloud_phone, "instruction", timeout=1)
+    assert tasks.submissions == []
+
+
+@pytest.mark.anyio
+async def test_cloud_do_rejects_local_credentials_before_any_request(
+    monkeypatch: pytest.MonkeyPatch, cloud_phone: Device, tmp_path
+) -> None:
+    path = tmp_path / "credentials.yaml"
+    path.write_text("app:\n  work:\n    password: file-canary\n")
+    path.chmod(0o600)
+    tasks = RecordingTasks()
+    local = await FileCredentials(path).get("app/work")
+
+    operator = CloudAgentOperator(
+        client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
+        extensions=[local],
+    )
+    with pytest.raises(OperatorNotSupported, match="non-cloud-native"):
+        await operator.do(cloud_phone, "instruction", timeout=1)
+    assert tasks.submissions == []
+
+
+@pytest.mark.anyio
+async def test_cloud_do_resolves_refs_before_any_request_for_forced_local(
+    monkeypatch: pytest.MonkeyPatch, cloud_phone: Device, tmp_path
+) -> None:
+    path = tmp_path / "credentials.yaml"
+    path.write_text("app:\n  work:\n    password: file-canary\n")
+    path.chmod(0o600)
+    tasks = RecordingTasks()
+
+    class Forced(Extension):
+        async def cloud_task_resources(self):
+            return [await FileCredentials(path).get("app/work")]
+
+    extension = Forced()
+    extension.cloud_native = True
+    operator = CloudAgentOperator(
+        client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
+        extensions=[extension],
+    )
+    with pytest.raises(NotCloudResolvable) as caught:
+        await operator.do(cloud_phone, "instruction", timeout=1)
+    assert tasks.submissions == []
+    assert "file-canary" not in str(caught.value)
+
+
+@pytest.mark.anyio
+async def test_cloud_do_without_resources_sends_neither_ids_nor_references(
+    cloud_phone: Device,
+) -> None:
+    class Plain(Extension):
+        cloud_native = True
+
+    tasks = RecordingTasks()
+    operator = CloudAgentOperator(
+        client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
+        extensions=[Plain(name="plain")],
+    )
+    await operator.do(cloud_phone, "instruction", timeout=1)
+    assert tasks.submissions == [{"device_id": "cloud-phone", "task": "instruction"}]
 
 
 @pytest.mark.anyio
 async def test_cloud_rejects_local_target_or_extensions_before_reading_inputs(
-    cloud_phone: AsyncDevice,
+    cloud_phone: Device,
 ) -> None:
     native = NativeExtension("native", ())
     client = cast(AsyncMobilerun, object())

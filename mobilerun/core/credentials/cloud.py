@@ -1,208 +1,121 @@
-"""One package in a Mobilerun Cloud vault."""
+"""Cloud vault extension using metadata and protected Core input."""
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Iterable, Mapping
-from typing import Self
+from collections.abc import Iterable, Mapping
+from http import HTTPStatus
 
-from mobilerun_core import AsyncDevice, Secret
+from mobilerun_core import CloudLifecycleError, Device, Secret
+from mobilerun_core.domains import Credential as CoreCredential
+from mobilerun_core.domains import list_credentials
 
 from mobilerun.clients.cloud.resources.secrets import Vault
-from mobilerun.clients.cloud.transport.client import (
-    AsyncMobilerun,
-    cloud_client,
-    use_cloud_client,
-)
-from mobilerun.core.credentials.base import CredentialProvider
-from mobilerun.errors.cloud import CloudConflict, CloudResourceNotFound
-from mobilerun.errors.credentials import CredentialFieldNotFound
+from mobilerun.clients.cloud.transport.client import cloud_client
+from mobilerun.core.credentials.dict import DictCredentials
+from mobilerun.errors.cloud import CloudConflict
 from mobilerun.models.cloud_task import CloudCredentialReference, CloudTaskInputs
-from mobilerun.models.credentials import Credential, CredentialMetadata, VaultEntry
-from mobilerun.utils.cloud.errors import account_call as _account_call
-from mobilerun.utils.cloud.errors import resource_recovery
-from mobilerun.utils.validation import validate_id
+from mobilerun.models.credentials import Credential, CredentialMetadata
 
 
-class CloudCredentials(CredentialProvider):
-    """List and type credentials from one vault package."""
+class CloudCredentials(DictCredentials):
+    """List names and field types. Only Core may read a value for input."""
 
-    is_cloud = True
     cloud_native = True
 
     def __init__(
         self,
-        package: str,
+        api_key: str | None = None,
+        base_url: str | None = None,
         *,
-        client: AsyncMobilerun | None = None,
-        device: AsyncDevice | None = None,
+        device: Device | None = None,
         name: str | None = None,
     ) -> None:
-        validate_id(package, "package")
-        super().__init__(device=device, name=name)
-        self._package = package
-        self._client = client if client is not None else cloud_client()
-        self._owns_client = client is None
+        super().__init__({}, device=device, name=name)
+        self._client = cloud_client(api_key, base_url)
         self._vault = Vault(client=self._client)
-        self._entries: list[VaultEntry] | None = None
         self._lock = asyncio.Lock()
-
-    @property
-    def package(self) -> str:
-        """The only vault package this provider can access."""
-        return self._package
-
-    async def _read_package(self, package: str | None = None) -> list[VaultEntry]:
-        if package is not None and package != self.package:
-            raise CredentialFieldNotFound("Credential package not found")
-        async with self._lock:
-            if self._entries is None:
-                try:
-                    entries = await self._vault.list_package(self.package)
-                except CloudResourceNotFound:
-                    entries = []
-                self._entries = entries
-            return self._entries
-
-    async def _list_credentials(self, package: str | None = None) -> list[Credential]:
-        return [
-            Credential(
-                self.package,
-                row.credential_name,
-                {field.field_type: field.value for field in row.fields},
-            )
-            for row in await self._read_package(package)
-        ]
-
-    async def _credential_metadata(
-        self, package: str | None = None
-    ) -> list[CredentialMetadata]:
-        return [
-            row.metadata(package=self.package)
-            for row in await self._read_package(package)
-        ]
+        self._known: set[tuple[str, str]] = set()
 
     def _known_entries(self) -> Iterable[tuple[str, str | None]]:
-        return ((row.credential_name, self.package) for row in self._entries or ())
+        return self._known
 
-    def secrets(self) -> tuple[Secret, ...]:
-        """Return the values fetched from this package for screen masking."""
-        values: list[Secret] = []
-        for row in self._entries or ():
-            for field in row.fields:
-                if isinstance(field.value, Secret) and field.value not in values:
-                    values.append(field.value)
-        return tuple(values)
+    async def _entries(
+        self, package: str | None, *, create: bool = False
+    ) -> list[tuple[CredentialMetadata, Credential | CoreCredential]]:
+        entries: list[tuple[CredentialMetadata, Credential | CoreCredential]] = []
+        try:
+            async for handle in list_credentials(self._client, package_name=package):
+                info = handle.info
+                if info is None or not hasattr(info, "fields"):
+                    raise ValueError("Missing credential metadata")
+                meta: CredentialMetadata = {
+                    "name": handle.id,
+                    "package": handle.package_name,
+                    "fields": [field.field_type for field in info.fields],
+                }
+                if handle.source == "onepassword":
+                    meta["source"] = "1password"
+                entries.append((meta, handle))
+        except CloudLifecycleError as error:
+            if package is None or error.status_code != HTTPStatus.NOT_FOUND:
+                raise
+            if create:
+                try:
+                    await self._vault.create_package(package)
+                except CloudConflict:
+                    pass
+        if package is None:
+            self._known.clear()
+        else:
+            self._known = {pair for pair in self._known if pair[1] != package}
+        self._known.update(
+            (m["name"], m["package"]) for m, _ in entries if m["package"] is not None
+        )
+        return entries
 
     async def cloud_task_inputs(self) -> CloudTaskInputs:
-        """Refer to credentials in this package without exposing values."""
         return CloudTaskInputs(
             tuple(
-                CloudCredentialReference(self.package, row.credential_name)
-                for row in await self._read_package()
+                CloudCredentialReference(meta["package"], meta["name"])
+                for meta in await self._credential_metadata()
+                if meta["package"] is not None
             )
         )
 
-    async def on_close(self) -> None:
-        if self._owns_client:
-            await self._client.close()
-
-    @classmethod
-    async def list(
-        cls, package: str | None = None, *, client: AsyncMobilerun | None = None
-    ) -> AsyncIterator[CredentialMetadata]:
-        """Yield metadata for all pages of the vault or for one package."""
-        vault = Vault(client=client)
-        try:
-            rows = await _account_call(
-                vault.list() if package is None else vault.list_package(package)
-            )
-        except CloudResourceNotFound:
-            if package is None:
-                raise
-            return
-        for row in rows:
-            yield row.metadata(package=package)
-
-    @classmethod
-    async def get(
-        cls, package: str, credential_name: str, *, client: AsyncMobilerun | None = None
-    ) -> CredentialMetadata:
-        """Return metadata for one credential in a vault package."""
-        rows = await _account_call(Vault(client=client).list_package(package))
-        for row in rows:
-            if row.credential_name == credential_name:
-                return row.metadata(package=package)
-        raise CloudResourceNotFound(operation="Retrieve credential", status=404)
-
-    @classmethod
-    async def included_available(
-        cls, *, client: AsyncMobilerun | None = None
-    ) -> int | None:
-        """Return None: the vault has no plan quota or capacity endpoint (unlimited)."""
-        return None
-
-    @classmethod
-    async def create(
-        cls,
-        package: str,
-        credential_name: str,
-        fields: Mapping[str, str | Secret],
-        *,
-        client: AsyncMobilerun | None = None,
-        device: AsyncDevice | None = None,
-        name: str | None = None,
-    ) -> Self:
-        """Save credential fields and return a provider bound to the vault package."""
-        Vault.validate_fields(package, credential_name, fields)
-        resource_id: str | None = None
-        with resource_recovery("credential", lambda: resource_id):
-            async with use_cloud_client(client, None, None) as sdk:
-                vault = Vault(client=sdk)
-                try:
-                    items = await _account_call(vault.list_package(package))
-                except CloudResourceNotFound:
-                    try:
-                        await _account_call(vault.create_package(package))
-                    except CloudConflict:
-                        pass
-                    items = []
-                existing = next(
-                    (item for item in items if item.credential_name == credential_name),
-                    None,
+    async def save(
+        self, package: str, name: str, fields: Mapping[str, str | Secret]
+    ) -> None:
+        self._vault.validate_fields(package, name, fields)
+        async with self._lock:
+            entries = await self._entries(package, create=True)
+            matches = [meta for meta, _ in entries if meta["name"] == name]
+            if len(matches) > 1:
+                raise ValueError("Ambiguous credential")
+            if not matches:
+                await self._vault.save(package, name, fields)
+                return
+            for field, value in fields.items():
+                write = (
+                    self._vault.update
+                    if field in matches[0]["fields"]
+                    else self._vault.create_field
                 )
-                if existing is None:
-                    await _account_call(vault.save(package, credential_name, fields))
-                resource_id = f"{package}/{credential_name}"
-                if existing is not None:
-                    existing_fields = {item.field_type for item in existing.fields}
-                    for field, value in fields.items():
-                        operation = (
-                            vault.update
-                            if field in existing_fields
-                            else vault.create_field
-                        )
-                        await _account_call(
-                            operation(package, credential_name, field, value)
-                        )
-            return cls(package, client=client, device=device, name=name)
+                await write(package, name, field, value)
 
     async def update(
-        self, credential_name: str, field: str, value: str | Secret
+        self, package: str, name: str, field: str, value: str | Secret
     ) -> None:
-        """Update a field in this provider's package."""
         async with self._lock:
-            self._entries = None
-            await _account_call(
-                self._vault.update(self.package, credential_name, field, value)
-            )
+            await self._vault.update(package, name, field, value)
 
-    async def delete(self, credential_name: str, field: str | None = None) -> None:
-        """Delete a credential or field in this provider's package."""
+    async def delete(self, package: str, name: str, field: str | None = None) -> None:
         async with self._lock:
-            self._entries = None
-            await _account_call(
-                self._vault.delete(self.package, credential_name)
-                if field is None
-                else self._vault.delete_field(self.package, credential_name, field)
-            )
+            if field is None:
+                await self._vault.delete(package, name)
+                self._known.discard((name, package))
+            else:
+                await self._vault.delete_field(package, name, field)
+
+    async def on_close(self) -> None:
+        await self._client.close()

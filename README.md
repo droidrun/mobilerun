@@ -229,16 +229,28 @@ mobilerun device screen ui DEVICE
 > [!NOTE]
 > Recordings, macros, credentials, and masking use the async API. The examples below use top-level `await`: run them in a notebook or with `python -m asyncio`. For fragments that use `phone`, keep an async connection open with `async with`, as shown below under hosted resources.
 
+### Upgrading from 1.0
+
+This development version requires Core 3. Check your add-ons and dependency pins before upgrading.
+Programs importing `AsyncMobilerun` or `AsyncDevice` from `mobilerun_core` still need Core 2.
+The recording example below shows how to open a cloud phone with Core 3.
+Cloud and macro results keep the device class name in `ExecutionResult.device`.
+Core 3 may use different class names for the same device. Read `phone.id` for the actual identifier.
+Functions bindings are [optional](#functions).
+
+When a cloud resource accepts `client=`, the supplied SDK client selects the account and endpoint.
+Passing `api_key=` or `base_url=` alongside it emits a `DeprecationWarning`, even for empty strings.
+Omit those overrides and close the client yourself when finished.
+
 ### Recordings
 
 Record device actions once to build a reusable [macro](#macros). The recorder captures actions made through the connected `phone` handle:
 
 ```python
-from mobilerun_core import AsyncMobilerun
+from mobilerun_core.domains import CloudDevices
 from mobilerun.core.runs import ScreenRecording
 
-async with AsyncMobilerun() as run:
-    phone = await run.connect("DEVICE")
+async with CloudDevices() as devices, await devices.get("DEVICE") as phone:
     async with ScreenRecording(phone) as recorded:
         await phone.start_app("com.android.settings")  # Android
         recorded.finish("succeeded")
@@ -267,27 +279,48 @@ Review recorded actions before replaying or sharing. See [macros](mobilerun/macr
 
 ### Credentials
 
-Store a login in a [private `credentials.yaml`](mobilerun/core/credentials/README.md), focus the password field, then type it by name. With core 2.0, `type_secret` requires an Android Portal backend; it is not supported on every phone:
-
-```python
-from mobilerun.core.credentials import FileCredentials
-
-vault = FileCredentials("credentials.yaml", device=phone)
-await vault.type_secret("login")
-```
-
-For app logins, use `FileCredentials` for a private local YAML/JSON file (`chmod 600` on POSIX), or `EnvCredentials` for environment variables prefixed `MOBILERUN_SECRET_`. Use [CloudCredentials](#credential-vault) for hosted agent tasks: they receive vault references, not local file or environment values. These app credentials are separate from proxy authentication.
-
-### Masking
-
-Pass the vault to a screen view or a recording and set `mask=True`. Saved secrets and password fields are replaced in the screen text and blacked out in screenshots:
+With a [private credentials file](mobilerun/core/credentials/README.md), focus the password
+field in the intended app. The 1.0 vault supports lookup by name and masked capture.
 
 ```python
 from mobilerun.core.credentials import FileCredentials
 from mobilerun.core.screen import ScreenProvider
 
 vault = FileCredentials("credentials.yaml", device=phone)
+await vault.type_secret("login")
 screen = ScreenProvider(phone, extensions=[vault], mask=True)
+snapshot = await screen.observe(screenshot=True)
+```
+
+To select one login by its full ID, use the Core collection instead.
+Core 3 applies stricter checks to the 1.0 vault as well. Both examples require a known
+foreground app and a focused editable field. For a package-scoped local credential,
+the foreground app must match its package. If a check fails, Core refuses to type.
+
+```python
+from mobilerun_core.domains import FileCredentials, type_credential
+
+login = await FileCredentials("credentials.yaml").get("com.example.shop/login")
+await type_credential(phone, login, "password")
+```
+
+Keep local YAML or JSON files private (`chmod 600` on POSIX). For hosted agents,
+see [credential vault](#credential-vault).
+
+### Masking
+
+Framework vaults mask values they already hold. Pass them in `extensions=`.
+For individual Core credentials, use `resources=` as shown below. Masked capture
+rejects Core file handles and the framework's `CloudCredentials` before observation.
+Core keeps cloud values private, so the framework cannot find them in ordinary text fields.
+Individual Core cloud handles rely on password-field detection alone.
+
+```python
+from mobilerun_core.domains import EnvCredentials
+from mobilerun.core.screen import ScreenProvider
+
+login = await EnvCredentials().get("/login")
+screen = ScreenProvider(phone, resources=[login], mask=True)
 snapshot = await screen.observe(screenshot=True)
 ```
 
@@ -296,10 +329,9 @@ Masking is opt-in and has [limits](mobilerun/core/credentials/README.md#limits);
 The local agent add-on does not need a Mobilerun Cloud account. Hosted tasks and cloud resources do. Included allowances are used first; paid rentals require checkout and usage may incur permitted overage. Python fragments that use `phone` assume a connected async phone. Run the fragments inside an async context to close the handle even on errors:
 
 ```python
-from mobilerun_core import AsyncMobilerun
+from mobilerun_core.domains import CloudDevices
 
-async with AsyncMobilerun() as run:
-    phone = await run.connect("DEVICE_ID")
+async with CloudDevices() as devices, await devices.get("DEVICE_ID") as phone:
     # Run async phone examples here.
 ```
 
@@ -342,27 +374,23 @@ mobilerun number release NUMBER_ID  # only a number created for this example
 ```
 
 ```python
-from mobilerun.core.phone_number import CloudPhoneNumber
+from mobilerun_sdk import AsyncMobilerun, AsyncPhoneNumberManager
+from mobilerun.core.phone_number import wait_for_code
 
-number = await CloudPhoneNumber.create("US", billing_preference="included_only")
-try:
-    async with number:
-        print(number.phone_number)
-        code = await number.wait_for_code()
-finally:
-    await number.release()
+async with AsyncMobilerun() as client:
+    number = await AsyncPhoneNumberManager(client).get("NUMBER_ID")
+    code = await wait_for_code(number)
+# The number stays; release it with `mobilerun number release NUMBER_ID`.
 ```
 
-| Option | Python / CLI | What it does |
+| Option | CLI | What it does |
 | --- | --- | --- |
-| Included first | `billing_preference="included"` / `--plan included` | Uses included quota, then rents. |
-| Included only | `billing_preference="included_only"` / `--plan included_only` | Uses included quota; never rents. |
-| Rent | `billing_preference="rent"` / `--plan rent` | Always rents. |
-| Existing ID | `CloudPhoneNumber("NUMBER_ID")` / `number status NUMBER_ID` | Reuses a borrowed number. |
+| Included first | `number create --plan included` | Uses included quota, then rents. |
+| Included only | `number create --plan included_only` | Uses included quota; never rents. |
+| Rent | `number create --plan rent` | Always rents. |
+| Existing ID | `await AsyncPhoneNumberManager(client).get("NUMBER_ID")` / `number status NUMBER_ID` | Binds a number you already have. |
 
-Omitting the preference uses the server default. Numbers attach only to cloud phones with telephony.
-Use `await CloudPhoneNumber.included_available("US")` for the remaining included
-number capacity in a country; it is a snapshot, not a reservation.
+Omitting the plan uses the server default. Numbers attach only to cloud phones with telephony. Python classes never buy or rent: only the CLI and the SDK do.
 
 See [numbers](mobilerun/core/phone_number/README.md).
 
@@ -374,31 +402,41 @@ mobilerun mailbox code MAILBOX_ID
 mobilerun mailbox release MAILBOX_ID  # only a mailbox created for this example
 ```
 
+The 1.0 extension can still borrow an existing mailbox by ID. Closing it leaves that mailbox intact.
+
 ```python
 from mobilerun.core.mailbox import CloudMailbox
 
-mailbox = await CloudMailbox.create(billing_preference="included_only")
-try:
-    async with mailbox:
-        print(mailbox.address)
-        code = await mailbox.wait_for_code()
-finally:
-    await mailbox.release()
+async with CloudMailbox("MAILBOX_ID", client=sdk) as inbox:
+    messages = await inbox.messages()
 ```
 
-| Option | Python / CLI | What it does |
+For a local operator, select an SDK handle or just its code lookup method.
+Keep the SDK client open while using the handle.
+
+```python
+from mobilerun_sdk.sdk import AsyncMailboxManager
+from mobilerun.core.operator import Operator
+
+mailbox = await AsyncMailboxManager(sdk).get("MAILBOX_ID")
+code = (await mailbox.wait_for_otp(sender="Example")).code
+agent = Operator(extensions=[mailbox])  # mailbox_wait_for_otp and mailbox_messages
+limited = Operator(extensions=[mailbox.wait_for_otp])  # mailbox_wait_for_otp only
+```
+
+| Option | CLI | What it does |
 | --- | --- | --- |
-| Included first | `billing_preference="included"` / `--plan included` | Uses included quota, then rents. |
-| Included only | `billing_preference="included_only"` / `--plan included_only` | Uses included quota; never rents. |
-| Rent | `billing_preference="rent"` / `--plan rent` | Always rents. |
-| Existing ID | `CloudMailbox("MAILBOX_ID")` / `mailbox status MAILBOX_ID` | Reuses a borrowed mailbox. |
+| Included first | `mailbox create --plan included` | Uses included quota, then rents. |
+| Included only | `mailbox create --plan included_only` | Uses included quota; never rents. |
+| Rent | `mailbox create --plan rent` | Always rents. |
+| Existing ID | `mailbox status MAILBOX_ID` | Inspect a mailbox before binding it. |
 
-Omitting the preference uses the server default.
+Omitting the plan uses the server default.
 
-See [mailboxes](mobilerun/core/mailbox/README.md).
+See [resource adapter](mobilerun/core/extensions/README.md#resources).
 
 > [!NOTE]
-> Account purchases can incur charges. By default they raise `PaymentRequired` if checkout is needed. Show `exc.checkout.url`, then call `await exc.wait_until_paid(timeout)` to get the product without creating it again. Pass `checkout="browser"` to open the checkout page and wait. Closing a resource handle does not release it; release only resources you created.
+> A number outside the included quota needs payment: `mobilerun number create` opens the checkout page and waits (`--payment-timeout`). A mailbox created from Python without `checkout="browser"` raises `PaymentRequired`.
 
 ### Proxies
 
@@ -409,26 +447,21 @@ mobilerun proxy bind PROXY_ID DEVICE_ID
 mobilerun proxy release PROXY_ID
 ```
 
-Create a standard residential proxy from Python. The returned Connect ID can be used when creating a cloud phone:
+Create the proxy with the CLI, then use its Connect ID from Python:
 
 ```python
-from mobilerun.core.proxy import CloudFixedProxy
+from mobilerun_core import ConnectProxyRef
 
-proxy = await CloudFixedProxy.create("US")  # may charge
-try:
-    print(proxy.id)
-    # Pass proxy.as_device_proxy() when creating a cloud phone.
-finally:
-    await proxy.release()
+await phone.set_proxy(ConnectProxyRef("PROXY_ID"))
 ```
 
 | Option | Create with | Runs on |
 | --- | --- | --- |
-| Standard residential | `await CloudFixedProxy.create("US")` / `proxy create --type residential` | Cloud phone; cloud phone creation |
-| Dedicated residential | `await CloudFixedProxy.create("US", proxy_type="dedicated_residential")` / `proxy create --type dedicated_residential` | Cloud phone; cloud phone creation |
+| Standard residential | `proxy create --type residential` | Cloud phone; cloud phone creation |
+| Dedicated residential | `proxy create --type dedicated_residential` | Cloud phone; cloud phone creation |
 | Mobile | `proxy create --type mobile` | Cloud phone; cloud phone creation |
-| Existing Connect ID | `CloudRotatingProxy("PROXY_ID")` / `proxy bind PROXY_ID DEVICE_ID` | Cloud phone; cloud phone creation |
-| Custom SOCKS5 | `CloudSocks5Proxy.from_url(...)` | Cloud phone |
+| Existing Connect ID | `ConnectProxyRef("PROXY_ID")` / `proxy bind PROXY_ID DEVICE_ID` | Cloud phone; cloud phone creation |
+| Custom SOCKS5 | `mobilerun.core.proxy.socks5_from_url(...)` | Cloud phone |
 | Custom HTTP | `await phone.set_proxy(HttpProxy(...))` | Local Android ADB |
 
 See [proxies](mobilerun/core/proxy/README.md).
@@ -485,21 +518,24 @@ mobilerun credentials save com.example.shop login
 from mobilerun.core.credentials import CloudCredentials
 from mobilerun.core.operator.cloud import CloudAgentOperator
 
-vault = CloudCredentials("com.example.shop")
-agent = CloudAgentOperator(extensions=[vault])
-await agent.do(phone, "Sign in to the Shop app")
+# Uses the configured account and exposes the vault's package-scoped references.
+# Hosted tasks can incur charges.
+vault = CloudCredentials()
+try:
+    agent = CloudAgentOperator(extensions=[vault])
+    await agent.do(phone, "Sign in to the Shop app")
+finally:
+    await vault.close()
 ```
 
-This provider supplies vault references only for `com.example.shop`. Use
-`CloudCredentials.list()` for account metadata or
-`await CloudCredentials.get("com.example.shop", "login")` for one entry.
-`await CloudCredentials.included_available()` returns `None` (unlimited): the
-vault has no quota endpoint. Use the package-bound
-provider's `update()` and `delete()` methods to change credentials.
+The existing `credentials` field carries package and credential names.
+SDK 6.8.0 has no generic cloud task `extensions` field. Supplying individual
+handles fails before task submission. If you need only one credential, select
+that handle on a local operator. Passing a whole vault grants broader access.
 
 | Source | Class / CLI | Works with | When to pick |
 | --- | --- | --- | --- |
-| Cloud vault | `CloudCredentials` / `credentials save` | Hosted cloud tasks; local typing via Android Portal | Managed vault references. |
+| Cloud vault | `extensions=[vault]` / `credentials save` | Hosted tasks | Vault references. |
 | Private local file | `FileCredentials` / `credentials save --local` | Local typing via Android Portal | Credentials stored in a private file. |
 | Environment variables | `EnvCredentials` / `MOBILERUN_SECRET_` variables | Local typing via Android Portal | Credentials supplied by the environment. |
 
@@ -523,11 +559,10 @@ mobilerun workspace apps remove APP_ID  # remove only the app uploaded above
 
 ```python
 from mobilerun import Workspace
-from mobilerun_core import AsyncMobilerun
+from mobilerun_core.domains import CloudDevices
 from mobilerun.core.operator.cloud import CloudAgentOperator
 
-async with AsyncMobilerun(hitl_gate=lambda action, args: action == "device.install_app") as run:
-    phone = await run.connect("DEVICE_ID")
+async with CloudDevices(hitl_gate=lambda action, args: action == "device.install_app") as devices, await devices.get("DEVICE_ID") as phone:
     app = await Workspace().upload_app("app.apk")
     await phone.install_app(app.identity)
     agent = CloudAgentOperator()
@@ -553,23 +588,18 @@ mobilerun proxy release PROXY_ID
 
 ```python
 from pydantic import BaseModel
-from mobilerun_core import AsyncMobilerun
+from mobilerun_core.domains import CloudDevices
 from mobilerun.core.operator.cloud import CloudAgentOperator
-from mobilerun.core.proxy import CloudFixedProxy
 
 class Price(BaseModel):
     product: str
     price: str
     currency: str
 
-proxy = await CloudFixedProxy.create("DE")
-try:
-    async with AsyncMobilerun(hitl_gate=lambda action, args: action == "device.create_cloud") as run:
-        phone = await run.create_cloud(country="DE", plan="minute", proxy=proxy.as_device_proxy())
-        result = await CloudAgentOperator().do(phone, "Find the price of a T-shirt on Amazon Germany", output=Price)
-        print(result.output)
-finally:
-    await proxy.release()  # after the owned phone terminates
+async with CloudDevices() as devices, await devices.get("DEVICE_ID") as phone:  # from `device cloud create`
+    result = await CloudAgentOperator().do(phone, "Find the price of a T-shirt on Amazon Germany", output=Price)
+    print(result.output)
+# The phone keeps running until `mobilerun device cloud terminate DEVICE_ID`.
 ```
 
 Phone time, residential traffic and AI usage use included allowances first, then prepaid balances and permitted paid overage.
@@ -600,18 +630,16 @@ mobilerun number release NUMBER_ID
 from datetime import datetime, timezone
 
 from mobilerun.core.operator.cloud import CloudAgentOperator
-from mobilerun.core.phone_number import CloudPhoneNumber
+from mobilerun.core.phone_number import wait_for_code
+from mobilerun_sdk import AsyncMobilerun, AsyncPhoneNumberManager
 
-number = await CloudPhoneNumber.create("US")
-try:
-    async with number:
-        agent = CloudAgentOperator()
-        since = datetime.now(timezone.utc)
-        await agent.do(phone, f"Sign up in the Shop app with {number.phone_number} and stop at the code screen")
-        code = await number.wait_for_code(after=since)
-        await agent.do(phone, f"Enter the code {code}")
-finally:
-    await number.release()
+async with AsyncMobilerun() as client:
+    number = await AsyncPhoneNumberManager(client).get("NUMBER_ID")
+    agent = CloudAgentOperator()
+    since = datetime.now(timezone.utc)
+    await agent.do(phone, f"Sign up in the Shop app with {number.phone_number} and stop at the code screen")
+    code = await wait_for_code(number, after=since)
+    await agent.do(phone, f"Enter the code {code}")
 ```
 
 Numbers use included capacity first or require paid checkout; tasks use included AI credits, then prepaid credits and permitted paid overage; attaching is not needed to read the SMS code.
@@ -632,21 +660,53 @@ Select a video for the full walkthrough.
 
 [![Mobilerun generating business leads with Google Maps on a cloud device](assets/static-images/google-maps.gif)](https://www.youtube.com/watch?v=CaL71WorysA)
 
+## Functions
+
+A Function is a small Python script with one typed entry point that the Mobilerun
+platform runs for you, for example as a routine. Install the optional
+[`mobilerun-functions`](https://pypi.org/project/mobilerun-functions/) package with its device bindings
+to run the example below.
+
+```bash
+pip install 'mobilerun[functions]'
+```
+
+```python
+from pydantic import BaseModel
+
+from mobilerun_functions import script
+
+
+class Input(BaseModel):
+    name: str = "world"
+
+
+class Output(BaseModel):
+    message: str
+
+
+@script
+def main(input: Input) -> Output:
+    return Output(message=f"Hello, {input.name}!")
+```
+
+A script imports only from `mobilerun_functions`. `@script` (Functions, the entry point a run executes) and `@tool` (this framework, an agent-callable `Extension` method) are separate: `@tool` never marks a Function entry point, and Mobilerun's own code never imports `mobilerun_functions`.
+
 ## Extend Mobilerun
 
 Mobilerun is built from small parts that can be replaced or extended.
 
 ### Add a tool
 
-An extension is a class. Every `@function` method becomes a tool that operators can call and macros can replay:
+An extension is a class. Every `@tool` method becomes a tool that operators can call and macros can replay:
 
 ```python
-from mobilerun.core.extensions import Extension, function
+from mobilerun.core.extensions import Extension, tool
 
 class Orders(Extension):
     default_name = "orders"
 
-    @function
+    @tool
     async def status(self, order_id: str) -> str:
         """Return the shipping status of an order."""
         return "shipped"
@@ -665,7 +725,7 @@ from mobilerun.models.results import ExecutionResult
 class TapOperator(Operator):
     async def _execute(self, device, instruction, *, output=None, max_steps=None, timeout=None):
         await device.tap(10, 20)
-        return ExecutionResult(success=True, answer=instruction, device=device.info().device_id)
+        return ExecutionResult(success=True, answer=instruction, device=type(device).__name__)
 ```
 
 See [operators](mobilerun/core/operator/README.md#build-your-own-operator).

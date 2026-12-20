@@ -1,6 +1,6 @@
 [project]
 name = "mobilerun"
-version = "1.0.1"
+version = "1.1.0.dev0"
 description = "A framework for controlling mobile devices through LLM agents"
 authors = [{ name = "Niels Schmidt", email = "niels@droidrun.ai" }]
 dependencies = [
@@ -20,8 +20,8 @@ dependencies = [
     "requests>=2.0",
     "posthog>=7.9.12",
     "aiofiles>=25.1.0",
-    "mobilerun-sdk>=6.4.0,<7",
-    "mobilerun-core[local]>=2.0.0,<3",
+    "mobilerun-sdk>=6.8.0,<7",
+    "mobilerun-core[local]>=3.0.0,<4",
     # Security floors also protect installations from the published wheel.
     "anyio>=4.14.2",
     "certifi>=2026.10.19",
@@ -57,6 +57,7 @@ Homepage = "https://github.com/droidrun/mobilerun"
 Documentation = "https://docs.mobilerun.ai/"
 
 [project.optional-dependencies]
+functions = ["mobilerun-functions[device]>=0.3.0,<0.4"]
 dev = [
     "black==26.10.1",
     "hatchling>=1.27",
@@ -136,7 +137,6 @@ module = [
     "mobilerun.core.credentials.cloud",
     "mobilerun.core.credentials.file",
     "mobilerun.core.mailbox.cloud",
-    "mobilerun.core.phone_number.cloud",
     "mobilerun.diagnostics.versions",
     "mobilerun.errors.base",
     "mobilerun.mcp.settings",
@@ -153,6 +153,7 @@ ignore_errors = true
 pythonpath = ["."]
 testpaths = ["tests/unit"]
 markers = [
+    "functions: requires the Functions device bindings",
     "smoke: opt-in real-world smoke tests",
     "smoke_device: local emulator, no service cost",
     "smoke_cloud: cloud device and potentially cloud credits",

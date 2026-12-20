@@ -14,7 +14,7 @@ import pytest
 from click.testing import CliRunner
 from mobilerun_core import (
     AppIdentity,
-    AsyncDevice,
+    Device,
     FileEntry,
     InstalledApp,
 )
@@ -22,7 +22,6 @@ from mobilerun_core.errors import AppOperationError
 
 from mobilerun.cli.base import menu
 from mobilerun.cli.devices import device
-from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.utils import approval
 from mobilerun.cli.devices.utils.prompts import pickers, source
 from mobilerun.clients.cloud.transport import client as cloud_client
@@ -31,7 +30,7 @@ from mobilerun.core.workspace import Workspace
 from mobilerun.models import App, WorkspaceFile
 from tests.support.devices import FakeDriver, fake_device
 
-_CORE_SCAN = "scan_media" in signature(AsyncDevice.push_file).parameters
+_CORE_SCAN = "scan_media" in signature(Device.push_file).parameters
 _WORKSPACE_SCAN = "scan_media" in signature(Workspace.push_file).parameters
 
 
@@ -98,21 +97,19 @@ def driver(monkeypatch: pytest.MonkeyPatch) -> FakeDriver:
             self, *, hitl_gate: Callable[..., Awaitable[bool]], **kwargs: Any
         ) -> None:
             self.gate = hitl_gate
-            self.phone: AsyncDevice | None = None
+            self.cloud = "client" in kwargs
+            self.phone: Device | None = None
 
-        async def __aenter__(self) -> "Factory":
-            return self
-
-        async def __aexit__(self, *args: object) -> None:
-            if self.phone is not None:
-                await self.phone.aclose()
-            fake.calls.append(("close", (), {}))
-
-        async def connect(self, target: str, **kwargs: Any) -> AsyncDevice:
+        async def get(self, target: str, **kwargs: Any) -> Device:
             fake.calls.append(("connect", (target,), {}))
             self.phone = fake_device(driver=fake, hitl_gate=self.gate)
             info = replace(
-                self.phone.info(), backend=kwargs.get("backend") or "local-android-adb"
+                self.phone.info(),
+                backend=(
+                    "cloud"
+                    if self.cloud
+                    else kwargs.get("backend") or "local-android-adb"
+                ),
             )
             monkeypatch.setattr(self.phone, "info", lambda: info)
 
@@ -154,11 +151,20 @@ def driver(monkeypatch: pytest.MonkeyPatch) -> FakeDriver:
                         fake.calls.append(("scan_media", (path,), {}))
 
                 monkeypatch.setattr(self.phone, "push_file", push_file)
+            original = self.phone.aclose
+
+            async def close():
+                await original()
+                fake.calls.append(("close", (), {}))
+
+            monkeypatch.setattr(self.phone, "aclose", close)
             return self.phone
 
-    monkeypatch.setattr(selection, "AsyncMobilerun", Factory)
+    from mobilerun.cli.devices.utils.connection import device as routes
 
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", Factory)
+    monkeypatch.setattr(routes, "LocalDevices", Factory)
+    monkeypatch.setattr(routes, "CloudDevices", Factory)
+    monkeypatch.setenv("MOBILERUN_API_KEY", "test")
     monkeypatch.setattr(
         cloud_transport.LoginStore, "resolve_api_key", lambda self: "test"
     )
@@ -336,7 +342,7 @@ def test_push_workspace_file(
     client.__aenter__.return_value = client
     response = AsyncMock()
     response.read.return_value = b"png"
-    client.files.with_raw_response.download.return_value = response
+    client.files.with_raw_response.contents.return_value = response
     monkeypatch.setattr(cloud_client, "cloud_client", lambda *args, **kwargs: client)
     result = CliRunner().invoke(
         device,

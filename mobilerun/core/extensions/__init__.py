@@ -13,6 +13,10 @@ from .functions import bind_atomic, function, get_function_declaration
 from .helpers.compiler import compile_tools
 from .tool import Tool
 
+# isort: split
+# Last on purpose: the `tool` decorator shadows the `.tool` submodule attribute.
+from .functions import tool
+
 __all__ = [
     "Extension",
     "Tool",
@@ -24,5 +28,6 @@ __all__ = [
     "compile_tools",
     "function",
     "get_function_declaration",
+    "tool",
     "tool_dispatch_guard",
 ]

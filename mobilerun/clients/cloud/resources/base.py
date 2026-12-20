@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from mobilerun_sdk import AsyncMobilerun
@@ -20,9 +21,24 @@ class CloudResource:
         api_key: str | None = None,
         base_url: str | None = None,
     ) -> None:
+        overrides = api_key is not None or base_url is not None
+        if client is not None and overrides:
+            warnings.warn(
+                "Passing api_key or base_url with client is deprecated. "
+                "The supplied client takes precedence and both overrides are ignored.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            api_key = base_url = None
         self._sdk = client
         self._api_key = api_key
         self._base_url = base_url
+
+    def listed_connection(self, connection: dict[str, Any]) -> dict[str, Any]:
+        """Forward only effective options to handles built from a listing."""
+        if self._sdk is not None:
+            return {"client": self._sdk}
+        return connection
 
     @staticmethod
     @contextmanager
