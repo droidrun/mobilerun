@@ -46,11 +46,11 @@ Under `mobilerun.core`, the candidates are grouped by package.
   `FileCredentials` and `CloudCredentials`. Grant individual Core `Credential`
   handles for typing. A handle does not expose a vault inventory.
 - `mailbox` includes `Mailbox` and `CloudMailbox`. Pass
-  `mobilerun_core.domains.CloudMailbox` for message metadata and OTP waits.
+  `mobilerun_core.Mailbox` for message metadata and OTP waits.
 - `phone_number` includes `PhoneNumber` and `CloudPhoneNumber`. Pass
-  `mobilerun_core.domains.CloudPhoneNumber` for inbound reads.
+  `mobilerun_core.PhoneNumber` for inbound reads.
 - `proxy` includes `Proxy`, `CloudFixedProxy`, `CloudRotatingProxy` and
-  `CloudSocks5Proxy`. Pass `mobilerun_core.domains.CloudProxy` for cached status and
+  `CloudSocks5Proxy`. Pass `mobilerun_core.Proxy` for cached status and
   grant `apply_proxy(proxy)` separately for routing. This does not cover local SOCKS5.
 
 The proxy candidates include the three cloud aliases in `mobilerun` and `mobilerun.core`.

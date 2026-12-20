@@ -148,12 +148,14 @@ security checks (`bandit -r mobilerun`, `safety scan`) and external docs updates
   tunables in the feature's `settings.py`.
 - Ship each feature or fix with unit tests using fakes, without devices or cost.
 - Do not add speculative functions: add code used by a caller or public API.
-- Import cloud handles and managers from `mobilerun_core.domains` and client,
+- Import `Devices`, `Mailboxes`, `PhoneNumbers`, `Proxies`, `Tasks`, `Credentials`
+  and their singular handle types from `mobilerun_core`. Use `async with` for
+  owned collections. Pass `client=` to borrow an existing client. Import client,
   request, response and error types from `mobilerun_core.domains.cloud`.
   Only Core imports the SDK in production. Tests may use SDK wire fixtures.
 - Use type hints and explicit contracts. For device access, import only public
   `mobilerun_core` APIs, not its driver packages or `adbutils`. Open handles with
-  `LocalDevices.get` or `CloudDevices.get`. Use `DriverDevice.from_driver()` for caller-owned drivers or
+  `LocalDevices.get` or `Devices.get`. Use `DriverDevice.from_driver()` for caller-owned drivers or
   fakes. Check `device.supports(verb)` where needed. Use native errors from
   `mobilerun_core.errors`, or `UnsupportedOperation` from `mobilerun_core`.
 - Pass devices to operators per call and extensions to the operator constructor.

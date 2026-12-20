@@ -25,7 +25,7 @@ def mailbox_client(monkeypatch):
 
     monkeypatch.setattr(mailbox_demo, "cloud_client", fake_client)
     monkeypatch.setattr(
-        mailbox_demo, "Mailboxes", lambda client: SimpleNamespace(delete=delete)
+        mailbox_demo, "MailboxResource", lambda client: SimpleNamespace(delete=delete)
     )
     return SimpleNamespace(client=client, delete=delete)
 
@@ -125,7 +125,7 @@ def test_rent_mailbox_returns_the_id_without_another_read(monkeypatch):
     created = SimpleNamespace(data=SimpleNamespace(id="box-1"))
     create = AsyncMock(return_value=created)
     monkeypatch.setattr(
-        mailbox_demo, "Mailboxes", lambda client: SimpleNamespace(create=create)
+        mailbox_demo, "MailboxResource", lambda client: SimpleNamespace(create=create)
     )
     ready = AsyncMock()
     monkeypatch.setattr(mailbox_demo, "_wait_until_ready", ready)
@@ -135,14 +135,11 @@ def test_rent_mailbox_returns_the_id_without_another_read(monkeypatch):
 
 
 def test_open_mailbox_waits_then_opens_by_id(monkeypatch):
-    client = object()
     ready = AsyncMock()
     opened = AsyncMock(return_value="core-mailbox")
     monkeypatch.setattr(mailbox_demo, "_wait_until_ready", ready)
-    monkeypatch.setattr(
-        mailbox_demo, "CloudMailboxes", lambda client: SimpleNamespace(get=opened)
-    )
-    assert asyncio.run(mailbox_demo.open_mailbox(client, "box-1")) == "core-mailbox"
+    mailboxes = SimpleNamespace(get=opened)
+    assert asyncio.run(mailbox_demo.open_mailbox(mailboxes, "box-1")) == "core-mailbox"
     ready.assert_awaited_once_with("box-1")
     opened.assert_awaited_once_with("box-1")
 
@@ -206,7 +203,7 @@ def phone_setup(monkeypatch):
     from contextlib import nullcontext
 
     monkeypatch.setattr(phone_demo, "cloud_client", lambda: nullcontext(object()))
-    monkeypatch.setattr(phone_demo, "CloudPhoneNumber", lambda *args: number)
+    number.wait_ready.return_value = SimpleNamespace(data=number)
     monkeypatch.setattr(phone_demo, "wait_for_code", number.wait_for_code)
     for name in ("wait_ready", "attach", "detach"):
         monkeypatch.setattr(phone_demo.cloud, name, getattr(number, name))
@@ -240,9 +237,6 @@ def test_borrowed_number_waits_without_deleting(monkeypatch, capsys):
     from mobilerun.clients.cloud.resources.numbers import Numbers
 
     monkeypatch.setattr(phone_demo, "cloud_client", lambda: nullcontext(object()))
-    monkeypatch.setattr(
-        phone_demo, "CloudPhoneNumber", lambda client, identifier, ready: ready.data
-    )
 
     read = AsyncMock(
         return_value=SimpleNamespace(
@@ -269,7 +263,9 @@ def test_happy_path(phone_setup, capsys):
     asyncio.run(phone_demo.main(phone_args()))
     create.assert_awaited_once_with(country="US", checkout="print")
     number.wait_ready.assert_awaited_once()
-    number.wait_for_code.assert_awaited_once_with(number, timeout=30)
+    handle = number.wait_for_code.await_args.args[0]
+    assert handle.id == "number-1"
+    number.wait_for_code.assert_awaited_once_with(handle, timeout=30)
     number.release.assert_awaited_once()
     assert "Send an SMS with a code to +15555550100" in capsys.readouterr().out
 

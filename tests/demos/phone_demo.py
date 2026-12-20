@@ -13,10 +13,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 
-from mobilerun_core import (  # noqa: E402
-    ConnectProxyRef,  # noqa: E402
-)
-from mobilerun_core.domains import CloudPhoneNumber  # noqa: E402
+from mobilerun_core import ConnectProxyRef, PhoneNumber, PhoneNumbers  # noqa: E402
 
 from mobilerun.cli.devices.base.selection import open_client  # noqa: E402
 from mobilerun.clients.cloud.resources.numbers import Numbers  # noqa: E402
@@ -52,8 +49,8 @@ async def release_number(number_id: str) -> None:
         raise
 
 
-async def receive_code(number: CloudPhoneNumber, timeout: float) -> None:
-    print(f"Send an SMS with a code to {number.phone_number} …")
+async def receive_code(number: PhoneNumber, address: str, timeout: float) -> None:
+    print(f"Send an SMS with a code to {address} …")
     code = await wait_for_code(number, timeout=timeout)
     print(f"Received code: {code}")
 
@@ -92,10 +89,11 @@ async def main(args: argparse.Namespace) -> None:
     # Cleanup is bound to the ID before anything else is awaited.
     try:
         ready = await cloud.wait_ready(number_id)
-        async with cloud_client() as client:
-            number = CloudPhoneNumber(client, number_id, ready)
-            if not number.phone_number:
-                raise RuntimeError("The active number has no phone number")
+        address = ready.data.phone_number
+        if not address:
+            raise RuntimeError("The active number has no phone number")
+        async with cloud_client() as client, PhoneNumbers(client=client) as numbers:
+            number = numbers.from_id(number_id)
             if phone_plan is not None and proxy is not None:
                 async with (
                     open_client(cloud=True) as run,
@@ -104,14 +102,14 @@ async def main(args: argparse.Namespace) -> None:
                     linked = await cloud.attach(number_id, phone, client=client)
                     try:
                         print(f"Attached number {number.id} to cloud phone {phone.id}.")
-                        await receive_code(number, args.timeout)
+                        await receive_code(number, address, args.timeout)
                     finally:
                         if linked:
                             await cloud.detach(
                                 number_id, device_id=phone.id, client=client
                             )
             else:
-                await receive_code(number, args.timeout)
+                await receive_code(number, address, args.timeout)
     finally:
         if rented and not args.keep:
             await release_number(number_id)

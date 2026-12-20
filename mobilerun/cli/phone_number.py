@@ -7,7 +7,7 @@ from contextlib import nullcontext, redirect_stdout
 from functools import partial
 
 import click
-from mobilerun_core.domains import CloudPhoneNumber
+from mobilerun_core import PhoneNumbers
 from mobilerun_core.domains.cloud import APIError, CloudClient
 from rich.text import Text
 
@@ -479,9 +479,8 @@ async def number_sms(number_id: str, sender: str | None, timeout: float) -> None
     click.echo(f"Waiting for SMS on {number_id} ({timeout:g}s)…", err=True)
     try:
         async with cloud_client() as client:
-            code = await wait_for_code(
-                CloudPhoneNumber(client, number_id), sender=sender, timeout=timeout
-            )
+            handle = PhoneNumbers(client=client).from_id(number_id)
+            code = await wait_for_code(handle, sender=sender, timeout=timeout)
     except (TimeoutError, APIError):
         raise click.ClickException(
             "Could not read an SMS verification code. Check the number and sender, or use a longer --timeout."

@@ -247,10 +247,10 @@ Omit those overrides and close the client yourself when finished.
 Record device actions once to build a reusable [macro](#macros). The recorder captures actions made through the connected `phone` handle:
 
 ```python
-from mobilerun_core.domains import CloudDevices
+from mobilerun_core import Devices
 from mobilerun.core.runs import ScreenRecording
 
-async with CloudDevices() as devices, await devices.get("DEVICE") as phone:
+async with Devices() as devices, await devices.get("DEVICE") as phone:
     async with ScreenRecording(phone) as recorded:
         await phone.start_app("com.android.settings")  # Android
         recorded.finish("succeeded")
@@ -329,10 +329,10 @@ Masking is opt-in and has [limits](mobilerun/core/credentials/README.md#limits);
 The local agent add-on does not need a Mobilerun Cloud account. Hosted tasks and cloud resources do. Included allowances are used first; paid rentals require checkout and usage may incur permitted overage. Python fragments that use `phone` assume a connected async phone. Run the fragments inside an async context to close the handle even on errors:
 
 ```python
-from mobilerun_core.domains import CloudDevices
+from mobilerun_core import Devices
 
-async with CloudDevices() as devices, await devices.get("DEVICE_ID") as phone:
-    # Run async phone examples here.
+async with Devices() as devices, await devices.get("DEVICE_ID") as phone:
+    await phone.observe()
 ```
 
 ### Agent tasks
@@ -376,12 +376,11 @@ mobilerun number release NUMBER_ID  # only a number created for this example
 ```
 
 ```python
-from mobilerun_core.domains import CloudPhoneNumbers
-from mobilerun_core.domains.cloud import CloudClient
+from mobilerun_core import PhoneNumbers
 from mobilerun.core.phone_number import wait_for_code
 
-async with CloudClient() as client:
-    number = await CloudPhoneNumbers(client).get("NUMBER_ID")
+async with PhoneNumbers() as numbers:
+    number = await numbers.get("NUMBER_ID")
     code = await wait_for_code(number)
 # The number stays; release it with `mobilerun number release NUMBER_ID`.
 ```
@@ -414,17 +413,18 @@ async with CloudMailbox("MAILBOX_ID", client=sdk) as inbox:
     messages = await inbox.messages()
 ```
 
-For a local operator, select an SDK handle or just its code lookup method.
-Keep the SDK client open while using the handle.
+For a local operator, select a mailbox or just its code lookup method.
+Use the operator while the collection is open.
 
 ```python
-from mobilerun_core.domains import CloudMailboxes
+from mobilerun_core import Mailboxes
 from mobilerun.core.operator import Operator
 
-mailbox = await CloudMailboxes(sdk).get("MAILBOX_ID")
-code = (await mailbox.wait_for_otp(sender="Example")).code
-agent = Operator(extensions=[mailbox])  # mailbox_wait_for_otp and mailbox_messages
-limited = Operator(extensions=[mailbox.wait_for_otp])  # mailbox_wait_for_otp only
+async with Mailboxes() as mailboxes:
+    mailbox = await mailboxes.get("MAILBOX_ID")
+    code = (await mailbox.wait_for_otp(sender="Example")).code
+    agent = Operator(extensions=[mailbox])  # mailbox_wait_for_otp and mailbox_messages
+    limited = Operator(extensions=[mailbox.wait_for_otp])  # mailbox_wait_for_otp only
 ```
 
 | Option | CLI | What it does |
@@ -562,10 +562,13 @@ mobilerun workspace apps remove APP_ID  # remove only the app uploaded above
 
 ```python
 from mobilerun import Workspace
-from mobilerun_core.domains import CloudDevices
+from mobilerun_core import Devices
 from mobilerun.core.operator.cloud import CloudAgentOperator
 
-async with CloudDevices(hitl_gate=lambda action, args: action == "device.install_app") as devices, await devices.get("DEVICE_ID") as phone:
+async with (
+    Devices(hitl_gate=lambda action, args: action == "device.install_app") as devices,
+    await devices.get("DEVICE_ID") as phone,
+):
     app = await Workspace().upload_app("app.apk")
     await phone.install_app(app.identity)
     agent = CloudAgentOperator()
@@ -591,7 +594,7 @@ mobilerun proxy release PROXY_ID
 
 ```python
 from pydantic import BaseModel
-from mobilerun_core.domains import CloudDevices
+from mobilerun_core import Devices
 from mobilerun.core.operator.cloud import CloudAgentOperator
 
 class Price(BaseModel):
@@ -599,7 +602,7 @@ class Price(BaseModel):
     price: str
     currency: str
 
-async with CloudDevices() as devices, await devices.get("DEVICE_ID") as phone:  # from `device cloud create`
+async with Devices() as devices, await devices.get("DEVICE_ID") as phone:  # from `device cloud create`
     result = await CloudAgentOperator().do(phone, "Find the price of a T-shirt on Amazon Germany", output=Price)
     print(result.output)
 # The phone keeps running until `mobilerun device cloud terminate DEVICE_ID`.
@@ -634,11 +637,10 @@ from datetime import datetime, timezone
 
 from mobilerun.core.operator.cloud import CloudAgentOperator
 from mobilerun.core.phone_number import wait_for_code
-from mobilerun_core.domains import CloudPhoneNumbers
-from mobilerun_core.domains.cloud import CloudClient
+from mobilerun_core import PhoneNumbers
 
-async with CloudClient() as client:
-    number = await CloudPhoneNumbers(client).get("NUMBER_ID")
+async with PhoneNumbers() as numbers:
+    number = await numbers.get("NUMBER_ID")
     agent = CloudAgentOperator()
     since = datetime.now(timezone.utc)
     await agent.do(phone, f"Sign up in the Shop app with {number.phone_number} and stop at the code screen")
