@@ -6,6 +6,7 @@ import json
 import logging
 import traceback
 from contextlib import asynccontextmanager
+from copy import copy
 from dataclasses import FrozenInstanceError, asdict, replace
 from functools import update_wrapper
 from http import HTTPStatus
@@ -765,6 +766,67 @@ def test_real_sdk_stream_and_wire_credentials(cloud_device):
     assert "extensions" not in body
     assert "credentialIds" not in body
     assert "resources" not in body
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("extensions", [[], ()])
+@pytest.mark.parametrize("method", ["preflight", "do", "expect"])
+async def test_empty_selection_fails_before_io(cloud_device, extensions, method):
+    requests = []
+
+    def reject(request):
+        requests.append(request.url.path)
+        return httpx.Response(422, json={"detail": "Unexpected submission"})
+
+    async with AsyncMobilerun(
+        api_key="offline",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(reject)),
+    ) as client:
+        operator = CloudAgentOperator(client=client, extensions=extensions)
+        for candidate in (operator, copy(operator)):
+            with pytest.raises(OperatorNotSupported, match="empty selection"):
+                if method == "preflight":
+                    candidate.preflight(cloud_device)
+                else:
+                    await getattr(candidate, method)(cloud_device, "go")
+    assert requests == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("options", [{}, {"extensions": None}])
+@pytest.mark.parametrize("method", ["do", "expect"])
+async def test_default_selection_submits_cloud_task(cloud_device, options, method):
+    bodies = []
+
+    def handler(request):
+        if request.method == "POST":
+            bodies.append(json.loads(request.content))
+            return httpx.Response(
+                200, json={"id": "task-1", "status": "queued", "streamUrl": ""}
+            )
+        if request.url.path.endswith("/attach"):
+            return httpx.Response(200, headers={"content-type": "text/event-stream"})
+        return httpx.Response(
+            200,
+            json={
+                "status": "completed",
+                "terminal": True,
+                "succeeded": True,
+                "message": "done",
+                "output": {"passed": True, "reason": "visible"},
+                "steps": 1,
+            },
+        )
+
+    async with AsyncMobilerun(
+        api_key="offline",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    ) as client:
+        operator = CloudAgentOperator(client=client, **options)
+        await getattr(operator, method)(cloud_device, "go")
+    (body,) = bodies
+    assert body["deviceId"] == "phone"
+    assert "extensions" not in body
 
 
 @pytest.mark.anyio

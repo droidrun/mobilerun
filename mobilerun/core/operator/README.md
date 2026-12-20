@@ -6,6 +6,11 @@
 Mobilerun scripts; it defaults to `False`. Extension `cloud_native` instead
 indicates whether it can be passed to `CloudAgentOperator`. Pass standalone
 extensions, domain objects and individual bound methods together in `extensions=[...]`.
+
+The read-only `selection` property preserves the original objects and order in
+a tuple. Omission and `None` give `None`. An empty list or tuple gives `()`.
+The read-only `resources` tuple excludes `Extension` instances. Both properties
+borrow the original objects, including bound methods.
 `tools()` returns extension tools followed by non-device resource tools.
 After preflight, `bound_actions(device, native_names=..., tools_supplied=...,
 wait_duration=...)` binds the supported union of explicit native names and
@@ -21,7 +26,9 @@ make the namespace ineligible for hosted execution.
 
 A shallow copy of an operator with device-bound tools needs its own preflight.
 Explicit device selections still require the original handle. The hosted cloud
-operator rejects device grants and nested task managers.
+operator rejects device grants and nested task managers. It also raises
+`OperatorNotSupported` before submission for an explicit empty selection.
+Omit `extensions` or pass `None` to use hosted defaults.
 
 **What belongs here / what doesn't:** Put the operator interface here, not concrete agent implementations.
 
@@ -107,7 +114,7 @@ class TapOperator(Operator):
 
     async def _execute(self, device, instruction, *, output=None, max_steps=None, timeout=None):
         screen = ScreenProvider(
-            device, extensions=self.extensions, resources=self._resources, mask=True
+            device, extensions=self.extensions, resources=self.resources, mask=True
         )
         await screen.observe()
         await device.tap(10, 20)

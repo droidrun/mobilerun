@@ -4,6 +4,8 @@
 
 ### Added
 
+- Read the original inputs through `Operator.selection` and the non-extension
+  inputs through `Operator.resources`. Both properties are read-only.
 - Local operators accept standalone extensions, domain handles and bound methods together.
   A number handle grants inbound reads. A proxy handle grants cached status.
   Select `apply_proxy(proxy)` separately to change routing on the preflight device.
@@ -22,6 +24,8 @@
   Class names may change with Core 3. Use `device.id` to read the identifier.
 - Cloud tasks still accept package and name references in `credentials` through the
   `cloud_task_inputs()` hook. SDK 6.8.0 lacks generic task `extensions` support.
+  `CloudAgentOperator` rejects `extensions=[]` and `extensions=()` before submission.
+  Omit `extensions` or pass `None` for hosted defaults.
   Selected handles fail before submission. Use them with local operators.
 - Device discovery and attachment use Core 3 collections. Cloud lifecycle commands use the SDK.
   Workspace inspects APKs with Core before uploading.

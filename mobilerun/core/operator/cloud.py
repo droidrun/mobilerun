@@ -69,6 +69,11 @@ class CloudAgentOperator(Operator):
                 "The supplied device is not a cloud device. "
                 "Use an operator from mobilerun-agents for local LLM tasks."
             )
+        if self.selection == ():
+            raise OperatorNotSupported(
+                "Cloud tasks cannot use an empty selection. "
+                "Omit extensions to use the default actions."
+            )
         local = [
             extension.name
             for extension in self.extensions
@@ -273,7 +278,7 @@ class CloudAgentOperator(Operator):
             return inspect.isroutine(value) or isinstance(value, partial)
 
         resources: list[Any] = []
-        for selected in self._selection:
+        for selected in self.selection or ():
             if isinstance(selected, Extension):
                 resources.extend(await selected.cloud_task_resources())
             else:
@@ -286,7 +291,7 @@ class CloudAgentOperator(Operator):
             try:
                 reference = ref(selection)
             except NotCloudResolvable:
-                if any(item is resource for resource in self._resources):
+                if any(item is resource for resource in self.resources):
                     raise OperatorNotSupported(
                         "Cloud tasks cannot use non-cloud-native resources"
                     ) from None
