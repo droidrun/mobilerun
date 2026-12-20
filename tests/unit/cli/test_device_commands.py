@@ -175,26 +175,23 @@ def test_agent_run_device_option_reaches_runner(
     monkeypatch: pytest.MonkeyPatch, core: SimpleNamespace, flag: str
 ) -> None:
     pytest.importorskip("mobilerun_agents", reason="requires mobilerun-agents add-on")
+    from mobilerun_agents.agent.action_selector.loader import SetupSpec
+    from mobilerun_agents.config.user_config import MobileConfig as AgentConfig
+
     module = importlib.import_module("mobilerun_agents.cli.agent.run")
-    execute = AsyncMock(return_value=ExecutionResult(success=True, device="serial"))
-    monkeypatch.setattr(module, "load_config", SimpleNamespace)
+    do = AsyncMock(return_value=ExecutionResult(success=True, device="serial"))
+    monkeypatch.setattr(module, "load_config", lambda path: AgentConfig())
     monkeypatch.setattr(module, "configure_cli_logging", lambda **kwargs: None)
-    monkeypatch.setattr(
-        module,
-        "build_setup",
-        AsyncMock(return_value=SimpleNamespace(planner=None, selector=None)),
-    )
-    monkeypatch.setattr(
-        module, "AgentOperator", lambda **kwargs: SimpleNamespace(execute=execute)
-    )
+    monkeypatch.setattr(module, "build_setup", AsyncMock(return_value=SetupSpec()))
+    monkeypatch.setattr(module.AgentOperator, "do", do)
     result = CliRunner().invoke(cli, ["agent", "run", "Open settings", flag, "serial"])
     assert result.exit_code == 0, (result.output, result.exception)
     (owner,) = core.owners
     owner.connect.assert_awaited_once_with(
         "serial", backend="local-android-adb", use_tcp=False, portal_mode="auto"
     )
-    assert core.local.ensure_portal_ready.await_args.args == ("serial",)
-    execute.assert_awaited_once_with(owner.phone, "Open settings", max_steps=None)
+    core.local.ensure_portal_ready.assert_not_awaited()
+    do.assert_awaited_once_with(owner.phone, "Open settings", max_steps=None)
     core.closed.assert_awaited_once()
 
 
@@ -203,8 +200,10 @@ def test_agent_replay_device_option_reaches_replay(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, flag: str
 ) -> None:
     pytest.importorskip("mobilerun_agents", reason="requires mobilerun-agents add-on")
+    from mobilerun_agents.config.user_config import MobileConfig as AgentConfig
+
     module = importlib.import_module("mobilerun_agents.cli.macro_agent.replay")
-    monkeypatch.setattr(module, "load_config", SimpleNamespace)
+    monkeypatch.setattr(module, "load_config", AgentConfig)
     # This callback is synchronous; keep the async replay/LLM path uncalled.
     received: list[str | None] = []
 

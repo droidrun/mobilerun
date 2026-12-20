@@ -56,7 +56,8 @@ def test_account_help_and_commands():
         )
         return
     assert agent.exit_code == 0
-    assert "llm" in agent.output and "run" in agent.output
+    for name in ("configure", "profiles", "providers", "run"):
+        assert f"  {name} " in agent.output
 
 
 def test_login_flow(monkeypatch, tmp_path):

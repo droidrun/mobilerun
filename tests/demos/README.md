@@ -21,6 +21,7 @@ Run from a source checkout with `python -m tests.demos.NAME`. Use `--fake` for t
 | Module | What it does | Cost |
 | --- | --- | --- |
 | [intro_demo](intro_demo.py) | Introduction to device APIs | Cloud and LLM use can cost money |
+| [local_tasks_demo](local_tasks_demo.py) | [Run a local task and swap operators](LOCAL_TASKS.md) | Offline by default. A live model can incur charges. |
 | [task_demo](task_demo.py) | Temporary cloud phone, tasks and typed output | Phone, proxy and tasks cost money |
 | [app_demo](app_demo.py) | Installs an APK on local and cloud devices and runs tasks | Cloud and LLM use can cost money |
 | [macro_demo](macro_demo.py) | Records Android actions, builds a versioned macro, and replays it | `--fake` is offline; a running cloud phone can cost money |

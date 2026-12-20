@@ -300,8 +300,11 @@ def test_saved_url_uses_configured_transport_without_discovery(
     "args",
     [
         ["agent", "--help"],
-        ["agent", "task", "--help"],
-        ["agent", "task", "trajectory", "--help"],
+        ["agent", "configure", "--help"],
+        ["agent", "profiles", "--help"],
+        ["agent", "profiles", "list", "--help"],
+        ["agent", "providers", "--help"],
+        ["agent", "run", "--help"],
     ],
 )
 def test_agent_management_help_follows_plugin_availability(args: list[str]) -> None:
@@ -314,6 +317,7 @@ from mobilerun.cli.app import cli
 r = CliRunner().invoke(cli, {args!r})
 if ("agent" in discover(CLI_ENTRY_POINT_GROUP)):
     assert r.exit_code == 0, r.output
+    assert {" ".join(args[:-1])!r} in r.output, r.output
     assert 'Commands' in r.output or 'Options' in r.output
 else:
     assert r.exit_code != 0

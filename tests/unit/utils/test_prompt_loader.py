@@ -155,6 +155,28 @@ _MEMORY_CONTEXTS = {
         },
     ),
     "memory/notes.jinja2": ({"notes": ["Battery 100%"]}, {"notes": []}),
+    "memory/progress.jinja2": (
+        {
+            "repeats": 3,
+            "action": "tap_element",
+            "target": "Settings",
+            "last": {"step": 4, "action": {"name": "tap_element"}, "ok": True},
+            "last_target": "Settings",
+            "last_change": "screen unchanged",
+            "unchanged": 3,
+            "visits": 0,
+        },
+        {
+            "repeats": 0,
+            "action": "tap_element",
+            "target": None,
+            "last": None,
+            "last_target": None,
+            "last_change": None,
+            "unchanged": 0,
+            "visits": 0,
+        },
+    ),
 }
 
 TEMPLATES = sorted(PROMPTS_DIR.rglob("*.jinja2")) if PROMPTS_DIR else []

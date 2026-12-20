@@ -10,7 +10,7 @@ share a caller-owned `mobilerun_sdk.AsyncMobilerun` client.
 | Folder | Purpose |
 | --- | --- |
 | [core/](core/README.md) | Framework contracts and account resources; import each contract from its own core package. |
-| [core/operator/](core/operator/) | `Operator` contract and hosted task operator. |
+| [core/operator/](core/operator/) | [Local Tasks](core/operator/README.md#start-a-local-task), operator plugins and hosted task operator. |
 | [core/extensions/](core/extensions/) | Standalone extensions and typed tool declarations. |
 | [core/screen/](core/screen/) | Prompt view over native observations. |
 | [core/runs/](core/runs/) | Hook-based recording and run artifacts. |

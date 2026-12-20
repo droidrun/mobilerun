@@ -7,6 +7,7 @@ if TYPE_CHECKING:
     from mobilerun.core import CloudFixedProxy as CloudFixedProxy
     from mobilerun.core import CloudRotatingProxy as CloudRotatingProxy
     from mobilerun.core import CloudSocks5Proxy as CloudSocks5Proxy
+    from mobilerun.core import Tasks as Tasks
     from mobilerun.core import Workspace as Workspace
 
 from mobilerun.config.user_config import (
@@ -33,6 +34,7 @@ _CORE_EXPORTS = (
     "CloudFixedProxy",
     "CloudRotatingProxy",
     "CloudSocks5Proxy",
+    "Tasks",
     "Workspace",
 )
 

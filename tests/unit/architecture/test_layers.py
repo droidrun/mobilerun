@@ -194,7 +194,20 @@ def test_sdk_imports_stay_at_cloud_boundaries():
         # The CLI creates cloud phones through the SDK: creating is a human action.
         ROOT / "cli" / "devices" / "cloud" / "create.py",
     }
-    number_imports = {
+    sdk_imports = {
+        # Core's Task protocol uses the SDK's terminal responses and wait errors.
+        ROOT
+        / "core"
+        / "operator"
+        / "task.py": {
+            "mobilerun_sdk.sdk",
+            "mobilerun_sdk.sdk.WaitFailureError",
+            "mobilerun_sdk.sdk.WaitTimeoutError",
+            "mobilerun_sdk.types.task_get_status_response",
+            "mobilerun_sdk.types.task_get_status_response.TaskGetStatusResponse",
+            "mobilerun_sdk.types.task_stop_response",
+            "mobilerun_sdk.types.task_stop_response.TaskStopResponse",
+        },
         ROOT
         / "cli"
         / "phone_number.py": {
@@ -230,7 +243,7 @@ def test_sdk_imports_stay_at_cloud_boundaries():
             continue
         for line, target in _references(path):
             if target == "mobilerun_sdk" or target.startswith("mobilerun_sdk."):
-                if target in number_imports.get(path, ()):
+                if target in sdk_imports.get(path, ()):
                     continue
                 violations.append(f"{path.relative_to(ROOT)}:{line}")
     assert not violations, violations

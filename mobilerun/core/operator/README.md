@@ -31,11 +31,66 @@ operator rejects device grants and nested task managers.
 | --- | --- |
 | `__init__.py` | Operator and plugin loader exports. |
 | `base.py` | Operator interface, borrowed extensions, tool compilation and context. |
+| `tasks.py` | Local task collection for one device and operator. |
+| `task.py` | Local execution, wait and cancellation. |
 | `cloud.py` | Server-side task operator. |
 | `bindings.py` | Native action grants, run facts and observations. |
 | `helpers/plugins.py` | Lazy loader for installed operator classes. |
 
-**Examples:**
+## Start a local task
+
+The [local Tasks guide](../../../tests/demos/LOCAL_TASKS.md) runs the same task with a custom operator and an installed agent.
+
+Pass a configured operator to `Tasks`. For example, a third-party package
+can register the [TapOperator below](#build-your-own-operator) in its
+`pyproject.toml` without installing `mobilerun-agents`.
+
+```toml
+[project.entry-points."mobilerun.operators"]
+tap = "example_plugin:TapOperator"
+```
+
+With that package installed and an open phone, the following runs one tap.
+Substituting an LLM operator may consume tokens.
+
+```python
+from mobilerun import Tasks
+from mobilerun.core.operator import load_operator
+
+operator = load_operator("tap")(extensions=[phone.tap])
+tasks = Tasks(device=phone, operator=operator)
+started = await tasks.run(task="tap", execution_timeout=30)
+status = await started.wait()
+print(status.message)
+assert await tasks.get(started.id) is started
+ids = [item.id async for item in tasks.list()]
+```
+
+Each call schedules `operator.do` once with the original handle and grants.
+An optional `device_id` must match `phone.id`. For operators supporting
+structured output, pass a Pydantic model class as `output_schema` and read
+the JSON-compatible dictionary from `status.output`. Local tasks do not accept
+the dictionary schemas supported by cloud tasks. The other options are
+`max_steps` and `execution_timeout` in seconds.
+
+Keep the manager, device and operator on one asyncio loop. IDs and results
+live only in this manager. Finish or stop outstanding runs before closing
+your device, extensions or clients. The manager borrows all of them.
+
+Multiple callers can wait on one handle. Both `timeout` and `poll_interval`
+must be finite and positive, even though local waits do not poll. A waiter
+timeout raises SDK `WaitTimeoutError`. Neither that timeout nor cancelling
+the waiter stops execution. Use `await started.stop()` to cancel and await cleanup. A failed
+or cancelled run raises SDK `WaitFailureError` with its status in
+`.response`. An execution deadline produces a failed status with
+`failure_code="execution_timeout"`. Core's `wait_or_stop` returns terminal
+statuses and stops execution if the waiter times out or is cancelled.
+
+Local statuses describe only the local operator call. A plugin that raises
+`TimeoutError` before the local deadline fails with `agent_failed`. For cloud
+task failure codes and diagnostics, use the SDK task handle directly.
+
+## Cloud operator
 
 ```python
 from mobilerun.core.operator.cloud import CloudAgentOperator
@@ -100,6 +155,8 @@ This minimal operator observes the screen and taps a fixed point:
 from mobilerun.core.operator import Operator
 from mobilerun.core.screen import ScreenProvider
 from mobilerun.models.results import ExecutionResult
+
+PLUGIN_API_VERSION = 1
 
 class TapOperator(Operator):
     def __init__(self, *, extensions=None):

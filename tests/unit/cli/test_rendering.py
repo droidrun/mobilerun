@@ -619,33 +619,26 @@ def test_proxy_status_is_a_status_not_a_success(
 
 
 def test_task_status_dot_and_relative_timestamp_preserve_json(monkeypatch):
-    pytest.importorskip("mobilerun_agents", reason="requires mobilerun-agents add-on")
+    from mobilerun.cli.app import cli
+    from mobilerun.cli.task import Tasks
 
-    module = importlib.import_module("mobilerun_agents.cli.agent.task")
     timestamp = (datetime.now(timezone.utc) - timedelta(minutes=3)).isoformat()
     data = {"status": "running", "created_at": timestamp, "steps": 2}
 
-    @asynccontextmanager
-    async def fake_client():
-        yield object()
-
-    monkeypatch.setattr(module, "_client", fake_client)
     monkeypatch.setattr(
-        module.tasks,
+        Tasks,
         "status",
         AsyncMock(return_value=NS(model_dump=lambda **kwargs: data)),
     )
     runner = CliRunner()
-    result = runner.invoke(module.task, ["status", "task-1"], env={"NO_COLOR": "1"})
+    args = ["task", "status", "task-1"]
+    result = runner.invoke(cli, args, env={"NO_COLOR": "1"})
     assert result.exit_code == 0, result.output
     assert "Status: ● running" in result.stdout
     assert "Created at: 3 min ago" in result.stdout
-    assert (
-        json.loads(runner.invoke(module.task, ["status", "task-1", "--json"]).stdout)[
-            "created_at"
-        ]
-        == timestamp
-    )
+    result = runner.invoke(cli, [*args, "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["created_at"] == timestamp
 
 
 def test_included_resources_are_labelled_and_json_unchanged(monkeypatch):

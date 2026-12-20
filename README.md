@@ -339,6 +339,8 @@ async with CloudDevices() as devices, await devices.get("DEVICE_ID") as phone:
 
 #### Local agent
 
+Try the [local Tasks guide](tests/demos/LOCAL_TASKS.md) to run a task offline, connect an Android phone, or plug in your own agent loop. The offline example needs no model, account or device.
+
 Local LLM agents live in the `mobilerun-agents` add-on (`pip install mobilerun-agents`). It provides `mobilerun agent run "goal"`, formerly `mobilerun run`. Support for state-of-the-art models such as Claude and GPT using the phone directly as an operator is coming next.
 
 #### Hosted agent

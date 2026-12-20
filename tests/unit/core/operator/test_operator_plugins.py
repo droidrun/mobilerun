@@ -85,3 +85,60 @@ def test_broken_operator_preserves_import_error(entry):
         load_operator("inventory")
     assert exc.value.__cause__ is failure
     assert "private import details" not in str(exc.value)
+
+
+@pytest.mark.anyio
+async def test_local_tasks_run_loaded_operator_with_only_selected_grants(entry):
+    from mobilerun_core.testing import FakeDevice
+    from pydantic import BaseModel
+
+    from mobilerun import Tasks
+    from mobilerun.core.operator import load_operator
+    from mobilerun.models.results import ExecutionResult
+
+    class Inventory(BaseModel):
+        count: int
+
+    calls = []
+
+    class InventoryOperator(Operator):
+        async def _execute(self, device, instruction, *, output, max_steps, timeout):
+            actions = self.bound_actions(
+                device, native_names=None, tools_supplied=False, wait_duration=0
+            )
+            calls.append(
+                (
+                    device,
+                    instruction,
+                    output,
+                    max_steps,
+                    timeout,
+                    [a.name for a in actions],
+                )
+            )
+            return ExecutionResult(
+                device=device.id,
+                success=True,
+                answer="two",
+                steps=1,
+                output=output(count=2),
+            )
+
+    entry[1].return_value = InventoryOperator
+    async with FakeDevice.build() as phone:
+        operator = load_operator("inventory")(extensions=[phone.tap])
+        tasks = Tasks(device=phone, operator=operator)
+        started = await tasks.run(
+            device_id=phone.id,
+            task="count",
+            output_schema=Inventory,
+            max_steps=3,
+            execution_timeout=10,
+        )
+        status = await started.wait()
+        assert status.terminal and status.succeeded and status.status == "completed"
+        assert (status.message, status.steps, status.output) == ("two", 1, {"count": 2})
+        assert await started.wait() == status
+        assert not (await started.stop()).cancelled
+        assert calls == [(phone, "count", Inventory, 3, 10, ["tap"])]
+        await phone.tap(1, 2)

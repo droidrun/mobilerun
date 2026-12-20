@@ -12,6 +12,7 @@ from click.testing import CliRunner
 from mobilerun.cli.app import cli
 
 CORE_EXPORTS = {
+    "Tasks": "operator.tasks",
     "Workspace": "workspace",
     "CloudFixedProxy": "proxy",
     "CloudRotatingProxy": "proxy",
