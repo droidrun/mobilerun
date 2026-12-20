@@ -366,3 +366,32 @@ def test_unknown_alias_suggests_current_command():
 def test_current_command_help(path):
     result = CliRunner().invoke(cli, [*path, "--help"])
     assert result.exit_code == 0, result.output
+
+
+def test_1x_providers_do_not_warn_on_import_or_construction():
+    run_python("""
+import warnings
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+warnings.simplefilter("error", DeprecationWarning)
+with patch("mobilerun.clients.cloud.transport.client.cloud_client"):
+    from mobilerun.core.credentials import CloudCredentials, CredentialProvider
+    CloudCredentials()
+from mobilerun.core.credentials import DictCredentials, EnvCredentials, FileCredentials
+from mobilerun.core.mailbox import CloudMailbox
+from mobilerun.core.phone_number import CloudPhoneNumber
+from mobilerun import CloudFixedProxy, CloudRotatingProxy, CloudSocks5Proxy
+
+CredentialProvider()
+with TemporaryDirectory() as folder:
+    FileCredentials(Path(folder) / "empty.yml")
+DictCredentials({})
+EnvCredentials(prefix="TEST_EMPTY_VAULT_")
+CloudMailbox("existing")
+CloudPhoneNumber("existing")
+CloudFixedProxy("existing")
+CloudRotatingProxy("existing")
+CloudSocks5Proxy("localhost", 1080)
+""")

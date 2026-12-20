@@ -9,8 +9,8 @@ from functools import partial
 
 from mobilerun_core import Device, DeviceDisconnectedError
 
-from mobilerun.core.credentials import CredentialProvider
 from mobilerun.core.credentials.masking import masking_providers
+from mobilerun.core.credentials.source import CredentialSource
 from mobilerun.core.extensions import Extension, Tool, compile_tools
 from mobilerun.core.screen import ScreenProvider
 from mobilerun.errors.operators import ExtensionBindError, ExtensionClosed
@@ -139,7 +139,7 @@ class MacroPlayer:
         vaults = {
             f"{ext.name}.type_secret": ext
             for ext in self.extensions
-            if isinstance(ext, CredentialProvider)
+            if isinstance(ext, CredentialSource)
         }
         extension_names = {extension.name for extension in self.extensions}
         prepared = []
@@ -199,7 +199,7 @@ class MacroPlayer:
                 )
                 raise error(f"Extension tool is unavailable at step {step.i}")
             try:
-                validated = tool.validate_arguments(arguments)
+                tool.validate_arguments(arguments)
             except ToolArgumentsError:
                 raise MacroPreflightError(
                     f"Invalid extension arguments at step {step.i}"
@@ -212,9 +212,8 @@ class MacroPlayer:
                 if vault.device is None or not valid_name:
                     raise MacroSecretError(failure)
                 try:
-                    # An override can have a different schema from the persisted selector.
-                    if type(vault).type_secret is not CredentialProvider.type_secret:
-                        validated = LegacyCredential.model_validate(arguments)
+                    # A tool override cannot relax the persisted selector schema.
+                    validated = LegacyCredential.model_validate(arguments)
                     vault.check_bind(self.device)
                     await vault._resolve(**dict(validated))
                 except Exception:

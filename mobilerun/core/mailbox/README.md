@@ -59,6 +59,6 @@ The API key determines access.
 
 | File | Purpose |
 | --- | --- |
-| `base.py` | Abstract implementation base for mailbox extensions |
-| `cloud.py` | Cloud lifecycle and email tools |
+| `legacy/base.py` | Abstract implementation base for mailbox extensions |
+| `legacy/cloud.py` | Cloud lifecycle and email tools |
 | `__init__.py` | Public exports |

@@ -20,8 +20,8 @@ from mobilerun.cli.app import cli
 from mobilerun.clients.cloud.resources import api_keys
 from mobilerun.clients.cloud.transport.device_flow import DeviceAuthorization
 from mobilerun.clients.local.login_store import LoginStore
-from mobilerun.core.credentials import file as credential_file
-from mobilerun.core.credentials.file import LocalCredentialStore
+from mobilerun.core.credentials import store as credential_store
+from mobilerun.core.credentials.store import LocalCredentialStore
 from mobilerun.errors import CloudAPIError, InvalidAPIKeyError
 from tests.support.devices import FakeDriver, fake_device
 
@@ -840,7 +840,7 @@ def test_windows_credentials_require_private_temp(tmp_path, monkeypatch, private
     windows = SimpleNamespace(**vars(os))
     windows.name = "nt"
     vars(windows).pop("fchmod", None)
-    monkeypatch.setattr(credential_file, "os", windows)
+    monkeypatch.setattr(credential_store, "os", windows)
     monkeypatch.setattr(private_files, "os", windows)
     created = []
 
@@ -852,7 +852,7 @@ def test_windows_credentials_require_private_temp(tmp_path, monkeypatch, private
 
     monkeypatch.setattr(private_files, "_windows_private_temp", private_file)
     path = tmp_path / "credentials.yaml"
-    store = credential_file.LocalCredentialStore(path)
+    store = LocalCredentialStore(path)
     if not private_temp:
         with pytest.raises(PermissionError, match="DACL"):
             asyncio.run(store.save("pkg", "login", {"password": "first"}))

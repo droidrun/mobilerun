@@ -386,6 +386,20 @@ async def test_combined_vault_and_handle(mask):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("capture", [ScreenProvider, ScreenRecording])
+async def test_unmasked_capture_rejects_vault_bound_to_another_device(capture):
+    from mobilerun.core.credentials import DictCredentials as Vault
+    from mobilerun.errors.operators import ExtensionBindError
+
+    driver = FakeDriver()
+    async with fake_device(driver=driver) as phone, fake_device() as other:
+        vault = Vault({}, device=other)
+        with pytest.raises(ExtensionBindError, match="different device"):
+            capture(phone, extensions=[vault], mask=False)
+    assert not driver.calls
+
+
+@pytest.mark.anyio
 async def test_cloud_vault_refuses_mask_before_capture():
     from mobilerun.core.credentials import CloudCredentials
 

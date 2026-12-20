@@ -5,18 +5,9 @@ import inspect
 import pkgutil
 
 import mobilerun.core
-from mobilerun.core.credentials import (
-    CloudCredentials,
-    DictCredentials,
-    EnvCredentials,
-    FileCredentials,
-)
 from mobilerun.core.extensions import Extension
-from mobilerun.core.mailbox import CloudMailbox
 from mobilerun.core.operator.base import Operator
 from mobilerun.core.operator.cloud import CloudAgentOperator
-from mobilerun.core.phone_number import CloudPhoneNumber
-from mobilerun.core.proxy import CloudFixedProxy, CloudRotatingProxy, CloudSocks5Proxy
 from mobilerun.macro.operator import MacroOperator
 
 
@@ -26,6 +17,20 @@ def test_cloud_defaults_and_local_classes():
 
 
 def test_only_the_vault_provides_legacy_cloud_task_inputs() -> None:
+    from mobilerun.core.credentials import (
+        CloudCredentials,
+        DictCredentials,
+        EnvCredentials,
+        FileCredentials,
+    )
+    from mobilerun.core.mailbox import CloudMailbox
+    from mobilerun.core.phone_number import CloudPhoneNumber
+    from mobilerun.core.proxy import (
+        CloudFixedProxy,
+        CloudRotatingProxy,
+        CloudSocks5Proxy,
+    )
+
     for cls in (
         CloudCredentials,
         DictCredentials,

@@ -63,9 +63,9 @@ credential-free product. Release it explicitly with `release_connect_proxy`.
 | File | Purpose |
 | --- | --- |
 | `account.py` | Catalogue, selection, purchase and release |
-| `base.py` | Generic proxy extension and device tools |
-| `cloud_fixed.py`, `cloud_rotating.py` | Connect capacity and ownership |
-| `cloud_socks5.py` | `CloudSocks5Proxy.from_url(url)` with opaque credentials |
+| `legacy/base.py` | Generic proxy extension and device tools |
+| `legacy/cloud_fixed.py`, `legacy/cloud_rotating.py` | Connect capacity and ownership |
+| `legacy/cloud_socks5.py` | `CloudSocks5Proxy.from_url(url)` with opaque credentials |
 | `grants.py` | Select proxy application for a single account ID. |
 | `local.py` | `socks5_from_url(url)` parses a SOCKS5 URL into a Core value with opaque credentials. |
 

@@ -13,7 +13,7 @@ from click.testing import CliRunner
 from mobilerun_sdk import APIStatusError
 
 import mobilerun.cli.phone_number as group
-from mobilerun.core.phone_number import CloudPhoneNumber, cloud
+from mobilerun.core.phone_number import cloud
 from mobilerun.errors import CloudConflict, CloudDeviceNotFound, ExtensionNotSupported
 from mobilerun.errors.cloud import NumberAttachmentConflict
 from tests.support.devices import FakeDriver, fake_device
@@ -276,7 +276,7 @@ def test_cli_attachment_and_detachment_without_ui_or_prompt(monkeypatch):
 def test_extension_attach_and_detach_update_the_server(phone):
     async def run():
         sdk = PhoneNumbers()
-        number = CloudPhoneNumber("new", client=sdk.client)
+        number = cloud.CloudPhoneNumber("new", client=sdk.client)
         await number.attach(phone)
         assert number.device_id == "phone" and sdk.current == "new"
         assert await number.detach() is True
@@ -290,7 +290,7 @@ def test_extension_attach_and_detach_update_the_server(phone):
 def test_extension_occupied_phone_requires_explicit_replace(phone, caplog):
     async def run():
         sdk = PhoneNumbers("old")
-        number = CloudPhoneNumber("new", client=sdk.client)
+        number = cloud.CloudPhoneNumber("new", client=sdk.client)
         with pytest.raises(NumberAttachmentConflict, match="already has") as caught:
             await number.attach(phone)
         assert "+15555550123" not in str(caught.value) + caplog.text
@@ -305,7 +305,7 @@ def test_extension_occupied_phone_requires_explicit_replace(phone, caplog):
 def test_extension_close_leaves_existing_server_link_when_not_created_here(phone):
     async def run():
         sdk = PhoneNumbers("new")
-        number = await CloudPhoneNumber("new", client=sdk.client)
+        number = await cloud.CloudPhoneNumber("new", client=sdk.client)
         await number.attach(phone)
         assert number.device_id == "phone"
         await number.close()
@@ -319,7 +319,9 @@ def test_extension_close_leaves_existing_server_link_when_not_created_here(phone
 def test_extension_close_only_releases_owned_number(phone, owned):
     async def run():
         sdk = PhoneNumbers()
-        number = await CloudPhoneNumber(None if owned else "new", client=sdk.client)
+        number = await cloud.CloudPhoneNumber(
+            None if owned else "new", client=sdk.client
+        )
         await number.attach(phone)
         await number.close()
         await number.close()
@@ -335,7 +337,7 @@ def test_extension_close_only_releases_owned_number(phone, owned):
 def test_extension_detach_does_not_clear_someone_elses_number(phone):
     async def run():
         sdk = PhoneNumbers()
-        number = CloudPhoneNumber("new", client=sdk.client)
+        number = cloud.CloudPhoneNumber("new", client=sdk.client)
         await number.attach(phone)
         sdk.current = "other"
         assert await number.detach() is False
@@ -347,7 +349,7 @@ def test_extension_detach_does_not_clear_someone_elses_number(phone):
 
 def test_extension_local_device_rejected_before_telephony_requests():
     async def run():
-        number = CloudPhoneNumber("new", client=object())
+        number = cloud.CloudPhoneNumber("new", client=object())
         with pytest.raises(ExtensionNotSupported, match="cloud telephony"):
             await number.attach(fake_device())
 
@@ -368,7 +370,7 @@ def test_extension_missing_phone_in_capabilities_preflight_is_a_device_error(pho
             )
 
         sdk.client.devices.retrieve_capabilities = missing
-        number = CloudPhoneNumber("new", client=sdk.client)
+        number = cloud.CloudPhoneNumber("new", client=sdk.client)
         with pytest.raises(CloudDeviceNotFound) as caught:
             await number.attach(phone)
         assert caught.value.status == 404
@@ -392,7 +394,7 @@ def test_extension_rejected_replacement_restores_the_displaced_number(phone):
             ),
             body={"detail": canary},
         )
-        number = CloudPhoneNumber("new", client=sdk.client)
+        number = cloud.CloudPhoneNumber("new", client=sdk.client)
         with pytest.raises(CloudConflict) as caught:
             await number.attach(phone, replace=True)
         error = caught.value
@@ -411,7 +413,7 @@ def test_extension_cancelled_replacement_does_not_replay_a_write(phone):
     async def run():
         sdk = PhoneNumbers("old")
         sdk.failure = asyncio.CancelledError()
-        number = CloudPhoneNumber("new", client=sdk.client)
+        number = cloud.CloudPhoneNumber("new", client=sdk.client)
         with pytest.raises(asyncio.CancelledError):
             await number.attach(phone, replace=True)
         await number.close()
@@ -425,7 +427,7 @@ def test_close_can_retry_binding_read_before_unbind(phone, monkeypatch):
 
     async def run():
         sdk = PhoneNumbers()
-        number = CloudPhoneNumber("new", client=sdk.client)
+        number = cloud.CloudPhoneNumber("new", client=sdk.client)
         await number.attach(phone)
         with monkeypatch.context() as patch:
             patch.setattr(sdk, "retrieve", AsyncMock(side_effect=TimeoutError))

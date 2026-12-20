@@ -26,6 +26,39 @@
 - Device discovery and attachment use Core 3 collections. Cloud lifecycle commands use the SDK.
   Workspace inspects APKs with Core before uploading.
 
+### Framework 2.0 removal candidates
+
+- Replace `@function` with `@tool` from `mobilerun.core.extensions`. This build
+  already warns on `@function` and schedules its removal for 2.0.
+- The following 1.x extension classes and their re-exports remain supported.
+  Removal depends on released replacements for the behavior callers use.
+  The local alternatives below are available in this development build with
+  Core 3 and SDK 6.8.0. They do not replace custom subclasses or manage the
+  lifetime of resources for you.
+
+Under `mobilerun.core`, the candidates are grouped by package.
+
+- `credentials` includes `CredentialProvider`, `DictCredentials`, `EnvCredentials`,
+  `FileCredentials` and `CloudCredentials`. Grant individual Core `Credential`
+  handles for typing. A handle does not expose a vault inventory.
+- `mailbox` includes `Mailbox` and `CloudMailbox`. Pass an SDK `AsyncMailbox`
+  for message metadata and OTP waits.
+- `phone_number` includes `PhoneNumber` and `CloudPhoneNumber`. Pass an SDK
+  `AsyncPhoneNumber` for inbound reads.
+- `proxy` includes `Proxy`, `CloudFixedProxy`, `CloudRotatingProxy` and
+  `CloudSocks5Proxy`. Pass an SDK `AsyncConnectProxy` for cached status and
+  grant `apply_proxy(proxy)` separately for routing. This does not cover local SOCKS5.
+
+The proxy candidates include the three cloud aliases in `mobilerun` and `mobilerun.core`.
+Keep `CloudCredentials.cloud_task_inputs()` for hosted package and name references
+until the SDK and service support an equivalent grant.
+
+Once the last 1.x vault is gone, remove `mobilerun/core/credentials/source.py`
+and the provider-only branches in `credentials/masking.py` and `macro/player.py`.
+Keep masking for selected Core credentials and replay of historical `vault.*`
+selectors against selected credentials. Keep the Core domain types,
+`LocalCredentialStore`, phone operations and proxy account helpers.
+
 ### Changed
 
 - Core 3 applies stricter protected input checks to 1.0 vaults. Typing requires a known

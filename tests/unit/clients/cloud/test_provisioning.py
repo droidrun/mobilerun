@@ -59,7 +59,9 @@ def test_number_waits_for_active_with_configured_timeout(monkeypatch, caplog):
         ]
     )
     monkeypatch.setattr(numbers.Numbers, "retrieve", retrieve)
-    monkeypatch.setattr("mobilerun.core.phone_number.cloud.asyncio.sleep", AsyncMock())
+    monkeypatch.setattr(
+        "mobilerun.core.phone_number.telephony.asyncio.sleep", AsyncMock()
+    )
     with caplog.at_level("DEBUG", logger="mobilerun.core.phone_number.cloud"):
         number = asyncio.run(cloud.wait_ready("id")).data
     assert number.phone_number == "example"

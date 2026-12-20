@@ -24,7 +24,7 @@ from mobilerun.cli.devices.base.device import device_command
 from mobilerun.cli.devices.utils.labels import display_label
 from mobilerun.cli.devices.utils.prompts.pickers import choose_value_async
 from mobilerun.clients.cloud.resources.proxies import Proxies
-from mobilerun.core.proxy import (
+from mobilerun.core.proxy.account import (
     get_connect_proxy,
     list_connect_proxies,
     release_connect_proxy,
