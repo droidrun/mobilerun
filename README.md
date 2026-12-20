@@ -390,7 +390,11 @@ async with PhoneNumbers() as numbers:
 | Rent | `number create --plan rent` | Always rents. |
 | Existing ID | `number status NUMBER_ID` | Checks a number you already have. |
 
-Omitting the plan uses the server default. Numbers attach only to cloud phones with telephony. Python classes never buy or rent: only the CLI and the SDK do.
+Omitting the plan uses the server default. Numbers attach only to cloud phones with telephony.
+
+Constructing `PhoneNumbers()` and reading an existing number with `numbers.get("NUMBER_ID")`
+do not buy or rent a number. `PhoneNumbers` inherits the SDK's `create()` method.
+Calling `await numbers.create(country="US")` explicitly provisions a new number and may incur charges.
 
 See [numbers](mobilerun/core/phone_number/README.md).
 
@@ -437,7 +441,10 @@ Omitting the plan uses the server default.
 See [resource adapter](mobilerun/core/extensions/README.md#resources).
 
 > [!NOTE]
-> A number outside the included quota needs payment: `mobilerun number create` opens the checkout page and waits (`--payment-timeout`). A mailbox created from Python without `checkout="browser"` raises `PaymentRequired`.
+> When payment is required, `mobilerun number create` opens checkout and waits (`--payment-timeout`).
+> The Framework mailbox adapter raises `PaymentRequired` by default when checkout is needed.
+> The Core `Mailboxes` example above reads an existing mailbox. Calling `await mailboxes.create()`
+> provisions a new mailbox and may incur charges.
 
 ### Proxies
 
