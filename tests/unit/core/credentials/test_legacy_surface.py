@@ -10,6 +10,14 @@ from mobilerun.models.credentials import Credential
 from tests.support.devices import FakeDriver, fake_device
 
 
+def test_vault_import_identity():
+    from mobilerun.core.credentials import base, file, store
+
+    assert file.LocalCredentialStore is store.LocalCredentialStore
+    assert base.Credential is Credential
+    assert base.CredentialDeviceRequired is CredentialDeviceRequired
+
+
 def test_vault_exports():
     assert credentials.Credential is Credential
     assert credentials.CredentialDeviceRequired is CredentialDeviceRequired
@@ -78,7 +86,10 @@ async def test_denied_secret_never_typed(reason):
 
 @pytest.mark.anyio
 async def test_plugin_fields_and_scoped_aliases():
-    class Plugin(credentials.CredentialProvider):
+    class PluginMeta(type):
+        pass
+
+    class Plugin(credentials.CredentialProvider, metaclass=PluginMeta):
         def __init__(self, phone):
             super().__init__(device=phone, name="bank")
             self._credentials = [

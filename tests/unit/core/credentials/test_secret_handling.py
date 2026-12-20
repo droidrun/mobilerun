@@ -9,7 +9,7 @@ from mobilerun_core import Secret
 from mobilerun_core.domains import DictCredentials, masking_secrets
 
 from mobilerun.cli.base.vault_store import VaultStore
-from mobilerun.core.credentials.file import LocalCredentialStore
+from mobilerun.core.credentials.store import LocalCredentialStore
 
 
 @pytest.mark.anyio

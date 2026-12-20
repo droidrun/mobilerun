@@ -26,9 +26,10 @@ references to the server, which currently rejects them with HTTP 422.
 
 Use `mobilerun number status`, `bind`, `unbind` and `release` for explicit
 account operations. Creating a number and sending SMS can incur charges.
-Only release numbers you own. In Python, `await cloud.attach(number.id, phone)`
+Only release numbers you own. Import `telephony` from
+`mobilerun.core.phone_number`. Calling `await telephony.attach(number.id, phone)`
 returns true when it creates a link. In that case call
-`await cloud.detach(number.id, device_id=phone.id)` in a finally block.
+`await telephony.detach(number.id, device_id=phone.id)` in a finally block.
 
 ## 1.x number extensions
 
@@ -57,7 +58,9 @@ dispatch guard. Sending may incur charges.
 | File | Purpose |
 | --- | --- |
 | `messages.py` | Read inbound SDK pages and poll for a code |
-| `base.py` | Abstract number extension |
-| `cloud.py` | Number lifetime, read tools and explicit host actions |
+| `legacy/base.py` | Abstract number extension |
+| `legacy/cloud.py` | Number lifetime and read tools |
+| `telephony.py` | Wait for activation, send SMS, attach and detach numbers |
+| `cloud.py` | Compatibility exports for both extension classes and the four host actions |
 
 See [resource selection](../extensions/README.md#resources).

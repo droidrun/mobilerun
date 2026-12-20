@@ -144,10 +144,10 @@ Anything your code reads from the screen yourself — screenshots, UI trees, ele
 
 | File | Purpose |
 | --- | --- |
-| `base.py` | Provider contract, field selection and tool names |
-| `dict.py`, `env.py` | Local vault snapshots |
-| `file.py` | File vault and private, locked, atomic edits |
-| `cloud.py` | Cloud metadata, task references and writes |
+| [legacy/](legacy/README.md) | Framework 1.x vault providers |
+| `base.py`, `dict.py`, `env.py`, `file.py`, `cloud.py` | Original 1.x import paths |
+| `store.py` | LocalCredentialStore for private file edits and replay |
+| `source.py` | Device binding and capture contract for credential extensions |
 | `masking.py` | Capture checks and held values |
 
 See [credential models](../../models/credentials.py),

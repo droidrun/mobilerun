@@ -237,7 +237,7 @@ def test_empty_number_id_does_not_rent_number(phone_setup):
 def test_borrowed_number_waits_without_deleting(monkeypatch, capsys):
     from contextlib import nullcontext
 
-    from mobilerun.core.phone_number import cloud
+    from mobilerun.clients.cloud.resources.numbers import Numbers
 
     monkeypatch.setattr(phone_demo, "cloud_client", lambda: nullcontext(object()))
     monkeypatch.setattr(
@@ -255,8 +255,8 @@ def test_borrowed_number_waits_without_deleting(monkeypatch, capsys):
         )
     )
     delete = AsyncMock()
-    monkeypatch.setattr(cloud.Numbers, "retrieve", read)
-    monkeypatch.setattr(cloud.Numbers, "delete", delete)
+    monkeypatch.setattr(Numbers, "retrieve", read)
+    monkeypatch.setattr(Numbers, "delete", delete)
     monkeypatch.setattr(phone_demo, "wait_for_code", AsyncMock(return_value="1234"))
     asyncio.run(phone_demo.main(phone_args(number_id="number-1", yes=False)))
     assert "Received code: 1234" in capsys.readouterr().out

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from mobilerun_core.domains import DictCredentials, EnvCredentials, FileCredentials
 
-from mobilerun.core.credentials.file import LocalCredentialStore
+from mobilerun.core.credentials.store import LocalCredentialStore
 from mobilerun.core.operator import Operator
 from mobilerun.errors.tools import ToolInvocationError
 from mobilerun.macro.models import MacroStep

@@ -22,9 +22,8 @@ from mobilerun_core.domains import (
 
 from mobilerun.core.extensions import Extension, tool
 from mobilerun.core.extensions.helpers.resource_interface import InterfaceMethod
-from mobilerun.core.phone_number import messages as sms_messages
-from mobilerun.core.phone_number import wait_for_code
-from mobilerun.core.phone_number.messages import bind_number
+from mobilerun.core.phone_number.messages import bind_number, wait_for_code
+from mobilerun.core.phone_number.messages import messages as sms_messages
 from mobilerun.core.proxy.grants import apply
 from mobilerun.errors.operators import ExtensionBindError
 from mobilerun.models.context import ContextItem

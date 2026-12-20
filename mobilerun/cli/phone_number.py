@@ -35,8 +35,8 @@ from mobilerun.clients.cloud.resources.numbers import (
 )
 from mobilerun.clients.cloud.transport.client import AsyncMobilerun, cloud_client
 from mobilerun.config.settings import get_settings
-from mobilerun.core.phone_number import cloud as telephony
-from mobilerun.core.phone_number import wait_for_code
+from mobilerun.core.phone_number import telephony
+from mobilerun.core.phone_number.messages import wait_for_code
 from mobilerun.errors import (
     CloudAuthenticationError,
     CloudPermissionDenied,

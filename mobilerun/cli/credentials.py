@@ -21,7 +21,7 @@ from mobilerun.cli.base.prompts import (
 from mobilerun.cli.base.vault_store import VaultStore
 from mobilerun.clients.cloud.resources.secrets import FieldType
 from mobilerun.config.settings import get_settings
-from mobilerun.core.credentials.file import LocalCredentialStore
+from mobilerun.core.credentials.store import LocalCredentialStore
 from mobilerun.utils.paths import local_store_path
 
 FIELD_ORDER = get_args(FieldType)

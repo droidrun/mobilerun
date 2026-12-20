@@ -23,7 +23,7 @@ from mobilerun.cli.devices.utils.connection.device import connect_device, pick_d
 from mobilerun.cli.devices.utils.targets import classify_target
 from mobilerun.config.loader import ConfigLoader
 from mobilerun.config.settings import get_settings
-from mobilerun.core.credentials.file import LocalCredentialStore
+from mobilerun.core.credentials.store import LocalCredentialStore
 from mobilerun.core.extensions import Extension
 from mobilerun.macro import MacroOperator, MacroStep, load_macro, resolve_macro_path
 from mobilerun.macro.builder import _replay_snapshot

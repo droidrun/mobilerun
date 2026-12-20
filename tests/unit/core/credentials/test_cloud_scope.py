@@ -70,7 +70,9 @@ async def test_legacy_cloud_uses_metadata_then_one_protected_read(monkeypatch):
         base_url="https://example.invalid",
         http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
     )
-    monkeypatch.setattr("mobilerun.core.credentials.cloud.cloud_client", lambda *_: sdk)
+    monkeypatch.setattr(
+        "mobilerun.core.credentials.legacy.cloud.cloud_client", lambda *_: sdk
+    )
     driver = FakeDriver()
     async with fake_device(driver=driver) as phone:
         vault = CloudCredentials(device=phone)
@@ -133,7 +135,9 @@ async def test_cloud_save_merges_fields_and_deletes_without_reading_values(monke
         base_url="https://example.invalid",
         http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
     )
-    monkeypatch.setattr("mobilerun.core.credentials.cloud.cloud_client", lambda *_: sdk)
+    monkeypatch.setattr(
+        "mobilerun.core.credentials.legacy.cloud.cloud_client", lambda *_: sdk
+    )
     vault = CloudCredentials()
     try:
         await vault.save(

@@ -4,6 +4,7 @@ import ast
 import subprocess
 import sys
 from collections.abc import Iterator
+from importlib import import_module
 from importlib.util import resolve_name
 from pathlib import Path
 
@@ -28,14 +29,25 @@ SHARED = (
     "clients",
 )
 
-CONTRACT_PACKAGES = (
-    "credentials",
-    "mailbox",
-    "operator",
-    "phone_number",
-    "proxy",
-    "webhooks",
-)
+LEGACY_CLASSES = {
+    "credentials": {
+        "base": "CredentialProvider",
+        "cloud": "CloudCredentials",
+        "dict": "DictCredentials",
+        "env": "EnvCredentials",
+        "file": "FileCredentials",
+    },
+    "mailbox": {"base": "Mailbox", "cloud": "CloudMailbox"},
+    "phone_number": {"base": "PhoneNumber", "cloud": "CloudPhoneNumber"},
+    "proxy": {
+        "base": "Proxy",
+        "cloud_fixed": "CloudFixedProxy",
+        "cloud_rotating": "CloudRotatingProxy",
+        "cloud_socks5": "CloudSocks5Proxy",
+    },
+}
+
+CONTRACT_PACKAGES = (*LEGACY_CLASSES, "operator", "webhooks")
 
 
 def test_no_interfaces_package():
@@ -229,7 +241,7 @@ def test_sdk_imports_stay_at_cloud_boundaries():
         ROOT
         / "core"
         / "phone_number"
-        / "cloud.py": {
+        / "telephony.py": {
             "mobilerun_sdk",
             "mobilerun_sdk.APIError",
             "mobilerun_sdk.types",
@@ -274,24 +286,35 @@ def test_functions_is_a_separate_device_extra() -> None:
     assert "mobilerun-sdk>=6.8.0,<7" in dependencies
 
 
+@pytest.mark.parametrize(
+    ("module", "declaration"),
+    [
+        ("base.py", "from mobilerun_sdk.types.numbers import MessageSendResponse"),
+        (
+            "legacy/base.py",
+            "from mobilerun_sdk.types.numbers import MessageSendResponse",
+        ),
+        ("cloud.py", "from mobilerun_sdk import APIError"),
+    ],
+)
 def test_sdk_boundary_rejects_type_only_imports_in_phone_contract(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, module, declaration
 ):
     monkeypatch.setitem(globals(), "ROOT", tmp_path)
-    path = tmp_path / "core" / "phone_number" / "base.py"
+    path = tmp_path / "core" / "phone_number" / module
     path.parent.mkdir(parents=True)
-    declaration = "from mobilerun_sdk.types.numbers import MessageSendResponse"
     path.write_text(
         f"from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    {declaration}\n"
     )
-    with pytest.raises(AssertionError, match="core/phone_number/base.py"):
+    with pytest.raises(AssertionError, match=f"core/phone_number/{module}"):
         test_sdk_imports_stay_at_cloud_boundaries()
 
 
 def test_contract_bases_do_not_import_or_accept_billing():
     violations = []
-    for package in CONTRACT_PACKAGES:
-        path = ROOT / "core" / package / "base.py"
+    paths = [ROOT / "core" / name / "base.py" for name in CONTRACT_PACKAGES]
+    paths.extend(ROOT / "core" / name / "legacy" / "base.py" for name in LEGACY_CLASSES)
+    for path in paths:
         tree = ast.parse(path.read_text(), filename=str(path))
         for line, module, member in _import_references(path, tree):
             if module == "mobilerun.models" and member in {"Billing", "billing"}:
@@ -400,22 +423,30 @@ def _references(path):
 
 
 def _import_references(
-    path: Path, tree: ast.Module
+    path: Path, tree: ast.Module, *, attributes: bool = False
 ) -> Iterator[tuple[int, str, str | None]]:
     package = (
         ".".join(path.relative_to(REPO_ROOT).parent.parts)
         if path.is_relative_to(REPO_ROOT)
         else "mobilerun"
     )
+    bindings = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
+                if attributes:
+                    root = alias.name.split(".")[0]
+                    bindings[alias.asname or root] = (
+                        alias.name if alias.asname else root
+                    )
                 yield node.lineno, alias.name, None
         elif isinstance(node, ast.ImportFrom):
             module = node.module or ""
             if node.level:
                 module = resolve_name("." * node.level + module, package)
             for alias in node.names:
+                if attributes:
+                    bindings[alias.asname or alias.name] = f"{module}.{alias.name}"
                 yield node.lineno, module, alias.name
         elif isinstance(node, ast.Call) and node.args:
             func = node.func
@@ -430,7 +461,16 @@ def _import_references(
                 and isinstance(arg, ast.Constant)
                 and isinstance(arg.value, str)
             ):
-                yield node.lineno, arg.value, None
+                target = arg.value
+                if attributes and target.startswith("."):
+                    target = resolve_name(target, package)
+                yield node.lineno, target, None
+    if attributes:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute):
+                root, _, suffix = ast.unparse(node).partition(".")
+                if root in bindings:
+                    yield node.lineno, bindings[root], suffix
 
 
 def _agent_import_references(path):
@@ -681,12 +721,19 @@ def test_resource_folder_contracts():
         assert (folder / "base.py").is_file()
     for name in ("credentials", "mailbox", "phone_number", "operator", "webhooks"):
         assert (ROOT / "core" / name / "cloud.py").is_file()
+    for name, modules in LEGACY_CLASSES.items():
+        folder = ROOT / "core" / name
+        assert (folder / "legacy" / "__init__.py").is_file()
+        for module in modules:
+            assert (folder / f"{module}.py").is_file()
+            assert (folder / "legacy" / f"{module}.py").is_file()
     assert not any((ROOT / "core" / "comms").glob("*.py"))
 
 
 def test_local_client_layout_and_import_boundaries():
     assert (LOCAL / "login_store.py").is_file()
     assert (ROOT / "core" / "credentials" / "file.py").is_file()
+    assert (ROOT / "core" / "credentials" / "store.py").is_file()
     for path in LOCAL.glob("*.py"):
         tree = ast.parse(path.read_text())
         assert sum(isinstance(node, ast.ClassDef) for node in tree.body) <= 1, path
@@ -954,3 +1001,143 @@ def test_mcp_format_is_owned_by_mcp_and_registry_override(monkeypatch):
     )
     assert isinstance(_agent_format("custom"), MCPFormat)
     assert _agent_format("custom").servers_key == "custom_servers"
+
+
+def _legacy_violations(path: Path, source: str) -> Iterator[str]:
+    """Check static imports, literal module names and simple qualified references.
+
+    Computed imports, getattr and runtime rebinding require a physical removal test.
+    """
+    relative = path.relative_to(ROOT)
+    owner = ".".join(("mobilerun", *relative.with_suffix("").parts))
+    tree = ast.parse(source, filename=str(path))
+    for line, module, member in _import_references(path, tree, attributes=True):
+        target = f"{module}.{member}" if member else module
+        if not target.startswith("mobilerun."):
+            continue
+        if _forbidden_legacy_edge(owner, target):
+            yield f"{relative}:{line}: {target}"
+
+
+# The old implementation modules also exported the immediate superclass.
+LEGACY_BASES = {
+    "credentials": {"dict": "base", "cloud": "dict", "env": "dict", "file": "dict"},
+    "mailbox": {"cloud": "base"},
+    "phone_number": {"cloud": "base"},
+    "proxy": {
+        "cloud_fixed": "base",
+        "cloud_rotating": "cloud_fixed",
+        "cloud_socks5": "base",
+    },
+}
+
+
+def _legacy_reexports() -> Iterator[tuple[str, str]]:
+    for domain, exports in LEGACY_CLASSES.items():
+        package = f"mobilerun.core.{domain}"
+        for module, name in exports.items():
+            facade = f"{package}.{module}"
+            yield f"{package}.__init__", f"{facade}.{name}"
+            yield facade, f"{package}.legacy.{module}.{name}"
+            base = LEGACY_BASES[domain].get(module)
+            if base:
+                yield facade, f"{package}.legacy.{base}.{exports[base]}"
+            if domain == "proxy" and module != "base":
+                yield "mobilerun.core.__init__", f"{package}.{name}"
+                yield "mobilerun.__init__", f"mobilerun.core.{name}"
+
+
+LEGACY_REEXPORTS = set(_legacy_reexports())
+
+
+def _forbidden_legacy_edge(owner: str, target: str) -> bool:
+    if (owner, target) in LEGACY_REEXPORTS:
+        return False
+    if target in {"mobilerun.*", "mobilerun.core.*"}:
+        return True
+    parent, _, name = target.rpartition(".")
+    if parent in {"mobilerun", "mobilerun.core"}:
+        return name in set(LEGACY_CLASSES["proxy"].values()) - {"Proxy"}
+    for domain, exports in LEGACY_CLASSES.items():
+        package = f"mobilerun.core.{domain}"
+        if not target.startswith(package + "."):
+            continue
+        suffix = target.removeprefix(package + ".")
+        if suffix in {"*", "legacy", *exports.values()}:
+            return True
+        module = suffix.partition(".")[0]
+        if module == "legacy":
+            return not owner.startswith(package + ".legacy.")
+        return module in exports
+    return False
+
+
+def test_modern_modules_do_not_depend_on_legacy_extensions():
+    violations = [
+        violation
+        for path in ROOT.rglob("*.py")
+        for violation in _legacy_violations(path, path.read_text())
+    ]
+    assert not violations, "\n".join(violations)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from .legacy.base import CredentialProvider",
+        "from .file import LocalCredentialStore",
+        "from ..phone_number import cloud as phone\ncls = phone.CloudPhoneNumber",
+        "from ..phone_number import cloud as phone",
+        "from ..phone_number.cloud import send",
+        "from ..proxy.legacy import base",
+        "import_module('.legacy.cloud', __package__)",
+        "if TYPE_CHECKING:\n    from ..mailbox import Mailbox as Inbox",
+        "from mobilerun.core import CloudFixedProxy",
+        "from mobilerun import CloudRotatingProxy",
+        "from .. import phone_number as numbers\ncls = numbers.CloudPhoneNumber",
+        "import_module('mobilerun.core.proxy.legacy.cloud_fixed')",
+    ],
+)
+def test_legacy_boundary_rejects_modern_dependencies(source):
+    path = ROOT / "core" / "credentials" / "masking.py"
+    assert list(_legacy_violations(path, source))
+
+
+def test_legacy_implementations_can_only_import_their_own_legacy_domain():
+    path = ROOT / "core" / "credentials" / "legacy" / "cloud.py"
+    assert not list(_legacy_violations(path, "from .dict import DictCredentials"))
+    assert list(
+        _legacy_violations(path, "from ...mailbox.legacy.cloud import CloudMailbox")
+    )
+
+
+def test_legacy_boundary_allows_only_matching_reexports():
+    path = ROOT / "core" / "credentials" / "file.py"
+    assert not list(
+        _legacy_violations(path, "from .legacy.file import FileCredentials")
+    )
+    assert list(_legacy_violations(path, "from .legacy.env import EnvCredentials"))
+
+
+@pytest.mark.parametrize("name", ["attach", "detach", "send", "wait_ready"])
+def test_phone_cloud_reexports_telephony_functions(name):
+    from mobilerun.core.phone_number import cloud, telephony
+
+    assert name in cloud.__all__
+    assert getattr(cloud, name) is getattr(telephony, name)
+
+
+@pytest.mark.parametrize("domain", LEGACY_CLASSES)
+def test_legacy_class_identity(domain):
+    package = import_module(f"mobilerun.core.{domain}")
+    for module, name in LEGACY_CLASSES[domain].items():
+        original = import_module(f"{package.__name__}.{module}")
+        implementation = import_module(f"{package.__name__}.legacy.{module}")
+        cls = getattr(implementation, name)
+        assert cls.__module__ == implementation.__name__
+        assert getattr(original, name) is cls
+        assert getattr(package, name) is cls
+        base = LEGACY_BASES[domain].get(module)
+        if base:
+            base_name = LEGACY_CLASSES[domain][base]
+            assert getattr(original, base_name) is getattr(package, base_name)
