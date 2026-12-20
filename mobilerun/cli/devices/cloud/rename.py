@@ -3,6 +3,7 @@
 import json
 
 import click
+from mobilerun_core.domains.cloud import CloudClient
 
 from mobilerun.cli.base import render
 from mobilerun.cli.devices.base.commands.rename import RenameCommand
@@ -10,7 +11,6 @@ from mobilerun.cli.devices.base.device import cloud_command
 from mobilerun.cli.devices.utils.approval import AsyncHitlGate
 from mobilerun.cli.devices.utils.labels import display_label
 from mobilerun.cli.devices.utils.prompts.pickers import require_text
-from mobilerun.clients.cloud.transport.client import AsyncMobilerun
 
 
 @click.command(cls=RenameCommand)
@@ -18,7 +18,7 @@ from mobilerun.clients.cloud.transport.client import AsyncMobilerun
 @cloud_command
 @click.argument("name", required=False)
 async def rename(
-    client: AsyncMobilerun,
+    client: CloudClient,
     device_id: str,
     approve: AsyncHitlGate,
     name: str | None,

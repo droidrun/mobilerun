@@ -4,9 +4,9 @@ from collections.abc import AsyncIterator, Callable
 from typing import TypedDict
 
 from mobilerun_core import ConnectProxyRef
+from mobilerun_core.domains.cloud import CloudClient
 
 from mobilerun.clients.cloud.resources.proxies import BuyParams, Proxies
-from mobilerun.clients.cloud.transport.client import AsyncMobilerun
 from mobilerun.errors.cloud import PaymentRequired
 from mobilerun.models.checkout import CheckoutCallback
 from mobilerun.models.proxy import ProxyProduct, ProxyProductType
@@ -29,7 +29,7 @@ async def list_connect_proxies(
     included_only: bool = False,
     country: str | None = None,
     proxy_type: ProxyProductType | None = None,
-    client: AsyncMobilerun | None = None,
+    client: CloudClient | None = None,
 ) -> AsyncIterator[ProxyProduct]:
     """Stream credential-free account products across all catalogue pages."""
     filters: _CatalogueFilters = {}
@@ -58,23 +58,21 @@ async def list_connect_proxies(
 
 
 async def get_connect_proxy(
-    id: str, *, client: AsyncMobilerun | None = None
+    id: str, *, client: CloudClient | None = None
 ) -> ProxyProduct:
     """Read account product status, not the proxy status of a phone."""
     ref = ConnectProxyRef(id)
     return proxy_product(await account_call(Proxies(client=client).retrieve(ref.id)))
 
 
-async def release_connect_proxy(
-    id: str, *, client: AsyncMobilerun | None = None
-) -> None:
+async def release_connect_proxy(id: str, *, client: CloudClient | None = None) -> None:
     """Explicitly release an account proxy, including a caller-supplied ID."""
     ref = ConnectProxyRef(id)
     await account_call(Proxies(client=client).cancel(ref.id))
 
 
 async def select_rotating_proxy(
-    country: str, *, client: AsyncMobilerun | None = None
+    country: str, *, client: CloudClient | None = None
 ) -> ConnectProxyRef:
     """Select the first active residential proxy in this country."""
     country = _country(country)

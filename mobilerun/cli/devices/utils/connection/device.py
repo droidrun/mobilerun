@@ -3,20 +3,20 @@
 import click
 from mobilerun_core import BackendKind, Device, DeviceInfo, LocalDevices
 from mobilerun_core.domains import CloudDevices
+from mobilerun_core.domains.cloud import CloudClient
 
 from mobilerun.cli.base.prompts import SelectChoice, select_prompt_async
 from mobilerun.cli.devices.utils.approval import AsyncHitlGate
 from mobilerun.cli.devices.utils.connection.discovery import discover_devices
 from mobilerun.cli.devices.utils.labels import display_label
 from mobilerun.cli.devices.utils.targets import classify_target
-from mobilerun.clients.cloud.transport.client import AsyncMobilerun
 from mobilerun.config.user_config import DeviceConfig
 from mobilerun.errors.cloud import CloudAuthRequired
 
 _ANDROID = {"local-android-adb", "local-android-http"}
 
 
-async def pick_device(run: AsyncMobilerun | None, kind: str | None) -> DeviceInfo:
+async def pick_device(run: CloudClient | None, kind: str | None) -> DeviceInfo:
     """Select an existing device, preserving its backend."""
     if kind == "remote":
         raise click.UsageError("Pass a URL with --remote.")
@@ -64,7 +64,7 @@ async def pick_device(run: AsyncMobilerun | None, kind: str | None) -> DeviceInf
 
 
 async def connect_device(
-    run: AsyncMobilerun | None,
+    run: CloudClient | None,
     identifier: str,
     kind: str | None,
     config: DeviceConfig,

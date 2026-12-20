@@ -8,10 +8,10 @@ from collections.abc import Awaitable, Callable
 from typing import TypeVar
 
 from mobilerun_core import Device
-from mobilerun_core.domains.cloud import APIError, NumberRetrieveResponse
+from mobilerun_core.domains.cloud import APIError, CloudClient, NumberRetrieveResponse
 
 from mobilerun.clients.cloud.resources.numbers import Numbers
-from mobilerun.clients.cloud.transport.client import AsyncMobilerun, use_cloud_client
+from mobilerun.clients.cloud.transport.client import use_cloud_client
 from mobilerun.clients.cloud.transport.error_mapper import CloudErrorMapper
 from mobilerun.config.settings import get_settings
 from mobilerun.core.phone_number.messages import to_sms
@@ -33,7 +33,7 @@ async def wait_ready(
     number_id: str,
     *,
     timeout: float | None = None,
-    client: AsyncMobilerun | None = None,
+    client: CloudClient | None = None,
 ) -> NumberRetrieveResponse:
     """Wait for GET number data.state=active; payment is never handled here."""
     return await wait_for_activation(
@@ -79,7 +79,7 @@ async def wait_for_activation(
 
 
 async def send(
-    number_id: str, to: str, text: str, *, client: AsyncMobilerun | None = None
+    number_id: str, to: str, text: str, *, client: CloudClient | None = None
 ) -> SmsMessage:
     """Send an SMS message to a phone number."""
     label = "extensions.phone_number_send"
@@ -101,7 +101,7 @@ async def attach(
     device: Device | str,
     *,
     replace: bool = False,
-    client: AsyncMobilerun | None = None,
+    client: CloudClient | None = None,
 ) -> bool:
     """Return whether this call created the link. A matching existing link stays borrowed."""
     device_id = device if isinstance(device, str) else cloud_device_id(device)
@@ -120,7 +120,7 @@ async def attach_number(
     number_id: str,
     device_id: str,
     replace: bool,
-    client: AsyncMobilerun | None,
+    client: CloudClient | None,
     api_key: str | None = None,
     base_url: str | None = None,
 ) -> tuple[bool, str | None]:
@@ -176,7 +176,7 @@ async def detach(
     number_id: str,
     *,
     device_id: str | None = None,
-    client: AsyncMobilerun | None = None,
+    client: CloudClient | None = None,
 ) -> bool:
     """Remove only a matching link, looking up the current phone if unspecified."""
     async with use_cloud_client(client, None, None) as client:
@@ -186,7 +186,7 @@ async def detach(
 async def detach_number(
     number_id: str,
     device_id: str | None,
-    client: AsyncMobilerun,
+    client: CloudClient,
     forget: Callable[[], None] | None = None,
 ) -> bool:
     if device_id is None:

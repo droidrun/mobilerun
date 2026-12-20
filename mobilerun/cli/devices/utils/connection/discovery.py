@@ -6,11 +6,11 @@ from contextlib import nullcontext
 import click
 from mobilerun_core import CloudLifecycleError, DeviceInfo, LocalDevices
 from mobilerun_core.domains import CloudDevices
+from mobilerun_core.domains.cloud import CloudClient
 
 from mobilerun.cli.base.errors import safe_error_message
 from mobilerun.cli.devices.base.selection import open_client
 from mobilerun.cli.devices.utils.connection.adb import adb_missing, adb_missing_message
-from mobilerun.clients.cloud.transport.client import AsyncMobilerun
 from mobilerun.errors.base import CredentialError
 from mobilerun.errors.cloud import CloudAuthRequired
 
@@ -23,7 +23,7 @@ async def discover_devices(
     cloud: bool = True,
     base_url: str | None = None,
     strict: bool = False,
-    run: AsyncMobilerun | None = None,
+    run: CloudClient | None = None,
 ) -> list[DeviceInfo]:
     """Fetch descriptors without dialing devices; strict mode raises cloud errors."""
     devices: list[DeviceInfo] = []

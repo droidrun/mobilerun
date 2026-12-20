@@ -8,7 +8,7 @@ from functools import partial
 
 import click
 from mobilerun_core.domains import CloudPhoneNumber
-from mobilerun_core.domains.cloud import APIError
+from mobilerun_core.domains.cloud import APIError, CloudClient
 from rich.text import Text
 
 from mobilerun.cli.base import render
@@ -34,7 +34,7 @@ from mobilerun.clients.cloud.resources.numbers import (
     NumberCreateOptions,
     Numbers,
 )
-from mobilerun.clients.cloud.transport.client import AsyncMobilerun, cloud_client
+from mobilerun.clients.cloud.transport.client import cloud_client
 from mobilerun.config.settings import get_settings
 from mobilerun.core.phone_number import telephony
 from mobilerun.core.phone_number.messages import wait_for_code
@@ -57,7 +57,7 @@ def number() -> None:
 
 
 async def _included_remaining(
-    country: str, *, client: AsyncMobilerun | None = None
+    country: str, *, client: CloudClient | None = None
 ) -> int:
     """Return a capacity snapshot, not a reservation."""
     data = (await Numbers(client=client).capacity(country.strip().upper())).data

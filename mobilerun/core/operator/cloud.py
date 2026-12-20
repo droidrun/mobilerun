@@ -14,10 +14,10 @@ from typing import Any, TypeVar, cast
 
 from mobilerun_core import Device
 from mobilerun_core.domains import NotCloudResolvable, ResourceRef, ref
+from mobilerun_core.domains.cloud import CloudClient
 from pydantic import BaseModel, ValidationError
 
 from mobilerun.clients.cloud.resources.tasks import Credential, TaskRunParams, Tasks
-from mobilerun.clients.cloud.transport.client import AsyncMobilerun
 from mobilerun.config.settings import get_settings
 from mobilerun.core.extensions import Extension
 from mobilerun.errors import CloudTaskTimeout, OperatorNotSupported
@@ -44,7 +44,7 @@ class CloudAgentOperator(Operator):
     def __init__(
         self,
         *,
-        client: AsyncMobilerun | None = None,
+        client: CloudClient | None = None,
         api_key: str | None = None,
         base_url: str | None = None,
         extensions: Sequence[object] | None = None,

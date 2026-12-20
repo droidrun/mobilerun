@@ -3,7 +3,9 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from mobilerun.clients.cloud.transport.client import AsyncMobilerun, cloud_client
+from mobilerun_core.domains.cloud import CloudClient
+
+from mobilerun.clients.cloud.transport.client import cloud_client
 from mobilerun.errors.base import CredentialError
 from mobilerun.errors.cloud import CloudAuthRequired
 
@@ -14,7 +16,7 @@ async def open_client(
     base_url: str | None = None,
     cloud: bool = False,
     local_only: bool = False,
-) -> AsyncIterator[AsyncMobilerun | None]:
+) -> AsyncIterator[CloudClient | None]:
     """Own one command's SDK client, without requiring login for local work."""
     session = None
     if not local_only:
