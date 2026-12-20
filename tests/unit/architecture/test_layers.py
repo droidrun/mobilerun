@@ -219,6 +219,8 @@ def test_framework_has_no_direct_sdk_dependency():
         project["dependencies"],
         *project.get("optional-dependencies", {}).values(),
         *metadata.get("dependency-groups", {}).values(),
+        metadata.get("build-system", {}).get("requires", []),
+        metadata.get("tool", {}).get("uv", {}).get("dev-dependencies", []),
     ]
     for group in groups:
         for entry in group:
