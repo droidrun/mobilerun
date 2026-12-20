@@ -5,8 +5,8 @@ from copy import copy
 from datetime import datetime, timezone
 from typing import Any
 
-from mobilerun_core.domains import CloudPhoneNumber, CloudPhoneNumbers, PhoneNumber
-from mobilerun_core.domains.cloud import NumberMessageItem, omit
+from mobilerun_core import PhoneNumber, PhoneNumbers
+from mobilerun_core.domains.cloud import NumberMessageItem, PhoneNumberHandle, omit
 
 from mobilerun.clients.cloud.resources.numbers import MessageSendResponse
 from mobilerun.models import SmsMessage
@@ -16,8 +16,8 @@ from mobilerun.utils.timestamps import to_api_timestamp
 
 def bind_number(number: Any, identifier: str) -> PhoneNumber:
     """Give the SDK pager a private owner while preserving the binding's loop."""
-    if isinstance(number, CloudPhoneNumber):
-        return CloudPhoneNumbers(number.api).from_id(identifier)
+    if isinstance(number, PhoneNumberHandle):
+        return PhoneNumbers(client=number.api).from_id(identifier)
     bound = copy(number)
     if hasattr(number, "__wrapped__"):
         if bound is number:

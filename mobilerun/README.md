@@ -1,6 +1,9 @@
 # mobilerun/
 
-The framework adds operators, extensions, prompt-ready screens, recording, macros and a CLI to the async device API in [mobilerun-core](https://pypi.org/project/mobilerun-core/). Use `LocalDevices().get(serial)` or `CloudDevices(client=sdk).get(id)` to open a `Device`. Pass that handle to the framework code that needs it.
+The framework adds operators, extensions, prompt-ready screens, recording, macros and a CLI
+to the async device API in [mobilerun-core](https://pypi.org/project/mobilerun-core/).
+Use `LocalDevices().get(serial)` or `Devices(client=sdk).get(id)` to open a `Device`.
+Pass that handle to the framework code that needs it.
 
 See [cloud extension connections](core/extensions/README.md#cloud-connections) to
 share a caller-owned `mobilerun_core.domains.cloud.CloudClient` client.

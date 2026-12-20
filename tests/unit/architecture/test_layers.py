@@ -201,6 +201,16 @@ def test_device_imports_use_only_public_core_apis():
     assert not violations, "Non-public device imports:\n" + "\n".join(violations)
 
 
+def test_demo_imports_reject_retired_core_collections(tmp_path, monkeypatch):
+    monkeypatch.setitem(globals(), "REPO_ROOT", tmp_path)
+    monkeypatch.setitem(globals(), "ROOT", tmp_path / "mobilerun")
+    demo = tmp_path / "tests" / "demos" / "mailbox_demo.py"
+    demo.parent.mkdir(parents=True)
+    demo.write_text("from mobilerun_core.domains import CloudMailboxes")
+    with pytest.raises(AssertionError, match="mobilerun_core.domains.CloudMailboxes"):
+        test_device_imports_use_only_public_core_apis()
+
+
 def test_framework_never_imports_sdk():
     violations = []
     demos = REPO_ROOT / "tests" / "demos"

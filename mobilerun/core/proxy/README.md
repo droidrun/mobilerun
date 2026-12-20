@@ -1,17 +1,15 @@
 # Connect proxies
 
-Pass an existing SDK Connect proxy in `extensions=` in place of a proxy
-extension. Core exports the account contracts `Proxy` and `Proxies`.
+Use `Proxies` to open an existing `Proxy` for `extensions=`.
 Saved proxy configurations and a device's current routing are separate.
 
 ```python
-from mobilerun_core.domains import CloudProxies
-from mobilerun_core.domains.cloud import CloudClient
+from mobilerun_core import Proxies
 from mobilerun.core.operator import Operator
 from mobilerun.core.proxy import apply_proxy
 
-async with CloudClient() as client:
-    proxy = await CloudProxies(client).get("PROXY_ID")
+async with Proxies() as proxies:
+    proxy = await proxies.get("PROXY_ID")
     operator = Operator(extensions=[proxy, apply_proxy(proxy)])
     operator.preflight(phone)
     tools = {t.name: t for t in operator.tools()}

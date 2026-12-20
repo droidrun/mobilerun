@@ -8,7 +8,8 @@ from datetime import datetime
 from functools import partial
 from typing import Literal, Unpack, cast
 
-from mobilerun_core.domains import CloudMailboxes, CloudMailboxMessages
+from mobilerun_core import Mailboxes as CoreMailboxes
+from mobilerun_core.domains import CloudMailboxMessages
 from mobilerun_core.domains.cloud import (
     CloudClient,
     MailboxCapacityResponse,
@@ -122,7 +123,7 @@ class Mailboxes(CloudResource):
         async with self._request("Mailboxes.list") as sdk:
             return [
                 cast(MailboxItem, box.info)
-                async for box in CloudMailboxes(sdk).list(page=1, page_size=100)
+                async for box in CoreMailboxes(client=sdk).list(page=1, page_size=100)
             ]
 
     async def retrieve(self, mailbox_id: str) -> MailboxRetrieveResponse:
@@ -173,7 +174,7 @@ class Mailboxes(CloudResource):
 
         validate_id(mailbox_id, "mailbox_id")
         async with self._request("Mailboxes.wait_for_otp") as sdk:
-            mailbox = await CloudMailboxes(sdk).get(mailbox_id)
+            mailbox = await CoreMailboxes(client=sdk).get(mailbox_id)
             return await wait_for_otp(mailbox, sender=sender, timeout=timeout)
 
     async def messages(self, mailbox_id: str) -> builtins.list[MessageItem]:

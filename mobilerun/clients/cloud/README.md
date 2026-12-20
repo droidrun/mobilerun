@@ -35,14 +35,13 @@ owned_numbers = await numbers.list()
 ## Cloud phones
 
 Create a phone with the CLI (`mobilerun device cloud create`) or the raw SDK;
-then open it with `CloudDevices` using the same SDK client.
+then open it with `Devices` using the same SDK client.
 
 ```python
 from mobilerun_core.domains.cloud import CloudClient
-from mobilerun_core.domains import CloudDevices
+from mobilerun_core import Devices
 
-async with CloudClient() as sdk:
-    devices = CloudDevices(client=sdk)
+async with CloudClient() as sdk, Devices(client=sdk) as devices:
     inventory = [phone.info() async for phone in devices.list()]
     async with await devices.get(device_id) as phone:
         await phone.observe()

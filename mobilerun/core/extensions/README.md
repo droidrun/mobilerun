@@ -91,12 +91,12 @@ pass `client=`, the framework ignores `api_key=` and `base_url=` overrides and
 warns if you supplied either. Configure the client directly.
 
 ```python
-from mobilerun_core.domains import get_credential
+from mobilerun_core import Credentials
 from mobilerun_core.domains.cloud import CloudClient
 from mobilerun.core.operator import Operator
 
-async with CloudClient() as client:
-    login = await get_credential(client, credential_id)
+async with CloudClient() as client, Credentials(client=client) as credentials:
+    login = await credentials.get(credential_id)
     operator = Operator(extensions=[login])
     operator.preflight(phone)
     # Use the local operator while the client is open.
