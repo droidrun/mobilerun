@@ -8,18 +8,18 @@ from datetime import datetime
 from functools import partial
 from typing import Literal, Unpack, cast, get_args, get_type_hints
 
-from mobilerun_sdk import AsyncMobilerun
-from mobilerun_sdk.types import (
+from mobilerun_core.domains.cloud import (
+    CloudClient,
     NumberCapacityResponse,
     NumberCountriesResponse,
+    NumberCreateParams,
     NumberCreateResponse,
     NumberDeleteResponse,
+    NumberItem,
     NumberRetrieveResponse,
 )
-from mobilerun_sdk.types.number_create_params import NumberCreateParams
-from mobilerun_sdk.types.number_list_response import Item as NumberItem
-from mobilerun_sdk.types.numbers import MessageSendResponse as MessageSendResponse
-from mobilerun_sdk.types.numbers.message_list_response import Item as MessageItem
+from mobilerun_core.domains.cloud import MessageSendResponse as MessageSendResponse
+from mobilerun_core.domains.cloud import NumberMessageItem as MessageItem
 
 from mobilerun.clients.cloud.billing.checkout import PaymentFlow
 from mobilerun.clients.cloud.resources.base import CloudResource
@@ -122,7 +122,7 @@ class Numbers(CloudResource):
 
     async def _pending_purchase(
         self,
-        sdk: AsyncMobilerun,
+        sdk: CloudClient,
         conflict: CloudConflict,
         params: NumberCreateParams,
     ) -> CloudConflict:
@@ -181,7 +181,7 @@ class Numbers(CloudResource):
 
     async def _wait_for_purchase(
         self,
-        sdk: AsyncMobilerun,
+        sdk: CloudClient,
         response: NumberCreateResponse,
         on_checkout: CheckoutCallback | None,
         timeout: float,
@@ -198,7 +198,7 @@ class Numbers(CloudResource):
         )
 
     @staticmethod
-    async def _payment_snapshot(sdk: AsyncMobilerun, number_id: str) -> PaymentSnapshot:
+    async def _payment_snapshot(sdk: CloudClient, number_id: str) -> PaymentSnapshot:
         data = (await sdk.numbers.retrieve(number_id)).data
         return PaymentSnapshot(data.state, data.checkout_url)
 
@@ -214,7 +214,7 @@ class Numbers(CloudResource):
             return await sdk.numbers.retrieve(number_id)
 
     @staticmethod
-    async def _list_pages(sdk: AsyncMobilerun) -> builtins.list[NumberItem]:
+    async def _list_pages(sdk: CloudClient) -> builtins.list[NumberItem]:
         items, page = [], 1
         while True:
             response = await sdk.numbers.list(page=page, page_size=100)

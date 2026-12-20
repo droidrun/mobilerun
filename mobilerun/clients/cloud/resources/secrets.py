@@ -6,27 +6,15 @@ from contextlib import contextmanager
 from typing import Literal, cast
 
 from mobilerun_core import Secret
-from mobilerun_sdk.types.credential_list_response import Item as ListedCredential
-from mobilerun_sdk.types.credentials.package_create_response import (
-    PackageCreateResponse,
-)
-from mobilerun_sdk.types.credentials.package_list_response import (
-    Data as PackageCredential,
-)
-from mobilerun_sdk.types.credentials.packages.credential_create_response import (
-    Data as CreatedCredential,
-)
-from mobilerun_sdk.types.credentials.packages.credential_delete_response import (
+from mobilerun_core.domains.cloud import (
+    CreatedCredential,
+    CreatedFieldCredential,
     CredentialDeleteResponse,
-)
-from mobilerun_sdk.types.credentials.packages.credentials.field_create_response import (
-    Data as CreatedFieldCredential,
-)
-from mobilerun_sdk.types.credentials.packages.credentials.field_delete_response import (
     FieldDeleteResponse,
-)
-from mobilerun_sdk.types.credentials.packages.credentials.field_update_response import (
-    Data as UpdatedFieldCredential,
+    ListedCredential,
+    PackageCreateResponse,
+    PackageCredential,
+    UpdatedFieldCredential,
 )
 
 from mobilerun.clients.cloud.resources.base import CloudResource

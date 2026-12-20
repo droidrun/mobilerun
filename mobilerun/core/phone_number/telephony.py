@@ -8,8 +8,7 @@ from collections.abc import Awaitable, Callable
 from typing import TypeVar
 
 from mobilerun_core import Device
-from mobilerun_sdk import APIError
-from mobilerun_sdk.types import NumberRetrieveResponse
+from mobilerun_core.domains.cloud import APIError, NumberRetrieveResponse
 
 from mobilerun.clients.cloud.resources.numbers import Numbers
 from mobilerun.clients.cloud.transport.client import AsyncMobilerun, use_cloud_client

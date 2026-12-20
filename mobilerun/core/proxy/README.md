@@ -5,12 +5,13 @@ extension. Core exports the account contracts `Proxy` and `Proxies`.
 Saved proxy configurations and a device's current routing are separate.
 
 ```python
-from mobilerun_sdk import AsyncConnectProxyManager, AsyncMobilerun
+from mobilerun_core.domains import CloudProxies
+from mobilerun_core.domains.cloud import CloudClient
 from mobilerun.core.operator import Operator
 from mobilerun.core.proxy import apply_proxy
 
-async with AsyncMobilerun() as client:
-    proxy = await AsyncConnectProxyManager(client).get("PROXY_ID")
+async with CloudClient() as client:
+    proxy = await CloudProxies(client).get("PROXY_ID")
     operator = Operator(extensions=[proxy, apply_proxy(proxy)])
     operator.preflight(phone)
     tools = {t.name: t for t in operator.tools()}

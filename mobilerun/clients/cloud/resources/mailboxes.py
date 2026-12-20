@@ -8,21 +8,19 @@ from datetime import datetime
 from functools import partial
 from typing import Literal, Unpack, cast
 
-from mobilerun_sdk import AsyncMobilerun
-from mobilerun_sdk.sdk import AsyncMailboxManager, AsyncMailboxMessageManager
-from mobilerun_sdk.types.mailbox_capacity_response import MailboxCapacityResponse
-from mobilerun_sdk.types.mailbox_create_params import (
-    MailboxCreateParams as MailboxCreateParams,
+from mobilerun_core.domains import CloudMailboxes, CloudMailboxMessages
+from mobilerun_core.domains.cloud import (
+    CloudClient,
+    MailboxCapacityResponse,
+    MailboxCreateResponse,
+    MailboxItem,
+    MailboxOtpParams,
+    MailboxOtpResponse,
+    MailboxRetrieveResponse,
 )
-from mobilerun_sdk.types.mailbox_create_response import MailboxCreateResponse
-from mobilerun_sdk.types.mailbox_delete_response import (
-    MailboxDeleteResponse as MailboxDeleteResponse,
-)
-from mobilerun_sdk.types.mailbox_list_response import Item
-from mobilerun_sdk.types.mailbox_otp_params import MailboxOtpParams
-from mobilerun_sdk.types.mailbox_otp_response import MailboxOtpResponse
-from mobilerun_sdk.types.mailbox_retrieve_response import MailboxRetrieveResponse
-from mobilerun_sdk.types.mailboxes.message_list_response import Item as MessageItem
+from mobilerun_core.domains.cloud import MailboxCreateParams as MailboxCreateParams
+from mobilerun_core.domains.cloud import MailboxDeleteResponse as MailboxDeleteResponse
+from mobilerun_core.domains.cloud import MailboxMessageItem as MessageItem
 
 from mobilerun.clients.cloud.billing.checkout import PaymentFlow
 from mobilerun.clients.cloud.resources.base import CloudResource
@@ -104,9 +102,7 @@ class Mailboxes(CloudResource):
             raise
 
     @staticmethod
-    async def _payment_snapshot(
-        sdk: AsyncMobilerun, mailbox_id: str
-    ) -> PaymentSnapshot:
+    async def _payment_snapshot(sdk: CloudClient, mailbox_id: str) -> PaymentSnapshot:
         data = (await sdk.mailboxes.retrieve(mailbox_id)).data
         return PaymentSnapshot(data.status, data.checkout_url, data.checkout_expires_at)
 
@@ -121,12 +117,12 @@ class Mailboxes(CloudResource):
             ).wait_until_active(timeout=timeout)
             return await sdk.mailboxes.retrieve(mailbox_id)
 
-    async def list(self) -> builtins.list[Item]:
+    async def list(self) -> builtins.list[MailboxItem]:
         """List every mailbox page."""
         async with self._request("Mailboxes.list") as sdk:
             return [
-                cast(Item, box.info)
-                async for box in AsyncMailboxManager(sdk).list(page=1, page_size=100)
+                cast(MailboxItem, box.info)
+                async for box in CloudMailboxes(sdk).list(page=1, page_size=100)
             ]
 
     async def retrieve(self, mailbox_id: str) -> MailboxRetrieveResponse:
@@ -177,7 +173,7 @@ class Mailboxes(CloudResource):
 
         validate_id(mailbox_id, "mailbox_id")
         async with self._request("Mailboxes.wait_for_otp") as sdk:
-            mailbox = await AsyncMailboxManager(sdk).get(mailbox_id)
+            mailbox = await CloudMailboxes(sdk).get(mailbox_id)
             return await wait_for_otp(mailbox, sender=sender, timeout=timeout)
 
     async def messages(self, mailbox_id: str) -> builtins.list[MessageItem]:
@@ -186,5 +182,5 @@ class Mailboxes(CloudResource):
         async with self._request("Mailboxes.messages") as sdk:
             return [
                 cast(MessageItem, message.info)
-                async for message in AsyncMailboxMessageManager(sdk, mailbox_id).list()
+                async for message in CloudMailboxMessages(sdk, mailbox_id).list()
             ]

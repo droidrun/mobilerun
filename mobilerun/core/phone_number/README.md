@@ -5,12 +5,13 @@ Core exports `PhoneNumber` and `PhoneNumbers` for type annotations. Keep the
 client open while using the number. Reading SMS requires no device attachment.
 
 ```python
-from mobilerun_sdk import AsyncMobilerun, AsyncPhoneNumberManager
+from mobilerun_core.domains import CloudPhoneNumbers
+from mobilerun_core.domains.cloud import CloudClient
 from mobilerun.core.operator import Operator
 from mobilerun.core.phone_number import wait_for_code
 
-async with AsyncMobilerun() as client:
-    numbers = AsyncPhoneNumberManager(client)
+async with CloudClient() as client:
+    numbers = CloudPhoneNumbers(client)
     number = await numbers.get("NUMBER_ID")
     operator = Operator(extensions=[number])
     code = await wait_for_code(number, sender="Example", timeout=60)

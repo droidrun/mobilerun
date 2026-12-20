@@ -3,17 +3,17 @@
 from collections.abc import AsyncGenerator, Iterable, Sequence
 from typing import Any, Unpack, cast, get_args, get_type_hints
 
-from mobilerun_sdk.types import (
-    TaskGetStatusResponse,
-    TaskGetTrajectoryResponse,
-    TaskRunResponse,
-    TaskStopResponse,
+from mobilerun_core.domains.cloud import (
+    ScreenshotListResponse,
+    TaskItem,
+    TaskListParams,
+    TaskRun,
+    TaskStatus,
+    TaskStop,
+    TaskTrajectory,
 )
-from mobilerun_sdk.types import TaskRunParams as TaskRunParams
-from mobilerun_sdk.types.task_list_params import TaskListParams
-from mobilerun_sdk.types.task_list_response import Item as TaskItem
-from mobilerun_sdk.types.task_run_params import Credential as Credential
-from mobilerun_sdk.types.tasks import ScreenshotListResponse
+from mobilerun_core.domains.cloud import TaskCredential as Credential  # noqa: F401
+from mobilerun_core.domains.cloud import TaskRunParams as TaskRunParams
 
 from mobilerun.clients.cloud.resources.base import CloudResource
 from mobilerun.clients.cloud.transport.request_options import RequestOptions
@@ -48,7 +48,7 @@ class Tasks(CloudResource):
     async def run(
         self,
         **params: Unpack[TaskRunParams],
-    ) -> TaskRunResponse:
+    ) -> TaskRun:
         """Run a task on an existing phone."""
         options: dict[str, object] = dict(params)
         if options.keys() - (
@@ -149,19 +149,19 @@ class Tasks(CloudResource):
                 async for line in stream.iter_lines():
                     yield line
 
-    async def status(self, task_id: str) -> TaskGetStatusResponse:
+    async def status(self, task_id: str) -> TaskStatus:
         """Poll a cloud task's status."""
         validate_id(task_id, "task_id")
         async with self._request("Tasks.status") as sdk:
             return await sdk.tasks.get_status(task_id)
 
-    async def stop(self, task_id: str) -> TaskStopResponse:
+    async def stop(self, task_id: str) -> TaskStop:
         """Cancel a running cloud task."""
         validate_id(task_id, "task_id")
         async with self._request("Tasks.stop") as sdk:
             return await sdk.tasks.stop(task_id)
 
-    async def trajectory(self, task_id: str) -> TaskGetTrajectoryResponse:
+    async def trajectory(self, task_id: str) -> TaskTrajectory:
         """Retrieve a task trajectory."""
         validate_id(task_id, "task_id")
         async with self._request("Tasks.trajectory") as sdk:

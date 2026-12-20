@@ -5,7 +5,7 @@ from dataclasses import replace
 
 import httpx
 from mobilerun_core import cloud_error_facts
-from mobilerun_sdk import APIStatusError
+from mobilerun_core.domains.cloud import APIStatusError
 
 from mobilerun.errors import (
     CloudAPIError,
