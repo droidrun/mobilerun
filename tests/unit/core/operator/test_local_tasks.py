@@ -40,8 +40,12 @@ async def test_invalid_options_do_not_start_tasks():
             await tasks.run(task="test", device_id="other")
         with pytest.raises(TypeError, match="extensions"):
             await tasks.run(task="test", extensions=[phone])
+        with pytest.raises(TypeError, match="unexpected keyword argument 'vision'"):
+            await tasks.run(task="test", vision=True)
         with pytest.raises(TypeError, match="output_schema"):
             await tasks.run(task="test", output_schema={})
+        await asyncio.sleep(0)
+        assert not operator.started.is_set()
         assert [item async for item in tasks.list()] == []
 
 

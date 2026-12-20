@@ -56,6 +56,12 @@ You should see `com.example.fake`, `com.example.reader`, then `com.example.fake`
 again, followed by two IDs. Waiting on the first handle again reads its saved
 result. Local IDs and results live only in that `Tasks` instance.
 
+Code that accepts either a local or an SDK task manager can call
+`await tasks.run(device_id=phone.id, task=goal, max_steps=3)`. Locally, you
+can omit `device_id` because the manager already holds the phone. Local runs
+also accept `output_schema` and `execution_timeout`. Passing an SDK-only
+keyword such as `vision` raises `TypeError` before the operator starts.
+
 ## 2. Use a connected Android phone
 
 [Connect an Android phone](../../README.md#connect-a-phone), unlock it and open

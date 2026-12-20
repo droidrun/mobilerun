@@ -1,7 +1,6 @@
 """Local tasks on a caller-owned device."""
 
 from collections.abc import AsyncIterator
-from typing import Any
 
 from mobilerun_core import Device
 from mobilerun_core.domains import ResourceNotFound, Task
@@ -28,11 +27,8 @@ class Tasks(CoreTasks):
         output_schema: type[BaseModel] | None = None,
         max_steps: int | None = None,
         execution_timeout: float | None = None,
-        **options: Any,
     ) -> Task:
-        """Start one operator call on the current event loop."""
-        if options:
-            raise TypeError(f"Unsupported local task options: {', '.join(options)}")
+        """Start one operator call on the bound device. Omit device_id or pass its ID."""
         if device_id is not None and device_id != self._device.id:
             raise ValueError("device_id must match the bound device")
         if output_schema is not None and not (
