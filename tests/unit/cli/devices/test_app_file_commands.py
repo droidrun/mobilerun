@@ -163,7 +163,7 @@ def driver(monkeypatch: pytest.MonkeyPatch) -> FakeDriver:
     from mobilerun.cli.devices.utils.connection import device as routes
 
     monkeypatch.setattr(routes, "LocalDevices", Factory)
-    monkeypatch.setattr(routes, "CloudDevices", Factory)
+    monkeypatch.setattr(routes, "Devices", Factory)
     monkeypatch.setenv("MOBILERUN_API_KEY", "test")
     monkeypatch.setattr(
         cloud_transport.LoginStore, "resolve_api_key", lambda self: "test"

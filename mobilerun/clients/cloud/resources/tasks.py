@@ -3,6 +3,7 @@
 from collections.abc import AsyncGenerator, Iterable, Sequence
 from typing import Any, Unpack, cast, get_args, get_type_hints
 
+from mobilerun_core import Tasks as CoreTasks
 from mobilerun_core.domains.cloud import (
     ScreenshotListResponse,
     TaskItem,
@@ -153,19 +154,19 @@ class Tasks(CloudResource):
         """Poll a cloud task's status."""
         validate_id(task_id, "task_id")
         async with self._request("Tasks.status") as sdk:
-            return await sdk.tasks.get_status(task_id)
+            return await CoreTasks(client=sdk).from_id(task_id).get_status()
 
     async def stop(self, task_id: str) -> TaskStop:
         """Cancel a running cloud task."""
         validate_id(task_id, "task_id")
         async with self._request("Tasks.stop") as sdk:
-            return await sdk.tasks.stop(task_id)
+            return await CoreTasks(client=sdk).from_id(task_id).stop()
 
     async def trajectory(self, task_id: str) -> TaskTrajectory:
         """Retrieve a task trajectory."""
         validate_id(task_id, "task_id")
         async with self._request("Tasks.trajectory") as sdk:
-            return await sdk.tasks.get_trajectory(task_id)
+            return await CoreTasks(client=sdk).from_id(task_id).get_trajectory()
 
     async def screenshots(
         self,
@@ -175,4 +176,6 @@ class Tasks(CloudResource):
         """Retrieve task screenshots."""
         validate_id(task_id, "task_id")
         async with self._request("Tasks.screenshots") as sdk:
-            return await sdk.tasks.screenshots.list(task_id, **params)
+            return (
+                await CoreTasks(client=sdk).from_id(task_id).screenshots.list(**params)
+            )

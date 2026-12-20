@@ -12,6 +12,7 @@ from mobilerun.clients.cloud.transport import client as cloud_connection
 from mobilerun.core.proxy import CloudFixedProxy, CloudRotatingProxy, account
 from mobilerun.errors.cloud import CloudAPIError, PaymentRequired
 from mobilerun.models.checkout import Checkout, PaymentSnapshot
+from tests.support.cloud import REQUEST_DEFAULTS
 from tests.support.devices import fake_device
 
 
@@ -173,7 +174,9 @@ def test_checkout_callback_timeout_never_buys_again_and_close_releases(
                 await proxy
         await proxy.close()
         pending_endpoint.buy.assert_awaited_once()
-        pending_endpoint.cancel.assert_awaited_once_with("pending-id")
+        pending_endpoint.cancel.assert_awaited_once_with(
+            "pending-id", idempotency_key=None, **REQUEST_DEFAULTS
+        )
 
     asyncio.run(scenario())
 
@@ -193,7 +196,9 @@ def test_await_resumes_created_proxy_after_checkout_timeout(
         assert proxy.id == "pending-id"
         await proxy.close()
         pending_endpoint.buy.assert_awaited_once()
-        pending_endpoint.cancel.assert_awaited_once_with("pending-id")
+        pending_endpoint.cancel.assert_awaited_once_with(
+            "pending-id", idempotency_key=None, **REQUEST_DEFAULTS
+        )
 
     asyncio.run(scenario())
 
@@ -215,7 +220,9 @@ def test_terminal_proxy_after_checkout_timeout_is_not_ready(
         with pytest.raises(RuntimeError, match="ready"):
             proxy.as_device_proxy()
         await proxy.close()
-        pending_endpoint.cancel.assert_awaited_once_with("pending-id")
+        pending_endpoint.cancel.assert_awaited_once_with(
+            "pending-id", idempotency_key=None, **REQUEST_DEFAULTS
+        )
 
     asyncio.run(scenario())
 
@@ -254,7 +261,7 @@ def test_checkout_deadline_covers_final_sdk_retrieve(
         started = asyncio.Event()
         release_read = asyncio.Event()
 
-        async def retrieve(proxy_id: str) -> SimpleNamespace:
+        async def retrieve(proxy_id: str, **kwargs) -> SimpleNamespace:
             assert proxy_id == "purchased-de"
             if pending_endpoint.retrieve.await_count == 2:
                 started.set()
@@ -288,7 +295,9 @@ def test_checkout_deadline_covers_final_sdk_retrieve(
         await proxy.close()
         assert pending_endpoint.buy.await_count == 1
         assert pending_endpoint.retrieve.await_count == 4
-        pending_endpoint.cancel.assert_awaited_once_with("purchased-de")
+        pending_endpoint.cancel.assert_awaited_once_with(
+            "purchased-de", idempotency_key=None, **REQUEST_DEFAULTS
+        )
 
     asyncio.run(scenario())
 

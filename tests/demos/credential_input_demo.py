@@ -13,13 +13,8 @@ if __package__ in (None, ""):
 
 from contextlib import AsyncExitStack  # noqa: E402
 
-from mobilerun_core import (  # noqa: E402
-    Device,  # noqa: E402
-)
-from mobilerun_core.domains import (
-    CloudDevices,  # noqa: E402
-    DictCredentials,  # noqa: E402
-)
+from mobilerun_core import Device, Devices  # noqa: E402
+from mobilerun_core.domains import DictCredentials  # noqa: E402
 
 from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
 from mobilerun.clients.cloud.transport.client import cloud_client  # noqa: E402
@@ -109,7 +104,7 @@ async def run_offline() -> None:
 async def main() -> None:
     """Use an existing running cloud phone without creating or resuming one."""
     async with cloud_client() as client, AsyncExitStack() as stack:
-        run = CloudDevices(client=client, hitl_gate=cli_hitl_gate(yes=True))
+        run = Devices(client=client, hitl_gate=cli_hitl_gate(yes=True))
         phones = [d.info() async for d in run.list()]
         selected = next(
             (

@@ -59,7 +59,7 @@ class PhoneNumbers:
         self.writes.append(("detach", self.current))
         self.current = None
 
-    async def retrieve_number(self, number_id):
+    async def retrieve_number(self, number_id, **kwargs):
         return NS(
             data=NS(
                 device_binding=(
@@ -71,7 +71,7 @@ class PhoneNumbers:
             )
         )
 
-    async def delete(self, number_id):
+    async def delete(self, number_id, **kwargs):
         self.writes.append(("release", number_id))
 
     async def create(self, **kwargs):

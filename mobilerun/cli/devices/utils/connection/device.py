@@ -1,8 +1,7 @@
 """Choose a ready device and attach core to the selected target."""
 
 import click
-from mobilerun_core import BackendKind, Device, DeviceInfo, LocalDevices
-from mobilerun_core.domains import CloudDevices
+from mobilerun_core import BackendKind, Device, DeviceInfo, Devices, LocalDevices
 from mobilerun_core.domains.cloud import CloudClient
 
 from mobilerun.cli.base.prompts import SelectChoice, select_prompt_async
@@ -117,4 +116,4 @@ async def connect_device(
         )
     if run is None:
         raise CloudAuthRequired("No cloud API key found.")
-    return await CloudDevices(client=run, hitl_gate=gate).get(identifier)
+    return await Devices(client=run, hitl_gate=gate).get(identifier)

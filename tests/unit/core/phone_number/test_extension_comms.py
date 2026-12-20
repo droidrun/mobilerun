@@ -21,6 +21,7 @@ from mobilerun.errors import ExtensionClosed
 from mobilerun.errors.cloud import CloudAPIError
 from mobilerun.models import SmsMessage
 from mobilerun.utils.tools.dispatch import tool_dispatch_guard
+from tests.support.cloud import REQUEST_DEFAULTS
 
 
 def test_minimal_phone_number_extension_compiles_without_granting_tools():
@@ -169,11 +170,13 @@ def test_resource_requires_id_get_verifies_and_list_is_full(sdk, resource):
     assert resource("existing").id == "existing"
     item = run(resource("existing", client=sdk))
     adapter = sdk.numbers if resource is PhoneNumber else sdk.mailboxes
-    adapter.retrieve.assert_awaited_once_with("existing")
+    adapter.retrieve.assert_awaited_once_with("existing", **REQUEST_DEFAULTS)
     assert item.id == "existing"
     assert run(resource.list(client=sdk))[0].id.startswith("existing-")
     run(item.release())
-    adapter.delete.assert_awaited_once_with("existing")
+    adapter.delete.assert_awaited_once_with(
+        "existing", idempotency_key=None, **REQUEST_DEFAULTS
+    )
 
 
 def sms_item(**fields):

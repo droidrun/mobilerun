@@ -104,7 +104,7 @@ class Mailboxes(CloudResource):
 
     @staticmethod
     async def _payment_snapshot(sdk: CloudClient, mailbox_id: str) -> PaymentSnapshot:
-        data = (await sdk.mailboxes.retrieve(mailbox_id)).data
+        data = (await CoreMailboxes(client=sdk).from_id(mailbox_id).refresh()).data
         return PaymentSnapshot(data.status, data.checkout_url, data.checkout_expires_at)
 
     async def _resume_checkout(
@@ -116,7 +116,7 @@ class Mailboxes(CloudResource):
                 mailbox_id,
                 partial(self._payment_snapshot, sdk, mailbox_id),
             ).wait_until_active(timeout=timeout)
-            return await sdk.mailboxes.retrieve(mailbox_id)
+            return await CoreMailboxes(client=sdk).from_id(mailbox_id).refresh()
 
     async def list(self) -> builtins.list[MailboxItem]:
         """List every mailbox page."""
@@ -130,18 +130,18 @@ class Mailboxes(CloudResource):
         """Retrieve a mailbox."""
         validate_id(mailbox_id, "mailbox_id")
         async with self._request("Mailboxes.retrieve") as sdk:
-            return await sdk.mailboxes.retrieve(mailbox_id)
+            return await CoreMailboxes(client=sdk).from_id(mailbox_id).refresh()
 
     async def delete(self, mailbox_id: str) -> MailboxDeleteResponse:
         """Release a mailbox."""
         validate_id(mailbox_id, "mailbox_id")
         async with self._request("Mailboxes.delete") as sdk:
-            return await sdk.mailboxes.delete(mailbox_id)
+            return await CoreMailboxes(client=sdk).from_id(mailbox_id).delete()
 
     async def capacity(self) -> MailboxCapacityResponse:
         """Retrieve mailbox capacity."""
         async with self._request("Mailboxes.capacity") as sdk:
-            return await sdk.mailboxes.capacity()
+            return await CoreMailboxes(client=sdk).capacity()
 
     async def otp(
         self,
@@ -162,7 +162,7 @@ class Mailboxes(CloudResource):
             raise InvalidParameter("after", "use a timestamp")
         try:
             async with self._request("Mailboxes.otp") as sdk:
-                return await sdk.mailboxes.otp(mailbox_id, **params)
+                return await CoreMailboxes(client=sdk).from_id(mailbox_id).otp(**params)
         except CloudResourceNotFound:
             return None
 

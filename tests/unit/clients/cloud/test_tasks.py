@@ -52,6 +52,7 @@ from mobilerun.models.results import (
     ExpectationResult,
     ExpectationVerdict,
 )
+from tests.support.cloud import REQUEST_DEFAULTS
 from tests.support.devices import FakeDriver, fake_device
 from tests.support.paths import REPO_ROOT
 
@@ -118,7 +119,7 @@ def test_task_status_forwards_id():
         client=SimpleNamespace(tasks=SimpleNamespace(get_status=status))
     )
     assert asyncio.run(resource.status("task")) == "status"
-    status.assert_awaited_once_with("task")
+    status.assert_awaited_once_with("task", **REQUEST_DEFAULTS)
 
 
 def test_task_progress_streams():
@@ -550,7 +551,9 @@ def test_timeout_and_cancellation_stop_remote_task(cancel, stop_fails):
             pending.cancel()
         with pytest.raises(asyncio.CancelledError if cancel else CloudTaskTimeout):
             await pending
-        tasks.stop.assert_awaited_once_with("task-1")
+        tasks.stop.assert_awaited_once_with(
+            "task-1", idempotency_key=None, **REQUEST_DEFAULTS
+        )
         assert tasks.closed
 
     asyncio.run(run())
@@ -572,7 +575,7 @@ def test_remote_stop_completes_despite_cancellation_during_cleanup(
         finish_stop = asyncio.Event()
         stopped = []
 
-        async def stop(task_id: str) -> None:
+        async def stop(task_id: str, **kwargs) -> None:
             stop_started.set()
             await finish_stop.wait()
             stopped.append(task_id)
@@ -642,7 +645,7 @@ def test_status_error_does_not_stop_remote_task(
                 "go",
             )
         assert type(caught.value) is expected
-        tasks.get_status.assert_awaited_once_with("task-1")
+        tasks.get_status.assert_awaited_once_with("task-1", **REQUEST_DEFAULTS)
         tasks.stop.assert_not_awaited()
 
     asyncio.run(run())
@@ -663,7 +666,9 @@ def test_keyboard_interrupt_stops_remote_task() -> None:
                 ),
                 "go",
             )
-        tasks.stop.assert_awaited_once_with("task-1")
+        tasks.stop.assert_awaited_once_with(
+            "task-1", idempotency_key=None, **REQUEST_DEFAULTS
+        )
 
     asyncio.run(run())
 

@@ -54,7 +54,7 @@ def factory(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     from mobilerun.cli.devices.utils.connection import device as routes
 
     monkeypatch.setattr(routes, "LocalDevices", Factory)
-    monkeypatch.setattr(routes, "CloudDevices", Factory)
+    monkeypatch.setattr(routes, "Devices", Factory)
     monkeypatch.setenv("MOBILERUN_API_KEY", "test")
     return SimpleNamespace(driver=driver, connected=connected, inventory=inventory)
 

@@ -4,8 +4,7 @@ import logging
 from contextlib import nullcontext
 
 import click
-from mobilerun_core import CloudLifecycleError, DeviceInfo, LocalDevices
-from mobilerun_core.domains import CloudDevices
+from mobilerun_core import CloudLifecycleError, DeviceInfo, Devices, LocalDevices
 from mobilerun_core.domains.cloud import CloudClient
 
 from mobilerun.cli.base.errors import safe_error_message
@@ -54,7 +53,7 @@ async def discover_devices(
         ) as owner:
             assert owner is not None
             devices.extend(
-                [device.info() async for device in CloudDevices(client=owner).list()]
+                [device.info() async for device in Devices(client=owner).list()]
             )
     except CloudAuthRequired as exc:
         if strict:

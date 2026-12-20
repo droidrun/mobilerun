@@ -6,6 +6,7 @@ from collections.abc import Callable
 from functools import partial
 from typing import TypedDict, Unpack
 
+from mobilerun_core import Proxies as CoreProxies
 from mobilerun_core.domains.cloud import (
     CloudClient,
     ProxyBuyResponse,
@@ -102,13 +103,13 @@ class Proxies(CloudResource):
         """Retrieve a proxy."""
         validate_id(id, "id")
         async with self._request("Proxies.retrieve") as sdk:
-            return await sdk.connect.proxies.retrieve(id)
+            return await CoreProxies(client=sdk).from_id(id).refresh()
 
     async def cancel(self, id: str) -> None:
         """Cancel a Connect proxy and release its provisioning."""
         validate_id(id, "id")
         async with self._request("Proxies.cancel") as sdk:
-            await sdk.connect.proxies.cancel(id)
+            await CoreProxies(client=sdk).from_id(id).cancel()
 
     async def buy(
         self,
@@ -158,7 +159,7 @@ class Proxies(CloudResource):
     ) -> ProxyRetrieveResponse:
         async with self._request("Proxies.resume_checkout") as sdk:
             await self._payment_flow(sdk, proxy_id).wait_until_active(timeout=timeout)
-            return await sdk.connect.proxies.retrieve(proxy_id)
+            return await CoreProxies(client=sdk).from_id(proxy_id).refresh()
 
     @staticmethod
     def _country(value: object) -> None:
@@ -172,7 +173,7 @@ class Proxies(CloudResource):
         observed: list[ProxyRetrieveResponse] | None = None,
     ) -> PaymentFlow:
         async def fetch() -> PaymentSnapshot:
-            data = await sdk.connect.proxies.retrieve(proxy_id)
+            data = await CoreProxies(client=sdk).from_id(proxy_id).refresh()
             if observed is not None:
                 observed[:] = [data]
             return PaymentSnapshot(data.status, data.payment_url)

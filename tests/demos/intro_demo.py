@@ -14,12 +14,12 @@ if __package__ in (None, ""):
 
 
 from mobilerun_core import (  # noqa: E402
-    Device,  # noqa: E402
+    Device,
+    Devices,
     LocalDevices,
     LocalSetup,
 )
 from mobilerun_core.domains import (  # noqa: E402
-    CloudDevices,  # noqa: E402
     DictCredentials,
     type_credential,
 )
@@ -313,7 +313,7 @@ async def main(*, serial: str | None = None, cloud_device: str | None = None) ->
             await local.get(await setup.select_android(serial))
         )
         cloud = await stack.enter_async_context(
-            await CloudDevices(client=run, hitl_gate=gate).get(
+            await Devices(client=run, hitl_gate=gate).get(
                 await choose_cloud(run, cloud_device)
             )
         )

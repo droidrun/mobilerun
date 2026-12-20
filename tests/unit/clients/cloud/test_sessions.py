@@ -25,6 +25,7 @@ from mobilerun.errors.cloud import (
     CloudPermissionDenied,
     CloudServiceUnavailable,
 )
+from tests.support.cloud import REQUEST_DEFAULTS
 
 
 def fake_client(monkeypatch, error=None):
@@ -363,5 +364,5 @@ def test_progress_disconnect_polls_without_stopping():
     )
     result = asyncio.run(operator.do(phone, "fake"))
     assert result.success
-    status.assert_awaited_once_with("id")
+    status.assert_awaited_once_with("id", **REQUEST_DEFAULTS)
     stop.assert_not_awaited()

@@ -3,7 +3,7 @@
 import asyncio
 
 import click
-from mobilerun_core.domains import CloudDevices
+from mobilerun_core import Devices
 from mobilerun_core.domains.cloud import CloudClient
 
 from mobilerun.cli.base.prompts import SelectChoice
@@ -30,7 +30,7 @@ def cloud_devices(ctx: click.Context) -> list[SelectChoice]:
 
 async def cloud_device_choices(run: CloudClient) -> list[SelectChoice]:
     """Read and order cloud phone choices using a caller-owned core client."""
-    items = [d.info() async for d in CloudDevices(client=run).list()]
+    items = [d.info() async for d in Devices(client=run).list()]
     return [
         SelectChoice(
             item.id,

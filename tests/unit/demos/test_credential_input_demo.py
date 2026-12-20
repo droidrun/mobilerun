@@ -43,10 +43,8 @@ def test_live_rejects_missing_running_device(monkeypatch, requested) -> None:
     from tests.support.devices import inventory_rows
 
     monkeypatch.setattr(cloud_client, "_GuardedCloudClient", Run)
-    monkeypatch.setattr(
-        demo.CloudDevices, "list", inventory_rows(run.list_cloud_devices)
-    )
-    monkeypatch.setattr(demo.CloudDevices, "get", run.connect)
+    monkeypatch.setattr(demo.Devices, "list", inventory_rows(run.list_cloud_devices))
+    monkeypatch.setattr(demo.Devices, "get", run.connect)
     monkeypatch.setattr(
         cloud_client,
         "LoginStore",

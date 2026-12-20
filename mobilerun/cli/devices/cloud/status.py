@@ -1,7 +1,7 @@
 import json
 
 import click
-from mobilerun_core.domains import CloudDevices
+from mobilerun_core import Devices
 from mobilerun_core.domains.cloud import CloudClient
 
 from mobilerun.cli.base import render
@@ -17,7 +17,7 @@ async def status(
     client: CloudClient, device_id: str, approve: AsyncHitlGate, as_json: bool
 ) -> None:
     """Show whether a cloud phone is running or stopped."""
-    async with await CloudDevices(client=client).get(device_id) as phone:
+    async with await Devices(client=client).get(device_id) as phone:
         info = phone.info()
     if as_json:
         click.echo(
