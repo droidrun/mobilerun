@@ -38,10 +38,10 @@ Create a phone with the CLI (`mobilerun device cloud create`) or the raw SDK;
 then open it with `CloudDevices` using the same SDK client.
 
 ```python
-from mobilerun_sdk import AsyncMobilerun
+from mobilerun_core.domains.cloud import CloudClient
 from mobilerun_core.domains import CloudDevices
 
-async with AsyncMobilerun() as sdk:
+async with CloudClient() as sdk:
     devices = CloudDevices(client=sdk)
     inventory = [phone.info() async for phone in devices.list()]
     async with await devices.get(device_id) as phone:

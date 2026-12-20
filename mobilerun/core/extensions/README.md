@@ -92,10 +92,10 @@ warns if you supplied either. Configure the client directly.
 
 ```python
 from mobilerun_core.domains import get_credential
-from mobilerun_sdk import AsyncMobilerun
+from mobilerun_core.domains.cloud import CloudClient
 from mobilerun.core.operator import Operator
 
-async with AsyncMobilerun() as client:
+async with CloudClient() as client:
     login = await get_credential(client, credential_id)
     operator = Operator(extensions=[login])
     operator.preflight(phone)
@@ -106,7 +106,7 @@ Without `client`, framework cloud account helpers resolve `MOBILERUN_API_KEY` fi
 saved account login, and close clients they create. Configure their default
 URL with `MOBILERUN_CLOUD_BASE_URL`.
 
-A `mobilerun_sdk.AsyncMobilerun` client you build yourself does not read `MOBILERUN_CLOUD_BASE_URL` or
+A caller-owned `CloudClient` does not read `MOBILERUN_CLOUD_BASE_URL` or
 the saved login. Pass `api_key=` and `base_url=` to it explicitly.
 
 ## Build and record an extension

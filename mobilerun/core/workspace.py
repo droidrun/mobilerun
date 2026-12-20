@@ -14,9 +14,11 @@ from mobilerun.utils.validation import validate_id
 
 if TYPE_CHECKING:
     from mobilerun_core import Device
-    from mobilerun_sdk import AsyncMobilerun
-    from mobilerun_sdk.types.agents.file_confirm_response import FileConfirmResponse
-    from mobilerun_sdk.types.agents.file_list_all_response import File
+    from mobilerun_core.domains.cloud import (
+        CloudClient,
+        FileConfirmResponse,
+    )
+    from mobilerun_core.domains.cloud import WorkspaceFile as File
 
 
 class Workspace(Identity):
@@ -41,11 +43,11 @@ class Workspace(Identity):
             item.created_at,
         )
 
-    async def _list_files(self, client: AsyncMobilerun) -> list[WorkspaceFile]:
+    async def _list_files(self, client: CloudClient) -> list[WorkspaceFile]:
         result = await client.agents.files.list_all(zone="user")
         return [self._file(item) for item in result.files]
 
-    async def _download_file(self, client: AsyncMobilerun, file_id: str) -> bytes:
+    async def _download_file(self, client: CloudClient, file_id: str) -> bytes:
         from mobilerun.utils.network.quiet import quiet_transport_logs
 
         with quiet_transport_logs("mobilerun_sdk._base_client"):
@@ -171,8 +173,8 @@ class Workspace(Identity):
         from dataclasses import replace
 
         from mobilerun_core import inspect_apk
-        from mobilerun_sdk import UploadError
-        from mobilerun_sdk.sdk import AsyncAppManager
+        from mobilerun_core.domains import CloudApps
+        from mobilerun_core.domains.cloud import UploadError
 
         from mobilerun.clients.cloud.transport.error_mapper import CloudErrorMapper
         from mobilerun.utils.network.quiet import quiet_transport_logs
@@ -182,7 +184,7 @@ class Workspace(Identity):
         try:
             async with self._request("Workspace.upload_app") as client:
                 with quiet_transport_logs("mobilerun_sdk._base_client"):
-                    uploaded = await AsyncAppManager(client).upload(
+                    uploaded = await CloudApps(client).upload(
                         files=[Path(path)],
                         bundle_id=identity.app_id,
                         display_name=apk.name,
@@ -206,13 +208,13 @@ class Workspace(Identity):
     async def list_apps(self) -> list[App]:
         """List all workspace apps."""
         from mobilerun_core import AppIdentity
-        from mobilerun_sdk.sdk import AsyncAppManager
-        from mobilerun_sdk.types.app_list_response import Item
+        from mobilerun_core.domains import CloudApps
+        from mobilerun_core.domains.cloud import AppItem
 
         async with self._request("Workspace.list_apps") as client:
             apps = []
-            async for app in AsyncAppManager(client).list(page=1, page_size=100):
-                item = cast(Item, app.info)
+            async for app in CloudApps(client).list(page=1, page_size=100):
+                item = cast(AppItem, app.info)
                 apps.append(
                     App(
                         AppIdentity(

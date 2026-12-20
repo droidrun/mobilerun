@@ -27,7 +27,7 @@
   `CloudAgentOperator` rejects `extensions=[]` and `extensions=()` before submission.
   Omit `extensions` or pass `None` for hosted defaults.
   Selected handles fail before submission. Use them with local operators.
-- Device discovery and attachment use Core 3 collections. Cloud lifecycle commands use the SDK.
+- Device discovery and attachment use Core 3 collections. Cloud lifecycle commands use Core’s cloud client.
   Workspace inspects APKs with Core before uploading.
 
 ### Framework 2.0 removal candidates
@@ -45,12 +45,12 @@ Under `mobilerun.core`, the candidates are grouped by package.
 - `credentials` includes `CredentialProvider`, `DictCredentials`, `EnvCredentials`,
   `FileCredentials` and `CloudCredentials`. Grant individual Core `Credential`
   handles for typing. A handle does not expose a vault inventory.
-- `mailbox` includes `Mailbox` and `CloudMailbox`. Pass an SDK `AsyncMailbox`
-  for message metadata and OTP waits.
-- `phone_number` includes `PhoneNumber` and `CloudPhoneNumber`. Pass an SDK
-  `AsyncPhoneNumber` for inbound reads.
+- `mailbox` includes `Mailbox` and `CloudMailbox`. Pass
+  `mobilerun_core.domains.CloudMailbox` for message metadata and OTP waits.
+- `phone_number` includes `PhoneNumber` and `CloudPhoneNumber`. Pass
+  `mobilerun_core.domains.CloudPhoneNumber` for inbound reads.
 - `proxy` includes `Proxy`, `CloudFixedProxy`, `CloudRotatingProxy` and
-  `CloudSocks5Proxy`. Pass an SDK `AsyncConnectProxy` for cached status and
+  `CloudSocks5Proxy`. Pass `mobilerun_core.domains.CloudProxy` for cached status and
   grant `apply_proxy(proxy)` separately for routing. This does not cover local SOCKS5.
 
 The proxy candidates include the three cloud aliases in `mobilerun` and `mobilerun.core`.
@@ -71,7 +71,7 @@ selectors against selected credentials. Keep the Core domain types,
 
 ### Open upgrade issues
 
-- This development build requires `mobilerun-core>=3.0.0,<4` and `mobilerun-sdk>=6.8.0,<7`.
+- This development build requires `mobilerun-core>=3.0.0,<4`. Core supplies the cloud SDK.
   Core 2 pins and programs importing Core's old `AsyncMobilerun` or `AsyncDevice` need a
   compatible device API before upgrading. Check add-on requirements too.
 - Omitted `extensions` preserves default native actions. Explicit empty lists and tuples
@@ -86,7 +86,7 @@ selectors against selected credentials. Keep the Core domain types,
 
 - Cloud mailbox, phone number, credential and proxy extensions now accept only
   `client=` for connection configuration. Replace `api_key=` or `base_url=`
-  with a caller-owned `mobilerun_sdk.AsyncMobilerun` client; close that client yourself.
+  with a caller-owned `mobilerun_core.domains.cloud.CloudClient`. Close that client yourself.
   A client you build does not read `MOBILERUN_CLOUD_BASE_URL` or the saved login;
   pass `api_key=` and `base_url=` to it explicitly.
 

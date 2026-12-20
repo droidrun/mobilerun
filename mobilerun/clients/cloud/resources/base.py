@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager, contextmanager
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from mobilerun_sdk import AsyncMobilerun
+    from mobilerun_core.domains.cloud import CloudClient
 
 
 class CloudResource:
@@ -17,7 +17,7 @@ class CloudResource:
     def __init__(
         self,
         *,
-        client: AsyncMobilerun | None = None,
+        client: CloudClient | None = None,
         api_key: str | None = None,
         base_url: str | None = None,
     ) -> None:
@@ -46,7 +46,7 @@ class CloudResource:
         key: str | None = None, *, label: str = "Cloud request"
     ) -> Iterator[None]:
         import httpx
-        from mobilerun_sdk import APIError
+        from mobilerun_core.domains.cloud import APIError
 
         from mobilerun.clients.cloud.transport.error_mapper import CloudErrorMapper
 
@@ -64,7 +64,7 @@ class CloudResource:
             failure.__context__ = None
 
     @asynccontextmanager
-    async def _request(self, key: str) -> AsyncIterator[AsyncMobilerun]:
+    async def _request(self, key: str) -> AsyncIterator[CloudClient]:
         from mobilerun.clients.cloud.transport.client import use_cloud_client
 
         async with use_cloud_client(self._sdk, self._api_key, self._base_url) as sdk:

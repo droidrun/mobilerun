@@ -3,9 +3,7 @@
 import asyncio
 from collections.abc import Sequence
 
-from mobilerun_sdk.types.webhook_create_response import Data as Created
-from mobilerun_sdk.types.webhook_list_response import Item
-from mobilerun_sdk.types.webhook_retrieve_response import Data as Retrieved
+from mobilerun_core.domains.cloud import WebhookCreated, WebhookItem, WebhookRetrieved
 
 from mobilerun.clients.cloud.transport.client import cloud_client
 from mobilerun.config.settings import get_settings
@@ -129,7 +127,9 @@ class CloudWebhooks(Webhooks):
             )
 
     @staticmethod
-    def _endpoint(data: Created | Retrieved | Item) -> WebhookEndpoint:
+    def _endpoint(
+        data: WebhookCreated | WebhookRetrieved | WebhookItem,
+    ) -> WebhookEndpoint:
         return WebhookEndpoint(
             data.id,
             data.kind,

@@ -376,11 +376,12 @@ mobilerun number release NUMBER_ID  # only a number created for this example
 ```
 
 ```python
-from mobilerun_sdk import AsyncMobilerun, AsyncPhoneNumberManager
+from mobilerun_core.domains import CloudPhoneNumbers
+from mobilerun_core.domains.cloud import CloudClient
 from mobilerun.core.phone_number import wait_for_code
 
-async with AsyncMobilerun() as client:
-    number = await AsyncPhoneNumberManager(client).get("NUMBER_ID")
+async with CloudClient() as client:
+    number = await CloudPhoneNumbers(client).get("NUMBER_ID")
     code = await wait_for_code(number)
 # The number stays; release it with `mobilerun number release NUMBER_ID`.
 ```
@@ -390,7 +391,7 @@ async with AsyncMobilerun() as client:
 | Included first | `number create --plan included` | Uses included quota, then rents. |
 | Included only | `number create --plan included_only` | Uses included quota; never rents. |
 | Rent | `number create --plan rent` | Always rents. |
-| Existing ID | `await AsyncPhoneNumberManager(client).get("NUMBER_ID")` / `number status NUMBER_ID` | Binds a number you already have. |
+| Existing ID | `number status NUMBER_ID` | Checks a number you already have. |
 
 Omitting the plan uses the server default. Numbers attach only to cloud phones with telephony. Python classes never buy or rent: only the CLI and the SDK do.
 
@@ -417,10 +418,10 @@ For a local operator, select an SDK handle or just its code lookup method.
 Keep the SDK client open while using the handle.
 
 ```python
-from mobilerun_sdk.sdk import AsyncMailboxManager
+from mobilerun_core.domains import CloudMailboxes
 from mobilerun.core.operator import Operator
 
-mailbox = await AsyncMailboxManager(sdk).get("MAILBOX_ID")
+mailbox = await CloudMailboxes(sdk).get("MAILBOX_ID")
 code = (await mailbox.wait_for_otp(sender="Example")).code
 agent = Operator(extensions=[mailbox])  # mailbox_wait_for_otp and mailbox_messages
 limited = Operator(extensions=[mailbox.wait_for_otp])  # mailbox_wait_for_otp only
@@ -633,10 +634,11 @@ from datetime import datetime, timezone
 
 from mobilerun.core.operator.cloud import CloudAgentOperator
 from mobilerun.core.phone_number import wait_for_code
-from mobilerun_sdk import AsyncMobilerun, AsyncPhoneNumberManager
+from mobilerun_core.domains import CloudPhoneNumbers
+from mobilerun_core.domains.cloud import CloudClient
 
-async with AsyncMobilerun() as client:
-    number = await AsyncPhoneNumberManager(client).get("NUMBER_ID")
+async with CloudClient() as client:
+    number = await CloudPhoneNumbers(client).get("NUMBER_ID")
     agent = CloudAgentOperator()
     since = datetime.now(timezone.utc)
     await agent.do(phone, f"Sign up in the Shop app with {number.phone_number} and stop at the code screen")

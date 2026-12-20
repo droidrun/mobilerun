@@ -12,8 +12,7 @@ from uuid import uuid4
 import click
 import httpx
 from mobilerun_core import CloudLifecycleError, DeviceInfo
-from mobilerun_sdk import APIError, AsyncMobilerun
-from mobilerun_sdk.types.device_create_params import DeviceCreateParams
+from mobilerun_core.domains.cloud import APIError, CloudClient, DeviceCreateParams
 
 from mobilerun.cli.base import choices, render
 from mobilerun.cli.base.checkout import complete_checkout
@@ -89,7 +88,7 @@ def _verified(ready: Any, device_id: str) -> DeviceInfo:
 
 
 async def _create_phone(
-    client: AsyncMobilerun,
+    client: CloudClient,
     params: dict[str, Any],
     ready_timeout: float,
     approve: AsyncHitlGate,

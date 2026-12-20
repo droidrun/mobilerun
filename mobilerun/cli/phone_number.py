@@ -7,7 +7,8 @@ from contextlib import nullcontext, redirect_stdout
 from functools import partial
 
 import click
-from mobilerun_sdk import APIError, AsyncPhoneNumber
+from mobilerun_core.domains import CloudPhoneNumber
+from mobilerun_core.domains.cloud import APIError
 from rich.text import Text
 
 from mobilerun.cli.base import render
@@ -479,7 +480,7 @@ async def number_sms(number_id: str, sender: str | None, timeout: float) -> None
     try:
         async with cloud_client() as client:
             code = await wait_for_code(
-                AsyncPhoneNumber(client, number_id), sender=sender, timeout=timeout
+                CloudPhoneNumber(client, number_id), sender=sender, timeout=timeout
             )
     except (TimeoutError, APIError):
         raise click.ClickException(

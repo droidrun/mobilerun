@@ -5,9 +5,8 @@ from copy import copy
 from datetime import datetime, timezone
 from typing import Any
 
-from mobilerun_core.domains import PhoneNumber
-from mobilerun_sdk import AsyncPhoneNumber, AsyncPhoneNumberManager, omit
-from mobilerun_sdk.types.numbers.message_list_response import Item
+from mobilerun_core.domains import CloudPhoneNumber, CloudPhoneNumbers, PhoneNumber
+from mobilerun_core.domains.cloud import NumberMessageItem, omit
 
 from mobilerun.clients.cloud.resources.numbers import MessageSendResponse
 from mobilerun.models import SmsMessage
@@ -17,8 +16,8 @@ from mobilerun.utils.timestamps import to_api_timestamp
 
 def bind_number(number: Any, identifier: str) -> PhoneNumber:
     """Give the SDK pager a private owner while preserving the binding's loop."""
-    if isinstance(number, AsyncPhoneNumber):
-        return AsyncPhoneNumberManager(number.api).from_id(identifier)
+    if isinstance(number, CloudPhoneNumber):
+        return CloudPhoneNumbers(number.api).from_id(identifier)
     bound = copy(number)
     if hasattr(number, "__wrapped__"):
         if bound is number:
@@ -35,15 +34,15 @@ async def messages(
     result = []
     async for message in number.messages.list(direction="inbound", since=since):
         item = message.info
-        if not isinstance(item, Item) or item.direction != "inbound":
+        if not isinstance(item, NumberMessageItem) or item.direction != "inbound":
             continue
         result.append(to_sms(item))
     return result
 
 
-def to_sms(message: Item | MessageSendResponse) -> SmsMessage:
+def to_sms(message: NumberMessageItem | MessageSendResponse) -> SmsMessage:
     """Project sent and received SDK messages onto the framework result."""
-    item = message if isinstance(message, Item) else message.data
+    item = message if isinstance(message, NumberMessageItem) else message.data
     return SmsMessage(
         id=item.id,
         direction=item.direction,

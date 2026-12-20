@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from mobilerun_sdk import AsyncMobilerun
+from mobilerun_core.domains.cloud import CloudClient as AsyncMobilerun
 from pydantic import SecretStr
 
 from mobilerun.clients.local.login_store import LoginStore

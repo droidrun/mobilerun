@@ -3,12 +3,15 @@
 import ast
 import subprocess
 import sys
+import tomllib
 from collections.abc import Iterator
 from importlib import import_module
 from importlib.util import resolve_name
 from pathlib import Path
 
 import pytest
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 
 from tests.feature_packages import FEATURES
 from tests.support.paths import REPO_ROOT
@@ -166,7 +169,7 @@ def test_shared_layers_do_not_contain_or_import_features():
 
 def test_device_imports_use_only_public_core_apis():
     import mobilerun_core
-    import mobilerun_core.domains
+    import mobilerun_core.domains.cloud
     import mobilerun_core.errors
     import mobilerun_core.testing
 
@@ -179,6 +182,7 @@ def test_device_imports_use_only_public_core_apis():
     public = {
         "mobilerun_core": {*mobilerun_core.__all__, "config", "errors"},
         "mobilerun_core.domains": set(mobilerun_core.domains.__all__),
+        "mobilerun_core.domains.cloud": set(mobilerun_core.domains.cloud.__all__),
         "mobilerun_core.testing": set(mobilerun_core.testing.__all__),
         "mobilerun_core.errors": set(mobilerun_core.errors.__all__),
     }
@@ -197,68 +201,30 @@ def test_device_imports_use_only_public_core_apis():
     assert not violations, "Non-public device imports:\n" + "\n".join(violations)
 
 
-def test_sdk_imports_stay_at_cloud_boundaries():
+def test_framework_never_imports_sdk():
     violations = []
-    account_boundaries = {
-        ROOT / "core" / "workspace.py",
-        ROOT / "core" / "webhooks" / "cloud.py",
-        ROOT / "core" / "webhooks" / "helpers" / "requests.py",
-        # The CLI creates cloud phones through the SDK: creating is a human action.
-        ROOT / "cli" / "devices" / "cloud" / "create.py",
-    }
-    sdk_imports = {
-        # Core's Task protocol uses the SDK's terminal responses and wait errors.
-        ROOT
-        / "core"
-        / "operator"
-        / "task.py": {
-            "mobilerun_sdk.sdk",
-            "mobilerun_sdk.sdk.WaitFailureError",
-            "mobilerun_sdk.sdk.WaitTimeoutError",
-            "mobilerun_sdk.types.task_get_status_response",
-            "mobilerun_sdk.types.task_get_status_response.TaskGetStatusResponse",
-            "mobilerun_sdk.types.task_stop_response",
-            "mobilerun_sdk.types.task_stop_response.TaskStopResponse",
-        },
-        ROOT
-        / "cli"
-        / "phone_number.py": {
-            "mobilerun_sdk",
-            "mobilerun_sdk.AsyncPhoneNumber",
-            "mobilerun_sdk.APIError",
-        },
-        ROOT
-        / "core"
-        / "phone_number"
-        / "messages.py": {
-            "mobilerun_sdk",
-            "mobilerun_sdk.AsyncPhoneNumber",
-            "mobilerun_sdk.AsyncPhoneNumberManager",
-            "mobilerun_sdk.omit",
-            "mobilerun_sdk.types.numbers.message_list_response",
-            "mobilerun_sdk.types.numbers.message_list_response.Item",
-        },
-        ROOT
-        / "core"
-        / "phone_number"
-        / "telephony.py": {
-            "mobilerun_sdk",
-            "mobilerun_sdk.APIError",
-            "mobilerun_sdk.types",
-            "mobilerun_sdk.types.NumberRetrieveResponse",
-        },
-    }
-    for path in ROOT.rglob("*.py"):
-        if path in account_boundaries or path.is_relative_to(
-            ROOT / "clients" / "cloud"
-        ):
-            continue
-        for line, target in _references(path):
-            if target == "mobilerun_sdk" or target.startswith("mobilerun_sdk."):
-                if target in sdk_imports.get(path, ()):
-                    continue
-                violations.append(f"{path.relative_to(ROOT)}:{line}")
+    for path in sorted(ROOT.rglob("*.py")):
+        tree = ast.parse(path.read_text(), filename=str(path))
+        for line, module, _ in _import_references(path, tree):
+            if module.partition(".")[0] == "mobilerun_sdk":
+                violations.append(f"{path.relative_to(ROOT)}:{line}: {module}")
     assert not violations, violations
+
+
+def test_framework_has_no_direct_sdk_dependency():
+    metadata = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
+    project = metadata["project"]
+    groups = [
+        project["dependencies"],
+        *project.get("optional-dependencies", {}).values(),
+        *metadata.get("dependency-groups", {}).values(),
+    ]
+    for group in groups:
+        for entry in group:
+            if isinstance(entry, str):
+                assert (
+                    canonicalize_name(Requirement(entry).name) != "mobilerun-sdk"
+                ), entry
 
 
 def test_framework_never_imports_mobilerun_functions():
@@ -273,8 +239,6 @@ def test_framework_never_imports_mobilerun_functions():
 
 
 def test_functions_is_a_separate_device_extra() -> None:
-    import tomllib
-
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
     dependencies = pyproject["project"]["dependencies"]
     extras = pyproject["project"]["optional-dependencies"]
@@ -283,31 +247,23 @@ def test_functions_is_a_separate_device_extra() -> None:
         assert not requirement.startswith("mobilerun-functions")
     assert extras["functions"] == ["mobilerun-functions[device]>=0.3.0,<0.4"]
     assert "mobilerun-core[local]>=3.0.0,<4" in dependencies
-    assert "mobilerun-sdk>=6.8.0,<7" in dependencies
 
 
 @pytest.mark.parametrize(
-    ("module", "declaration"),
+    "source",
     [
-        ("base.py", "from mobilerun_sdk.types.numbers import MessageSendResponse"),
-        (
-            "legacy/base.py",
-            "from mobilerun_sdk.types.numbers import MessageSendResponse",
-        ),
-        ("cloud.py", "from mobilerun_sdk import APIError"),
+        "import mobilerun_sdk",
+        "from mobilerun_sdk.types import TaskRunParams",
+        "if TYPE_CHECKING:\n    from mobilerun_sdk import APIError",
+        'importlib.import_module("mobilerun_sdk.sdk")',
+        '__import__("mobilerun_sdk")',
     ],
 )
-def test_sdk_boundary_rejects_type_only_imports_in_phone_contract(
-    tmp_path, monkeypatch, module, declaration
-):
+def test_sdk_boundary_rejects_imports(tmp_path, monkeypatch, source):
     monkeypatch.setitem(globals(), "ROOT", tmp_path)
-    path = tmp_path / "core" / "phone_number" / module
-    path.parent.mkdir(parents=True)
-    path.write_text(
-        f"from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    {declaration}\n"
-    )
-    with pytest.raises(AssertionError, match=f"core/phone_number/{module}"):
-        test_sdk_imports_stay_at_cloud_boundaries()
+    (tmp_path / "consumer.py").write_text(source)
+    with pytest.raises(AssertionError, match="consumer.py"):
+        test_framework_never_imports_sdk()
 
 
 def test_contract_bases_do_not_import_or_accept_billing():
