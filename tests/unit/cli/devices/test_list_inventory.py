@@ -21,6 +21,8 @@ from mobilerun.cli.devices import set_default as connect
 from mobilerun.cli.devices.base import device as device_base
 from mobilerun.cli.devices.utils import approval
 
+_CLOUD_LIST = CloudDevices.list
+
 
 @pytest.fixture
 def inventory(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
@@ -179,11 +181,7 @@ def test_cloud_list_shows_sdk_status_and_hint(inventory, monkeypatch, strict):
         "mobilerun.cli.devices.utils.connection.discovery.open_client", open_client
     )
 
-    async def list_cloud_devices(collection):
-        async for item in collection._devices.list():
-            yield item
-
-    monkeypatch.setattr(CloudDevices, "list", list_cloud_devices)
+    monkeypatch.setattr(CloudDevices, "list", _CLOUD_LIST)
     result = CliRunner().invoke(
         cli, ["device", "list"] + (["--cloud"] if strict else [])
     )
