@@ -13,6 +13,8 @@ from mobilerun_core import DriverDevice, StaleElement, UnsupportedOperation
 from pydantic import BaseModel
 
 from mobilerun.core.screen import ScreenOptions, ScreenSnapshot
+from mobilerun.models.tool_call import ToolCall
+from mobilerun.utils.tools.dispatch import run_tool
 
 
 @dataclass(frozen=True)
@@ -130,7 +132,14 @@ def _bind(device: Device, name: str, wait_duration: float) -> BoundAction:
                 "UnsupportedOperation: this device cannot perform the action"
             ) from None
 
-    return BoundAction(name, spec.description, spec.arguments, invoke)
+    async def invoke_tool(
+        args: dict[str, Any], screen: ScreenSnapshot | None
+    ) -> object:
+        return await run_tool(
+            lambda: ToolCall(name, name, args, "native"), lambda: invoke(args, screen)
+        )
+
+    return BoundAction(name, spec.description, spec.arguments, invoke_tool)
 
 
 NATIVE_NAMES = (

@@ -4,6 +4,8 @@
 
 ### Added
 
+- Framework tool dispatch exposes task-local `tool_hooks(before=, after=)` for
+  extension, bound native and local tools. Local tools can dispatch with `run_tool`.
 - Read the original inputs through `Operator.selection` and the non-extension
   inputs through `Operator.resources`. Both properties are read-only.
 - Local operators accept standalone extensions, domain handles and bound methods together.
@@ -16,6 +18,8 @@
 
 ### Changed
 
+- Action and screen recorders include extension calls by default. Pass
+  `extensions=` to restrict the recorded extensions to those instances.
 - Core 3 removes `hitl_gate=`. The CLI keeps its device confirmations and
   `--yes`. Refusals report the reason, such as `Error: not approved`, and
   exit with status 1.

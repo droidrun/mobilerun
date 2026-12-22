@@ -18,8 +18,8 @@ from mobilerun.core.extensions.helpers.arguments import argument_model, wire_arg
 from mobilerun.core.extensions.helpers.tool_input import tool_input_context
 from mobilerun.errors.tools import ToolInvocationError
 from mobilerun.models.context import JSONValue
-from mobilerun.models.tool_call import ToolCallInfo
-from mobilerun.utils.tools.dispatch import authorize_tool
+from mobilerun.models.tool_call import ToolCall, ToolCallInfo
+from mobilerun.utils.tools.dispatch import authorize_tool, run_tool
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -103,6 +103,7 @@ def tool(
         if not inspect.iscoroutinefunction(method):
             raise TypeError("Tool functions must be async")
         signature = inspect.signature(method)
+        receiver_parameter = next(iter(signature.parameters), None)
         declaration = FunctionDeclaration(
             function_name(method, name),
             function_description(method) if description is None else description,
@@ -112,66 +113,71 @@ def tool(
 
         @wraps(method)
         async def guarded(*args: P.args, **kwargs: P.kwargs) -> R:
-            nonlocal argument_schema
             bound = signature.bind(*args, **kwargs)
-            receiver_parameter = next(iter(signature.parameters), None)
             receiver = (
                 bound.arguments.get(receiver_parameter) if receiver_parameter else None
             )
             label = declaration.name
-            recorder = None
+            name = label
             recording_name = None
             arguments: Mapping[str, object] | None = None
             if isinstance(receiver, Extension):
                 label = f"{receiver.name}.{declaration.name}"
+                name = label
                 authorize_tool(ToolCallInfo(label, label))
-                recorder = receiver.recorder
                 tool_input = tool_input_context.get()
                 if tool_input is not None and tool_input[0] == MethodType(
                     guarded, receiver
                 ):
-                    recording_name, arguments = tool_input[1:]
+                    name, recording_name, arguments = tool_input[1:]
                     # The input belongs only to this dispatch, not to calls it spawns.
                     tool_input_context.set(None)
-            if recorder is not None:
-                if arguments is None:
-                    arguments = {
-                        name: value
-                        for name, value in bound.arguments.items()
-                        if name != receiver_parameter
+
+            def call() -> ToolCall:
+                nonlocal argument_schema
+                if not isinstance(receiver, Extension):
+                    return ToolCall(name, label, bound.arguments, "local")
+                inputs = arguments
+                if inputs is None:
+                    inputs = {
+                        key: value
+                        for key, value in bound.arguments.items()
+                        if key != receiver_parameter
                     }
-                    # Typed calls still work without a compilable tool schema.
-                    try:
-                        if arguments:
+                    if inputs:
+                        # Typed calls still work without a compilable tool schema.
+                        try:
                             if argument_schema is None:
                                 argument_schema = argument_model(
                                     MethodType(guarded, receiver), label
                                 )
-                            arguments = wire_arguments(argument_schema, arguments)
-                    except Exception:
-                        pass
-                method_failed = False
-                try:
-                    async with recorder.record_extension(
-                        recording_name or label, arguments
-                    ) as outcome:
-                        try:
-                            result = await method(*args, **kwargs)
+                            inputs = wire_arguments(argument_schema, inputs)
                         except Exception:
-                            method_failed = True
-                            raise
-                        outcome.set_result(result)
-                    return result
+                            pass
+                return ToolCall(
+                    name,
+                    label,
+                    inputs,
+                    "extension",
+                    _extension=receiver,
+                    _record_as=recording_name,
+                )
+
+            invocation_error = None
+
+            async def invoke() -> R:
+                nonlocal invocation_error
+                try:
+                    return await method(*args, **kwargs)
                 except Exception as error:
-                    if not method_failed:
-                        raise
-                    failure = ToolInvocationError.from_exception(
-                        f"Tool '{label}' failed", error
-                    )
-                raise failure from None
+                    invocation_error = error
+                    raise
+
             try:
-                return await method(*args, **kwargs)
+                return await run_tool(call, invoke)
             except Exception as error:
+                if error is not invocation_error:
+                    raise
                 failure = ToolInvocationError.from_exception(
                     f"Tool '{label}' failed", error
                 )

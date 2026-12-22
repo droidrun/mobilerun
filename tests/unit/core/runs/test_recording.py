@@ -23,8 +23,9 @@ from mobilerun_sdk import AsyncPhoneNumber
 from pydantic import BaseModel
 
 from mobilerun.clients.cloud.resources import numbers
-from mobilerun.core.extensions import Extension, compile_tools, tool
+from mobilerun.core.extensions import Extension, ToolCall, compile_tools, run_tool, tool
 from mobilerun.core.operator import Operator
+from mobilerun.core.operator.bindings import bind_actions
 from mobilerun.core.phone_number import messages, wait_for_code
 from mobilerun.core.runs import (
     ActionRecording,
@@ -38,7 +39,7 @@ from mobilerun.macro import build_macro
 from mobilerun.macro.builder import load_macro
 from mobilerun.macro.models import MacroStep
 from mobilerun.macro.player import MacroPlayer
-from mobilerun.models import SmsMessage
+from mobilerun.models import RunStep, SmsMessage
 from tests.support.devices import FakeDriver, fake_device
 
 
@@ -158,22 +159,53 @@ async def test_vault_typing_records_only_outer_tool_reference(tmp_path, mode):
 
 
 @pytest.mark.anyio
-async def test_recorders_reject_shared_extension_before_installing_anything(tmp_path):
-    phone, other_phone = fake_device(), fake_device()
-    shared, free = Extension(name="shared"), Extension(name="free")
-    async with ActionRecording(phone, runs_dir=tmp_path, extensions=[shared]) as first:
-        second = ActionRecording(
-            other_phone, runs_dir=tmp_path, extensions=[free, shared]
-        )
-        with pytest.raises(
-            RuntimeError, match="Extension 'shared' is already being recorded"
-        ):
-            async with second:
-                pytest.fail("Entered a conflicting recording")
-        assert free.recorder is None
-        assert shared.recorder is first
-        async with ActionRecording(other_phone, runs_dir=tmp_path, extensions=[free]):
-            await other_phone.tap(1, 2)
+async def test_shared_extension_is_recorded_in_each_tasks_recording(tmp_path):
+    class Example(Extension):
+        @tool
+        async def submit(self, worker: str) -> None:
+            pass
+
+    extension = Example()
+    first_ready, second_ready = asyncio.Event(), asyncio.Event()
+
+    async def worker(label, ready, other_ready):
+        async with ActionRecording(
+            fake_device(), runs_dir=tmp_path, extensions=[extension]
+        ) as rec:
+            ready.set()
+            await other_ready.wait()
+            assert extension.recorder is rec
+            await extension.submit(label)
+        assert extension.recorder is None
+        (row,) = rows(rec.run_dir)
+        return row["args"]["arguments"]
+
+    assert await asyncio.gather(
+        worker("first", first_ready, second_ready),
+        worker("second", second_ready, first_ready),
+    ) == [{"worker": "first"}, {"worker": "second"}]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("filtered", [False, True])
+async def test_recording_extension_filter_uses_instance_identity(tmp_path, filtered):
+    class Example(Extension):
+        @tool
+        async def submit(self, label: str) -> None:
+            pass
+
+    included, extra = Example(), Example()
+    options = {"extensions": [included]} if filtered else {}
+    async with ActionRecording(fake_device(), runs_dir=tmp_path, **options) as rec:
+        assert included.recorder is rec
+        assert extra.recorder is (None if filtered else rec)
+        await included.submit("included")
+        await extra.submit("extra")
+    written = rows(rec.run_dir)
+    assert all(row["action"] == "extension_call" for row in written)
+    assert [row["args"]["arguments"]["label"] for row in written] == (
+        ["included"] if filtered else ["included", "extra"]
+    )
 
 
 @pytest.mark.anyio
@@ -494,7 +526,7 @@ async def test_extension_call_suppresses_nested_rows_and_keeps_args(
             await phone.wait(0)
 
     mail = Mail(name="mail")
-    async with ActionRecording(phone, runs_dir=tmp_path, extensions=[mail]) as rec:
+    async with ActionRecording(phone, runs_dir=tmp_path) as rec:
         await mail.confirm("code: 482 913")
         await phone.tap(3, 4)
     written = rows(rec.run_dir)
@@ -504,6 +536,47 @@ async def test_extension_call_suppresses_nested_rows_and_keeps_args(
         "arguments": {"text": "code: 482 913"},
     }
     assert written[0]["result"] is None
+
+
+@pytest.mark.anyio
+async def test_bound_native_tool_uses_only_the_device_recording(tmp_path):
+    phone = fake_device()
+    (tap,) = bind_actions(phone, ["tap"], wait_duration=0)
+    async with ActionRecording(phone, runs_dir=tmp_path) as rec:
+        await tap.invoke({"x": 1, "y": 2}, None)
+    (row,) = rows(rec.run_dir)
+    assert row["action"] == "tap" and row["args"] == {"x": 1, "y": 2}
+
+
+@pytest.mark.anyio
+async def test_local_tool_records_screens_but_is_omitted_from_macro(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("MOBILERUN_MACRO_DIRECTORY", str(tmp_path / "macros"))
+    phone = fake_device()
+    call = ToolCall("local_tap", "local_tap", {"x": 1, "y": 2}, "local")
+
+    async def tap():
+        await phone.tap(1, 2)
+
+    async def outer():
+        await run_tool(call, tap)
+        await phone.tap(3, 4)
+
+    async with ScreenRecording(phone, runs_dir=tmp_path) as rec:
+        await run_tool(call, outer)
+        await phone.tap(5, 6)
+
+    raw_tool, raw_tap = rows(rec.run_dir)
+    row = RunStep.model_validate(raw_tool)
+    assert row.action.name == "tool_call" and row.action.scope == "tool"
+    assert row.action.arguments == {"name": "local_tap", "arguments": {"x": 1, "y": 2}}
+    assert row.screens is not None
+    for phase in ("before", "after"):
+        assert (rec.run_dir / row.screens[phase]["json"]).is_file()
+    assert raw_tap["args"] == {"x": 5, "y": 6}
+    macro = build_macro(rec.run_dir / "steps.jsonl", "with-local-tool")
+    assert [step.i for step in load_macro(macro)] == [raw_tap["i"]]
 
 
 @pytest.mark.anyio

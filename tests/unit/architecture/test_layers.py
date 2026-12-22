@@ -337,7 +337,12 @@ def test_utils_import_only_utils_from_mobilerun():
     typed_boundaries = {
         "utils/recording/policy.py": ("mobilerun.models.recording", "Actor"),
         "utils/screen/fingerprint.py": ("mobilerun.models.recording", "Fingerprint"),
-        "utils/tools/dispatch.py": ("mobilerun.models.tool_call", "ToolCallInfo"),
+        "utils/tools/dispatch.py": (
+            "mobilerun.models.tool_call",
+            "ToolCall",
+            "ToolCallInfo",
+            "ToolEvent",
+        ),
         "utils/webhooks/urls.py": ("mobilerun.errors.base", "InvalidParameter"),
         "utils/validation/resources.py": ("mobilerun.errors.base", "InvalidParameter"),
         "utils/checkout/presentation.py": (

@@ -13,8 +13,8 @@ from pydantic import BaseModel, TypeAdapter
 from mobilerun.core.extensions.helpers.tool_input import tool_input_context
 from mobilerun.errors.tools import ToolArgumentsError, ToolInvocationError
 from mobilerun.models.context import JSONValue
-from mobilerun.models.tool_call import ToolCallInfo
-from mobilerun.utils.tools.dispatch import authorize_tool
+from mobilerun.models.tool_call import ToolCall, ToolCallInfo
+from mobilerun.utils.tools.dispatch import authorize_tool, run_tool
 
 
 @dataclass(frozen=True)
@@ -56,7 +56,7 @@ class Tool:
             # Keep the original wire keys and omit defaults in recordings,
             # without changing the validated values delivered to Python.
             wire = self._record_as or (self.canonical_name, arguments)
-            token = tool_input_context.set((self._call, *wire))
+            token = tool_input_context.set((self._call, self.name, *wire))
             try:
                 result = await self._call(**dict(parsed))
             finally:
@@ -81,9 +81,26 @@ class Tool:
 
     async def _invoke_atomic(self) -> object:
         authorize_tool(ToolCallInfo(self.name, self.canonical_name))
+        invocation_error = None
+
+        async def invoke() -> object:
+            nonlocal invocation_error
+            try:
+                return await self._call()
+            except Exception as error:
+                invocation_error = error
+                raise
+
         try:
-            return await self._call()
+            return await run_tool(
+                lambda: ToolCall(
+                    self.name, self.canonical_name, {}, "extension", _atomic=True
+                ),
+                invoke,
+            )
         except Exception as error:
+            if error is not invocation_error:
+                raise
             failure = ToolInvocationError.from_exception(
                 f"Tool '{self.name}' failed", error
             )

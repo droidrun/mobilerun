@@ -1,4 +1,4 @@
-"""Scoped recording modes built on native async action hooks."""
+"""Scoped recording modes built on device action and Framework tool hooks."""
 
 from __future__ import annotations
 
@@ -6,8 +6,8 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import (
-    AbstractAsyncContextManager,
     AbstractContextManager,
+    AsyncExitStack,
     asynccontextmanager,
 )
 from contextvars import ContextVar
@@ -15,7 +15,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING, ClassVar, Self
 from uuid import uuid4
 
 from mobilerun_core import Action, ActionCall, ActionEvent, Device
@@ -32,7 +32,9 @@ from mobilerun.models import (
     RunStep,
 )
 from mobilerun.models.recording import RECORDING_SCHEMA_VERSION
+from mobilerun.models.tool_call import ToolCall, ToolEvent
 from mobilerun.utils.recording.policy import recording_policy
+from mobilerun.utils.tools.dispatch import tool_hooks
 
 from .evidence import Phase, ScreenFiles, ScreenSample
 from .outcome import ExtensionOutcome
@@ -45,12 +47,19 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass
-class _ExtensionScope:
+class _ToolScope:
+    action: Action
+    before: ScreenSample | None
+    unserializable_args: list[str]
     active: bool = True
 
 
 class ActionRecording:
     """Record action timings and outcomes on an existing, caller-owned device."""
+
+    _active: ClassVar[ContextVar[tuple[ActionRecording, ...]]] = ContextVar(
+        "active_action_recordings", default=()
+    )
 
     def __init__(
         self,
@@ -60,19 +69,19 @@ class ActionRecording:
         kind: RunKind = "recording",
         source_macro: str | None = None,
         by: Actor = "script",
-        extensions: Sequence[Extension] = (),
+        extensions: Sequence[Extension] | None = None,
     ) -> None:
         self.device = device
-        self._extensions = tuple(extensions)
+        self._extensions = tuple(extensions) if extensions is not None else None
         self._by = by
         self._start: datetime | None = None
         self._run_id = uuid4().hex
         self._runs_dir = runs_dir if runs_dir is not None else get_settings().runs_dir
-        self._hooks: AbstractAsyncContextManager[None] | None = None
+        self._hooks: AsyncExitStack | None = None
         self._finished = False
         self._faulted = False
-        self._extension: ContextVar[_ExtensionScope | None] = ContextVar(
-            "recording_extension_call", default=None
+        self._tools: ContextVar[tuple[_ToolScope | None, ...]] = ContextVar(
+            "recording_tools", default=()
         )
 
         def record() -> RunRecord:
@@ -99,18 +108,18 @@ class ActionRecording:
     async def __aenter__(self) -> Self:
         if self._finished:
             raise RuntimeError("A finished recording cannot be reopened")
-        for extension in self._extensions:
-            if extension.recorder is not None:
-                raise RuntimeError(
-                    f"Extension '{extension.name}' is already being recorded"
+        async with AsyncExitStack() as stack:
+            await stack.enter_async_context(
+                self.device.use_action_hooks(
+                    before=self.before_action, after=self.after_action
                 )
-        hooks = self.device.use_action_hooks(
-            before=self.before_action, after=self.after_action
-        )
-        await hooks.__aenter__()
-        self._hooks = hooks
-        for extension in self._extensions:
-            extension.recorder = self
+            )
+            await stack.enter_async_context(
+                tool_hooks(before=self._before_tool, after=self._after_tool)
+            )
+            token = self._active.set((*self._active.get(), self))
+            stack.callback(self._active.reset, token)
+            self._hooks = stack.pop_all()
         return self
 
     async def __aexit__(
@@ -126,9 +135,6 @@ class ActionRecording:
                 finally:
                     self._hooks = None
         finally:
-            for extension in self._extensions:
-                if extension.recorder is self:
-                    extension.recorder = None
             status: RunStatus = "cancelled"
             if exc is not None and not isinstance(exc, asyncio.CancelledError):
                 status = "failed"
@@ -141,8 +147,20 @@ class ActionRecording:
 
     @property
     def extensions(self) -> tuple[Extension, ...]:
-        """Extension instances covered by this recording."""
-        return self._extensions
+        """Explicit extension instances supplied to the recorder."""
+        return self._extensions or ()
+
+    @classmethod
+    def _for_extension(cls, extension: Extension) -> ActionRecording | None:
+        for recorder in reversed(cls._active.get()):
+            if recorder._hooks is not None and recorder._includes_extension(extension):
+                return recorder
+        return None
+
+    def _includes_extension(self, extension: object) -> bool:
+        return self._extensions is None or any(
+            item is extension for item in self._extensions
+        )
 
     @property
     def run_dir(self) -> Path:
@@ -179,9 +197,8 @@ class ActionRecording:
     def _allowed(self) -> bool:
         return self._hooks is not None and not self._finished and recording_policy()[0]
 
-    def _in_extension(self) -> bool:
-        scope = self._extension.get()
-        return scope is not None and scope.active
+    def _in_tool(self) -> bool:
+        return any(scope is not None and scope.active for scope in self._tools.get())
 
     async def before_action(self, device: Device, call: ActionCall) -> None:
         """Reject new actions on a faulted writer before they dispatch."""
@@ -190,7 +207,7 @@ class ActionRecording:
 
     async def after_action(self, device: Device, event: ActionEvent) -> None:
         """Persist one native outcome. Override and call super to add a custom mode."""
-        if not self._allowed() or self._in_extension():
+        if not self._allowed() or self._in_tool():
             return
         action = event.action
         args = {}
@@ -287,24 +304,31 @@ class ActionRecording:
         # filesystem paths, inputs, or sink exception messages to that chain.
         raise RuntimeError("Recording sink failed")
 
-    @asynccontextmanager
-    async def record_extension(
-        self, name: str, arguments: Mapping[str, object]
-    ) -> AsyncIterator[ExtensionOutcome]:
-        """Group one authorized, validated tool call; await all its child work inside."""
-        outcome = ExtensionOutcome()
-        if not self._allowed() or self._in_extension():
-            yield outcome
-            return
+    async def _before_tool(self, call: ToolCall) -> None:
+        scope = None
+        # Core records native calls. Atomic aliases rely on the calls they wrap.
+        if call.source == "local" or (
+            call.source == "extension"
+            and not call._atomic
+            and self._includes_extension(call._extension)
+        ):
+            scope = await self._begin_tool(call)
+        # Each entered pair needs a slot, even when it produces no row.
+        self._tools.set((*self._tools.get(), scope))
+
+    async def _begin_tool(self, call: ToolCall) -> _ToolScope | None:
+        if not self._allowed() or self._in_tool():
+            return None
         if self._faulted:
             raise RuntimeError("Recording sink failed; finish the run")
+        kind = "extension_call" if call.source == "extension" else "tool_call"
         unserializable_args = []
         try:
-            projected = to_jsonable_python(dict(arguments))
+            projected = to_jsonable_python(dict(call.arguments))
         except Exception:
             # A snapshot is evidence, not a prerequisite for executing the tool.
             projected = None
-            for key, value in arguments.items():
+            for key, value in call.arguments.items():
                 try:
                     to_jsonable_python(value)
                 except Exception:
@@ -312,13 +336,55 @@ class ActionRecording:
             if not unserializable_args:
                 unserializable_args.append("arguments")
             logger.warning(
-                "Action extension_call has unserializable arguments: %s",
+                "Action %s has unserializable arguments: %s",
+                kind,
                 ", ".join(unserializable_args),
             )
-        before = await self._sample()
+        action = Action(
+            kind,
+            {
+                "name": self._safe_text(call._record_as or call.canonical_name),
+                "arguments": projected,
+            },
+            "extension" if call.source == "extension" else "tool",
+        )
+        return _ToolScope(action, await self._sample(), unserializable_args)
+
+    async def _after_tool(self, event: ToolEvent) -> None:
+        *outer, scope = self._tools.get()
+        self._tools.set(tuple(outer))
+        await self._end_tool(scope, event)
+
+    async def _end_tool(self, scope: _ToolScope | None, event: ToolEvent) -> None:
+        if scope is None:
+            return
+        scope.active = False
+        if self._allowed():
+            result = (
+                False if event.result is False and event.exception is None else None
+            )
+            await self._write(
+                ActionEvent(
+                    scope.action,
+                    event.started_at,
+                    event.finished_at,
+                    result,
+                    event.exception,
+                ),
+                scope.before,
+                unserializable_args=scope.unserializable_args,
+            )
+
+    @asynccontextmanager
+    async def record_extension(
+        self, name: str, arguments: Mapping[str, object]
+    ) -> AsyncIterator[ExtensionOutcome]:
+        """Group one authorized, validated tool call; await all its child work inside."""
+        call = ToolCall(name, name, arguments, "extension")
+        outcome = ExtensionOutcome()
+        scope = await self._begin_tool(call)
+        token = self._tools.set((*self._tools.get(), scope))
         started = datetime.now(UTC)
-        scope = _ExtensionScope()
-        token = self._extension.set(scope)
         failure: BaseException | None = None
         try:
             yield outcome
@@ -326,26 +392,19 @@ class ActionRecording:
             failure = error
             raise
         finally:
-            finished = datetime.now(UTC)
-            scope.active = False
-            self._extension.reset(token)
-            if self._allowed():
-                result = False if outcome.returned_false and failure is None else None
-                try:
-                    action = Action(
-                        "extension_call",
-                        {
-                            "name": self._safe_text(name),
-                            "arguments": projected,
-                        },
-                        "extension",
-                    )
-                    await self._write(
-                        ActionEvent(action, started, finished, result, failure),
-                        before,
-                        unserializable_args=unserializable_args,
-                    )
-                except BaseException:
-                    if failure is None:
-                        raise
-                    failure.add_note("Writing the recorded tool outcome also failed.")
+            self._tools.reset(token)
+            try:
+                await self._end_tool(
+                    scope,
+                    ToolEvent(
+                        call,
+                        started,
+                        datetime.now(UTC),
+                        not outcome.returned_false,
+                        failure,
+                    ),
+                )
+            except BaseException:
+                if failure is None:
+                    raise
+                failure.add_note("Writing the recorded tool outcome also failed.")

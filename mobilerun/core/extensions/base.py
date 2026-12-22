@@ -43,11 +43,17 @@ class Extension:
             raise ValueError("Extension names must match [a-z][a-z0-9_]{0,31}")
         self._lifecycle_lock = asyncio.Lock()
         self._closed = False
-        self.recorder: ActionRecording | None = None
 
     @property
     def name(self) -> str:
         return self._name
+
+    @property
+    def recorder(self) -> ActionRecording | None:
+        """The innermost active recorder covering this extension in the current task."""
+        from mobilerun.core.runs import ActionRecording
+
+        return ActionRecording._for_extension(self)
 
     def check_bind(self, device: Device, *, native: bool = True) -> None:
         """Validate pairing; ``native=False`` skips only native device checks."""
