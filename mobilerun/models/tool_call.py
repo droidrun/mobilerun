@@ -13,23 +13,22 @@ class ToolCallInfo:
     canonical_name: str
 
 
-@dataclass(frozen=True)
-class ToolCall(ToolCallInfo):
+@dataclass(frozen=True, eq=False)
+class ToolCall:
     """A tool invocation and a read-only snapshot of its argument mapping."""
 
+    name: str
+    canonical_name: str
     arguments: Mapping[str, object] = field(repr=False)
     source: Literal["extension", "native", "local"]
-    _extension: object = field(default=None, repr=False, compare=False, kw_only=True)
-    _record_as: str | None = field(
-        default=None, repr=False, compare=False, kw_only=True
-    )
-    _atomic: bool = field(default=False, repr=False, compare=False, kw_only=True)
+    _extension: object = field(default=None, repr=False, kw_only=True)
+    _record_as: str | None = field(default=None, repr=False, kw_only=True)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "arguments", MappingProxyType(dict(self.arguments)))
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class ToolEvent:
     """The result or original exception of a tool invocation."""
 

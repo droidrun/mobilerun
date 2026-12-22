@@ -10,11 +10,12 @@ from typing import Any, cast
 
 from pydantic import BaseModel, TypeAdapter
 
+from mobilerun.core.extensions.helpers.invocation import run_sanitized
 from mobilerun.core.extensions.helpers.tool_input import tool_input_context
 from mobilerun.errors.tools import ToolArgumentsError, ToolInvocationError
 from mobilerun.models.context import JSONValue
 from mobilerun.models.tool_call import ToolCall, ToolCallInfo
-from mobilerun.utils.tools.dispatch import authorize_tool, run_tool
+from mobilerun.utils.tools.dispatch import authorize_tool
 
 
 @dataclass(frozen=True)
@@ -62,7 +63,12 @@ class Tool:
             finally:
                 tool_input_context.reset(token)
         else:
-            result = await self._invoke_atomic()
+            authorize_tool(ToolCallInfo(self.name, self.canonical_name))
+            result = await run_sanitized(
+                self.name,
+                lambda: ToolCall(self.name, self.canonical_name, {}, "extension"),
+                self._call,
+            )
         return self._serialize(result)
 
     def validate_arguments(self, arguments: Mapping[str, object]) -> BaseModel:
@@ -78,33 +84,6 @@ class Tool:
         except Exception:
             pass
         raise ToolArgumentsError(f"Invalid arguments for '{self.name}'") from None
-
-    async def _invoke_atomic(self) -> object:
-        authorize_tool(ToolCallInfo(self.name, self.canonical_name))
-        invocation_error = None
-
-        async def invoke() -> object:
-            nonlocal invocation_error
-            try:
-                return await self._call()
-            except Exception as error:
-                invocation_error = error
-                raise
-
-        try:
-            return await run_tool(
-                lambda: ToolCall(
-                    self.name, self.canonical_name, {}, "extension", _atomic=True
-                ),
-                invoke,
-            )
-        except Exception as error:
-            if error is not invocation_error:
-                raise
-            failure = ToolInvocationError.from_exception(
-                f"Tool '{self.name}' failed", error
-            )
-        raise failure from None
 
     def _serialize(self, result: object) -> JSONValue:
         try:

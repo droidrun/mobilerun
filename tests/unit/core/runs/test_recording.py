@@ -187,6 +187,18 @@ async def test_shared_extension_is_recorded_in_each_tasks_recording(tmp_path):
 
 
 @pytest.mark.anyio
+async def test_action_recording_can_exit_in_another_task(tmp_path):
+    phone = fake_device()
+    rec = ActionRecording(phone, runs_dir=tmp_path)
+    await rec.__aenter__()
+    await phone.tap(1, 2)
+    await asyncio.create_task(rec.__aexit__(None, None, None))
+    assert manifest(rec.run_dir)["status"] == "cancelled"
+    async with ActionRecording(phone, runs_dir=tmp_path):
+        await phone.tap(3, 4)
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("filtered", [False, True])
 async def test_recording_extension_filter_uses_instance_identity(tmp_path, filtered):
     class Example(Extension):
@@ -549,34 +561,51 @@ async def test_bound_native_tool_uses_only_the_device_recording(tmp_path):
 
 
 @pytest.mark.anyio
-async def test_local_tool_records_screens_but_is_omitted_from_macro(
+async def test_local_tool_records_screens_and_keeps_replayable_steps(
     tmp_path, monkeypatch
 ):
     monkeypatch.setenv("MOBILERUN_MACRO_DIRECTORY", str(tmp_path / "macros"))
     phone = fake_device()
     call = ToolCall("local_tap", "local_tap", {"x": 1, "y": 2}, "local")
 
-    async def tap():
-        await phone.tap(1, 2)
+    class Example(Extension):
+        @tool
+        async def submit(self) -> None:
+            pass
+
+    extension = Example()
 
     async def outer():
-        await run_tool(call, tap)
-        await phone.tap(3, 4)
+        await phone.tap(1, 2)
+        await extension.submit()
 
     async with ScreenRecording(phone, runs_dir=tmp_path) as rec:
         await run_tool(call, outer)
-        await phone.tap(5, 6)
 
-    raw_tool, raw_tap = rows(rec.run_dir)
+    raw_tap, raw_extension, raw_tool = rows(rec.run_dir)
     row = RunStep.model_validate(raw_tool)
     assert row.action.name == "tool_call" and row.action.scope == "tool"
     assert row.action.arguments == {"name": "local_tap", "arguments": {"x": 1, "y": 2}}
     assert row.screens is not None
     for phase in ("before", "after"):
         assert (rec.run_dir / row.screens[phase]["json"]).is_file()
-    assert raw_tap["args"] == {"x": 5, "y": 6}
+    assert raw_tap["args"] == {"x": 1, "y": 2}
+    assert raw_extension["action"] == "extension_call"
     macro = build_macro(rec.run_dir / "steps.jsonl", "with-local-tool")
-    assert [step.i for step in load_macro(macro)] == [raw_tap["i"]]
+    assert [step.i for step in load_macro(macro)] == [raw_tap["i"], raw_extension["i"]]
+
+
+@pytest.mark.anyio
+async def test_local_method_records_arguments_without_receiver(tmp_path):
+    class Example:
+        @tool
+        async def submit(instance, count: int) -> None:
+            pass
+
+    async with ActionRecording(fake_device(), runs_dir=tmp_path) as rec:
+        await Example().submit(2)
+    (row,) = rows(rec.run_dir)
+    assert row["args"] == {"name": "submit", "arguments": {"count": 2}}
 
 
 @pytest.mark.anyio

@@ -19,7 +19,12 @@
 ### Changed
 
 - Action and screen recorders include extension calls by default. Pass
-  `extensions=` to restrict the recorded extensions to those instances.
+  `extensions=` to restrict recorded extensions to those instances. Enter the
+  recorder before starting child tasks that should record extension calls.
+  Macros with extension steps need `MacroPlayer(extensions=...)` for replay.
+- `Extension.recorder` is read-only.
+- Local tool calls add evidence rows while preserving their replayable device
+  and extension steps.
 - Core 3 removes `hitl_gate=`. The CLI keeps its device confirmations and
   `--yes`. Refusals report the reason, such as `Error: not approved`, and
   exit with status 1.

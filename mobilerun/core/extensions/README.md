@@ -226,6 +226,7 @@ task and its children. The async callbacks receive a `ToolCall` before execution
 and a `ToolEvent` after execution. Local callers can use
 `await run_tool(ToolCall(name, name, arguments, "local"), invoke)`, where
 `invoke` is an async callable that takes no arguments.
+Arguments, result and exception are original values and can contain secrets.
 
 ```python
 import logging

@@ -63,14 +63,15 @@ async with ActionRecording(phone) as rec:
     rec.finish("succeeded")
 ```
 
-Authorized `@tool` calls in the current task and its children produce an
-`extension_call` row by default. Pass `extensions=` to restrict the recording to
-specific extension instances. Local calls dispatched with `run_tool` produce
-`tool_call` evidence rows that macro building skips. `ScreenRecording`
-captures before and after screens for both kinds of rows. Nested tools and
-actions on the recorder's phone are folded into the outer tool row. Await
-spawned work inside the tool call. A literal `False` marks the row as failed,
-and other tool response payloads are omitted.
+Authorized extension calls in the recorder's task and child tasks started after
+it enters produce an `extension_call` row by default. Pass `extensions=` to
+restrict recording to specific instances. Nested tools and device actions are
+folded into the outer extension row. Local calls dispatched with `run_tool`
+produce `tool_call` evidence rows alongside their replayable actions.
+`ScreenRecording` captures before and after screens for both tool row types.
+Await spawned work inside the tool call. A literal `False` marks the row as
+failed, and other tool response payloads are omitted. An inner hook that
+refuses a call after the recorder's hook ran produces a failed tool row.
 Arguments are snapshotted as JSON before dispatch, including enum values and
 Pydantic models. Failed rows keep the snapshot for audit, but macro
 building only includes successful, replayable rows.

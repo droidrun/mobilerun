@@ -15,11 +15,11 @@ from pydantic import BaseModel
 
 from mobilerun.core.extensions.base import Extension
 from mobilerun.core.extensions.helpers.arguments import argument_model, wire_arguments
+from mobilerun.core.extensions.helpers.invocation import run_sanitized
 from mobilerun.core.extensions.helpers.tool_input import tool_input_context
-from mobilerun.errors.tools import ToolInvocationError
 from mobilerun.models.context import JSONValue
 from mobilerun.models.tool_call import ToolCall, ToolCallInfo
-from mobilerun.utils.tools.dispatch import authorize_tool, run_tool
+from mobilerun.utils.tools.dispatch import authorize_tool
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -136,14 +136,17 @@ def tool(
             def call() -> ToolCall:
                 nonlocal argument_schema
                 if not isinstance(receiver, Extension):
+                    member = inspect.getattr_static(receiver, method.__name__, None)
+                    if isinstance(member, classmethod):
+                        member = member.__func__
+                    if member is guarded and receiver_parameter is not None:
+                        bound.arguments.pop(receiver_parameter)
                     return ToolCall(name, label, bound.arguments, "local")
                 inputs = arguments
                 if inputs is None:
-                    inputs = {
-                        key: value
-                        for key, value in bound.arguments.items()
-                        if key != receiver_parameter
-                    }
+                    if receiver_parameter is not None:
+                        bound.arguments.pop(receiver_parameter)
+                    inputs = bound.arguments
                     if inputs:
                         # Typed calls still work without a compilable tool schema.
                         try:
@@ -163,26 +166,7 @@ def tool(
                     _record_as=recording_name,
                 )
 
-            invocation_error = None
-
-            async def invoke() -> R:
-                nonlocal invocation_error
-                try:
-                    return await method(*args, **kwargs)
-                except Exception as error:
-                    invocation_error = error
-                    raise
-
-            try:
-                return await run_tool(call, invoke)
-            except Exception as error:
-                if error is not invocation_error:
-                    raise
-                failure = ToolInvocationError.from_exception(
-                    f"Tool '{label}' failed", error
-                )
-            # Raise outside the handler so raw provider errors are not chained.
-            raise failure from None
+            return await run_sanitized(label, call, lambda: method(*args, **kwargs))
 
         guarded.__dict__["__mobilerun_function__"] = declaration
         return guarded

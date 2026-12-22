@@ -1,8 +1,10 @@
 """Task-local authorization and tool dispatch hooks."""
 
+from asyncio import CancelledError
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TypeVar
 
@@ -15,9 +17,16 @@ AfterToolHook = Callable[[ToolEvent], Awaitable[None]]
 _guards: ContextVar[tuple[Callable[[ToolCallInfo], None], ...]] = ContextVar(
     "tool_guards", default=()
 )
-_hooks: ContextVar[tuple[tuple[BeforeToolHook | None, AfterToolHook | None], ...]] = (
-    ContextVar("tool_hooks", default=())
-)
+
+
+@dataclass(eq=False)
+class _HookPair:
+    before: BeforeToolHook | None
+    after: AfterToolHook | None
+    active: bool = True
+
+
+_hooks: ContextVar[tuple[_HookPair, ...]] = ContextVar("tool_hooks", default=())
 
 
 @contextmanager
@@ -39,46 +48,46 @@ def authorize_tool(info: ToolCallInfo) -> None:
 async def tool_hooks(
     *, before: BeforeToolHook | None = None, after: AfterToolHook | None = None
 ) -> AsyncIterator[None]:
-    """Observe tool dispatch in this task and its children, isolated from other tasks.
+    """Observe dispatch in this task and children started during this scope.
 
-    Before hooks run from outer to inner. After hooks run in reverse order,
-    including on tool failure and cancellation. A failing before hook stops
-    dispatch and unwinds the hook pairs already entered. After hooks cannot
-    hide the original failure. If only after hooks fail, the first failure
-    propagates after the other callbacks have run. Nested tools dispatch through
-    the hooks again. Timestamps bracket the invocation and match if a before
-    hook stops dispatch. Authorization runs first. With no hooks, dispatch
+    Before hooks run outer to inner, after hooks in reverse, even on failure
+    or cancellation. A failing before hook stops dispatch and unwinds entered
+    pairs. Cancellation propagates. Otherwise the tool error takes precedence
+    over after errors. If only an after hook failed, the tool already ran.
+    Nested calls run hooks again. Timestamps bracket invocation and match when
+    a before hook refuses it. Authorization runs first. With no hooks, dispatch
     skips call factories, argument projection and timestamps.
+    Arguments, result and exception are original values and can contain secrets.
     """
     if before is None and after is None:
         yield
         return
-    token = _hooks.set((*_hooks.get(), (before, after)))
+    pair = _HookPair(before, after)
+    _hooks.set((*[item for item in _hooks.get() if item.active], pair))
     try:
         yield
     finally:
-        _hooks.reset(token)
+        pair.active = False
+        _hooks.set(tuple(item for item in _hooks.get() if item is not pair))
 
 
 async def run_tool(
     call: ToolCall | Callable[[], ToolCall], invoke: Callable[[], Awaitable[R]]
 ) -> R:
     """Invoke an authorized tool exactly once, building its call lazily if supplied."""
-    hooks = _hooks.get()
+    hooks = [pair for pair in _hooks.get() if pair.active]
     if not hooks:
         return await invoke()
     if callable(call):
         call = call()
-    started = None
+    started = result = failure = None
     after_hooks: list[AfterToolHook] = []
-    result = None
-    failure = None
     try:
-        for before, after in hooks:
-            if before is not None:
-                await before(call)
-            if after is not None:
-                after_hooks.append(after)
+        for pair in hooks:
+            if pair.before is not None:
+                await pair.before(call)
+            if pair.after is not None:
+                after_hooks.append(pair.after)
         started = datetime.now(UTC)
         result = await invoke()
         return result
@@ -94,7 +103,9 @@ async def run_tool(
                 try:
                     await after_hook(event)
                 except BaseException as error:
-                    if after_failure is None:
+                    if after_failure is None or isinstance(error, CancelledError):
                         after_failure = error
-            if failure is None and after_failure is not None:
-                raise after_failure
+            if after_failure is not None:
+                if failure is None or isinstance(after_failure, CancelledError):
+                    raise after_failure
+                BaseException.add_note(failure, "A tool after hook also failed.")

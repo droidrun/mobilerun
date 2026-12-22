@@ -1,10 +1,13 @@
 import asyncio
+from datetime import UTC, datetime
+from traceback import walk_tb
 
 import pytest
 
 from mobilerun.core.extensions import (
     Extension,
     ToolCall,
+    ToolEvent,
     ToolInvocationError,
     compile_tools,
     run_tool,
@@ -64,7 +67,8 @@ async def test_tool_sources_have_one_call_and_outcome(source):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    "mode", ["failure", "cancel", "after_failure", "before_failure"]
+    "mode",
+    ["failure", "cancel", "after_failure", "before_failure", "cancel_after_failure"],
 )
 async def test_tool_hook_failure_and_cancellation(mode):
     events = []
@@ -81,6 +85,9 @@ async def test_tool_hook_failure_and_cancellation(mode):
         events.append(event)
         if mode == "after_failure":
             raise secondary
+        if mode == "cancel_after_failure":
+            started.set()
+            await asyncio.Future()
 
     async def invoke():
         nonlocal invoked
@@ -92,7 +99,7 @@ async def test_tool_hook_failure_and_cancellation(mode):
 
     call = ToolCall("local", "local", {}, "local")
     async with tool_hooks(before=before, after=after):
-        if mode == "cancel":
+        if mode in {"cancel", "cancel_after_failure"}:
             task = asyncio.create_task(run_tool(call, invoke))
             await asyncio.wait_for(started.wait(), timeout=2)
             task.cancel()
@@ -107,7 +114,50 @@ async def test_tool_hook_failure_and_cancellation(mode):
         assert not invoked and not events
     else:
         (event,) = events
-        assert invoked and event.exception is caught.value and event.result is None
+        expected = primary if mode == "cancel_after_failure" else caught.value
+        assert invoked and event.exception is expected and event.result is None
+    if mode == "after_failure":
+        assert primary.__notes__ == ["A tool after hook also failed."]
+
+
+@pytest.mark.anyio
+async def test_tool_hooks_can_exit_in_another_task():
+    async def observe(call):
+        pass
+
+    scope = tool_hooks(before=observe)
+    await scope.__aenter__()
+    await asyncio.create_task(scope.__aexit__(None, None, None))
+
+
+@pytest.mark.anyio
+async def test_child_task_stops_observing_after_tool_hooks_exit():
+    ready = asyncio.Event()
+    seen = []
+
+    async def observe(call):
+        seen.append(call.name)
+
+    async def invoke():
+        return "ok"
+
+    async def child():
+        await ready.wait()
+        return await run_tool(ToolCall("late", "late", {}, "local"), invoke)
+
+    async with tool_hooks(before=observe):
+        task = asyncio.create_task(child())
+    ready.set()
+    assert await task == "ok"
+    assert seen == []
+
+
+def test_tool_call_and_event_are_hashable_by_identity():
+    call = ToolCall("local", "local", {"items": []}, "local")
+    other = ToolCall("local", "local", {"items": []}, "local")
+    now = datetime.now(UTC)
+    event = ToolEvent(call, now, now, [], None)
+    assert len({call, other, event}) == 3
 
 
 @pytest.mark.anyio
@@ -228,6 +278,38 @@ async def test_extension_guard_runs_first_and_hook_sees_original_error():
     (event,) = events
     assert event.exception is failure
     assert caught.value.__cause__ is None and caught.value.__context__ is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("atomic", [False, True])
+async def test_sanitized_tool_traceback_drops_original_exception_from_locals(atomic):
+    failure = ValueError("private provider details")
+
+    def aliases(parent):
+        async def alias() -> None:
+            raise failure
+
+        return [alias]
+
+    class Example(Extension):
+        @tool(to_atomic=aliases)
+        async def submit(self) -> None:
+            raise failure
+
+    extension = Example()
+    with pytest.raises(ToolInvocationError) as caught:
+        if atomic:
+            (compiled,) = compile_tools([extension])
+            await compiled.invoke({})
+        else:
+            await extension.submit()
+
+    for frame, _ in walk_tb(caught.value.__traceback__):
+        if frame.f_globals["__name__"].startswith("mobilerun."):
+            for value in frame.f_locals.values():
+                assert value is not failure
+                if isinstance(value, list):
+                    assert all(item is not failure for item in value)
 
 
 @pytest.mark.anyio

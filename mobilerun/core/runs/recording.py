@@ -117,8 +117,7 @@ class ActionRecording:
             await stack.enter_async_context(
                 tool_hooks(before=self._before_tool, after=self._after_tool)
             )
-            token = self._active.set((*self._active.get(), self))
-            stack.callback(self._active.reset, token)
+            self._active.set((*[rec for rec in self._active.get() if rec._hooks], self))
             self._hooks = stack.pop_all()
         return self
 
@@ -130,11 +129,12 @@ class ActionRecording:
     ) -> None:
         try:
             if self._hooks is not None:
-                try:
-                    await self._hooks.__aexit__(exc_type, exc, tb)
-                finally:
-                    self._hooks = None
+                await self._hooks.__aexit__(exc_type, exc, tb)
         finally:
+            self._hooks = None
+            self._active.set(
+                tuple(rec for rec in self._active.get() if rec is not self)
+            )
             status: RunStatus = "cancelled"
             if exc is not None and not isinstance(exc, asyncio.CancelledError):
                 status = "failed"
@@ -308,9 +308,7 @@ class ActionRecording:
         scope = None
         # Core records native calls. Atomic aliases rely on the calls they wrap.
         if call.source == "local" or (
-            call.source == "extension"
-            and not call._atomic
-            and self._includes_extension(call._extension)
+            call._extension is not None and self._includes_extension(call._extension)
         ):
             scope = await self._begin_tool(call)
         # Each entered pair needs a slot, even when it produces no row.
@@ -348,7 +346,9 @@ class ActionRecording:
             },
             "extension" if call.source == "extension" else "tool",
         )
-        return _ToolScope(action, await self._sample(), unserializable_args)
+        return _ToolScope(
+            action, await self._sample(), unserializable_args, kind == "extension_call"
+        )
 
     async def _after_tool(self, event: ToolEvent) -> None:
         *outer, scope = self._tools.get()
@@ -393,16 +393,10 @@ class ActionRecording:
             raise
         finally:
             self._tools.reset(token)
+            result = not outcome.returned_false
             try:
                 await self._end_tool(
-                    scope,
-                    ToolEvent(
-                        call,
-                        started,
-                        datetime.now(UTC),
-                        not outcome.returned_false,
-                        failure,
-                    ),
+                    scope, ToolEvent(call, started, datetime.now(UTC), result, failure)
                 )
             except BaseException:
                 if failure is None:
