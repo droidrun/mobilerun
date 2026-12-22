@@ -206,6 +206,9 @@ def _mock_auth_http(monkeypatch, respond):
         {"expires_in": -1},
         {"scope": ["device:read"]},
         {},
+        pytest.param({"expires_in": 0}, id="zero"),
+        pytest.param({"scope": "device:read\x1b[2J"}, id="escape"),
+        pytest.param({"scope": "device:réad"}, id="non-ascii"),
     ],
 )
 def test_poll_credential_ignores_invalid_metadata(monkeypatch, metadata):
@@ -232,6 +235,21 @@ def test_poll_credential_ignores_invalid_metadata(monkeypatch, metadata):
     assert "fixture-login" not in repr(token)
     assert token.scope is None
     assert token.expires_in is None
+
+
+@pytest.mark.parametrize("credential_type", ["session", True])
+def test_poll_credential_requires_explicit_api_key_type(monkeypatch, credential_type):
+    _mock_auth_http(
+        monkeypatch,
+        lambda request: httpx.Response(
+            200,
+            json={"access_token": "fixture-login", "credential_type": credential_type},
+        ),
+    )
+    monkeypatch.setattr(deviceauth.asyncio, "sleep", AsyncMock())
+    auth = DeviceAuthorization("https://auth.example/")
+    token = asyncio.run(auth.poll_credential("client", _device_code()))
+    assert token.is_api_key is False
 
 
 @pytest.mark.parametrize("field", ["scope", "expires_at"])

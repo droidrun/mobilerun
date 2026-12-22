@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-import shutil
+import os
 import sys
 from io import StringIO
+
+import click
 
 
 def print_qr(data: str) -> bool:
@@ -17,12 +19,12 @@ def print_qr(data: str) -> bool:
         output = StringIO()
         segno.make_qr(data).terminal(out=output, compact=True)
         lines = output.getvalue().splitlines()
-        if max(map(len, lines)) > shutil.get_terminal_size().columns:
+        if max(map(len, lines)) > os.get_terminal_size(sys.stderr.fileno()).columns:
             return False
-        for line in lines:
-            # Compact output uses full blocks for light modules and spaces
-            # for dark ones. Pin both colours independently of the theme.
-            sys.stderr.write(f"\x1b[97;40m{line}\x1b[0m\n")
+        # Pin both colours so light blocks and dark spaces work on either theme.
+        text = "\n".join(f"\x1b[97;40m{line}\x1b[0m" for line in lines)
+        text.encode(sys.stderr.encoding)
+        click.echo(text, err=True, color=True)
     except Exception:
         return False
     return True

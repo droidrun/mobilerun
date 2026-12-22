@@ -169,7 +169,13 @@ class DeviceAuthorization:
                     expires_in=(
                         expires if type(expires) is int and expires > 0 else None
                     ),
-                    scope=scope if isinstance(scope, str) else None,
+                    scope=(
+                        scope
+                        if isinstance(scope, str)
+                        and scope.isascii()
+                        and scope.isprintable()
+                        else None
+                    ),
                 )
             if time.monotonic() > deadline:
                 raise DeviceAuthError("expired_token", "device code expired")

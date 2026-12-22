@@ -124,9 +124,8 @@ def _device_login(monkeypatch, tmp_path, metadata, complete=""):
     return result, calls
 
 
-@pytest.mark.parametrize("mode", ["wide", "narrow", "pipe", "error"])
+@pytest.mark.parametrize("mode", ["wide", "narrow", "pipe", "error", "encoding"])
 def test_login_qr(monkeypatch, tmp_path, mode):
-    import shutil
     import webbrowser
     from io import StringIO
     from unittest.mock import Mock
@@ -143,8 +142,19 @@ def test_login_qr(monkeypatch, tmp_path, mode):
     )
     width = 10 if mode == "narrow" else 120
     monkeypatch.setattr(
-        shutil, "get_terminal_size", lambda *args: os.terminal_size((width, 40))
+        stream_type, "fileno", lambda stream: 2 if stream is sys.stderr else 1
     )
+    monkeypatch.setattr(
+        os,
+        "get_terminal_size",
+        lambda fd=1: os.terminal_size((width if fd == 2 else 80, 40)),
+    )
+    if mode == "encoding":
+        monkeypatch.setattr(
+            stream_type,
+            "encoding",
+            property(lambda stream: "ascii" if stream is sys.stderr else "utf-8"),
+        )
     if mode == "error":
         monkeypatch.setattr(segno, "make_qr", Mock(side_effect=ValueError))
 
@@ -174,6 +184,17 @@ def test_login_flow(monkeypatch, tmp_path):
     }
 
 
+def test_scoped_login_out_of_range_expiry(monkeypatch, tmp_path):
+    result, calls = _device_login(
+        monkeypatch, tmp_path, {"credential_type": "api_key", "expires_in": 10**12}
+    )
+    assert calls == ["/device/code", "/device/token"]
+    saved = json.loads(LoginStore.from_settings().path.read_text())
+    assert saved["api_key"] == "fixture-login"
+    assert "expires_at" not in saved
+    assert "Expires:" not in result.output
+
+
 def test_scoped_login(monkeypatch, tmp_path):
     result, calls = _device_login(
         monkeypatch,
@@ -192,6 +213,7 @@ def test_scoped_login(monkeypatch, tmp_path):
     assert saved["auth_url"] == "https://auth.example.test"
     assert saved["scope"] == "device:control device:read task:read"
     assert "access_token" not in saved
+    assert "." not in saved["saved_at"] and "." not in saved["expires_at"]
     assert datetime.fromisoformat(saved["expires_at"]) - datetime.fromisoformat(
         saved["saved_at"]
     ) == timedelta(seconds=7776000)

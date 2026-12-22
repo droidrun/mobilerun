@@ -107,7 +107,7 @@ async def login(auth_url: str | None, client_id: str, api_key: str | None) -> No
             "api_key": token,
             "auth_type": "api_key",
             "auth_url": auth_url,
-            "saved_at": now.isoformat(),
+            "saved_at": now.isoformat(timespec="seconds"),
         }
         if credential.scope is not None:
             saved["scope"] = credential.scope
@@ -115,7 +115,7 @@ async def login(auth_url: str | None, client_id: str, api_key: str | None) -> No
             try:
                 saved["expires_at"] = (
                     now + timedelta(seconds=credential.expires_in)
-                ).isoformat()
+                ).isoformat(timespec="seconds")
             except OverflowError:
                 pass  # Keep the redeemed key even if the date is out of range.
         path = store.save(saved)
