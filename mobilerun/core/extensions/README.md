@@ -2,9 +2,9 @@
 
 Extensions provide reusable tools and context for operators.
 
-Use `is_selectable(item)` from `mobilerun.core.extensions` to recognize
-individual extension instances, domain objects, bound domain methods, and
-`apply_proxy(proxy)` grants.
+Use `is_resource(item)` from `mobilerun.core.extensions` to recognize
+extension instances, domain objects, bound domain methods, and proxy apply
+partials. The operator validates which methods and proxy grants can be selected.
 
 `is_cloud` indicates eligibility for hosted Mobilerun scripts. `cloud_native`
 indicates whether an extension can be passed to `CloudAgentOperator`. Both default
