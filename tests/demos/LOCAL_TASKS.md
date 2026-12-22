@@ -94,7 +94,7 @@ Inside an async function with an open `phone`:
 from mobilerun_agents import MobilerunAgent
 from mobilerun_core.domains import wait_or_stop
 
-agent = MobilerunAgent(tools=[])
+agent = MobilerunAgent()
 started = await agent.run(
     device=phone, task="Which app is in the foreground?", max_steps=3
 )
@@ -102,9 +102,9 @@ status = await wait_or_stop(started, timeout=60)
 print(status.status, status.message)
 ```
 
-`tools=[]` disables the agent's default device actions. It can still observe
-the screen and finish. For a task that needs taps, select `tools=[phone.tap]`
-on the agent. Always use the same open phone handle for the action and the task.
+The agent can use the phone's standard actions. To restrict device actions
+to taps, select `tools=[phone.tap]` on the agent. Always use the same open
+phone handle for the action and the task.
 
 ## Plug in your own loop
 

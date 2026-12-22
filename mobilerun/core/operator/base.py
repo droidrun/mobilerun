@@ -58,7 +58,6 @@ class Operator(ABC):  # noqa: B024 - the base implementation deliberately raises
                 resources.append(item)
         self._extensions = tuple(classic)
         self._resources = tuple(resources)
-        self._default_native = extensions is None or (bool(classic) and not resources)
         self._selected_device: Device | None = None
         self._selected_actions: set[str] = set()
         self._device: Device | None = None
@@ -103,16 +102,13 @@ class Operator(ABC):  # noqa: B024 - the base implementation deliberately raises
         device: Device,
         *,
         native_names: Collection[str] | None,
-        tools_supplied: bool,
         wait_duration: float,
     ) -> Iterator[BoundAction]:
         """Bind supported native grants after preflight, in native action order."""
         if self._needs_device and self._bound_device() is not device:
             raise ExtensionBindError("Resources are bound to a different device")
         if native_names is None:
-            native_names = (
-                NATIVE_NAMES if self._default_native and not tools_supplied else ()
-            )
+            native_names = NATIVE_NAMES if not self._resources else ()
         return bind_actions(
             device,
             self._selected_actions.union(native_names),

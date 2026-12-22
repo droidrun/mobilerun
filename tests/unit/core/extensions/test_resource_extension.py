@@ -8,7 +8,7 @@ from mobilerun_core import Device
 from mobilerun_core.domains import (
     Resource,
 )
-from mobilerun_core.testing import FakeCredential, FakeMailbox
+from mobilerun_core.testing import FakeCredential, FakeDevice, FakeMailbox
 from mobilerun_sdk import AsyncConnectProxy
 
 from mobilerun.core.extensions import (
@@ -248,23 +248,39 @@ async def test_bound_method_only_grants_one_operation():
         Operator(extensions=[FakeMailbox.wait_for_otp])
 
 
-def _actions(operator, phone, names=None, *, tools=False):
-    return list(
-        operator.bound_actions(
-            phone, native_names=names, tools_supplied=tools, wait_duration=0
-        )
-    )
+def _actions(operator, phone, names=None):
+    return list(operator.bound_actions(phone, native_names=names, wait_duration=0))
 
 
-def test_omitted_and_empty_extensions_have_distinct_native_defaults():
-    from copy import copy
+STANDARD_ACTIONS = [
+    "tap",
+    "tap_element",
+    "swipe",
+    "type",
+    "key",
+    "wait",
+    "start_app",
+    "list_apps",
+]
 
-    phone = fake_device()
-    assert "tap" in [action.name for action in _actions(Operator(), phone)]
-    empty = Operator(extensions=[])
-    assert not _actions(empty, phone)
-    assert not _actions(copy(empty), phone)
-    assert empty.resources == ()
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("select", "expected"),
+    [
+        pytest.param(lambda phone: None, STANDARD_ACTIONS, id="omitted"),
+        pytest.param(lambda phone: [], STANDARD_ACTIONS, id="empty-list"),
+        pytest.param(lambda phone: (), STANDARD_ACTIONS, id="empty-tuple"),
+        pytest.param(lambda phone: [Extension()], STANDARD_ACTIONS, id="extension"),
+        pytest.param(lambda phone: [phone.tap], ["tap"], id="device-action"),
+        pytest.param(lambda phone: [FakeMailbox()], [], id="mailbox"),
+    ],
+)
+async def test_native_defaults_follow_domain_selection(select, expected):
+    async with FakeDevice.build() as phone:
+        operator = Operator(extensions=select(phone))
+        operator.preflight(phone)
+        assert [action.name for action in _actions(operator, phone)] == expected
 
 
 def test_mixed_extensions_keep_only_selected_grants_on_copy():
@@ -302,7 +318,6 @@ def test_device_selections_use_only_supported_native_actions():
         ([phone], [name for name in NATIVE_NAMES if phone.supports(name)]),
         ([phone.tap], ["tap"]),
         ([phone.tap, phone.tap], ["tap"]),
-        ([], []),
     ]:
         operator = Operator(extensions=resources)
         operator.preflight(phone)
@@ -321,14 +336,14 @@ def test_native_defaults_and_union_preserve_explicit_empty_choices():
         n for n in NATIVE_NAMES if phone.supports(n)
     ]
     assert not _actions(operator, phone, [])
-    assert not _actions(operator, phone, tools=True)
     mixed = Operator(extensions=[phone.tap, FakeMailbox().wait_for_otp])
     mixed.preflight(phone)
     assert list(tools_of(mixed)) == ["mailbox_wait_for_otp"]
     assert [a.name for a in _actions(mixed, phone, ["wait"])] == ["tap", "wait"]
-    assert [
-        a.name for a in _actions(mixed, phone, ["wait", "tap", "observe"], tools=True)
-    ] == ["tap", "wait"]
+    assert [a.name for a in _actions(mixed, phone, ["wait", "tap", "observe"])] == [
+        "tap",
+        "wait",
+    ]
     unsupported = fake_device(driver=FakeDriver(supported=()))
     selected = Operator(extensions=[unsupported.tap])
     selected.preflight(unsupported)

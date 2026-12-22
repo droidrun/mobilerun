@@ -12,13 +12,12 @@ a tuple. Omission and `None` give `None`. An empty list or tuple gives `()`.
 The read-only `resources` tuple excludes `Extension` instances. Both properties
 borrow the original objects, including bound methods.
 `tools()` returns extension tools followed by non-device resource tools.
-After preflight, `bound_actions(device, native_names=..., tools_supplied=...,
-wait_duration=...)` binds the supported union of explicit native names and
-device selections in native order. Pass whether tools were supplied, even
-when empty. With native names and tools omitted, the default native actions
-are available when you omit `extensions` or pass only standalone extension
-instances. An explicit `extensions=[]` or any domain selection disables those
-defaults. See [resources](../extensions/README.md#resources).
+After preflight, `bound_actions(device, native_names=..., wait_duration=...)`
+binds the supported union of explicit native names and device selections
+in native order. With `native_names=None`, the following rule applies.
+Your own functions and extensions add to the phone's standard actions.
+As soon as you pass the phone, one of its actions or another domain object,
+the agent gets exactly what you pass. See [resources](../extensions/README.md#resources).
 
 Use `blocked_sends()` for the canonical tool names that require host
 authorization. Resource sends stay blocked when device or task grants
@@ -211,10 +210,9 @@ instance for each concurrent recorded run, or disable recording on all but one.
 Register a concrete `Operator` subclass under `mobilerun.operators`. Inherit
 the base constructor or accept `extensions=None` with no other required
 arguments, as in `TapOperator` above. Forward the value unchanged to
-`super().__init__(extensions=extensions)`. Omitting the argument preserves
-default native actions. An explicit `extensions=[]` grants no defaults.
-Avoid `tuple(extensions)` because `tuple(None)` raises `TypeError`, and
-avoid `extensions or ()` because it turns omission into an empty selection.
+`super().__init__(extensions=extensions)`. Local operators keep standard
+actions when the argument is omitted or empty. Forward it as received to
+preserve the distinction in `selection`.
 
 The loader imports only the selected entry and checks whether its signature
 binds with `extensions=None`. It never constructs the operator or checks how

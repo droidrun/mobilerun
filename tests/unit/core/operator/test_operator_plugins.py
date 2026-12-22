@@ -103,9 +103,7 @@ async def test_local_tasks_run_loaded_operator_with_only_selected_grants(entry):
 
     class InventoryOperator(Operator):
         async def _execute(self, device, instruction, *, output, max_steps, timeout):
-            actions = self.bound_actions(
-                device, native_names=None, tools_supplied=False, wait_duration=0
-            )
+            actions = self.bound_actions(device, native_names=None, wait_duration=0)
             calls.append(
                 (
                     device,
