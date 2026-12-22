@@ -78,10 +78,6 @@ _real_secrets = RealEnv(
         or key in {"LANGFUSE_PUBLIC_KEY", "MOBILERUN_CLOUD_BASE_URL"}
     }
 )
-_real_config_dir = Path(
-    os.environ.get("MOBILERUN_USER_CONFIG_DIR")
-    or (Path.home() / "Library/Application Support/droidrun")
-)
 _real_android_sdk = (
     os.environ.get("ANDROID_HOME")
     or os.environ.get("ANDROID_SDK_ROOT")
@@ -124,19 +120,6 @@ def real_smoke_apk():
     return Path(os.environ.get("MOBILERUN_SMOKE_APK", _real_smoke_apk))
 
 
-@pytest.fixture
-def copied_auth_profiles(tmp_path, isolate_user_configuration):
-    import shutil
-
-    source = _real_config_dir / "credentials" / "auth-profiles.json"
-    destination = tmp_path / "config" / "credentials" / "auth-profiles.json"
-    if source.is_file():
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, destination)
-        destination.chmod(0o600)
-    return destination
-
-
 # Test modules can import application code during collection, before fixtures run.
 _collection_home = tempfile.TemporaryDirectory(prefix="mobilerun-pytest-")
 for _key in _secret_names():
@@ -157,6 +140,44 @@ def isolate_user_configuration(tmp_path, monkeypatch, request):
         monkeypatch.setenv(key, value)
 
 
+@pytest.fixture
+def no_cloud_login(monkeypatch, tmp_path, isolate_user_configuration):
+    """Keep cloud credentials absent and isolate the login path."""
+    from mobilerun_core.config.settings import get_settings as core_settings
+
+    from mobilerun.config.settings import get_settings as framework_settings
+
+    monkeypatch.delenv("MOBILERUN_API_KEY", raising=False)
+    monkeypatch.delenv("MOBILERUN_CLOUD_API_KEY", raising=False)
+    monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path / "config"))
+    if hasattr(framework_settings, "cache_clear"):
+        framework_settings.cache_clear()
+    core_settings.cache_clear()
+    yield
+    if hasattr(framework_settings, "cache_clear"):
+        framework_settings.cache_clear()
+    core_settings.cache_clear()
+
+
+@pytest.fixture
+def fake_cloud_login(monkeypatch, tmp_path, isolate_user_configuration):
+    """Use isolated, fake cloud credentials and reset both settings caches."""
+    from mobilerun_core.config.settings import get_settings as core_settings
+
+    from mobilerun.config.settings import get_settings as framework_settings
+
+    monkeypatch.setenv("MOBILERUN_API_KEY", "test")
+    monkeypatch.setenv("MOBILERUN_CLOUD_BASE_URL", "https://fake.invalid")
+    monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path / "config"))
+    if hasattr(framework_settings, "cache_clear"):
+        framework_settings.cache_clear()
+    core_settings.cache_clear()
+    yield
+    if hasattr(framework_settings, "cache_clear"):
+        framework_settings.cache_clear()
+    core_settings.cache_clear()
+
+
 @pytest.fixture(autouse=True)
 def isolate_device_discovery(
     monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
@@ -166,14 +187,19 @@ def isolate_device_discovery(
         return
     from unittest.mock import AsyncMock
 
-    from mobilerun_core import AsyncMobilerun, LocalDevices
+    from mobilerun_core import Devices, LocalDevices
+    from mobilerun_core.local import LocalSetup
 
-    monkeypatch.setattr(AsyncMobilerun, "list_devices", AsyncMock(return_value=[]))
+    async def list_devices(self, **params):
+        for item in ():
+            yield item
+
+    monkeypatch.setattr(Devices, "list", list_devices)
     monkeypatch.setattr(
         LocalDevices, "list_android_devices", AsyncMock(return_value=[])
     )
     monkeypatch.setattr(
-        LocalDevices,
+        LocalSetup,
         "discover_ios",
         AsyncMock(side_effect=RuntimeError("No iOS device found")),
     )
@@ -181,6 +207,6 @@ def isolate_device_discovery(
     async def block_discovery(*args: object, **kwargs: object) -> Never:
         pytest.fail("unit test reached real device discovery: fake it")
 
-    monkeypatch.setattr(AsyncMobilerun, "list_cloud_devices", block_discovery)
-    monkeypatch.setattr(LocalDevices, "diagnose_android", block_discovery)
-    monkeypatch.setattr(LocalDevices, "ping_portal", block_discovery)
+    monkeypatch.setattr(Devices, "list_cloud", block_discovery)
+    monkeypatch.setattr(LocalSetup, "diagnose_android", block_discovery)
+    monkeypatch.setattr(LocalSetup, "ping_portal", block_discovery)

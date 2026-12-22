@@ -1,78 +1,56 @@
-"""Save, use and delete a demo cloud vault credential on a local Android device.
+"""Create, inspect, update and delete a cloud vault credential.
 
-Vault access uses your cloud account; the local device is free. The demo opens
-Settings search and types a demo username. Use --live to run against a device.
+Run: python tests/demos/vault_demo.py
+Needs: a Mobilerun login (MOBILERUN_API_KEY or mobilerun account login).
+Cost: free. Deletes the uniquely named credential it creates.
 """
 
-import argparse
-import sys
-from contextlib import AsyncExitStack
-from pathlib import Path
 from uuid import uuid4
 
-if __package__ in (None, ""):
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
+from mobilerun_core import Mobilerun
+from mobilerun_core.errors import CloudCredentialsRequired
 
-from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
-from mobilerun.clients.cloud.transport.client import core_session  # noqa: E402
-from mobilerun.core.credentials import CloudCredentials, DictCredentials
-from tests.support.demo_cli import add_mode, run_live  # noqa: E402
-from tests.support.devices import FakeDriver, fake_device  # noqa: E402
-from tests.support.settings_search import focus_settings_search  # noqa: E402
+# --- Change these ---
+PACKAGE = "ai.mobilerun.demo"
+NAME = f"demo-{uuid4().hex}"  # Unique so cleanup never deletes an existing entry.
+PASSWORD = "demo-vault-secret"  # Replace only in a private environment.
+UPDATED_PASSWORD = "demo-vault-secret-updated"
 
-PACKAGE = "com.example.demo"
+# 1. Open a logged-in session; the account vault stores the credential.
+try:
+    with Mobilerun() as run:
+        try:
+            # 2. Save a credential and list packages without printing values.
+            vault = run.credentials.upsert(PACKAGE, NAME, {"password": PASSWORD})
+            print("Saved credential.")
+            print("Vault packages:", [item.id for item in run.credentials.list()])
 
-
-async def main(serial: str | None = None) -> None:
-    async with (
-        core_session(hitl_gate=cli_hitl_gate()) as run,
-        AsyncExitStack() as cleanup,
-    ):
-        serial = await run.local.select_android(serial)
-        device = await run.connect(serial, backend="local-android-adb")
-        async for credential in CloudCredentials.list(PACKAGE):
+            # 3. Connect by package and inspect field metadata or look up a Secret.
+            vault = run.credentials.connect(PACKAGE)
+            print("Credential names:", vault.credential_names)
             print(
-                f"{credential['package']}: {credential['name']} ({', '.join(credential['fields'])})"
+                "Fields:",
+                [
+                    entry.fields
+                    for entry in vault.entries
+                    if entry.credential_name == NAME
+                ],
             )
-        # Clean up even if the save is applied but the response is lost.
-        name = f"mobilerun-demo-{uuid4().hex}"
-        cleanup_vault = CloudCredentials(PACKAGE)
-        cleanup.push_async_callback(cleanup_vault.close)
-        cleanup.push_async_callback(cleanup_vault.delete, name)
-        vault = await CloudCredentials.create(
-            PACKAGE, name, {"username": "demo-user"}, device=device
-        )
-        cleanup.push_async_callback(vault.close)
-        await device.start_app("com.android.settings")
-        cleanup.push_async_callback(device.key, "home")
-        await device.wait(1)
-        await focus_settings_search(device)
-        await vault.type_secret(name, package=PACKAGE, field="username")
-        state = await device.observe()
-        if state.focused_text != "demo-user":
-            raise RuntimeError("Demo username was not visible in the focused field")
-        print(f"Field now contains: {state.focused_text}")
+            secret = vault.lookup(NAME, field="password")
+            print("Credential loaded without revealing its value.")
 
-
-async def offline() -> None:
-    driver = FakeDriver()
-    async with fake_device(driver=driver) as device:
-        vault = DictCredentials(
-            {PACKAGE: {"demo": {"username": "demo-user"}}}, device=device
-        )
-        async with AsyncExitStack() as cleanup:
-            cleanup.push_async_callback(vault.close)
-            await vault.type_secret("demo", package=PACKAGE, field="username")
-        print(f"Offline demo typed username: {driver.calls[-1][1][0]}")
-
-
-def cli(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    add_mode(parser)
-    parser.add_argument("--serial", default=None, help="Local Android device serial")
-    args = parser.parse_args(argv)
-    return run_live(main(args.serial) if args.live else offline())
-
-
-if __name__ == "__main__":
-    sys.exit(cli())
+            # 4. Change one field; cloud tasks must use vault references, not values.
+            vault.update(NAME, "password", UPDATED_PASSWORD)
+            print("Updated password field.")
+        finally:
+            # 5. Recover by package even if save succeeded but its response failed.
+            try:
+                vault = run.credentials.connect(PACKAGE)
+            except LookupError:
+                print("No package to clean up.")
+            else:
+                if NAME in vault.credential_names:
+                    vault.delete(NAME)
+                    print("Deleted demo credential.")
+except CloudCredentialsRequired:
+    print("Log in with `mobilerun account login` or set MOBILERUN_API_KEY.")

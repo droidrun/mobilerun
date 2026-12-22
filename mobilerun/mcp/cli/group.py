@@ -4,10 +4,11 @@ import click
 
 from mobilerun.cli.base.handling import handle_errors
 from mobilerun.cli.base.menu import MenuGroup, is_interactive
-from mobilerun.cli.base.prompts import SelectChoice, select_prompt
+from mobilerun.cli.base.prompts import select_prompt
 from mobilerun.config.settings import get_settings
 from mobilerun.mcp import installer
 from mobilerun.mcp.settings import get_mcp_settings
+from mobilerun.models.cli import SelectChoice
 
 PLUGIN_API_VERSION = 1
 

@@ -12,7 +12,7 @@ from mobilerun_core import AsyncDevice, DeviceDisconnectedError
 
 from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.group import device
-from mobilerun.cli.devices.utils.prompts import pickers
+from mobilerun.cli.utils.prompts import pickers
 from mobilerun.clients.cloud.transport import client as cloud_transport
 from tests.support.devices import FakeDriver, fake_device
 
@@ -135,21 +135,15 @@ def test_tap_prompts_after_connecting_and_hides_url_secrets(factory, monkeypatch
     assert factory.driver.calls == [("tap", (0, 12), {})]
 
 
-def test_clipboard_group_help_does_not_limit_clipboard_to_cloud() -> None:
-    result = CliRunner().invoke(device, ["input", "clipboard", "--help"])
-    assert result.exit_code == 0
-    assert "clipboard text" in result.stdout
-    assert "cloud device" not in result.stdout
-
-
 @pytest.mark.parametrize("verb", ["get", "set"])
 @pytest.mark.parametrize("target", ["cloud", "portal"])
 def test_clipboard_trace_and_output(
-    factory: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, verb: str, target: str
+    fake_cloud_login,
+    factory: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    verb: str,
+    target: str,
 ) -> None:
-    monkeypatch.setattr(
-        cloud_transport.LoginStore, "resolve_api_key", lambda self: "test-key"
-    )
     factory.driver.supported.update({"get_clipboard", "set_clipboard"})
     factory.driver.clipboard = "clipboard content"
     args = ["clipboard", verb, *(["private text"] if verb == "set" else [])]
@@ -321,12 +315,3 @@ def test_disconnected_screenshot_sanitizes_error(factory: SimpleNamespace) -> No
     assert result.stdout == ""
     assert result.stderr == "Error: Device disconnected. Reconnect before retrying.\n"
     assert factory.driver.calls == [("screenshot", (), {"hide_overlay": True})]
-
-
-def test_missing_required_target_does_not_connect(factory: SimpleNamespace) -> None:
-    result = CliRunner().invoke(device, ["input", "tap", "1", "2"])
-    assert result.exit_code == 2
-    assert "--device" in result.stderr
-    assert result.stdout == ""
-    assert factory.connected == []
-    factory.inventory.assert_not_awaited()

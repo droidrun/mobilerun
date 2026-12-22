@@ -1,19 +1,9 @@
 """Safe errors at the extension tool boundary."""
 
-from typing import get_args
-
-from mobilerun.errors.base import CloudError, CloudErrorCode, OperatorError
+from mobilerun.errors.base import CloudError, MobilerunError
 
 
-class ToolCompilationError(OperatorError):
-    """An invalid declaration, expansion, or duplicate tool name."""
-
-
-class ToolArgumentsError(OperatorError):
-    """A tool was not called because its inputs failed validation."""
-
-
-class ToolInvocationError(OperatorError):
+class ToolInvocationError(MobilerunError):
     """A tool call failed or returned an invalid result; do not retry blindly."""
 
     __normalized_code: str
@@ -30,7 +20,7 @@ class ToolInvocationError(OperatorError):
             error, "_ToolInvocationError__normalized_code"
         ):
             code = error.__normalized_code
-        elif isinstance(error, CloudError) and error.code in get_args(CloudErrorCode):
+        elif isinstance(error, CloudError):
             code = error.code
         else:
             code = type(error).__name__

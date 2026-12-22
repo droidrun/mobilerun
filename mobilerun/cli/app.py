@@ -4,7 +4,7 @@ import logging
 import sys
 from importlib import import_module, metadata
 from importlib.util import find_spec
-from typing import Any, cast
+from typing import cast
 
 import click
 from click.shell_completion import CompletionItem
@@ -13,16 +13,21 @@ from mobilerun import __version__
 from mobilerun.addons import plugins
 from mobilerun.addons.settings import CLI_ENTRY_POINT_GROUP, CLI_PLUGIN_HELP
 from mobilerun.cli.base.menu import MenuGroup
-from mobilerun.cli.base.prompts import SelectChoice
 from mobilerun.logs.handlers import CLILogHandler, configure_logging
+from mobilerun.models.cli import SelectChoice
 
 _log_handler: CLILogHandler | None = None
 
 _COMMANDS = {
+    "billing": (
+        "mobilerun.cli.billing",
+        "billing",
+        "List commands that can incur charges.",
+    ),
     "credentials": (
         "mobilerun.cli.credentials",
         "credentials",
-        "Manage saved credentials for agents and macros.",
+        "Manage saved credentials for agents.",
     ),
     "workspace": (
         "mobilerun.cli.workspace",
@@ -36,7 +41,6 @@ _COMMANDS = {
     ),
     "proxy": ("mobilerun.cli.proxy", "proxy", "Manage Connect proxies."),
     "webhook": ("mobilerun.cli.webhook", "webhook", "Manage webhook endpoints."),
-    "task": ("mobilerun.cli.task", "task", "Check or stop cloud tasks."),
     "number": (
         "mobilerun.cli.phone_number",
         "number",
@@ -73,24 +77,6 @@ def _retired_run() -> None:
         "`mobilerun run` moved to `mobilerun agent run`. "
         "Install the mobilerun-agents add-on (see README: Agent tasks)."
     )
-
-
-MACRO_HANDOFF_ENTRY_POINT_GROUP = "mobilerun.macro_handoff"
-
-
-def _run_agent_macro(provider: str | None, model: str | None, **options: Any) -> None:
-    try:
-        handoff = plugins.load(MACRO_HANDOFF_ENTRY_POINT_GROUP, "agent_macro")
-    except plugins.MissingPlugin as error:
-        raise plugins.MissingPlugin(
-            f"{error.format_message()} "
-            "Install the mobilerun-agents add-on (see README: Agent tasks)."
-        ) from None
-    if not callable(handoff):
-        raise click.ClickException(
-            "Invalid agent macro plugin; reinstall the mobilerun-agents add-on."
-        )
-    handoff(provider=provider, model=model, **options)
 
 
 def reserved_command_names() -> set[str]:
@@ -219,7 +205,6 @@ class LazyGroup(MenuGroup):
                         click.Command, plugins.load(CLI_ENTRY_POINT_GROUP, cmd_name)
                     )
                 return None
-            ctx.meta["macro_agent_handoff"] = _run_agent_macro
             command = plugins.load(CLI_ENTRY_POINT_GROUP, cmd_name)
             if not isinstance(command, click.Command):
                 raise click.ClickException("Invalid CLI plugin; reinstall the add-on.")

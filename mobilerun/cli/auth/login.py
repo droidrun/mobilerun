@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 import click
 from click.core import ParameterSource
+from mobilerun_sdk import APIError
 from rich.console import Console
 
 from mobilerun.cli.base import render
@@ -13,14 +14,12 @@ from mobilerun.cli.base.run import coro
 from mobilerun.clients.cloud.resources.api_keys import ApiKeys
 from mobilerun.clients.cloud.transport.device_flow import DeviceAuthorization
 from mobilerun.clients.local.login_store import LoginStore
-from mobilerun.config.settings import get_settings
-from mobilerun.errors import CloudAPIError, DeviceAuthError, InvalidAPIKeyError
+from mobilerun.config.settings import DEFAULT_DEVICE_CLIENT_ID, get_settings
+from mobilerun.errors import DeviceAuthError
 from mobilerun.errors.base import MobilerunError
 
 console = Console()
 logger = logging.getLogger(__name__)
-
-DEFAULT_DEVICE_CLIENT_ID = "mobilerun-cli"
 
 
 @click.command(short_help="Log in to Mobilerun Cloud")
@@ -52,10 +51,7 @@ async def login(auth_url: str | None, client_id: str, api_key: str | None) -> No
             raise click.UsageError(
                 "--api-key cannot be combined with --client-id or --auth-url"
             )
-        try:
-            await ApiKeys(api_key=api_key).validate()
-        except (CloudAPIError, InvalidAPIKeyError) as exc:
-            raise click.ClickException(str(exc)) from exc
+        await ApiKeys(api_key=api_key).validate()
         path = LoginStore.from_settings().save(
             {
                 "api_key": api_key,
@@ -91,7 +87,7 @@ async def login(auth_url: str | None, client_id: str, api_key: str | None) -> No
 
     try:
         token = await auth.poll_token(client_id, code)
-    except (DeviceAuthError, CloudAPIError) as e:
+    except DeviceAuthError as e:
         raise click.ClickException(f"authorization failed: {e}") from e
     except KeyboardInterrupt:
         raise click.ClickException("login cancelled") from None
@@ -104,7 +100,7 @@ async def login(auth_url: str | None, client_id: str, api_key: str | None) -> No
         info = await auth.fetch_session(token)
         if info:
             email = info.get("user", {}).get("email")
-    except (DeviceAuthError, CloudAPIError, ValueError):
+    except (DeviceAuthError, APIError, ValueError):
         logger.warning("Could not retrieve the account name for this session.")
     who = f" as {email}" if email else ""
     render.success(f"Logged in{who}.")

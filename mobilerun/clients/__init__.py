@@ -1,1 +1,1 @@
-"""Clients for cloud, OAuth, portal, and tasks services."""
+"""Clients for framework cloud and authentication services."""

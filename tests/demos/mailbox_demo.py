@@ -1,95 +1,49 @@
-"""Create a mailbox and wait for an emailed code.
+"""Create or borrow a mailbox and wait for an email code.
 
-No phone is needed. Send an email containing a code from another account.
-A mailbox can cost money. Run: python -m tests.demos.mailbox_demo.
-Authenticate with MOBILERUN_API_KEY or mobilerun account login.
+Run: python -m tests.demos.mailbox_demo
+Needs: Mobilerun login and an email sent to the displayed address.
+Cost: creating a mailbox may incur charges until you release it yourself.
+Billing helpers are async, so this example uses AsyncMobilerun.
 """
 
-import argparse
-import sys
-from datetime import datetime, timezone
-from pathlib import Path
+import asyncio
 
-if __package__ in (None, ""):
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
+from mobilerun_core import AsyncMobilerun
 
-from mobilerun.core.mailbox import CloudMailbox
-from mobilerun.errors import PaymentRequired
-from tests.support.demo_cli import add_mode, run_live
+from mobilerun import checkout
+
+# --- Change these ---
+CONFIRM_CHARGES = False
+MAILBOX_ID = None  # Set an existing ID to borrow it instead of creating one.
+TIMEOUT_SECONDS = 180
 
 
-async def main(args: argparse.Namespace) -> None:
-    if not args.yes:
-        try:
-            answer = input("This may incur charges. Continue? [y/N] ")
-        except EOFError:
-            answer = ""
-        if answer.strip().lower() not in {"y", "yes"}:
-            return
-    created_id = None
-
-    def remember_created(resource_id: str) -> None:
-        nonlocal created_id
-        created_id = resource_id
-
-    try:
-        mailbox = await CloudMailbox.create(
-            checkout="print",
-            payment_timeout=args.payment_timeout,
-            _on_created=remember_created,
-        )
-    except PaymentRequired as exc:
-        print(str(exc))
-        print(f"Checkout: {exc.checkout.url}")
+async def main() -> None:
+    # 1. Confirm a purchase before opening a cloud session.
+    if MAILBOX_ID is None and not CONFIRM_CHARGES:
+        print("Creating a mailbox may incur charges; set CONFIRM_CHARGES = True.")
         return
-    except BaseException:
-        if created_id and not args.keep:
-            await CloudMailbox(created_id).release()
-        raise
-    try:
-        # Capture the start before displaying the address so fast messages count.
-        after = datetime.now(timezone.utc)
-        print(f"Mailbox ID: {mailbox.id}")
-        print(f"Send an email containing a code to {mailbox.address} now…")
-        code = await mailbox.wait_for_code(timeout=args.timeout, after=after)
-        print(f"Received code: {code}")
-    finally:
-        try:
-            await mailbox.close()
-        finally:
-            if created_id and not args.keep:
-                await CloudMailbox(created_id).release()
-        if not created_id:
-            print(f"Preserved existing mailbox {mailbox.id}.")
-        elif not args.keep:
-            print(f"Released mailbox {mailbox.id}.")
+
+    async with AsyncMobilerun() as run:
+        # 2. Create via billing or connect to a borrowed mailbox.
+        if MAILBOX_ID is None:
+            mailbox = await checkout(run, run.mailboxes.create())
         else:
-            print(f"Kept mailbox {mailbox.id}; it may continue to incur charges.")
+            mailbox = await run.mailboxes.connect(MAILBOX_ID)
+        try:
+            # 3. List account mailboxes and send a code to this address.
+            print(f"Mailboxes: {len([item async for item in run.mailboxes.list()])}")
+            print(f"Send an email containing a code to {mailbox.address}")
+            try:
+                await mailbox.wait_for_otp(timeout=TIMEOUT_SECONDS)
+                print("code found: yes")
+            except TimeoutError:
+                print("No code arrived before the timeout.")
+        finally:
+            # 4. Closing the handle does not release the mailbox rental.
+            if MAILBOX_ID is None:
+                print(f"Mailbox {mailbox.id} may incur charges until released.")
+            await mailbox.aclose()
 
 
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
-    add_mode(parser)
-    parser.add_argument(
-        "--yes", action="store_true", help="skip paid resource confirmation"
-    )
-    parser.add_argument(
-        "--timeout", type=float, default=180, help="code wait timeout in seconds"
-    )
-    parser.add_argument(
-        "--payment-timeout",
-        type=float,
-        default=600,
-        help="payment wait timeout in seconds",
-    )
-    parser.add_argument(
-        "--keep", action="store_true", help="keep the mailbox after the demo"
-    )
-    return parser.parse_args()
-
-
-if __name__ == "__main__":
-    args = parse_args()
-    if args.live:
-        sys.exit(run_live(main(args)))
-    print("Offline preview: create a mailbox, wait for a code, then close it.")
+asyncio.run(main())

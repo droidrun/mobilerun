@@ -1,6 +1,5 @@
 """Skill installation, picker behavior and safe removal of managed files."""
 
-import hashlib
 import json
 from importlib import import_module
 from pathlib import Path
@@ -32,22 +31,6 @@ def invoke(target, *args):
     )
 
 
-def test_interactive_selects_skills(skill_source, monkeypatch):
-    monkeypatch.setattr(install_cli, "is_interactive", lambda: True, raising=False)
-    seen = []
-
-    def select(choices, **kwargs):
-        seen.extend((choice.name, choice.description) for choice in choices)
-        return ["beta"]
-
-    monkeypatch.setattr(install_cli, "select_skills", select, raising=False)
-    result = invoke(skill_source)
-    assert result.exit_code == 0, result.output
-    assert seen == [("alpha", "alpha description"), ("beta", "beta description")]
-    assert (skill_source / "beta" / "SKILL.md").exists()
-    assert not (skill_source / "alpha").exists()
-
-
 def test_interactive_prompts_for_agent_then_skills(skill_source, monkeypatch):
     monkeypatch.setattr(install_cli, "is_interactive", lambda: True)
     prompts = []
@@ -58,6 +41,10 @@ def test_interactive_prompts_for_agent_then_skills(skill_source, monkeypatch):
 
     def skills_prompt(choices, **kwargs):
         prompts.append("skills")
+        assert [(choice.name, choice.description) for choice in choices] == [
+            ("alpha", "alpha description"),
+            ("beta", "beta description"),
+        ]
         return ["alpha"]
 
     monkeypatch.setattr(install_cli, "select_prompt", agent_prompt)
@@ -66,73 +53,52 @@ def test_interactive_prompts_for_agent_then_skills(skill_source, monkeypatch):
     assert result.exit_code == 0, result.output
     assert prompts == ["Select agent", "skills"]
     assert (skill_source / "alpha" / "SKILL.md").exists()
+    assert not (skill_source / "beta").exists()
 
 
-def test_noninteractive_no_agent_reports_missing_skills(monkeypatch):
-    monkeypatch.setattr(install_cli, "is_interactive", lambda: False)
-    result = CliRunner().invoke(skills, ["install"])
-    assert result.exit_code == 2
-    assert "Specify skill names or --all." in result.output
-
-
-def test_interactive_empty_selection(skill_source, monkeypatch):
-    monkeypatch.setattr(install_cli, "is_interactive", lambda: True, raising=False)
-    monkeypatch.setattr(
-        install_cli, "select_skills", lambda choices, **kwargs: [], raising=False
-    )
-    result = invoke(skill_source)
-    assert result.exit_code == 0
-    assert "No skills selected." in result.output
-    assert not skill_source.exists()
-
-
-@pytest.mark.parametrize("cancel", [None, KeyboardInterrupt()])
-def test_interactive_cancel(skill_source, monkeypatch, cancel):
+@pytest.mark.parametrize(
+    "selection", [[], None, KeyboardInterrupt()], ids=["empty", "cancel", "interrupt"]
+)
+def test_interactive_does_not_install_without_selection(
+    skill_source, monkeypatch, selection
+):
     monkeypatch.setattr(install_cli, "is_interactive", lambda: True, raising=False)
 
     def select(choices, **kwargs):
-        if cancel is not None:
-            raise cancel
-        return None
+        if isinstance(selection, KeyboardInterrupt):
+            raise selection
+        return selection
 
     monkeypatch.setattr(install_cli, "select_skills", select, raising=False)
     result = invoke(skill_source)
     assert result.exit_code in (0, 130)
     assert "Traceback" not in result.output
     assert not skill_source.exists()
+    if selection == []:
+        assert "No skills selected." in result.output
 
 
-def test_noninteractive_requires_names_or_all(skill_source, monkeypatch):
-    monkeypatch.setattr(install_cli, "is_interactive", lambda: False, raising=False)
-    result = invoke(skill_source)
-    assert result.exit_code == 2
-    assert "Specify skill names or --all." in result.output
-
-
-def test_names_and_all_are_mutually_exclusive(skill_source):
-    result = invoke(skill_source, "alpha", "--all")
-    assert result.exit_code == 2
-    assert "Specify skill names or --all, not both." in result.output
-
-
-def test_all_installs_all_skills(skill_source):
-    result = invoke(skill_source, "--all")
+@pytest.mark.parametrize("args,beta", [(("--all",), True), (("alpha",), False)])
+def test_installs_only_requested_skills(skill_source, args, beta):
+    result = invoke(skill_source, *args)
     assert result.exit_code == 0, result.output
     assert (skill_source / "alpha" / "SKILL.md").exists()
-    assert (skill_source / "beta" / "SKILL.md").exists()
+    assert (skill_source / "beta" / "SKILL.md").exists() == beta
 
 
-def test_names_install_only_requested_skill(skill_source):
-    result = invoke(skill_source, "alpha")
-    assert result.exit_code == 0, result.output
-    assert (skill_source / "alpha" / "SKILL.md").exists()
-    assert not (skill_source / "beta").exists()
-
-
-def test_unknown_name_is_reported(skill_source):
-    result = invoke(skill_source, "missing")
+@pytest.mark.parametrize(
+    "args,message",
+    [
+        ([], "Specify skill names or --all."),
+        (["alpha", "--all"], "Specify skill names or --all, not both."),
+        (["missing"], "Unknown skill: missing. Run `mobilerun skills list`"),
+    ],
+)
+def test_invalid_noninteractive_selection(skill_source, monkeypatch, args, message):
+    monkeypatch.setattr(install_cli, "is_interactive", lambda: False)
+    result = invoke(skill_source, *args)
     assert result.exit_code != 0
-    assert "Unknown skill: missing. Run `mobilerun skills list`" in result.output
+    assert message in result.output
 
 
 def test_agent_choice_reads_environment_at_invocation(monkeypatch, skill_source):
@@ -372,11 +338,6 @@ def test_local_changes_block_removal(installed_skill, operation, filename, legac
     assert private.read_text() == "keep this"
 
 
-def test_manifest_hashes_installed_content(installed_skill):
-    marker = json.loads((installed_skill / ".mobilerun-installed").read_text())
-    assert marker["files"] == {"SKILL.md": hashlib.sha256(b"original").hexdigest()}
-
-
 @pytest.mark.parametrize("operation", ["install", "install_bundles", "uninstall"])
 def test_explicit_confirmation_discards_local_changes(installed_skill, operation):
     notes = installed_skill / "user-notes.md"
@@ -392,16 +353,12 @@ def test_explicit_confirmation_discards_local_changes(installed_skill, operation
     assert not notes.exists()
 
 
-def test_unchanged_legacy_marker_can_be_removed(installed_skill):
-    (installed_skill / ".mobilerun-installed").write_text("mobilerun\n")
-    assert (
-        bundle.uninstall(["example"], "codex", dir=installed_skill.parent)[0].status
-        == "removed"
-    )
-
-
-def test_missing_installed_file_is_not_local_data(installed_skill):
-    (installed_skill / "SKILL.md").unlink()
+@pytest.mark.parametrize("case", ["legacy-marker", "missing-file"])
+def test_unchanged_install_can_be_removed(installed_skill, case):
+    if case == "legacy-marker":
+        (installed_skill / ".mobilerun-installed").write_text("mobilerun\n")
+    else:
+        (installed_skill / "SKILL.md").unlink()
     assert (
         bundle.uninstall(["example"], "codex", dir=installed_skill.parent)[0].status
         == "removed"

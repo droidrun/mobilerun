@@ -1,19 +1,20 @@
 """Choose a default device, optionally connecting an ADB network address."""
 
 import click
-from mobilerun_core import AsyncMobilerun, HitlDenied
+from mobilerun_core import AsyncMobilerun
 
 from mobilerun.cli.base import render
 from mobilerun.cli.base.errors import safe_error_message
 from mobilerun.cli.base.menu import is_interactive
-from mobilerun.cli.base.prompts import SelectChoice
 from mobilerun.cli.base.prompts import select_prompt_async as select_prompt
 from mobilerun.cli.base.prompts import text_prompt_async as text_prompt
 from mobilerun.cli.devices.base.device import run_command
-from mobilerun.cli.devices.utils.connection.default import save_default_device
-from mobilerun.cli.devices.utils.connection.discovery import discover_devices
-from mobilerun.cli.devices.utils.labels import display_label
-from mobilerun.cli.devices.utils.targets import adb_tcp_address, classify_target
+from mobilerun.cli.utils.approval import confirm_device_action
+from mobilerun.cli.utils.connection.default import save_default_device
+from mobilerun.cli.utils.connection.discovery import discover_devices
+from mobilerun.cli.utils.labels import display_label
+from mobilerun.cli.utils.targets import adb_tcp_address, classify_target
+from mobilerun.models.cli import SelectChoice
 
 
 @click.command(
@@ -32,8 +33,8 @@ async def connect(
     if target is None:
         choices = [
             SelectChoice(
-                device.device_id,
-                display_label(device.device_id)
+                device.id,
+                display_label(device.id)
                 + (f" ({device.name})" if device.name else "")
                 + (f" [{device.state}]" if device.state else "")
                 + (" cloud" if device.backend == "cloud" else " local")
@@ -52,16 +53,15 @@ async def connect(
                 target = await text_prompt("Device address (host[:port])")
         except (KeyboardInterrupt, click.Abort, EOFError):
             click.get_current_context().exit(130)
-    if not any(device.device_id == target for device in devices):
+    if not any(device.id == target for device in devices):
         address = adb_tcp_address(target, default_port=5555)
         if address is None or classify_target(target) == "cloud":
             raise click.ClickException(
                 f"Device {display_label(target)} is not available."
             )
+        await confirm_device_action("local connect android")
         try:
-            result = await run.local.connect_android(address)
-        except HitlDenied:
-            raise
+            result = await run.local_setup.connect_android(address)
         except Exception as exc:
             raise click.ClickException(
                 f"Failed to connect to {target}: {safe_error_message(exc)}"

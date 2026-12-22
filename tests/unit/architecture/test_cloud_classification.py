@@ -1,68 +1,38 @@
-"""Cloud extension and operator classifications are explicit and complete."""
+"""Core and framework resources share a type without sharing account ownership."""
 
-import importlib
-import inspect
-import pkgutil
+import pytest
+from mobilerun_core import Credentials, Mailbox, PhoneNumber, Proxy, Resource
+from mobilerun_core.resources.credentials import CloudCredentials
+from mobilerun_core.resources.mailbox import CloudMailbox
+from mobilerun_core.resources.phone_number import CloudPhoneNumber
+from mobilerun_core.resources.proxy import CloudConnectProxy, CloudSocks5Proxy
 
-import mobilerun.core
-from mobilerun.core.credentials.cloud import CloudCredentials
-from mobilerun.core.credentials.dict import DictCredentials
-from mobilerun.core.extensions import Extension
-from mobilerun.core.mailbox.cloud import CloudMailbox
-from mobilerun.core.operator.base import Operator
-from mobilerun.core.operator.cloud import CloudAgentOperator
-from mobilerun.core.phone_number.cloud import CloudPhoneNumber
-from mobilerun.core.proxy.cloud_fixed import CloudFixedProxy
-from mobilerun.core.proxy.cloud_rotating import CloudRotatingProxy
-from mobilerun.core.proxy.cloud_socks5 import CloudSocks5Proxy
-from mobilerun.macro.operator import MacroOperator
+from mobilerun.core.credentials import DictCredentials, EnvCredentials, FileCredentials
 
 
-def test_cloud_defaults_and_local_classes():
-    for cls in (Extension, Operator, DictCredentials, MacroOperator):
-        assert cls.is_cloud is False
+@pytest.mark.parametrize(
+    ("implementation", "contract"),
+    [
+        (CloudCredentials, Credentials),
+        (CloudMailbox, Mailbox),
+        (CloudPhoneNumber, PhoneNumber),
+        (CloudConnectProxy, Proxy),
+        (CloudSocks5Proxy, Proxy),
+        (DictCredentials, Credentials),
+        (EnvCredentials, Credentials),
+        (FileCredentials, Credentials),
+    ],
+)
+def test_resource_types_share_core_contract(implementation, contract):
+    assert issubclass(implementation, contract)
+    assert issubclass(contract, Resource)
 
 
-def test_cloud_classes():
-    for cls in (
-        CloudCredentials,
-        CloudMailbox,
-        CloudPhoneNumber,
-        CloudFixedProxy,
-        CloudRotatingProxy,
-        CloudSocks5Proxy,
-        CloudAgentOperator,
+def test_local_resources_have_no_account_id(tmp_path, monkeypatch):
+    monkeypatch.setenv("ARCH_TEST_SECRET_password", "fixture")
+    for resource in (
+        DictCredentials({"password": "fixture"}),
+        EnvCredentials(prefix="ARCH_TEST_SECRET_"),
+        FileCredentials(tmp_path / "credentials.yaml"),
     ):
-        assert cls.is_cloud is True, cls.__name__
-
-
-def test_cloud_mailbox_flags_are_independent():
-    assert CloudMailbox.is_cloud is True
-    assert CloudMailbox.cloud_native is False
-
-
-def test_concrete_cloud_classes_are_classified():
-    found = set()
-    for module_info in pkgutil.walk_packages(
-        mobilerun.core.__path__, mobilerun.core.__name__ + "."
-    ):
-        module = importlib.import_module(module_info.name)
-        for _, cls in inspect.getmembers(module, inspect.isclass):
-            if (
-                cls.__module__ == module.__name__
-                and cls.__name__.startswith("Cloud")
-                and issubclass(cls, (Extension, Operator))
-                and not inspect.isabstract(cls)
-            ):
-                found.add(cls)
-                assert cls.is_cloud is True, f"{module.__name__}.{cls.__name__}"
-
-    assert {
-        CloudCredentials,
-        CloudMailbox,
-        CloudPhoneNumber,
-        CloudFixedProxy,
-        CloudRotatingProxy,
-        CloudSocks5Proxy,
-        CloudAgentOperator,
-    } <= found
+        assert resource.id is None

@@ -1,28 +1,27 @@
-import ast
-from pathlib import Path
+"""Cloud entry points live on the core run, not on resource classes."""
 
-from mobilerun.core.credentials import CloudCredentials
-from mobilerun.core.mailbox import CloudMailbox
-from mobilerun.core.phone_number import CloudPhoneNumber
-from mobilerun.core.proxy import CloudFixedProxy, CloudRotatingProxy
-
-
-def test_resource_classes_are_the_account_entry_points():
-    assert callable(CloudMailbox.create)
-    assert callable(CloudPhoneNumber.create)
-    assert callable(CloudFixedProxy.create)
-    assert callable(CloudRotatingProxy.create)
-    assert callable(CloudCredentials.create)
-    core = Path(__file__).resolve().parents[3] / "mobilerun" / "core"
-    assert not list(core.rglob("account.py"))
+import pytest
+from mobilerun_core import AsyncMobilerun, ResourceNamespace
+from mobilerun_core.resources.credentials import CloudCredentials
+from mobilerun_core.resources.mailbox import CloudMailbox
+from mobilerun_core.resources.phone_number import CloudPhoneNumber
+from mobilerun_core.resources.proxy import CloudConnectProxy
 
 
-def test_resource_packages_do_not_export_free_account_functions():
-    core = Path(__file__).resolve().parents[3] / "mobilerun" / "core"
-    verbs = {"create", "list", "get", "release", "update", "delete", "capacity"}
-    for family in ("credentials", "mailbox", "phone_number", "proxy"):
-        for path in (core / family).rglob("*.py"):
-            for node in ast.parse(path.read_text()).body:
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    assert node.name.split("_", 1)[0] not in verbs, (path, node.name)
-                    assert node.name != "included_available", path
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("family", "handle"),
+    [
+        ("credentials", CloudCredentials),
+        ("mailboxes", CloudMailbox),
+        ("phone_numbers", CloudPhoneNumber),
+        ("proxies", CloudConnectProxy),
+    ],
+)
+async def test_resource_account_operations_live_on_run(family, handle):
+    async with AsyncMobilerun() as run:
+        namespace = getattr(run, family)
+        assert isinstance(namespace, ResourceNamespace)
+        for verb in ("create", "connect", "list"):
+            assert callable(getattr(namespace, verb))
+            assert not hasattr(handle, verb)

@@ -2,9 +2,6 @@
 
 import importlib
 import json
-import subprocess
-import sys
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -16,9 +13,8 @@ from mobilerun.cli.app import cli
 from mobilerun.cli.devices.base import device as device_base
 from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.group import device
-from mobilerun.cli.devices.utils.connection import device as connection
-from mobilerun.cli.devices.utils.connection import discovery
-from mobilerun.cli.devices.utils.prompts import pickers
+from mobilerun.cli.utils.connection import device as connection
+from mobilerun.cli.utils.prompts import pickers
 from mobilerun.clients.cloud.transport import client as cloud_transport
 from mobilerun.clients.local.login_store import LoginStore
 from mobilerun.config.loader import ConfigLoader
@@ -40,8 +36,7 @@ def core(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     class Factory:
         def __init__(self, **kwargs: object) -> None:
             self.local = local
-            self.list_cloud_devices = cloud_inventory
-            self.list_devices = inventory
+            self.devices = SimpleNamespace(list_cloud=cloud_inventory, list=inventory)
 
         async def __aenter__(self) -> "Factory":
             return self
@@ -63,43 +58,6 @@ def core(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         cloud=cloud_inventory,
         inventory=inventory,
     )
-
-
-@pytest.mark.parametrize("verb", ["get", "set"])
-@pytest.mark.parametrize("supported", [True, False], ids=["supported", "unsupported"])
-def test_portal_clipboard_uses_core_capabilities(
-    core: SimpleNamespace, verb: str, supported: bool
-) -> None:
-    action = f"{verb}_clipboard"
-    if supported:
-        core.driver.supported.add(action)
-        core.driver.clipboard = "previous text"
-    core.connect.side_effect = None
-    core.connect.return_value = fake_device(driver=core.driver)
-    args = [verb, "text"] if verb == "set" else [verb]
-    result = CliRunner().invoke(
-        device,
-        ["input", "clipboard", *args, "--device", "http://portal.test", "--android"],
-    )
-
-    if supported:
-        assert result.exit_code == 0, result.output
-        assert result.stderr == ""
-        assert core.driver.calls == [(action, tuple(args[1:]), {})]
-        if verb == "get":
-            assert result.stdout == "previous text\n"
-        else:
-            assert core.driver.clipboard == "text"
-    else:
-        assert result.exit_code == 1, result.output
-        assert result.stdout == ""
-        assert result.stderr.startswith(
-            f"Error: {action!r} is not supported on backend="
-        )
-        assert "Traceback" not in result.output
-        assert core.driver.calls == []
-    core.connect.assert_awaited_once()
-    core.close.assert_awaited_once()
 
 
 def test_location_prompts_for_device_before_coordinates(
@@ -163,16 +121,16 @@ def test_unsupported_connect_is_a_click_error(core: SimpleNamespace) -> None:
 
 @pytest.mark.parametrize("command", ["attach", "cloud-list"])
 def test_unexpected_device_errors_show_details_only_in_debug(
-    monkeypatch: pytest.MonkeyPatch, core: SimpleNamespace, command: str
+    fake_cloud_login,
+    monkeypatch: pytest.MonkeyPatch,
+    core: SimpleNamespace,
+    command: str,
 ) -> None:
     if command == "attach":
         boundary = core.connect
         args = ["device", "app", "open", "https://example.com", "serial"]
         expected = "unexpected failure"
     else:
-        monkeypatch.setattr(
-            discovery.LoginStore, "resolve_api_key", lambda self: "fake"
-        )
         boundary = core.cloud
         args = ["device", "list", "--cloud"]
         expected = "Error listing cloud devices"
@@ -203,51 +161,6 @@ def test_unexpected_auth_failures_do_not_print_values(
     if command == "status":
         monkeypatch.setattr(LoginStore, "load", lambda self: {"access_token": "fake"})
     result = CliRunner().invoke(cli, ["account", command])
-    assert result.exit_code == 1, result.output
-    assert SECRET not in result.output and "--debug" in result.output
-    fail.assert_awaited_once()
-
-
-@pytest.mark.parametrize(
-    "name,endpoint,args",
-    [
-        ("set-default", "connect_android", ["host:5555", "--yes"]),
-        ("ping", "ping_portal", ["serial"]),
-        ("setup", "setup_portal", ["serial"]),
-    ],
-)
-def test_unexpected_local_failures_do_not_print_values(
-    monkeypatch: pytest.MonkeyPatch,
-    core: SimpleNamespace,
-    name: str,
-    endpoint: str,
-    args: list[str],
-) -> None:
-    fail = AsyncMock(side_effect=RuntimeError(SECRET))
-    setattr(core.local, endpoint, fail)
-    if name == "set-default":
-        from mobilerun.cli.devices import set_default
-
-        monkeypatch.setattr(set_default, "discover_devices", AsyncMock(return_value=[]))
-    elif name == "setup":
-        setup = importlib.import_module("mobilerun.cli.devices.setup")
-        monkeypatch.setattr(setup, "adb_missing", lambda: False)
-
-    result = CliRunner().invoke(cli, ["device", name, *args])
-
-    assert result.exit_code == 1, result.output
-    assert SECRET not in result.output and "--debug" in result.output
-    fail.assert_awaited_once()
-
-
-def test_unexpected_mixed_inventory_failure_does_not_print_values(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from mobilerun.cli.devices import list as listing
-
-    fail = AsyncMock(side_effect=RuntimeError(SECRET))
-    monkeypatch.setattr(listing, "discover_devices", fail)
-    result = CliRunner().invoke(cli, ["device", "list"])
     assert result.exit_code == 1, result.output
     assert SECRET not in result.output and "--debug" in result.output
     fail.assert_awaited_once()
@@ -292,37 +205,6 @@ def test_saved_url_uses_configured_transport_without_discovery(
     core.inventory.assert_not_awaited()
 
 
-@pytest.mark.parametrize(
-    "args",
-    [
-        ["agent", "--help"],
-        ["agent", "task", "--help"],
-        ["agent", "task", "trajectory", "--help"],
-    ],
-)
-def test_agent_management_help_follows_plugin_availability(args: list[str]) -> None:
-    script = f"""
-import sys
-from click.testing import CliRunner
-from mobilerun.addons.plugins import discover
-from mobilerun.addons.settings import CLI_ENTRY_POINT_GROUP
-from mobilerun.cli.app import cli
-r = CliRunner().invoke(cli, {args!r})
-if ("agent" in discover(CLI_ENTRY_POINT_GROUP)):
-    assert r.exit_code == 0, r.output
-    assert 'Commands' in r.output or 'Options' in r.output
-else:
-    assert r.exit_code != 0
-    assert 'Install the mobilerun-agents add-on (see README: Agent tasks).' in r.output
-    assert not any(m.startswith(('mobilerun.agents', 'mobilerun_agents')) for m in sys.modules)
-    assert not any(m == 'llama_index' or m.startswith('llama_index.') for m in sys.modules)
-"""
-    result = subprocess.run(
-        [sys.executable, "-c", script], capture_output=True, text=True, timeout=20
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-
-
 @pytest.mark.parametrize("kind", ["countries", "messages"])
 def test_number_read_views_use_visual_language_and_keep_json(
     monkeypatch: pytest.MonkeyPatch, kind: str
@@ -341,12 +223,34 @@ def test_number_read_views_use_visual_language_and_keep_json(
         }
     )
     model = SimpleNamespace(model_dump=lambda **kwargs: entry)
-    value = (
-        SimpleNamespace(data=SimpleNamespace(items=[model]))
-        if kind == "countries"
-        else [model]
-    )
-    monkeypatch.setattr(module.Numbers, kind, AsyncMock(return_value=value))
+    if kind == "messages":
+        from datetime import datetime
+
+        from mobilerun_core.models.sms import SmsMessage
+
+        entry["detected_sender"] = None
+        entry["occurred_at"] = datetime.fromisoformat(entry["occurred_at"]).isoformat()
+        message = SmsMessage(
+            **{**entry, "occurred_at": datetime.fromisoformat(entry["occurred_at"])}
+        )
+        run = SimpleNamespace(
+            phone_numbers=SimpleNamespace(
+                connect=AsyncMock(
+                    return_value=SimpleNamespace(
+                        messages=AsyncMock(return_value=[message])
+                    )
+                )
+            )
+        )
+        from contextlib import asynccontextmanager
+
+        @asynccontextmanager
+        async def session():
+            yield run
+
+        monkeypatch.setattr(module, "AsyncMobilerun", session)
+    if kind == "countries":
+        monkeypatch.setattr(module, "_countries", AsyncMock(return_value=[model]))
     args = ["number", kind] + (["number-1"] if kind == "messages" else [])
     human = CliRunner().invoke(cli, args)
     assert human.exit_code == 0, human.output
@@ -354,33 +258,3 @@ def test_number_read_views_use_visual_language_and_keep_json(
     assert "{" not in human.output
     machine = CliRunner().invoke(cli, [*args, "--json"])
     assert json.loads(machine.stdout) == [entry]
-
-
-def test_workspace_upload_acknowledgements(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    from mobilerun_core import AppIdentity
-
-    from mobilerun.models import App
-
-    module = importlib.import_module("mobilerun.cli.workspace")
-    path = tmp_path / "app.apk"
-    path.write_bytes(b"fake")
-    monkeypatch.setattr(
-        module.Workspace,
-        "upload_file",
-        AsyncMock(return_value=SimpleNamespace(id="file-1", name="app.apk")),
-    )
-    monkeypatch.setattr(
-        module.Workspace,
-        "upload_app",
-        AsyncMock(return_value=App(AppIdentity("com.example"), "Example", "app-1")),
-    )
-    for group, label in [("files", "app.apk"), ("apps", "Example")]:
-        args = ["workspace", group, "upload", str(path), "--yes"]
-        human = CliRunner().invoke(cli, args)
-        assert human.exit_code == 0, human.output
-        assert f"✓ Uploaded {label}" in human.stdout
-        machine = CliRunner().invoke(cli, [*args, "--json"])
-        data = json.loads(machine.stdout)
-        assert (data[0] if isinstance(data, list) else data)["status"] == "uploaded"

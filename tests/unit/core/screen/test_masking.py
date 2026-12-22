@@ -4,10 +4,10 @@ from io import BytesIO
 
 import pytest
 from mobilerun_core import Element, FocusEvidence, Observation, ScreenGeometry, Secret
+from mobilerun_core.models.credentials import CredentialEntry
 from PIL import Image
 
 from mobilerun.core.credentials import DictCredentials
-from mobilerun.core.runs import ScreenRecording
 from mobilerun.core.screen import ScreenProvider
 from mobilerun.utils.screen.masking import mask_observation
 from tests.support.devices import FakeDriver, fake_device
@@ -144,13 +144,94 @@ async def test_screen_masks_held_secret_and_pixels():
     driver.ui_tree["a11y_tree"][0]["text"] = "secret-value"
     async with fake_device(driver=driver) as phone:
         snapshot = await ScreenProvider(
-            phone, extensions=[DictCredentials({"login": "secret-value"})], mask=True
+            phone, resources=[DictCredentials({"login": "secret-value"})], mask=True
         ).observe(screenshot=True)
     assert "secret-value" not in snapshot.ui.formatted_text
     assert "***" in snapshot.ui.formatted_text
-    with Image.open(BytesIO(snapshot._pixels)) as masked:
-        assert masked.getpixel((30, 50)) == (0, 0, 0)
-        assert masked.getpixel((1, 1)) == (255, 255, 255)
+    screenshot = snapshot.render_screenshot(size=(200, 400), normalized=True)
+    assert screenshot is not None
+    with Image.open(BytesIO(screenshot)) as masked:
+        assert masked.convert("RGB").getpixel((30, 50)) == (0, 0, 0)
+        assert masked.convert("RGB").getpixel((1, 1)) == (255, 255, 255)
+
+
+@pytest.mark.anyio
+async def test_screen_masks_every_field_from_entry_metadata():
+    class CredentialsWithEntries(DictCredentials):
+        @property
+        def entries(self):
+            return (
+                CredentialEntry(
+                    "login", ("username", "password"), None, package_name="package"
+                ),
+            )
+
+    driver = FakeDriver()
+    driver.ui_tree["a11y_tree"][0]["text"] = "account-name"
+    driver.ui_tree["a11y_tree"].append(
+        {
+            "className": "TextView",
+            "text": "account-password",
+            "boundsInScreen": {"left": 40, "top": 20, "right": 70, "bottom": 40},
+        }
+    )
+    credentials = CredentialsWithEntries(
+        {
+            "package": {
+                "login": {"username": "account-name", "password": "account-password"}
+            }
+        }
+    )
+    async with fake_device(driver=driver) as phone:
+        snapshot = await ScreenProvider(
+            phone, resources=[credentials], mask=True
+        ).observe()
+    assert [row.label for row in snapshot.ui.elements] == ["***", "***"]
+
+
+@pytest.mark.anyio
+async def test_screen_masks_same_name_across_scoped_and_unscoped_credentials():
+    driver = FakeDriver()
+    driver.ui_tree["a11y_tree"][0]["text"] = "unscoped-value"
+    driver.ui_tree["a11y_tree"].append(
+        {
+            "className": "TextView",
+            "text": "scoped-value",
+            "boundsInScreen": {"left": 40, "top": 20, "right": 70, "bottom": 40},
+        }
+    )
+    credentials = DictCredentials(
+        {
+            None: {"login": {"password": "unscoped-value"}},
+            "package": {"login": {"password": "scoped-value"}},
+        }
+    )
+    async with fake_device(driver=driver) as phone:
+        snapshot = await ScreenProvider(
+            phone, resources=[credentials], mask=True
+        ).observe()
+    assert [row.label for row in snapshot.ui.elements] == ["***", "***"]
+
+
+@pytest.mark.anyio
+async def test_screen_warns_when_field_metadata_is_unavailable(caplog, monkeypatch):
+    import logging
+
+    monkeypatch.setattr(logging.getLogger("mobilerun"), "propagate", True)
+
+    class CredentialsWithoutEntries(DictCredentials):
+        entries = None
+
+    driver = FakeDriver()
+    driver.ui_tree["a11y_tree"][0]["text"] = "private-default"
+    credentials = CredentialsWithoutEntries({"login": "private-default"})
+    async with fake_device(driver=driver) as phone:
+        snapshot = await ScreenProvider(
+            phone, resources=[credentials], mask=True
+        ).observe()
+    assert "private-default" not in snapshot.ui.formatted_text
+    assert "other fields" in caplog.text
+    assert "private-default" not in caplog.text
 
 
 @pytest.mark.anyio
@@ -190,7 +271,7 @@ async def test_screen_masks_password_and_vault_value_only_when_requested(mask):
     )
     async with fake_device(driver=driver) as phone:
         snapshot = await ScreenProvider(
-            phone, extensions=[DictCredentials({"login": "vault-value"})], mask=mask
+            phone, resources=[DictCredentials({"login": "vault-value"})], mask=mask
         ).observe(screenshot=True)
     if mask:
         assert "private" not in snapshot.ui.formatted_text
@@ -198,7 +279,7 @@ async def test_screen_masks_password_and_vault_value_only_when_requested(mask):
         assert [row.label for row in snapshot.ui.elements] == ["***", "***"]
     else:
         assert "vault-value" in snapshot.ui.formatted_text
-        assert snapshot._pixels == driver.screenshot_bytes
+        assert_unmasked_pixel(snapshot, driver)
 
 
 @pytest.mark.anyio
@@ -206,10 +287,7 @@ async def test_masked_password_remains_a_native_action_target():
     driver = FakeDriver()
     driver.ui_tree["a11y_tree"][0].update(text="private", isPassword=True)
 
-    async def approve(action, args):
-        return action == "device.tap_element"
-
-    async with fake_device(driver=driver, hitl_gate=approve) as phone:
+    async with fake_device(driver=driver) as phone:
         snapshot = await ScreenProvider(phone, mask=True).observe()
         await phone.tap_element(snapshot.element(1))
     assert any(call[0] == "tap" for call in driver.calls)
@@ -222,7 +300,18 @@ async def test_unrelated_screen_unchanged():
     async with fake_device(driver=driver) as phone:
         snapshot = await ScreenProvider(phone).observe(screenshot=True)
     assert "ordinary" in snapshot.ui.formatted_text
-    assert snapshot._pixels == driver.screenshot_bytes
+    assert_unmasked_pixel(snapshot, driver)
+
+
+def assert_unmasked_pixel(snapshot, driver):
+    with Image.open(BytesIO(driver.screenshot_bytes)) as original:
+        screenshot = snapshot.render_screenshot(size=original.size, normalized=True)
+        assert screenshot is not None
+        with Image.open(BytesIO(screenshot)) as rendered:
+            assert rendered.size == original.size
+            assert (
+                rendered.convert("RGBA").tobytes() == original.convert("RGBA").tobytes()
+            )
 
 
 @pytest.mark.anyio
@@ -231,43 +320,3 @@ async def test_masking_withholds_screenshot_without_tree():
     async with fake_device(driver=driver) as phone:
         assert (await ScreenProvider(phone).observe()).screenshot is not None
         assert (await ScreenProvider(phone, mask=True).observe()).screenshot is None
-
-
-@pytest.mark.anyio
-async def test_recording_masks_tree_and_screenshot(tmp_path, monkeypatch):
-    monkeypatch.setenv("MOBILERUN_RUN_SETTLE_SECONDS", "0")
-    image = BytesIO()
-    Image.new("RGB", (100, 200), "white").save(image, format="PNG")
-    driver = FakeDriver(screenshot_bytes=image.getvalue())
-    driver.ui_tree["a11y_tree"][0]["text"] = "secret-value"
-    async with fake_device(driver=driver) as phone:
-        vault = DictCredentials({"login": "secret-value"}, device=phone)
-        async with ScreenRecording(
-            phone, runs_dir=tmp_path, extensions=[vault], mask=True
-        ) as rec:
-            await vault.type_secret("login")
-    screens = rec.run_dir / "screens"
-    assert rec.step_index == 1
-    assert "secret-value" not in (screens / "1.before.json").read_text()
-    assert "***" in (screens / "1.before.json").read_text()
-    with Image.open(screens / "1.before.png") as masked:
-        assert masked.getpixel((15, 25)) == (0, 0, 0)
-        assert masked.getpixel((1, 1)) == (255, 255, 255)
-
-
-@pytest.mark.anyio
-async def test_bad_masked_screenshot_does_not_abort_recorded_action(
-    tmp_path, monkeypatch
-):
-    monkeypatch.setenv("MOBILERUN_RUN_SETTLE_SECONDS", "0")
-    driver = FakeDriver(screenshot_bytes=b"not a png")
-    driver.ui_tree["a11y_tree"][0]["text"] = "secret-value"
-    async with fake_device(driver=driver) as phone:
-        vault = DictCredentials({"login": "secret-value"})
-        async with ScreenRecording(
-            phone, runs_dir=tmp_path, extensions=[vault], mask=True
-        ) as rec:
-            await phone.tap(50, 50)
-    assert any(call[0] == "tap" for call in driver.calls)
-    assert "***" in (rec.run_dir / "screens" / "1.before.json").read_text()
-    assert not list((rec.run_dir / "screens").glob("*.png"))

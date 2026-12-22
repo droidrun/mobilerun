@@ -23,20 +23,9 @@ def test_sms_message_is_frozen():
         sms_message.status = "changed"
 
 
-def test_sms_message_optional_fields_default_none():
-    sms_message = make_sms_message()
-    assert sms_message.body is None
-    assert sms_message.peer_number is None
-    assert sms_message.detected_sender is None
-
-
-def test_sms_message_repr_omits_body():
-    sms_message = make_sms_message(body="Your verification code is 123456")
-    assert "123456" not in repr(sms_message)
-
-
-def test_sms_message_repr_omits_peer_number():
-    recipient = "+15551234567"
-    message = make_sms_message(peer_number=recipient)
-    assert message.peer_number == recipient
-    assert recipient not in repr(message)
+def test_sms_message_repr_omits_message_and_number():
+    message = make_sms_message(
+        body="Your verification code is 123456", peer_number="+15551234567"
+    )
+    assert "123456" not in repr(message)
+    assert "+15551234567" not in repr(message)

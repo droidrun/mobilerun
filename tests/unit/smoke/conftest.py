@@ -1,28 +1,24 @@
 """Isolated fixtures for explicitly requested real-service checks."""
 
 import asyncio
-import json
 import os
 import sys
 from pathlib import Path
 from typing import Protocol
 
 import pytest
-from mobilerun_core import AsyncMobilerun, ConnectProxyRef, HitlGate
+from mobilerun_core import AsyncMobilerun
+from mobilerun_sdk import APIStatusError
 from mobilerun_sdk.resources.connect.proxies import AsyncProxiesResource
 from mobilerun_sdk.resources.mailboxes.mailboxes import AsyncMailboxesResource
 from mobilerun_sdk.resources.numbers.numbers import AsyncNumbersResource
 
 from mobilerun.config.settings import get_settings
-from mobilerun.core.mailbox import CloudMailbox
-from mobilerun.core.phone_number import CloudPhoneNumber
-from mobilerun.core.proxy import CloudFixedProxy
-from mobilerun.errors import CloudResourceNotFound
-from tests.support.smoke_settings import CLOUD_ID, PROVIDER, SERIAL
+from tests.support.smoke_settings import CLOUD_ID, SERIAL
 
 
 class CloudRunFactory(Protocol):
-    def __call__(self, *, hitl_gate: HitlGate | None = None) -> AsyncMobilerun: ...
+    def __call__(self) -> AsyncMobilerun: ...
 
 
 @pytest.fixture(autouse=True)
@@ -39,10 +35,8 @@ def pytest_collection_modifyitems(items):
 
 @pytest.fixture
 def cloud_run() -> CloudRunFactory:
-    def open_run(*, hitl_gate: HitlGate | None = None) -> AsyncMobilerun:
-        return AsyncMobilerun(
-            base_url=get_settings().MOBILERUN_CLOUD_BASE_URL, hitl_gate=hitl_gate
-        )
+    def open_run() -> AsyncMobilerun:
+        return AsyncMobilerun(base_url=get_settings().MOBILERUN_CLOUD_BASE_URL)
 
     return open_run
 
@@ -58,7 +52,7 @@ def cloud_key(real_env) -> None:
 
 
 @pytest.fixture
-def created_resource(monkeypatch, record_property, cloud_key):
+def created_resource(monkeypatch, record_property, cloud_key, cloud_run):
     """Capture new response IDs before checkout or readiness can fail."""
     created = []
     for cls, method, kind in (
@@ -85,24 +79,29 @@ def created_resource(monkeypatch, record_property, cloud_key):
     yield created
 
     async def cleanup():
-        resources = {
-            "mailbox": CloudMailbox,
-            "number": CloudPhoneNumber,
-            "proxy": CloudFixedProxy,
-        }
         failures = []
-        for kind, resource_id in reversed(created):
-            try:
-                async with asyncio.timeout(60):
-                    await resources[kind](resource_id).release()
-            except CloudResourceNotFound:
-                pass
-            except Exception as error:
-                error.add_note(f"Smoke cleanup failed for {kind} {resource_id}.")
-                failures.append(error)
-                continue
-            print(f"Released {kind} ID: {resource_id}", flush=True)
-            record_property(f"released_{kind}", resource_id)
+        async with cloud_run() as run:
+            resources = {
+                "mailbox": run.mailboxes,
+                "number": run.phone_numbers,
+                "proxy": run.proxies,
+            }
+            for kind, resource_id in reversed(created):
+                try:
+                    async with asyncio.timeout(60):
+                        handle = await resources[kind].connect(resource_id)
+                        await handle.release()
+                except Exception as error:
+                    if not (
+                        isinstance(error, APIStatusError) and error.status_code == 404
+                    ):
+                        error.add_note(
+                            f"Smoke cleanup failed for {kind} {resource_id}."
+                        )
+                        failures.append(error)
+                        continue
+                print(f"Released {kind} ID: {resource_id}", flush=True)
+                record_property(f"released_{kind}", resource_id)
         if failures:
             raise ExceptionGroup("Smoke resource cleanup failed", failures)
 
@@ -110,11 +109,11 @@ def created_resource(monkeypatch, record_property, cloud_key):
 
 
 @pytest.fixture
-def cloud_connect_proxy(cloud_key) -> ConnectProxyRef:
+def cloud_connect_proxy_id(cloud_key) -> str:
     proxy_id = os.getenv("MOBILERUN_SMOKE_CONNECT_PROXY_ID")
     if not proxy_id:
         pytest.skip("MOBILERUN_SMOKE_CONNECT_PROXY_ID is not set")
-    return ConnectProxyRef(proxy_id)
+    return proxy_id
 
 
 @pytest.fixture
@@ -131,7 +130,7 @@ def cloud_requirements(real_env, cloud_run: CloudRunFactory) -> dict[str, bool]:
     async def lookup() -> None:
         async with cloud_run() as run:
             async with asyncio.timeout(15):
-                devices = await run.list_cloud_devices()
+                devices = await run.devices.list_cloud()
         checks["Cloud API key accepted"] = True
         device = next((item for item in devices if item.device_id == CLOUD_ID), None)
         checks["Cloud device exists"] = device is not None
@@ -152,7 +151,7 @@ def local_android_ids() -> list[str]:
             async with asyncio.timeout(10):
                 return [
                     device.device_id
-                    for device in await run.list_devices(scope="local")
+                    async for device in run.devices.list(scope="local")
                     if device.info().backend == "local-android-adb"
                 ]
 
@@ -167,29 +166,9 @@ def local_requirements(local_android_ids: list[str]) -> dict[str, bool]:
     return {"Local serial online": SERIAL in local_android_ids}
 
 
-def _llm_credentials_present(auth_path: Path) -> bool:
-    if not PROVIDER.endswith("_oauth"):
-        return bool(os.getenv(PROVIDER.upper() + "_API_KEY"))
-    try:
-        profile = json.loads(auth_path.read_text())
-    except (OSError, ValueError):
-        return False
-    slot = {
-        "openai_oauth": "openaiOauth",
-        "anthropic_oauth": "anthropicOauth",
-        "gemini_oauth": "geminiOauth",
-        "grok_oauth": "grokOauth",
-    }.get(PROVIDER)
-    return bool(isinstance(profile, dict) and slot and profile.get(slot))
-
-
 @pytest.fixture
-def requirements(cloud_requirements, local_requirements, copied_auth_profiles):
-    return {
-        **cloud_requirements,
-        **local_requirements,
-        "LLM credentials": _llm_credentials_present(copied_auth_profiles),
-    }
+def requirements(cloud_requirements, local_requirements):
+    return {**cloud_requirements, **local_requirements}
 
 
 @pytest.fixture

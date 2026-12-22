@@ -273,7 +273,8 @@ def test_migrates_legacy_identity(monkeypatch, tmp_path):
 
 
 def test_capture_passes_nested_json_properties(monkeypatch: pytest.MonkeyPatch) -> None:
-    from mobilerun.models.context import JSONValue
+    from pydantic import JsonValue
+
     from mobilerun.telemetry import Telemetry
 
     monkeypatch.delenv("DO_NOT_TRACK", raising=False)
@@ -281,8 +282,8 @@ def test_capture_passes_nested_json_properties(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setitem(
         sys.modules, "posthog", SimpleNamespace(Posthog=Mock(return_value=client))
     )
-    llms: list[JSONValue] = ["model"]
-    prompt: dict[str, JSONValue] = {
+    llms: list[JsonValue] = ["model"]
+    prompt: dict[str, JsonValue] = {
         "custom": {"enabled": True, "tools": ["tap", "swipe"]}
     }
     telemetry = Telemetry()
@@ -339,6 +340,7 @@ def test_flush_respects_deadline(monkeypatch):
     from mobilerun.telemetry import Telemetry
 
     monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    monkeypatch.setenv("MOBILERUN_TELEMETRY_FLUSH_INTERVAL", "0.01")
     release = Event()
     started = Event()
     sent = Event()
@@ -370,6 +372,7 @@ def test_queued_event_is_dropped_on_opt_out(monkeypatch, action):
     from mobilerun.telemetry import Telemetry
 
     monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    monkeypatch.setenv("MOBILERUN_TELEMETRY_FLUSH_INTERVAL", "0.01")
     consumers = []
     monkeypatch.setattr(Consumer, "start", lambda consumer: consumers.append(consumer))
     send = Mock()
@@ -377,7 +380,7 @@ def test_queued_event_is_dropped_on_opt_out(monkeypatch, action):
 
     tracker = Telemetry()
     tracker.capture("queued")
-    tracker.flush(0.1)  # Allow initialization; the fake consumer does not drain.
+    assert tracker._ready.wait(2)  # Wait for initialization, not queue drain.
     assert consumers[0].queue.qsize() == 1
     monkeypatch.setenv("DO_NOT_TRACK", "1")
     if action == "flush":
@@ -395,9 +398,7 @@ def test_queued_event_is_dropped_on_opt_out(monkeypatch, action):
 
 def test_process_exit_does_not_wait_for_sdk_join():
     import subprocess
-    from time import monotonic
 
-    start = monotonic()
     result = subprocess.run(
         [
             sys.executable,
@@ -409,6 +410,8 @@ from posthog.consumer import Consumer
 from mobilerun.telemetry import capture
 
 os.environ.pop('DO_NOT_TRACK', None)
+os.environ['MOBILERUN_TELEMETRY_FLUSH_INTERVAL'] = '0.01'
+os.environ['MOBILERUN_TELEMETRY_EXIT_TIMEOUT'] = '0.02'
 started = Event()
 def hold_request(self, batch):
     started.set()
@@ -423,7 +426,6 @@ assert started.wait(3), 'fake upload never started'
         timeout=7,
     )
     assert result.returncode == 0, result.stderr
-    assert monotonic() - start >= 2.0
 
 
 def test_child_capture_resets_process_state(monkeypatch):

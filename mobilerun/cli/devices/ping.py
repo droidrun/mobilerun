@@ -2,12 +2,13 @@
 
 import click
 from mobilerun_core import AsyncMobilerun, PortalError, PortalUnavailable
+from mobilerun_core.errors import LocalValidationError
 
 from mobilerun.cli.base import render
 from mobilerun.cli.base.errors import render_error
 from mobilerun.cli.devices.base.device import run_command
-from mobilerun.cli.devices.utils.labels import display_label
-from mobilerun.cli.devices.utils.targets import classify_target, serial_or_option
+from mobilerun.cli.utils.labels import display_label
+from mobilerun.cli.utils.targets import classify_target, serial_or_option
 from mobilerun.config.loader import ConfigLoader
 
 
@@ -47,15 +48,15 @@ async def ping(
     target = display_label(serial)
     try:
         if http:
-            status = await run.local.ping_portal(url=serial, token=token)
+            status = await run.local_setup.ping_portal(url=serial, token=token)
         else:
-            status = await run.local.ping_portal(
+            status = await run.local_setup.ping_portal(
                 serial, tcp=settings.use_tcp if tcp is None else tcp
             )
     except PortalUnavailable:
         reason = "Portal HTTP is not reachable." if http else "device not found"
         raise click.ClickException(f"{target}: {reason}") from None
-    except PortalError:
+    except (PortalError, LocalValidationError):
         raise click.ClickException(f"{target}: Portal check failed.") from None
     except Exception as exc:
         render_error(exc, debug=bool(debug))

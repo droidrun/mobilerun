@@ -7,8 +7,8 @@ from typing import Any
 
 import click
 
+from mobilerun.config.settings import PLUGIN_API_VERSION
 from mobilerun.errors import PluginAPIVersionError
-from mobilerun.version import PLUGIN_API_VERSION
 
 logger = logging.getLogger(__name__)
 _UNDECLARED = object()

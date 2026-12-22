@@ -22,9 +22,9 @@ mobilerun device cloud create --proxy PROXY_ID --name "My phone" --yes
 ```text
 mobilerun
 ├── account: login, logout, status
-├── agent: llm (configure, login), replay, run, task (status, stop, trajectory)
+├── agent: llm (configure, login), replay, run
 ├── completion
-├── credentials: manage cloud vault or local credentials for agents and macros
+├── credentials: manage cloud vault or local credentials for agents
 ├── device
 │   ├── list, set-default, unset-default, ping, setup
 │   ├── app: install, list, open, start, stop, uninstall
@@ -34,29 +34,39 @@ mobilerun
 │   ├── screen: screenshot, ui
 │   └── settings: language (get, set), location (get, reset, set), timezone (get, set)
 ├── doctor
-├── macro: list, replay
 ├── mailbox: code, create, included, list, messages, release, status
 ├── mcp: install, uninstall, list
 ├── number: bind, code, countries, create, included, list, messages, release, send, status, unbind
 ├── plugins: list
 ├── proxy: bind, countries, create, included, list, release, status
 ├── skills: install, list, show, uninstall
-├── task: list, run, status, stop, trajectory
 ├── webhook: delete, get, list, ping, register
 └── workspace: current, apps (list, remove, upload), files (download, list, rm, upload)
 ```
 
 `agent llm login` also offers provider subcommands: `anthropic`, `gemini`, `openai`, and `xai`.
 
-Cloud resources and agent runs can incur charges. Device commands select an explicit
+Cloud resources can incur charges. Device commands select an explicit
 device first, then a saved default or a discovered device; see [device commands](devices/README.md).
 Overwriting an existing credential requires an interactive confirmation.
 
-The CLI confirms chargeable actions, including proxy, number and mailbox creation,
-SMS, tasks, uploads and metered phone create/resume. These prompts default to Yes;
-`--yes` skips them and is required in non-interactive shells. Number and mailbox
-`--plan included_only` also require confirmation, though they cannot rent.
+Paid commands share `--yes` (`-y`) and `--json`. The CLI asks for confirmation
+before it opens a session; pass `--yes` in non-interactive shells. Commands with
+billing choices add `--plan`; commands that can wait for payment add
+`--payment-timeout` (600 seconds by default). Run `mobilerun billing commands`
+or `mobilerun billing commands --json` to list them, including installed plugins.
 Destructive actions require separate confirmation and default to No.
+
+| Command | `--plan` choices | `--payment-timeout` |
+| --- | --- | --- |
+| `device cloud create` | `auto`, `subscription`, `minute` | Yes |
+| `mailbox create`, `number create` | `included`, `included_only`, `rent` | Yes |
+| `proxy create` | `included`, `rent` | Yes |
+| `device cloud resume`, `device cloud reboot`, `number send`, `workspace files upload`, `workspace apps upload` | — | — |
+
+Cloud phone creation rolls back a failed setup where the phone can be terminated.
+Pass `--keep` to retain a phone even if setup fails. An explicit `subscription`
+plan requires `--keep` because subscription phones cannot be terminated.
 
 ## Contents
 
@@ -66,12 +76,12 @@ Destructive actions require separate confirmation and default to No.
 | [auth/](auth/README.md), [`credentials.py`](#credentials) | Authentication and credentials |
 | [base/](base/README.md), `doctor.py` | Shared CLI helpers and diagnostics |
 | [devices/](devices/README.md) | Device commands and selection |
+| [utils/](utils/README.md) | Shared CLI utility functions |
 | [`mailbox.py`](#mailbox), [`phone_number.py`](#phone-numbers), [`proxy.py`](#proxy) | Cloud resources |
 | [`workspace.py`](#workspace) | Workspace files and apps |
 | [`webhook.py`](#webhook) | Cloud webhook endpoints and one-time signing secrets |
 | [`plugins.py`](#plugins) | Installed add-on entry points |
-| [`task.py`](#cloud-tasks) | Run, inspect and stop cloud tasks |
-| [macro/](../macro/cli/README.md), [skills/](../skills/cli/README.md) | Macro and skill commands |
+| [skills/](../skills/cli/README.md) | Skill commands |
 
 ## Credentials
 
@@ -179,6 +189,20 @@ Inspect installed add-on entry points with `mobilerun plugins list`. Add
 
 See the [add-on guide](../addons/README.md) for entry-point contracts.
 
+Mark a billable command by applying `@paid` above the Click decorator. Its
+callback accepts `as_json` and, when declared, `plan` and `payment_timeout`.
+The decorator handles consent; the callback does not receive `yes`.
+
+```python
+from mobilerun.cli.base.billing import paid
+from mobilerun.models.billing import Billing
+
+@paid(Billing("workspace storage"))
+@group.command()
+def upload(as_json: bool) -> None:
+    ...
+```
+
 ## Proxy
 
 Manage account-level Connect products and bind a selected Connect ID to a cloud
@@ -193,48 +217,26 @@ mobilerun proxy bind PROXY_ID DEVICE_ID --force --yes
 ```
 
 `bind` selects the cloud phone first, then asks for a proxy if you left out its
-ID. Core asks for approval even for the first bind (`--yes` in automation).
+ID. The CLI asks for approval even for the first bind (`--yes` in automation).
 If the phone already has an active proxy, also confirm replacement
 interactively or pass `--force`.
 `--yes` alone never authorizes replacement. Closing the CLI's borrowed connection
 leaves the phone and its proxy configured.
 
-`proxy create --country de` **can incur charges** and requires consent. Use
-`proxy create --country de --yes` to skip confirmation in automation.
+`proxy create --country de --plan included` reuses active included residential
+capacity without buying. `--plan rent` buys a dedicated proxy. `--type` selects
+the network type: residential defaults to included; dedicated types default to
+rent. `--plan included` with a dedicated type, or `--plan rent` with
+`residential`, is rejected. Use `--yes` to confirm either plan in automation.
 `proxy release ID...` requires consent and can disconnect phones using those
 proxies. Create, bind, list, status and release support `--json`; progress goes to
 stderr. `proxy included` is the menu shortcut for `proxy list --included`.
 
-See the [proxy extension](../core/proxy/README.md).
+See [Python proxy examples](../../README.md#proxies).
 
 ## Cloud tasks
 
-Run, inspect and stop Mobilerun Cloud tasks without the agent add-on.
-Sign in with `mobilerun account login` or set `MOBILERUN_API_KEY` first.
-
-```sh
-mobilerun task run open settings --device PHONE_ID --model MODEL --no-vision --timeout 120 --yes
-mobilerun task list --status running --limit 20 --json
-mobilerun task status TASK_ID --json
-mobilerun task trajectory TASK_ID --out screenshots --json
-mobilerun task stop TASK_ID
-mobilerun task stop TASK_ID --yes --json
-```
-
-`run` may incur charges and requires confirmation or `--yes`. Omit `--device`
-in a terminal to select one. `--model`, `--vision/--no-vision`,
-`--reasoning/--no-reasoning`, `--timeout` (seconds), and `--max-steps` are
-optional; the API decides defaults and limits. The task ID goes to stderr;
-`--json` reserves stdout for the result.
-
-`list` shows recent tasks and supports `--status`, `--limit`, and `--json`; the API does not expose a device filter. `status` shows the current state and available results. `stop` asks for
-confirmation in a terminal and requires `--yes` in automation. It reports
-whether a stop was requested or the task was already finished. `trajectory`
-shows recorded events and optionally downloads screenshots to `--out DIR`.
-These commands support `--json` and do not make purchases. Trajectories and
-screenshots may contain sensitive data.
-
-The commands use the bound `Tasks` adapter from the [cloud clients](../clients/cloud/) and [CLI helpers](base/README.md).
+`mobilerun-agents` provides `mobilerun agent`. See [agent tasks](../../README.md#agent-tasks). Hosted runs may incur charges; add `--local` to use your own model key.
 
 ## Webhook
 
@@ -274,9 +276,10 @@ mobilerun workspace apps list --json
 ```
 
 Workspace storage is metered. `workspace files upload` and `workspace apps upload`
-require confirmation. Pass `--yes` for non-interactive approval. Installing from a
-local APK onto a cloud phone also requires confirmation because it uploads to the
-app library. Local-device installs and `--app-id` installs do not upload.
+are paid commands and require confirmation; pass `--yes` for non-interactive
+approval. `device app install` asks for the device confirmation instead, like
+uninstall; for a local APK on a cloud phone the prompt warns that the upload to
+the app library may incur storage charges.
 
 File upload accepts multiple paths; with `--json` it returns an array of uploaded
 files. File download and removal, and app upload and removal, also accept `--json`.

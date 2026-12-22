@@ -1,31 +1,35 @@
 """Offline proxy picker and checkout validation regressions."""
 
-from asyncio import run
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import click
 import pytest
 
 from mobilerun.cli.base import choices
-from mobilerun.clients.cloud.resources.proxies import Proxies
 from mobilerun.errors import InvalidParameter
 from mobilerun.utils.checkout.presentation import checkout_callback
+from tests.support.async_listing import listing_mock
 
 
 def test_create_proxy_choices_exclude_unusable_states(monkeypatch):
+    states = ("active", "cancelling", "pending_payment", "ended", "error")
     items = [
-        SimpleNamespace(id=s, country="de", status=s, type="mobile")
-        for s in ("active", "cancelling", "pending_payment", "ended", "error")
+        SimpleNamespace(id=s, country="de", status=s, type="mobile") for s in states
     ]
-    response = SimpleNamespace(items=items, pagination=SimpleNamespace(has_next=False))
-    monkeypatch.setattr(choices.Proxies, "list", AsyncMock(return_value=response))
+    listing = listing_mock(items)
+
+    @asynccontextmanager
+    async def open_client(**kwargs):
+        yield SimpleNamespace(proxies=SimpleNamespace(list=listing))
+
+    monkeypatch.setattr(choices, "open_client", open_client)
     ctx = click.Context(click.Command("test"))
-    assert {item.value for item in choices.proxies(ctx, usable_only=True)} == {
+    assert [item.value for item in choices.proxies(ctx, usable_only=True)] == [
         "active",
         "cancelling",
-    }
-    assert len(choices.proxies(ctx)) == 5
+    ]
+    assert [item.value for item in choices.proxies(ctx)] == list(states)
 
 
 @pytest.mark.parametrize(
@@ -36,20 +40,3 @@ def test_checkout_validation_is_safe(mode, callback):
     with pytest.raises(InvalidParameter) as exc:
         checkout_callback(mode, callback)
     assert "secret-canary" not in str(exc.value)
-
-
-def test_catalogue_reads_all_pages_from_borrowed_sdk():
-    country = SimpleNamespace(code="de", name="Germany", proxy_types=["mobile"])
-    listing = AsyncMock(
-        side_effect=[
-            SimpleNamespace(items=[country], pagination=SimpleNamespace(has_next=True)),
-            SimpleNamespace(
-                items=[country], pagination=SimpleNamespace(has_next=False)
-            ),
-        ]
-    )
-    sdk = SimpleNamespace(
-        connect=SimpleNamespace(countries=SimpleNamespace(list=listing))
-    )
-    assert run(Proxies(client=sdk).countries("mobile")) == [country, country]
-    assert listing.await_count == 2

@@ -20,10 +20,13 @@ async def step(phone, choose):
 ```
 
 Pass the snapshot the model actually saw, not `screen.current` after another
-read. Indices start at 1 for Portal-style trees and 0 for legacy XCTest, as
+read. `observe()` returns a `ScreenSnapshot`, also available from
+`mobilerun.core.screen` for type annotations. The snapshot and options are
+defined in [screen models](../../models/screen/README.md).
+Indices start at 1 for Portal-style trees and 0 for legacy XCTest, as
 before. `state.element(index)` returns a native target for core;
 `state.ui.element(index)` returns only a [prompt row](../../models/screen/README.md).
-Screen views and recordings are raw by default. Set `mask=True` on `ScreenProvider` or `ScreenRecording` independently to replace password and held credential values in UI tree text, descriptions and hints with `***` and black out those regions in screenshots. Pass credential providers in `extensions=`.
+Screen views are raw by default. Set `mask=True` on `ScreenProvider` to replace password and held credential values in UI tree text, descriptions and hints with `***` and black out those regions in screenshots. Pass credential providers to `ScreenProvider` in `resources=`. Providers with `entries` metadata have every listed field masked. For providers without field metadata, only default fields of known credential names are masked, and a warning is logged; other fields may remain visible.
 When masking is enabled, screenshots are withheld if the tree is unavailable or a sensitive region has unusable bounds. The tree and screenshot are separate device reads, so other sensitive content can still appear. Raw tap targets (for example `snapshot.element(i).text`) are not masked.
 Direct core `observe()` and `screenshot_bytes()` calls are not masked.
 See [credential masking limits](../credentials/README.md#limits).
@@ -42,7 +45,6 @@ observation.
 | File | Role |
 | --- | --- |
 | `provider.py` | Read, project, and cache the latest successful view |
-| `options.py` | Prompt, coordinate and model resize options |
+| `masker.py` | Resolve credential fields and mask native observations |
 | `filters.py` | Concise/detailed Portal pruning and legacy XCTest prioritization |
 | `formatter.py` | Indexed and screenshot-only prompts |
-| `snapshot.py` | Live targets, JSON projection, and native structural fingerprint |

@@ -3,20 +3,24 @@
 import os  # Display variables indicate whether this host can open a browser.
 import sys
 import webbrowser
-from typing import Literal
+from contextvars import ContextVar
 
 from mobilerun.errors.base import InvalidParameter
-from mobilerun.models.checkout import Checkout, CheckoutCallback
+from mobilerun.models.checkout import Checkout, CheckoutCallback, CheckoutMode
 
-CheckoutMode = Literal["error", "print", "browser"]
+checkout_json_mode: ContextVar[bool] = ContextVar("checkout_json_mode", default=False)
 
 
 def print_checkout(checkout: Checkout) -> None:
+    if checkout_json_mode.get():
+        return
     expiry = f" (expires {checkout.expires_at})" if checkout.expires_at else ""
     print(f"Complete payment: {checkout.url}{expiry}")
 
 
 def browser_checkout(checkout: Checkout) -> None:
+    if checkout_json_mode.get():
+        return
     print_checkout(checkout)
     if (
         sys.platform != "linux"

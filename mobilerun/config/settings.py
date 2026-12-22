@@ -1,14 +1,111 @@
 """Shared protocol constants, runtime tunables and credential paths."""
 
+import logging
+import re
 from math import isfinite
 from pathlib import Path
-from typing import Literal
+from typing import get_args
 
 import platformdirs
-from pydantic import BaseModel, Field, SecretStr, ValidationInfo, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from mobilerun_core.config.settings import Settings as CoreSettings
+from mobilerun_core.models.proxy import ProxyProductType
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
+from pydantic_settings import SettingsConfigDict
+
+from mobilerun.models.checkout import RentalPlan
+from mobilerun.models.credentials import FieldType
+from mobilerun.models.logging import LogLevel
 
 _APP_NAME = "droidrun"  # Preserve the existing user configuration directory.
+ADB_ADDRESS_PATTERN = r"(?:[A-Za-z0-9][A-Za-z0-9.-]*|\[[0-9A-Fa-f:]+\])"
+ADB_PORT_PATTERN = r":[0-9]{1,5}"
+ANDROID_BACKENDS = frozenset({"local-android-adb", "local-android-http"})
+
+# CLI defaults and add-on contract.
+SHELLS = ("zsh", "bash", "fish")
+BUTTONS = ("back", "home", "enter")
+MEDIA_DIR = "/sdcard/DCIM/Camera"
+DOWNLOAD_DIR = "/sdcard/Download"
+PLUGIN_API_VERSION = 1
+KIND_FLAGS = ("android", "ios", "cloud", "remote")
+DEFAULT_DEVICE_CLIENT_ID = "mobilerun-cli"
+PROXY_TYPES = get_args(ProxyProductType)
+FIELD_ORDER = get_args(FieldType)
+FIELD_TYPES = frozenset(FIELD_ORDER)
+
+# Cloud billing and transport.
+RENTAL_PLANS = get_args(RentalPlan)
+AWAITING_PAYMENT = "awaiting_payment"
+AWAITING_PAYMENT_STATUSES = frozenset({AWAITING_PAYMENT, "pending_payment"})
+TIMEOUT_MESSAGE = "Timed out waiting for {resource} {resource_id}; check the dashboard."
+RETRY_AFTER = re.compile(
+    r"[0-9]{1,10}|(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), [0-9]{2} "
+    r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) "
+    r"[0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT"
+)
+
+# CLI status presentation.
+STATUS_STYLES = {
+    **dict.fromkeys(
+        ("active", "ready", "running", "connected", "completed"), ("●", "green")
+    ),
+    **dict.fromkeys(
+        (
+            "pending",
+            AWAITING_PAYMENT,
+            "provisioning",
+            "starting",
+            "prepared",
+            "queued",
+            "created",
+            "cancelling",
+        ),
+        ("●", "yellow"),
+    ),
+    **dict.fromkeys(
+        ("inactive", "stopped", "released", "expired", "cancelled"), ("○", "dim")
+    ),
+    **dict.fromkeys(("error", "failed"), ("●", "red")),
+}
+
+# iOS screen presentation.
+IOS_LAYOUT = {
+    "Window",
+    "Window (Main)",
+    "ScrollView",
+    "CollectionView",
+    "Table",
+    "Toolbar",
+    "TabBar",
+    "StatusBar",
+    "PageIndicator",
+}
+IOS_ACTIONABLE = {
+    "Icon",
+    "Button",
+    "SearchField",
+    "TextField",
+    "SecureTextField",
+    "TextView",
+    "Cell",
+    "StaticText",
+    "Image",
+    "Switch",
+}
+IOS_SPRINGBOARD = "com.apple.springboard"
+IOS_CLOCK = re.compile(r"\d{1,2}:\d{2}")
+
+# Logging presentation and verbosity.
+COLORS = frozenset(
+    {"blue", "cyan", "green", "red", "yellow", "magenta", "white", "dim"}
+)
+VERBOSE = 15
+LOG_LEVELS: dict[LogLevel, int] = {
+    "quiet": logging.WARNING,
+    "normal": logging.INFO,
+    "verbose": VERBOSE,
+    "debug": logging.DEBUG,
+}
 
 
 class AgentPaths(BaseModel):
@@ -20,12 +117,8 @@ class AgentPaths(BaseModel):
     mcp_format: dict[str, object] | None = None
 
 
-class Settings(BaseSettings):
+class Settings(CoreSettings):
     """Shared runtime settings, read from the environment on every get_settings() call."""
-
-    @staticmethod
-    def _default_config_dir() -> Path:
-        return Path(platformdirs.user_config_dir(_APP_NAME))
 
     @staticmethod
     def _default_smoke_apk() -> str:
@@ -65,16 +158,13 @@ class Settings(BaseSettings):
 
     # ── Paths / user config
 
-    MOBILERUN_USER_CONFIG_DIR: Path = Field(default_factory=_default_config_dir)
-    """User configuration directory."""
-
     MOBILERUN_CONFIG: str | None = None
     """User configuration file override."""
 
     MOBILERUN_CREDENTIALS_FILE: Path | None = None
     """Local credentials YAML (package → name → fields). Defaults to <MOBILERUN_USER_CONFIG_DIR>/credentials.yaml."""
 
-    MOBILERUN_LOG_LEVEL: Literal["quiet", "normal", "verbose", "debug"] | None = None
+    MOBILERUN_LOG_LEVEL: LogLevel | None = None
     """Log level."""
 
     DO_NOT_TRACK: bool = False
@@ -106,53 +196,18 @@ class Settings(BaseSettings):
     MOBILERUN_ANDROID_DEVICE_TYPE: str | None = None
     """Android device type."""
 
-    # ── Run recording
-
-    MOBILERUN_RUNS_DIR: Path | None = None
-    """Run directory override. Defaults to <MOBILERUN_USER_CONFIG_DIR>/runs."""
-
-    MOBILERUN_RUN_SETTLE_SECONDS: float = Field(0.25, ge=0, allow_inf_nan=False)
-    """Seconds to wait between a recorded action and its after-screen sample."""
-
-    # ── Cloud API and tasks
-
-    MOBILERUN_API_KEY: SecretStr | None = None
-    """Cloud API key, taking precedence over the saved login."""
+    # ── Cloud API
 
     MOBILERUN_CLOUD_PROXY_COUNTRY: str = Field("us", min_length=1)
     """Cloud proxy country."""
     MOBILERUN_CLOUD_PROXY_SMART_IP: bool = True
     """Cloud proxy smart ip."""
 
-    MOBILERUN_CLOUD_BASE_URL: str = "https://api.mobilerun.ai/v1"
-    """Cloud base url."""
-
     MOBILERUN_CLOUD_API_TIMEOUT: float = 10.0
     """Cloud api timeout."""
 
     MOBILERUN_CLOUD_NUMBER_CAPACITY_CONCURRENCY: int = Field(10, ge=1)
     """Maximum concurrent country capacity lookups for the CLI."""
-
-    MOBILERUN_CLOUD_NUMBER_READY_TIMEOUT_SECONDS: float = Field(600.0, gt=0)
-    """Max seconds to wait for a new cloud number to become active."""
-
-    MOBILERUN_CLOUD_TASK_TIMEOUT_SECONDS: float = 1800.0
-    """Cloud task timeout seconds."""
-
-    MOBILERUN_CLOUD_TASK_STOP_TIMEOUT_SECONDS: float = Field(5.0, gt=0, allow_inf_nan=False)  # fmt: skip
-    """Maximum time for a best-effort cloud task stop during cleanup."""
-
-    MOBILERUN_CLOUD_TASK_RESPONSE_MARGIN_SECONDS: float = Field(60.0, ge=0, allow_inf_nan=False)  # fmt: skip
-    """Extra local wait after the server timeout for the response and final status."""
-
-    MOBILERUN_CLOUD_TASK_POLL_INTERVAL_SECONDS: float = 2.0
-    """Cloud task poll interval seconds."""
-
-    MOBILERUN_WEBHOOK_PAGE_SIZE: int = Field(100, ge=1, le=100)
-    """Number of webhook endpoints requested per page."""
-
-    MOBILERUN_WEBHOOK_PING_TIMEOUT: float = Field(15.0, gt=0, le=60)
-    """Max seconds to wait for a signed webhook test delivery."""
 
     # ── Device authentication
 
@@ -225,17 +280,10 @@ class Settings(BaseSettings):
             return cls.model_fields[info.field_name].default
         return value
 
-    @field_validator("MOBILERUN_CREDENTIALS_FILE", "MOBILERUN_RUNS_DIR", mode="before")
+    @field_validator("MOBILERUN_CREDENTIALS_FILE", mode="before")
     @classmethod
     def _empty_path_uses_default(cls, value):
         return None if value == "" else value
-
-    @property
-    def runs_dir(self) -> Path:
-        """Resolve the recording directory without creating it."""
-        return (
-            self.MOBILERUN_RUNS_DIR or self.MOBILERUN_USER_CONFIG_DIR / "runs"
-        ).expanduser()
 
     @property
     def local_credentials_path(self) -> Path:

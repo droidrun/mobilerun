@@ -11,7 +11,7 @@ from .uninstall import uninstall
 
 
 @click.group(cls=MenuGroup)
-def app():
+def app() -> None:
     """Manage installed apps and open links."""
 
 

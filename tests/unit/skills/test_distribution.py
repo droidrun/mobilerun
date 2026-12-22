@@ -4,7 +4,6 @@ import json
 import shutil
 import subprocess
 import sys
-import sysconfig
 import tarfile
 from pathlib import Path
 from zipfile import ZipFile
@@ -76,57 +75,50 @@ def test_skills_wheel_and_sdist_include_full_tree_and_installed_cli(tmp_path):
                     actual[relative] = archive.extractfile(member).read()
         assert actual == files
 
-    venv = tmp_path / "venv"
-    subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
-    python = venv / "bin/python"
-    subprocess.run(
-        [str(python), "-m", "pip", "install", "--no-index", "--no-deps", str(wheel)],
-        check=True,
+    site_packages = tmp_path / "wheel-site"
+    with ZipFile(wheel) as archive:
+        archive.extractall(site_packages)
+    # Put the wheel and its entry-point metadata ahead of the editable checkout.
+    # The test environment still supplies dependencies.
+    command = """
+import json
+import sys
+from pathlib import Path
+from click.testing import CliRunner
+
+wheel_site = sys.argv.pop(1)
+sys.path.insert(0, wheel_site)
+import mobilerun
+
+assert Path(mobilerun.__file__).parent.parent == Path(wheel_site)
+from mobilerun.cli.app import cli
+
+runner = CliRunner()
+listing = runner.invoke(cli, ['skills', 'list', '--json'])
+assert listing.exit_code == 0, (listing.output, listing.exception)
+entries = json.loads(listing.stdout)
+assert {entry['source'] for entry in entries} == {'skills'}
+assert {entry['name'] for entry in entries} >= {'mobile-harness', 'mobilerun-cloud'}
+target = sys.argv[1]
+result = runner.invoke(cli, ['skills', 'install', 'single', 'mobilerun-cloud',
+                             '--agent', 'codex', '--dir', target])
+assert result.exit_code == 0, (result.output, result.exception)
+assert (Path(target) / 'mobilerun-cloud/SKILL.md').is_file()
+"""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            command,
+            str(site_packages),
+            str(tmp_path / "target"),
+        ],
+        cwd=tmp_path,
         capture_output=True,
         text=True,
     )
-    # Reuse the test environment's dependencies, including editable installs,
-    # but load Mobilerun itself from the wheel installed in the child venv.
-    command = """
-import site
-import sys
-import sysconfig
-from pathlib import Path
-
-site.addsitedir(sys.argv.pop(1))
-import mobilerun
-
-assert Path(mobilerun.__file__).parent.parent == Path(sysconfig.get_path("purelib"))
-from mobilerun.cli.app import cli
-
-cli()
-"""
-
-    def run(*args):
-        result = subprocess.run(
-            [str(python), "-I", "-c", command, sysconfig.get_path("purelib"), *args],
-            cwd=tmp_path,
-            capture_output=True,
-            text=True,
-        )
-        assert result.returncode == 0, result.stderr
-        return result
-
-    entries = json.loads(run("skills", "list", "--json").stdout)
-    assert {entry["source"] for entry in entries} == {"skills"}
-    assert {entry["name"] for entry in entries} >= {"mobile-harness", "mobilerun-cloud"}
-    target = tmp_path / "target"
-    run(
-        "skills",
-        "install",
-        "single",
-        "mobilerun-cloud",
-        "--agent",
-        "codex",
-        "--dir",
-        str(target),
-    )
-    assert (target / "mobilerun-cloud/SKILL.md").is_file()
+    assert result.returncode == 0, result.stderr
 
 
 def test_untracked_skill_files_stay_out_of_release_archives(tmp_path):

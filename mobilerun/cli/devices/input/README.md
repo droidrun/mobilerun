@@ -18,6 +18,6 @@ mobilerun device input clipboard set "hello" "$CLOUD_DEVICE_ID"
 | Files | Purpose |
 | --- | --- |
 | `tap.py`, `long_press.py`, `swipe.py` | Coordinate input |
-| [`../utils/coordinates.py`](../utils/coordinates.py) | Prompt for and validate a missing coordinate |
+| [`../../utils/coordinates.py`](../../utils/coordinates.py) | Prompt for and validate a missing coordinate |
 | `press.py`, `type.py` | System keys and text entry |
 | [`clipboard/`](clipboard/README.md) | Cloud clipboard commands |

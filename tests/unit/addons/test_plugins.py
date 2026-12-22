@@ -1,16 +1,11 @@
 """Optional plugin discovery, CLI dispatch and base/add-on isolation."""
 
 import json
-import os
-import shutil
-import subprocess
 import sys
 import tomllib
-from copy import deepcopy
 from dataclasses import dataclass
 from importlib import import_module
 from importlib.metadata import EntryPoint
-from importlib.util import find_spec
 from types import ModuleType, SimpleNamespace
 
 import click
@@ -18,11 +13,9 @@ import pytest
 from click.testing import CliRunner
 
 from mobilerun.addons import plugins
-from mobilerun.cli.app import _run_agent_macro, cli
-from mobilerun.config.user_config import MobileConfig
-from mobilerun.core.operator import Operator
+from mobilerun.cli.app import cli
+from mobilerun.config.settings import PLUGIN_API_VERSION as SUPPORTED_PLUGIN_API_VERSION
 from mobilerun.errors import PluginAPIVersionError
-from mobilerun.version import PLUGIN_API_VERSION as SUPPORTED_PLUGIN_API_VERSION
 from tests.support.paths import REPO_ROOT
 
 PLUGIN_API_VERSION = 1
@@ -33,6 +26,43 @@ def test_plugin_check_help_warns_that_plugin_code_runs():
     assert result.exit_code == 0
     assert "Imports and runs installed plugin code" in result.output
     assert "trusted plugins only" in " ".join(result.output.split())
+
+
+def test_plugin_list_only_discovers_supported_groups(monkeypatch):
+    groups = []
+
+    def entries(*, group):
+        groups.append(group)
+        return []
+
+    monkeypatch.setattr(plugins.metadata, "entry_points", entries)
+    result = CliRunner().invoke(cli, ["plugins", "list", "--json", "--check"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == []
+    assert set(groups) == {"mobilerun.cli"}
+
+
+def test_operator_command_is_only_available_through_cli_entry_point(
+    monkeypatch, make_entry
+):
+    entry = make_entry("operator", click.Command("operator"))
+    entry.dist = SimpleNamespace(metadata={"Name": "mobilerun-agents"}, version="1")
+    installed = []
+    monkeypatch.setattr(plugins.metadata, "entry_points", lambda *, group: installed)
+    runner = CliRunner()
+
+    result = runner.invoke(cli, ["operator", "--help"])
+    assert result.exit_code == 2, result.output
+    assert "No such command 'operator'" in result.output
+
+    installed.append(entry)
+    result = runner.invoke(cli, ["--help"])
+    assert result.exit_code == 0, result.output
+    assert "operator" in result.output.split()
+    assert entry.loads == 0
+    result = runner.invoke(cli, ["operator", "--help"])
+    assert result.exit_code == 0, result.output
+    assert entry.loads == 1
 
 
 def test_plain_plugin_list_does_not_import_plugin(monkeypatch, tmp_path):
@@ -203,10 +233,6 @@ def test_missing_and_broken_plugins(monkeypatch, make_entry):
 
     monkeypatch.setattr(plugins.metadata, "entry_points", lambda *, group: [])
     assert "  agent " not in CliRunner().invoke(cli, ["--help"]).output
-    with pytest.raises(
-        click.ClickException, match="Install the mobilerun-agents add-on"
-    ):
-        _run_agent_macro(None, None, config_path=None)
     broken = make_entry("agent", ValueError("secret-value"))
     monkeypatch.setattr(plugins.metadata, "entry_points", lambda *, group: [broken])
     result = CliRunner().invoke(cli, ["agent"])
@@ -241,8 +267,6 @@ def test_plugin_import_exit_is_reported_but_interrupt_propagates(
     "group,name",
     [
         ("mobilerun.cli", "agent"),
-        ("mobilerun.cli", "agent_macro"),
-        ("mobilerun.operators", "agent_macro"),
         ("mobilerun.cli", "other"),
     ],
 )
@@ -265,12 +289,12 @@ def test_broken_first_party_plugin_names_distribution_without_exception(
     monkeypatch, make_entry
 ):
 
-    entry = make_entry("macro", ValueError("secret-value"))
+    entry = make_entry("mcp", ValueError("secret-value"))
     entry.dist = SimpleNamespace(metadata={"Name": "mobilerun"})
-    monkeypatch.setattr(plugins, "discover", lambda group: {"macro": entry})
-    result = CliRunner().invoke(cli, ["macro"])
+    monkeypatch.setattr(plugins, "discover", lambda group: {"mcp": entry})
+    result = CliRunner().invoke(cli, ["mcp"])
     assert (
-        "Plugin 'macro' from 'mobilerun' failed to load; reinstall 'mobilerun'."
+        "Plugin 'mcp' from 'mobilerun' failed to load; reinstall 'mobilerun'."
         in result.output
     )
     assert "secret-value" not in result.output
@@ -305,40 +329,6 @@ def test_removed_alias_name_is_available_to_plugin(monkeypatch, make_entry):
     assert json.loads(result.output)[0]["status"] == "not checked"
 
 
-def test_replay_handoff_passes_plain_options(monkeypatch, make_entry):
-
-    received = {}
-
-    def handoff(**kwargs):
-        received.update(kwargs)
-
-    entry = make_entry("agent_macro", handoff)
-    monkeypatch.setattr(plugins.metadata, "entry_points", lambda *, group: [entry])
-    _run_agent_macro("openai", "model", config_path="file", path="macro")
-    assert received == {
-        "provider": "openai",
-        "model": "model",
-        "config_path": "file",
-        "path": "macro",
-    }
-
-
-def test_base_python_has_no_addon_module_paths():
-
-    root = REPO_ROOT / "mobilerun"
-    offenders = [
-        str(path.relative_to(root))
-        for path in root.rglob("*.py")
-        if "mobilerun.agents" in (source := path.read_text())
-        or (
-            path.relative_to(root).as_posix()
-            not in {"utils/paths.py", "core/operator/base.py"}
-            and "mobilerun_agents" in source
-        )
-    ]
-    assert offenders == []
-
-
 def test_plugin_list_is_lazy_and_reports_shadowed_and_check_status(
     monkeypatch, make_entry
 ):
@@ -346,20 +336,13 @@ def test_plugin_list_is_lazy_and_reports_shadowed_and_check_status(
     good = make_entry("extra", click.Command("extra"))
     bad = make_entry("bad", ValueError("sensitive"))
     shadow = make_entry("doctor", click.Command("doctor"))
-    operator = make_entry("inventory", type("Inventory", (Operator,), {}))
-    invalid = make_entry("not_operator", lambda **kwargs: None)
-    broken = make_entry("broken_operator", ImportError("sensitive"))
-    handoff = make_entry("agent_macro", lambda **kwargs: None)
-    all_entries = (good, bad, shadow, operator, invalid, broken, handoff)
+    invalid = make_entry("not_command", lambda **kwargs: None)
+    all_entries = (good, bad, shadow, invalid)
     for entry in all_entries:
         entry.dist = SimpleNamespace(metadata={"Name": "demo-plugin"}, version="1.2")
 
     def entries(*, group):
-        return {
-            "mobilerun.cli": [good, bad, shadow],
-            "mobilerun.operators": [operator, invalid, broken],
-            "mobilerun.macro_handoff": [handoff],
-        }[group]
+        return all_entries if group == "mobilerun.cli" else []
 
     monkeypatch.setattr(plugins.metadata, "entry_points", entries)
     result = CliRunner().invoke(cli, ["plugins", "list", "--json"])
@@ -372,10 +355,7 @@ def test_plugin_list_is_lazy_and_reports_shadowed_and_check_status(
         "extra": "not checked",
         "bad": "not checked",
         "doctor": "shadowed",
-        "inventory": "not checked",
-        "not_operator": "not checked",
-        "broken_operator": "not checked",
-        "agent_macro": "not checked",
+        "not_command": "not checked",
     }
     assert sum(entry.loads for entry in all_entries) == 0
     result = CliRunner().invoke(cli, ["plugins", "list", "--json", "--check"])
@@ -384,36 +364,23 @@ def test_plugin_list_is_lazy_and_reports_shadowed_and_check_status(
         "extra": "ok",
         "bad": "broken",
         "doctor": "shadowed",
-        "inventory": "ok",
-        "not_operator": "broken",
-        "broken_operator": "broken",
-        "agent_macro": "ok",
+        "not_command": "broken",
     }
     assert "sensitive" not in result.output
     assert shadow.loads == 0
     assert CliRunner().invoke(cli, ["--help"]).exit_code == 0
 
 
-@pytest.mark.parametrize(
-    "expected_group,target",
-    [
-        ("mobilerun.cli", click.Command("example")),
-        ("mobilerun.macro_handoff", lambda **kwargs: None),
-        ("mobilerun.operators", type("Inventory", (Operator,), {})),
-    ],
-)
-def test_plugin_check_reports_incompatible_module_as_broken(
-    monkeypatch, expected_group, target
-):
+def test_plugin_check_reports_incompatible_module_as_broken(monkeypatch):
     module = ModuleType("example_plugin")
     module.PLUGIN_API_VERSION = 2
-    entry = Entry("example", target, module=module.__name__)
+    entry = Entry("example", click.Command("example"), module=module.__name__)
     entry.dist = SimpleNamespace(metadata={"Name": "demo-plugin"}, version="1.2")
     monkeypatch.setitem(sys.modules, module.__name__, module)
     monkeypatch.setattr(
         plugins.metadata,
         "entry_points",
-        lambda *, group: [entry] if group == expected_group else [],
+        lambda *, group: [entry] if group == "mobilerun.cli" else [],
     )
     result = CliRunner().invoke(cli, ["plugins", "list", "--json", "--check"])
 
@@ -447,12 +414,12 @@ def test_first_party_commands_are_entry_points():
     from mobilerun.addons.settings import CLI_ENTRY_POINT_GROUP
 
     entries = discover(CLI_ENTRY_POINT_GROUP)
-    assert {"macro", "mcp", "skills"} <= entries.keys()
+    assert {"mcp", "skills"} <= entries.keys()
     assert all(
         entries[name].dist.metadata["Name"].lower() == "mobilerun"
-        for name in ("macro", "mcp", "skills")
+        for name in ("mcp", "skills")
     )
-    for name in ("macro", "mcp", "skills"):
+    for name in ("mcp", "skills"):
         result = CliRunner().invoke(cli, [name, "--help"])
         assert result.exit_code == 0, result.output
 
@@ -466,76 +433,6 @@ def test_bundled_entry_modules_declare_supported_plugin_api_version():
             assert (
                 type(declared) is int and declared == SUPPORTED_PLUGIN_API_VERSION
             ), f"{value} declares {declared!r}; expected {SUPPORTED_PLUGIN_API_VERSION}"
-
-
-def test_fake_addon_operator_and_macro_handoff(monkeypatch, tmp_path, make_entry):
-    from importlib import metadata
-
-    from mobilerun_core import AsyncMobilerun
-
-    from mobilerun.config.loader import ConfigLoader
-    from mobilerun.config.user_config import MobileConfig
-    from mobilerun.core.extensions import Extension
-    from mobilerun.core.operator import load_operator
-    from mobilerun.macro import MacroOperator
-    from mobilerun.macro.cli.replay import run_replay
-    from tests.support.devices import FakeDriver, fake_device
-    from tests.support.macro import write_macro
-
-    class Inventory(Operator):
-        pass
-
-    driver = FakeDriver()
-
-    async def open_target(run, target, *, backend, **kwargs):
-        assert target == "fake"
-        assert backend == "local-android-adb"
-        return fake_device(driver=driver)
-
-    config = MobileConfig()
-    config.device.auto_setup = False
-    monkeypatch.setattr(ConfigLoader, "load", lambda _: config)
-    monkeypatch.setattr(AsyncMobilerun, "connect", open_target)
-
-    received = {}
-
-    def replay_handoff(*, provider, model, **options):
-        received.update(options)
-        run_replay(MacroOperator, **options)
-
-    operator = make_entry("inventory", Inventory)
-    stale = make_entry("agent_macro", AssertionError("legacy handoff loaded"))
-    handoff = make_entry("agent_macro", replay_handoff)
-    original = metadata.entry_points
-    groups_read = []
-
-    def entries(*, group):
-        groups_read.append(group)
-        if group == "mobilerun.operators":
-            return [operator, stale]
-        if group == "mobilerun.macro_handoff":
-            return [handoff]
-        return original(group=group)
-
-    monkeypatch.setattr(plugins.metadata, "entry_points", entries)
-    extension = Extension()
-    assert load_operator("inventory")(extensions=[extension]).extensions == (extension,)
-    assert groups_read == ["mobilerun.operators"]
-    groups_read.clear()
-    path = write_macro(tmp_path)
-    result = CliRunner().invoke(
-        cli,
-        ["macro", "replay", str(path), "--on-mismatch", "agent", "--android", "fake"],
-    )
-    assert result.exit_code == 0, result.output
-    assert received["path"] == str(path)
-    assert "Replay completed" in result.output
-    assert [call for call in driver.calls if call[0] == "tap"] == [
-        ("tap", (10, 20), {})
-    ]
-    assert handoff.loads == 1
-    assert stale.loads == 0
-    assert set(groups_read) == {"mobilerun.cli", "mobilerun.macro_handoff"}
 
 
 def test_fake_agent_entry_point_is_discovered(monkeypatch):
@@ -585,6 +482,9 @@ def test_fake_agent_entry_point_is_discovered(monkeypatch):
     assert help_result.exit_code == 0, help_result.output
     assert "  agent " in help_result.output
     assert 'mobilerun agent run "open settings"' in help_result.output
+    ctx = click.Context(cli, info_name="mobilerun")
+    completions = {item.value for item in cli.shell_complete(ctx, "")}
+    assert "agent" in completions and not {"run", "configure"} & completions
 
     choices = []
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
@@ -605,176 +505,32 @@ def test_fake_agent_entry_point_is_discovered(monkeypatch):
         assert expected in result.output
 
 
-@pytest.mark.parametrize("mode", ["present", "blocked", "absent"])
-def test_interactive_menu_uses_available_agent_epilog(mode):
-    if mode == "present" and find_spec("mobilerun_agents") is None:
-        pytest.skip("present-state test requires the agents add-on")
-    script = """
-import importlib.abc, sys
-from click.testing import CliRunner
-from mobilerun.addons import plugins
-from mobilerun.cli.base import menu
-from mobilerun.cli.app import cli
-mode = sys.argv[1]
-if mode != "present":
-    plugins.discover = lambda group: {}
-if mode == "absent":
-    sys.modules["mobilerun_agents"] = None
-elif mode == "blocked":
-    class Block(importlib.abc.MetaPathFinder):
-        def find_spec(self, fullname, path=None, target=None):
-            if fullname in {"mobilerun.agents", "mobilerun_agents"}:
-                raise ModuleNotFoundError(name=fullname)
-    sys.meta_path.insert(0, Block())
-menu.is_interactive = lambda: True
-choices = []
-def select(message, items):
-    choices.extend(item.value for item in items)
-    return "__back__"
-menu.select_prompt = select
-result = CliRunner().invoke(cli, [])
-assert result.exit_code == 0, result.output
-assert ("agent" in choices) == (mode == "present"), choices
-assert ('mobilerun agent run "open settings"' in result.output) == (mode == "present"), result.output
-"""
-    result = subprocess.run(
-        [sys.executable, "-c", script, mode], capture_output=True, text=True
+def test_missing_addon_is_hidden_and_explicit_invocation_has_hint(monkeypatch):
+    from mobilerun.cli.base import menu
+
+    monkeypatch.setattr(plugins.metadata, "entry_points", lambda *, group: [])
+    choices = []
+    monkeypatch.setattr(menu, "is_interactive", lambda: True)
+    monkeypatch.setattr(
+        menu,
+        "select_prompt",
+        lambda message, items: choices.extend(item.value for item in items)
+        or "__back__",
     )
-    assert result.returncode == 0, result.stderr
-
-
-@pytest.mark.parametrize("absent", [True, False])
-def test_root_visibility_epilog_and_completion_follow_addon(absent):
-    if not absent and find_spec("mobilerun_agents") is None:
-        pytest.skip("present-state test requires the agents add-on")
-    script = """
-import importlib.abc
-import sys
-if sys.argv[1] == "True":
-    class BlockAgents(importlib.abc.MetaPathFinder):
-        def find_spec(self, fullname, path=None, target=None):
-            if fullname.startswith(("mobilerun.agents", "mobilerun_agents")):
-                raise ModuleNotFoundError("blocked", name=fullname)
-    sys.meta_path.insert(0, BlockAgents())
-import click
-from click.testing import CliRunner
-from mobilerun.addons import plugins
-if sys.argv[1] == "True":
-    plugins.discover = lambda group: {}
-from mobilerun.cli.app import cli
-result = CliRunner().invoke(cli, ["--help"])
-assert result.exit_code == 0, result.output
-present = sys.argv[1] == "False"
-ctx = click.Context(cli, info_name="mobilerun")
-assert ("agent" in cli.list_commands(ctx)) == present
-assert ("  agent " in result.output) == present
-assert ('mobilerun agent run "open settings"' in result.output) == present
-completions = [item.value for item in cli.shell_complete(ctx, "")]
-assert ("agent" in completions) == present
-assert "run" not in completions and "configure" not in completions
-"""
-    result = subprocess.run(
-        [sys.executable, "-c", script, str(absent)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-
-
-@pytest.mark.parametrize(
-    "operation",
-    [
-        "cli:agent,--help",
-        "macro",
-    ],
-)
-def test_missing_agents_is_actionable_in_a_fresh_process(operation):
-    script = """
-import importlib
-import importlib.abc
-import sys
-
-class BlockAgents(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path=None, target=None):
-        if fullname.startswith(("mobilerun.agents", "mobilerun_agents")):
-            raise ModuleNotFoundError("blocked", name=fullname)
-
-sys.meta_path.insert(0, BlockAgents())
-from mobilerun.addons import plugins
-plugins.discover = lambda group: {}
-operation = sys.argv[1]
-try:
-    if operation.startswith("cli:"):
-        from click.testing import CliRunner
-        from mobilerun.cli.app import cli
-        result = CliRunner().invoke(cli, operation[4:].split(","))
-        assert result.exit_code != 0
-        message = result.output
-    elif operation == "macro":
-        from mobilerun.cli.app import _run_agent_macro
-        _run_agent_macro(None, None)
-    elif operation == "export":
-        import mobilerun
-        mobilerun.MobileAgent
-    else:
-        importlib.import_module(operation[7:])
-except ModuleNotFoundError as error:
-    message = str(error)
-assert "Install the mobilerun-agents add-on (see README: Agent tasks)." in message, message
-assert "pip install" not in message, message
-"""
-    result = subprocess.run(
-        [sys.executable, "-c", script, operation],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-
-
-def test_agents_from_another_path_are_discoverable(tmp_path):
-    base = tmp_path / "base"
-    addon = tmp_path / "addon"
-    shutil.copytree(
-        REPO_ROOT / "mobilerun",
-        base / "mobilerun",
-        ignore=shutil.ignore_patterns("__pycache__"),
-    )
-    agents = addon / "mobilerun_agents"
-    agents.mkdir(parents=True)
-    (agents / "__init__.py").write_text("MARKER = 42\n")
-    (addon / "mobilerun" / "agents").mkdir(parents=True)  # Obsolete namespace portion.
-    env = os.environ.copy()
-    env["PYTHONPATH"] = os.pathsep.join((str(base), str(addon)))
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "from importlib.util import find_spec; import mobilerun_agents; "
-            "assert mobilerun_agents.MARKER == 42; assert find_spec('mobilerun.agents') is None",
-        ],
-        cwd=tmp_path,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-
-
-def test_shared_config_round_trips_raw_optional_sections_without_mutating_input():
-    data = {
-        "_version": 8,
-        "device": {"serial": "test"},
-        "agent": {"max_steps": 3, "manager": {"stateless": True}},
-        "llm_profiles": {"manager": {"provider": "GoogleGenAI", "model": "test"}},
-        "mcp": {"enabled": True, "servers": {"local": {"command": "echo"}}},
-        "credentials": {"enabled": True, "file_path": "credentials.yaml"},
-        "tools": {"disabled_tools": []},
+    runner = CliRunner()
+    for args in ([], ["--help"]):
+        result = runner.invoke(cli, args)
+        assert result.exit_code == 0, result.output
+        assert "  agent " not in result.output
+        assert 'mobilerun agent run "open settings"' not in result.output
+    assert "agent" not in choices
+    assert "agent" not in {
+        item.value for item in cli.shell_complete(click.Context(cli), "")
     }
-    original = deepcopy(data)
-    shared = MobileConfig.from_dict(data)
-    for section in ("agent", "llm_profiles", "mcp", "credentials", "tools"):
-        assert shared.to_dict()[section] == data[section]
-    assert data == original
+    result = runner.invoke(cli, ["agent", "--help"])
+    assert result.exit_code != 0
+    assert (
+        "Install the mobilerun-agents add-on (see README: Agent tasks)."
+        in result.output
+    )
+    assert "pip install" not in result.output

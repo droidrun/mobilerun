@@ -6,8 +6,9 @@ from prompt_toolkit.key_binding import KeyPressEvent
 
 from mobilerun.cli.base.handling import handle_errors
 from mobilerun.cli.base.menu import is_interactive
-from mobilerun.cli.base.prompts import SelectChoice, select_prompt
+from mobilerun.cli.base.prompts import select_prompt
 from mobilerun.config.settings import get_settings
+from mobilerun.models.cli import SelectChoice
 from mobilerun.skills import install, list_skills
 from mobilerun.skills.bundle import Skill, bundle_folders, install_bundles
 

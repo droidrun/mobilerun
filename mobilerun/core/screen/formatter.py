@@ -3,7 +3,7 @@
 from pydantic import JsonValue
 
 from mobilerun.models.screen import ScreenView
-from mobilerun.utils.prompts import load_prompt_text
+from mobilerun.storage.prompts import load_prompt_text
 
 _SCREENSHOT_GUIDANCE = load_prompt_text("state/screenshot_only_guidance.md")
 

@@ -9,7 +9,7 @@ from .rm import rm
 
 
 @click.group(cls=MenuGroup)
-def file():
+def file() -> None:
     """Transfer and manage device files."""
 
 

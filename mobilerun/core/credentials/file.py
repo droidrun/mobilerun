@@ -14,7 +14,6 @@ except ImportError:  # Advisory locks are unavailable on non-POSIX platforms.
 from pathlib import Path
 
 import yaml
-from mobilerun_core import AsyncDevice
 
 from mobilerun.core.credentials.dict import DictCredentials
 from mobilerun.models.credentials import Credential
@@ -27,12 +26,9 @@ class FileCredentials(DictCredentials):
     def __init__(
         self,
         path: str | Path,
-        *,
-        device: AsyncDevice | None = None,
-        name: str | None = None,
     ) -> None:
         self.path = Path(path).expanduser()
-        super().__init__(self._read(), device=device, name=name)
+        super().__init__(self._read())
 
     def _read(self) -> dict[str | None, Any]:
         try:

@@ -3,333 +3,61 @@
 import asyncio
 from datetime import datetime, timezone
 from types import SimpleNamespace as NS
-from typing import cast
 from unittest.mock import AsyncMock, Mock
 
-import httpx
 import pytest
-from mobilerun_sdk import APIStatusError
+from mobilerun_core import AsyncMobilerun
 
-from mobilerun.clients.cloud.billing.checkout import PaymentFlow
-from mobilerun.clients.cloud.resources import mailboxes, numbers, proxies
-from mobilerun.clients.cloud.transport import client as cloud_connection
-from mobilerun.clients.cloud.transport.client import AsyncMobilerun
-from mobilerun.core.mailbox.cloud import CloudMailbox
-from mobilerun.core.phone_number.cloud import CloudPhoneNumber
-from mobilerun.errors import (
-    IncludedCapacityUnavailable,
-    PaymentRequired,
-)
+from mobilerun.clients.cloud.billing import mailboxes, numbers
+from mobilerun.clients.cloud.billing.payment_flow import PaymentFlow
+from mobilerun.errors import PaymentRequired
 from mobilerun.models.checkout import PaymentSnapshot
 
 
-def _plan_client(create):
-    endpoint = NS(create=create)
-    return NS(numbers=endpoint, mailboxes=endpoint)
+def test_list_countries_uses_the_borrowed_run():
+    countries = AsyncMock(return_value=NS(data=NS(items=["US"])))
+    run = NS(client=NS(numbers=NS(countries=countries)))
+    assert asyncio.run(numbers.list_countries(run)) == ["US"]
+    countries.assert_awaited_once_with()
 
 
-def _creator(resource, client=None):
-    adapter = numbers.Numbers if resource is numbers else mailboxes.Mailboxes
-    return adapter(client=client).create
-
-
-@pytest.mark.parametrize("resource", [numbers, mailboxes])
-@pytest.mark.parametrize("value", ["included", "included_only", "rent", "future_value"])
-def test_billing_preference_is_forwarded_unchanged(resource, value):
-    data = NS(
-        number_id="num", state="active", checkout_url=None, id="box", status="active"
-    )
-    create = AsyncMock(return_value=NS(data=data))
-    asyncio.run(_creator(resource, _plan_client(create))(billing_preference=value))
-    assert create.await_args.kwargs["billing_preference"] == value
-
-
-@pytest.mark.parametrize("resource", [numbers, mailboxes])
-def test_default_preference_is_omitted(resource):
-    data = NS(
-        number_id="num",
-        state="active",
-        checkout_url=None,
-        id="box",
-        status="active",
-        address="x@example.com",
-    )
-    create = AsyncMock(return_value=NS(data=data))
-    client = _plan_client(create)
-    asyncio.run(_creator(resource, client)())
-    assert "billing_preference" not in create.await_args.kwargs
-
-
-@pytest.mark.parametrize("resource", [numbers, mailboxes])
-@pytest.mark.parametrize("field", ["extra_body", "extra_query"])
-def test_transport_override_is_forwarded(resource, field):
-    data = NS(
-        number_id="num", state="active", checkout_url=None, id="box", status="active"
-    )
-    create = AsyncMock(return_value=NS(data=data))
-    override = {"billingPreference": "future_value"}
-    asyncio.run(_creator(resource, _plan_client(create))(**{field: override}))
-    assert create.await_args.kwargs[field] == override
-
-
-@pytest.mark.parametrize("resource", [numbers, mailboxes])
-def test_authorized_rent_reaches_transport_only_once(resource):
-    data = NS(
-        number_id="num", state="active", checkout_url=None, id="box", status="active"
-    )
-    create = AsyncMock(return_value=NS(data=data))
-    client = _plan_client(create)
-
-    result = asyncio.run(_creator(resource, client)(billing_preference="rent"))
-    assert result.data is data
-    create.assert_awaited_once_with(billing_preference="rent")
-
-
-@pytest.mark.parametrize("resource", [numbers, mailboxes])
-def test_included_capacity_failure_never_replays_transport(resource):
-    body = {"code": "included_capacity_unavailable"}
-    response = httpx.Response(
-        409, json=body, request=httpx.Request("POST", "https://example.test")
-    )
-    create = AsyncMock(
-        side_effect=APIStatusError("No included capacity", response=response, body=body)
-    )
-    client = _plan_client(create)
-    with pytest.raises(IncludedCapacityUnavailable):
-        asyncio.run(_creator(resource, client)(billing_preference="included_only"))
-    create.assert_awaited_once_with(billing_preference="included_only")
-
-
-def test_authorized_proxy_purchase_reaches_transport_only_once(monkeypatch):
-    response = NS(id="id", status="active", payment_url=None)
-    buy = AsyncMock(return_value=response)
-    context = AsyncMock()
-    context.__aenter__.return_value = NS(connect=NS(proxies=NS(buy=buy)))
-    client = Mock(return_value=context)
-    monkeypatch.setattr(cloud_connection, "cloud_client", client)
-
-    result = asyncio.run(proxies.Proxies().buy("us"))
-    assert result is response
-    client.assert_called_once()
-    buy.assert_awaited_once_with(country="us", type="residential")
-
-
+@pytest.mark.parametrize("family", ["numbers", "mailboxes"])
 @pytest.mark.parametrize(
-    "cls,resource",
-    [(CloudPhoneNumber, numbers.Numbers), (CloudMailbox, mailboxes.Mailboxes)],
+    "status,remaining,expected",
+    [
+        ("available", 3, 3),
+        ("exhausted", 0, 0),
+        ("not_included", 3, 0),
+        ("available", None, None),
+    ],
 )
-@pytest.mark.parametrize("plan", ["included_only", "included", "rent"])
-def test_core_forwards_plan(monkeypatch, cls, resource, plan):
-    data = NS(
-        number_id="num",
-        state="active",
-        checkout_url=None,
-        id="box",
-        status="active",
-        address="x@example.com",
-    )
-    create = AsyncMock(return_value=NS(data=data))
-    monkeypatch.setattr(resource, "create", create)
-    data.device_binding = None
-    data.phone_number = "+123"
-    monkeypatch.setattr(resource, "retrieve", AsyncMock(return_value=NS(data=data)))
-
-    async def run():
-        if cls is CloudMailbox:
-
-            return await CloudMailbox.create(billing_preference=plan)
-        return await CloudPhoneNumber.create(billing_preference=plan)
-
-    asyncio.run(run())
-    assert create.await_args.kwargs["billing_preference"] == plan
-
-
-@pytest.mark.parametrize(
-    "cls,resource",
-    [(CloudPhoneNumber, numbers.Numbers), (CloudMailbox, mailboxes.Mailboxes)],
-)
-@pytest.mark.parametrize(
-    "status,expected", [("available", 3), ("exhausted", 0), ("not_included", 0)]
-)
-def test_included_available(monkeypatch, cls, resource, status, expected):
-    remaining = 3 if status != "exhausted" else 0
+def test_included_available(family, status, remaining, expected):
     capacity = AsyncMock(
         return_value=NS(
             data=NS(status=status, remaining=remaining, included_remaining=99)
         )
     )
-    monkeypatch.setattr(resource, "capacity", capacity)
-    args = ("US",) if cls is CloudPhoneNumber else ()
-    client = object()
-    if cls is CloudMailbox:
+    sdk = NS(**{family: NS(capacity=capacity)})
 
-        assert asyncio.run(CloudMailbox.included_available(client=client)) == expected
-    else:
-        assert (
-            asyncio.run(CloudPhoneNumber.included_available(*args, client=client))
-            == expected
-        )
-    capacity.assert_awaited_once_with(*args)
-
-
-@pytest.mark.parametrize(
-    "cls,resource",
-    [(CloudPhoneNumber, numbers.Numbers), (CloudMailbox, mailboxes.Mailboxes)],
-)
-def test_existing_resource_does_not_create(monkeypatch, cls, resource):
-    data = NS(
-        phone_number="+10000000000",
-        device_binding=None,
-        state="active",
-        checkout_url=None,
-        address="a@example.com",
-        status="active",
-    )
-    retrieve = AsyncMock(return_value=NS(data=data))
-    create = AsyncMock()
-    monkeypatch.setattr(resource, "retrieve", retrieve)
-    monkeypatch.setattr(resource, "create", create)
-
-    async def run():
-        return await cls("existing")
-
-    asyncio.run(run())
-    create.assert_not_awaited()
-    retrieve.assert_awaited_once()
-
-
-@pytest.mark.parametrize("kind", ["number", "mailbox"])
-def test_payment_required_preserves_resource(kind):
-    url = "https://checkout.example.test/pay"
-    data = NS(
-        number_id="id",
-        id="id",
-        state="awaiting_payment",
-        status="awaiting_payment",
-        checkout_url=url,
-        checkout_expires_at=None,
-    )
-    create = AsyncMock(return_value=NS(data=data))
-    cancel = AsyncMock()
-    sdk = NS(
-        numbers=NS(create=create, delete=cancel),
-        mailboxes=NS(create=create, delete=cancel),
-    )
-
-    async def run():
-        with pytest.raises(PaymentRequired) as caught:
-            if kind == "number":
-                await CloudPhoneNumber.create(client=sdk)
+    async def scenario():
+        async with AsyncMobilerun(client=sdk) as run:
+            if family == "numbers":
+                assert await numbers.included_available(run, " us ") == expected
             else:
+                assert await mailboxes.included_available(run) == expected
 
-                await CloudMailbox.create(client=cast(AsyncMobilerun, sdk))
-        assert caught.value.payment_url == url
-        assert url not in str(caught.value)
-
-    asyncio.run(run())
-    cancel.assert_not_awaited()
-    assert create.await_args is not None
-    assert "keep" not in create.await_args.kwargs
-
-
-def test_nonpayment_proxy_response_is_unchanged(monkeypatch):
-    response = NS(id="id", status="provisioning", payment_url=None)
-    endpoint = NS(buy=AsyncMock(return_value=response), cancel=AsyncMock())
-    context = AsyncMock()
-    context.__aenter__.return_value = NS(connect=NS(proxies=endpoint))
-    monkeypatch.setattr(
-        cloud_connection, "cloud_client", lambda *args, **kwargs: context
+    asyncio.run(scenario())
+    capacity.assert_awaited_once_with(
+        **({"country": "US"} if family == "numbers" else {})
     )
-    assert asyncio.run(proxies.Proxies().buy("us")) is response
-    endpoint.cancel.assert_not_awaited()
 
 
-def test_delayed_checkout_is_reported_without_cancel(monkeypatch):
-    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
-    expiry = datetime(2030, 1, 1, tzinfo=timezone.utc)
-    endpoint = NS(
-        create=AsyncMock(
-            return_value=NS(
-                data=NS(
-                    id="box",
-                    status="awaiting_payment",
-                    checkout_url=None,
-                    checkout_expires_at=None,
-                )
-            )
-        ),
-        retrieve=AsyncMock(
-            side_effect=[
-                NS(
-                    data=NS(
-                        status="awaiting_payment",
-                        checkout_url=None,
-                        checkout_expires_at=None,
-                    )
-                ),
-                NS(
-                    data=NS(
-                        status="awaiting_payment",
-                        checkout_url="https://example.test/pay",
-                        checkout_expires_at=expiry,
-                    )
-                ),
-            ]
-        ),
-        delete=AsyncMock(),
-    )
-    with pytest.raises(PaymentRequired) as caught:
-        asyncio.run(
-            mailboxes.Mailboxes(
-                client=cast(AsyncMobilerun, NS(mailboxes=endpoint)),
-            ).create()
-        )
-    assert caught.value.payment_url == "https://example.test/pay"
-    assert caught.value.checkout_expires_at == expiry
-    endpoint.delete.assert_not_awaited()
+def test_checkout_mode_and_callback_conflict():
+    from mobilerun.errors import InvalidParameter
+    from mobilerun.utils.checkout.presentation import checkout_callback
 
-
-def test_interactive_checkout_waits_until_active(monkeypatch, capsys):
-    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
-    monkeypatch.setattr("webbrowser.open", lambda url: True)
-    endpoint = NS(
-        create=AsyncMock(
-            return_value=NS(
-                data=NS(
-                    id="box",
-                    status="awaiting_payment",
-                    checkout_url="https://example.test/pay",
-                    checkout_expires_at=None,
-                )
-            )
-        ),
-        retrieve=AsyncMock(
-            side_effect=[
-                NS(
-                    data=NS(
-                        status="provisioning",
-                        checkout_url=None,
-                        checkout_expires_at=None,
-                    )
-                ),
-                NS(
-                    data=NS(
-                        status="active", checkout_url=None, checkout_expires_at=None
-                    )
-                ),
-            ]
-        ),
-        delete=AsyncMock(),
-    )
-    callback = AsyncMock()
-    asyncio.run(
-        mailboxes.Mailboxes(
-            client=cast(AsyncMobilerun, NS(mailboxes=endpoint)),
-        ).create(on_checkout=callback)
-    )
-    callback.assert_awaited_once()
-    assert not capsys.readouterr().out
-    endpoint.delete.assert_not_awaited()
+    with pytest.raises(InvalidParameter, match="on_checkout"):
+        checkout_callback("print", lambda _: None)
 
 
 def test_left_payment_without_url_is_error(monkeypatch):
@@ -339,7 +67,7 @@ def test_left_payment_without_url_is_error(monkeypatch):
     adapter = PaymentFlow(
         "mailbox", "box", AsyncMock(return_value=PaymentSnapshot("failed"))
     )
-    with pytest.raises(CloudError, match="without a checkout URL"):
+    with pytest.raises(CloudError, match="payment failed"):
         asyncio.run(
             adapter.wait_for_payment(
                 PaymentSnapshot("awaiting_payment"), resume=AsyncMock()
@@ -368,48 +96,6 @@ def test_checkout_budget_and_interactive_timeout_report_recovery_id():
         )
 
 
-def test_interrupted_activation_keeps_provisioning_resource(monkeypatch):
-    monkeypatch.setattr("webbrowser.open", lambda url: True)
-    monkeypatch.setattr(asyncio, "sleep", AsyncMock(side_effect=asyncio.CancelledError))
-    adapter = PaymentFlow(
-        "mailbox",
-        "box",
-        AsyncMock(return_value=PaymentSnapshot("provisioning")),
-    )
-    with pytest.raises(asyncio.CancelledError) as err:
-        asyncio.run(
-            adapter.wait_for_payment(
-                PaymentSnapshot("awaiting_payment", "https://example.test"),
-                on_checkout=lambda checkout: None,
-                resume=AsyncMock(),
-            )
-        )
-    assert any("mailbox box" in note for note in err.value.__notes__)
-
-
-def test_proxy_checking_then_checkout(monkeypatch):
-    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
-    endpoint = NS(
-        buy=AsyncMock(return_value=NS(id="p", status="checking", payment_url=None)),
-        retrieve=AsyncMock(
-            return_value=NS(
-                status="pending_payment", payment_url="https://example.test"
-            )
-        ),
-        cancel=AsyncMock(),
-    )
-    context = AsyncMock()
-    context.__aenter__.return_value = NS(connect=NS(proxies=endpoint))
-    monkeypatch.setattr(
-        cloud_connection, "cloud_client", lambda *args, **kwargs: context
-    )
-    with pytest.raises(PaymentRequired) as caught:
-        asyncio.run(proxies.Proxies().buy("us"))
-    assert caught.value.checkout.url == "https://example.test"
-    assert "https://example.test" not in str(caught.value)
-    endpoint.cancel.assert_not_awaited()
-
-
 @pytest.mark.parametrize("resource", ["number", "proxy"])
 @pytest.mark.parametrize("timeout", [False, True])
 def test_cli_interactive_paid_checkout(monkeypatch, resource, timeout):
@@ -433,7 +119,9 @@ def test_cli_interactive_paid_checkout(monkeypatch, resource, timeout):
         asyncio, "sleep", AsyncMock(side_effect=TimeoutError if timeout else None)
     )
     if resource == "number":
-        data = NS(number_id="n1", state="awaiting_payment", checkout_url=url)
+        from mobilerun.cli import phone_number as number_cli
+
+        data = NS(number_id="n1", state="awaiting_payment")
         active = NS(
             id="n1",
             state="active",
@@ -443,13 +131,32 @@ def test_cli_interactive_paid_checkout(monkeypatch, resource, timeout):
             label=None,
             device_binding=None,
         )
+        pending = NS(
+            **(
+                vars(active)
+                | {
+                    "state": "awaiting_payment",
+                    "checkout_url": url,
+                    "phone_number": None,
+                }
+            )
+        )
         endpoint = NS(
             create=AsyncMock(return_value=NS(data=data)),
-            retrieve=AsyncMock(return_value=NS(data=data if timeout else active)),
+            retrieve=AsyncMock(
+                side_effect=[
+                    NS(data=pending),
+                    NS(data=pending),
+                    NS(data=pending if timeout else active),
+                ]
+            ),
             delete=AsyncMock(),
         )
         client = NS(numbers=endpoint)
-        module = cloud_connection
+        client.with_options = Mock(return_value=client)
+        monkeypatch.setattr(
+            number_cli, "AsyncMobilerun", lambda: AsyncMobilerun(client=client)
+        )
         args = ["number", "create", "--country", "US"]
         cancel = endpoint.delete
         success = "✓ Created number +123 (n1; active)"
@@ -459,11 +166,13 @@ def test_cli_interactive_paid_checkout(monkeypatch, resource, timeout):
             ProxyRetrieveResponse,
         )
 
+        from mobilerun.cli import proxy as proxy_cli
+
         product = dict(
             id="p1",
             name="Test proxy",
             country="US",
-            type="residential",
+            type="dedicated_residential",
             createdAt="2026-01-01T00:00:00Z",
             host="example.test",
             port=1234,
@@ -476,30 +185,32 @@ def test_cli_interactive_paid_checkout(monkeypatch, resource, timeout):
                     **product, status="pending_payment", paymentUrl=url
                 )
             ),
-            retrieve=AsyncMock(
-                return_value=ProxyRetrieveResponse(
-                    **product,
-                    status="pending_payment" if timeout else "active",
-                    paymentUrl=None,
-                )
+            retrieve=AsyncMock(),
+            checkout=AsyncMock(
+                return_value=NS(status="pending_payment", payment_url=url)
             ),
             cancel=AsyncMock(),
         )
+        unpaid = ProxyRetrieveResponse(
+            **product, status="pending_payment", paymentUrl=url
+        )
+        active = ProxyRetrieveResponse(**product, status="active")
+        endpoint.retrieve.side_effect = [unpaid, unpaid, unpaid if timeout else active]
         client = NS(connect=NS(proxies=endpoint))
-        module = cloud_connection
-        args = ["proxy", "create", "--country", "US"]
+        client.with_options = Mock(return_value=client)
+        monkeypatch.setattr(
+            proxy_cli, "AsyncMobilerun", lambda: AsyncMobilerun(client=client)
+        )
+        args = ["proxy", "create", "--country", "US", "--type", "dedicated_residential"]
         cancel = endpoint.cancel
         success = "✓ Bought proxy p1 (US)"
-    context = AsyncMock()
-    context.__aenter__.return_value = client
-    monkeypatch.setattr(module, "cloud_client", lambda *args, **kwargs: context)
     result = CliRunner().invoke(cli, args, input="y\n")
-    assert "Continue?" not in result.output
+    assert "May be charged:" in result.output
     assert f"Complete payment: {url}" in result.output
     assert opened == [url]
     if timeout:
         assert result.exit_code != 0
-        assert "check the dashboard" in result.output
+        assert "check payment in the dashboard" in result.output
         assert ("n1" if resource == "number" else "p1") in result.output
         cancel.assert_not_awaited()
         assert success not in result.output
@@ -509,137 +220,12 @@ def test_cli_interactive_paid_checkout(monkeypatch, resource, timeout):
         endpoint.retrieve.assert_awaited()
         cancel.assert_not_awaited()
         if resource == "proxy":
-            import json
-
-            result = CliRunner().invoke(
-                cli, [*args, "--type", "residential", "--yes", "--json"]
-            )
-            assert result.exit_code == 0, result.output
-            assert json.loads(result.stdout)["status"] == "active"
-
-
-def test_checkout_callback_is_typed_and_library_is_silent(monkeypatch, capsys):
-    from unittest.mock import Mock
-
-    from mobilerun.models import Checkout
-
-    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
-    callback = Mock()
-    endpoint = NS(
-        create=AsyncMock(
-            return_value=NS(
-                data=NS(
-                    id="box",
-                    status="awaiting_payment",
-                    checkout_url="https://example.test/pay",
-                    checkout_expires_at=None,
-                )
-            )
-        ),
-        retrieve=AsyncMock(
-            return_value=NS(
-                data=NS(status="active", checkout_url=None, checkout_expires_at=None)
-            )
-        ),
-        delete=AsyncMock(),
-    )
-    asyncio.run(
-        mailboxes.Mailboxes(
-            client=cast(AsyncMobilerun, NS(mailboxes=endpoint)),
-        ).create(on_checkout=callback)
-    )
-    callback.assert_called_once_with(
-        Checkout("https://example.test/pay", None, "mailbox", "box")
-    )
-    assert not capsys.readouterr().out
-
-
-@pytest.mark.parametrize("kind", ["mailbox", "number"])
-def test_core_payment_error_resumes_to_resource(monkeypatch, kind):
-    from mobilerun.models import Checkout
-
-    module = mailboxes.Mailboxes if kind == "mailbox" else numbers.Numbers
-    checkout = Checkout("https://example.test/pay", None, kind, "resource")
-    monkeypatch.setattr(
-        module, "create", AsyncMock(side_effect=PaymentRequired(checkout, AsyncMock()))
-    )
-    monkeypatch.setattr(
-        module,
-        "retrieve",
-        AsyncMock(
-            return_value=NS(
-                data=NS(
-                    status="active",
-                    id="resource",
-                    state="active",
-                    address="test@example.test",
-                    phone_number="+123",
-                    checkout_url=None,
-                    checkout_expires_at=None,
-                    country_code=None,
-                    label=None,
-                    device_binding=None,
-                )
-            )
-        ),
-    )
-    cancel = AsyncMock()
-    monkeypatch.setattr(module, "delete", cancel)
-
-    async def run():
-        with pytest.raises(PaymentRequired) as caught:
-            if kind == "mailbox":
-
-                await CloudMailbox.create()
-            else:
-                await CloudPhoneNumber.create()
-        assert caught.value.checkout == checkout
-        resource = await caught.value.wait_until_paid()
-        if kind == "mailbox":
-            assert isinstance(resource, CloudMailbox)
-        else:
-            assert isinstance(resource, CloudPhoneNumber)
-        assert resource.id == "resource"
-        return resource
-
-    asyncio.run(run())
-    cancel.assert_not_awaited()
-
-
-def test_resumed_timeout_reports_recovery_id():
-    from mobilerun.models import Checkout
-
-    adapter = PaymentFlow(
-        "mailbox",
-        "box",
-        AsyncMock(return_value=PaymentSnapshot("awaiting_payment")),
-    )
-
-    async def resume(timeout):
-        await adapter.wait_until_active(timeout=timeout)
-
-    error = PaymentRequired(
-        Checkout("https://example.test", None, "mailbox", "box"), resume
-    )
-    with pytest.raises(TimeoutError, match="box"):
-        asyncio.run(error.wait_until_paid(timeout=0))
-
-
-def test_slow_async_callback_times_out_with_recovery_id():
-    adapter = PaymentFlow("mailbox", "box", AsyncMock())
-
-    async def callback(checkout):
-        await asyncio.Event().wait()
-
-    with pytest.raises(TimeoutError, match="box"):
-        asyncio.run(
-            adapter.wait_for_payment(
-                PaymentSnapshot("awaiting_payment", "https://example.test"),
-                resume=AsyncMock(),
-                on_checkout=callback,
-                timeout=0.01,
-            )
-        )
+            endpoint.retrieve.side_effect = [unpaid, unpaid, active]
+            result = CliRunner().invoke(cli, [*args, "--yes", "--json"])
+            assert result.exit_code != 0
+            assert result.stdout == ""
+            assert url not in result.output
+            assert opened == [url]
 
 
 @pytest.mark.parametrize("mode", ["print", "browser"])
@@ -663,12 +249,6 @@ def test_checkout_modes_print_and_wait(mode, monkeypatch, capsys):
     retrieve.assert_awaited_once()
 
 
-def test_checkout_mode_and_callback_conflict():
-    with pytest.raises(ValueError, match="on_checkout"):
-
-        asyncio.run(CloudMailbox.create(checkout="print", on_checkout=lambda _: None))
-
-
 def test_browser_checkout_headless_still_prints_expiry(monkeypatch, capsys):
     from mobilerun.models.checkout import Checkout
     from mobilerun.utils.checkout.presentation import browser_checkout
@@ -685,55 +265,198 @@ def test_browser_checkout_headless_still_prints_expiry(monkeypatch, capsys):
     assert not opened
 
 
-@pytest.mark.parametrize("resource", ["mailbox", "number", "proxy"])
-def test_cloud_creators_reject_checkout_and_callback(resource):
-    creator = {
-        "mailbox": _creator(mailboxes),
-        "number": _creator(numbers),
-        "proxy": proxies.Proxies().buy,
-    }[resource]
-    params = {"country": "us"} if resource == "proxy" else {}
-    with pytest.raises(ValueError, match="on_checkout"):
-        asyncio.run(
-            creator(
-                checkout="print",
-                on_checkout=lambda _: None,
-                **params,
-            )
-        )
-
-
-@pytest.mark.parametrize("async_callback", [False, True])
-@pytest.mark.parametrize("kind", ["mailbox", "number"])
-def test_callback_failure_preserves_resource_and_reports_recovery_id(
-    kind, async_callback
+@pytest.mark.parametrize("family", ["mailboxes", "phone_numbers", "proxies"])
+@pytest.mark.parametrize("resume", [False, True])
+def test_public_checkout_returns_ready_handle_from_the_same_run(
+    monkeypatch, capsys, family, resume
 ):
-    url = "https://example.test/pay"
-    if kind == "mailbox":
-        data = NS(
-            id="box",
-            status="awaiting_payment",
-            checkout_url=url,
-            checkout_expires_at=None,
+    from mobilerun_core import AsyncMobilerun as CoreRun
+
+    import mobilerun
+    from mobilerun.models import Checkout
+
+    assert callable(getattr(mobilerun, "checkout", None)), "missing public checkout"
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+    resource_id = "purchase-id"
+    url = "https://checkout.example.test/pay"
+    expiry = datetime(2030, 1, 1, tzinfo=timezone.utc)
+    kwargs = {} if family == "mailboxes" else {"country": "US"}
+    if family == "proxies":
+        kwargs["type"] = "residential"
+    pending = "pending_payment" if family == "proxies" else "awaiting_payment"
+
+    def row(status, link=None, *, ready=True):
+        if family == "mailboxes":
+            return NS(
+                data=NS(
+                    id=resource_id,
+                    status=status,
+                    address="a@example.test" if ready else None,
+                    checkout_url=link,
+                    checkout_expires_at=expiry,
+                )
+            )
+        if family == "phone_numbers":
+            return NS(
+                data=NS(
+                    id=resource_id,
+                    state=status,
+                    phone_number="+15555550101" if ready else None,
+                    checkout_url=link,
+                    country_code="US",
+                    label=None,
+                    device_binding=None,
+                )
+            )
+        return NS(
+            id=resource_id,
+            status=status,
+            name="US proxy",
+            country="us",
+            type="residential",
+            billing_mode=None,
+            payment_url=link,
         )
-        resource, endpoint_name, resource_id = mailboxes, "mailboxes", "box"
+
+    created = (
+        NS(data=NS(number_id=resource_id, state=pending, checkout_url=None))
+        if family == "phone_numbers"
+        else row("checking" if family == "proxies" else pending, ready=False)
+    )
+    create = AsyncMock(return_value=created)
+    retrieve = AsyncMock(
+        side_effect=[
+            row(pending, ready=False),
+            row(pending, url, ready=False),
+            row("provisioning" if family == "proxies" else "active", ready=False),
+            row("active"),
+        ]
+    )
+    delete = AsyncMock()
+    endpoint = NS(
+        retrieve=retrieve,
+    )
+    if family == "proxies":
+        endpoint.buy = create
+        endpoint.cancel = delete
+        endpoint.checkout = AsyncMock(return_value=NS(status=pending, payment_url=url))
     else:
-        data = NS(number_id="number", state="awaiting_payment", checkout_url=url)
-        resource, endpoint_name, resource_id = numbers, "numbers", "number"
-    endpoint = NS(create=AsyncMock(return_value=NS(data=data)), delete=AsyncMock())
-    client = cast(AsyncMobilerun, NS(**{endpoint_name: endpoint}))
+        endpoint.create = create
+        endpoint.delete = delete
+    endpoints = {
+        "mailboxes": {"mailboxes": endpoint},
+        "phone_numbers": {"numbers": endpoint},
+        "proxies": {"connect": NS(proxies=endpoint)},
+    }
+    sdk = NS(**endpoints[family], close=AsyncMock())
+    sdk.with_options = Mock(return_value=sdk)
+    callback = Mock()
+    kind = {
+        "mailboxes": "mailbox",
+        "phone_numbers": "phone number",
+        "proxies": "Connect proxy",
+    }[family]
+    expected = Checkout(
+        url, expiry if family == "mailboxes" else None, kind, resource_id
+    )
 
-    def callback(_):
-        raise RuntimeError("callback failed")
+    async def scenario():
+        async with CoreRun(client=sdk) as run:
+            namespace = getattr(run, family)
+            ready = None
+            original_connect = namespace.connect
 
-    async def async_cb(_):
-        raise RuntimeError("callback failed")
+            async def connect(rid):
+                nonlocal ready
+                ready = await original_connect(rid)
+                return ready
 
-    with pytest.raises(RuntimeError, match="callback failed") as err:
-        asyncio.run(
-            _creator(resource, client)(
-                on_checkout=async_cb if async_callback else callback,
+            connect_spy = AsyncMock(side_effect=connect)
+            monkeypatch.setattr(namespace, "connect", connect_spy)
+            if resume:
+                handle = await namespace.create(**kwargs)
+                with pytest.raises(PaymentRequired) as caught:
+                    await mobilerun.checkout(run, handle)
+                assert caught.value.checkout == expected
+                assert url not in str(caught.value)
+                assert url not in repr(caught.value)
+                result = await caught.value.wait_until_paid()
+            else:
+                result = await mobilerun.checkout(
+                    run, namespace.create(**kwargs), on_checkout=callback
+                )
+                callback.assert_called_once_with(expected)
+            assert result is ready
+            state = result.state if family == "phone_numbers" else result.status
+            assert (result.id, state) == (resource_id, "active")
+            if family == "mailboxes":
+                assert result.address == "a@example.test"
+            elif family == "phone_numbers":
+                assert result.phone_number == "+15555550101"
+            assert connect_spy.await_count > 0
+            assert all(
+                call.args == (resource_id,) for call in connect_spy.await_args_list
+            )
+
+    asyncio.run(scenario())
+    create.assert_awaited_once()
+    delete.assert_not_awaited()
+    assert [call.args for call in retrieve.await_args_list] == [(resource_id,)] * 4
+    sdk.close.assert_not_awaited()
+    assert capsys.readouterr().out == ""
+
+
+def test_public_checkout_hydrates_an_included_number_without_checkout():
+    from mobilerun_core import AsyncMobilerun as CoreRun
+
+    import mobilerun
+
+    assert callable(getattr(mobilerun, "checkout", None)), "missing public checkout"
+    create = AsyncMock(return_value=NS(data=NS(number_id="n1", state="active")))
+    retrieve = AsyncMock(
+        return_value=NS(
+            data=NS(
+                id="n1",
+                state="active",
+                phone_number="+15555550101",
+                country_code="US",
+                label=None,
+                device_binding=None,
             )
         )
-    endpoint.delete.assert_not_awaited()
-    assert any(resource_id in note for note in err.value.__notes__)
+    )
+    sdk = NS(numbers=NS(create=create, retrieve=retrieve))
+    sdk.with_options = Mock(return_value=sdk)
+
+    async def scenario():
+        async with CoreRun(client=sdk) as run:
+            number = await mobilerun.checkout(
+                run, run.phone_numbers.create(country="US")
+            )
+            assert number.phone_number == "+15555550101"
+
+    asyncio.run(scenario())
+    create.assert_awaited_once()
+    retrieve.assert_awaited_once_with("n1")
+
+
+def test_public_checkout_hydrates_an_active_mailbox_without_an_address():
+    from mobilerun_core import AsyncMobilerun as CoreRun
+
+    from mobilerun import checkout
+
+    create = AsyncMock(return_value=NS(data=NS(id="m1", status="active", address=None)))
+    retrieve = AsyncMock(
+        return_value=NS(data=NS(id="m1", status="active", address="a@example.test"))
+    )
+    sdk = NS(mailboxes=NS(create=create, retrieve=retrieve))
+    sdk.with_options = Mock(return_value=sdk)
+
+    async def scenario():
+        async with CoreRun(client=sdk) as run:
+            mailbox = await checkout(run, run.mailboxes.create())
+            assert mailbox.address == "a@example.test"
+
+    asyncio.run(scenario())
+    create.assert_awaited_once()
+    retrieve.assert_awaited_once_with("m1")

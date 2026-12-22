@@ -1,10 +1,8 @@
 """Human-readable and machine-readable command output."""
 
-import asyncio
 import importlib
 import json
 from contextlib import asynccontextmanager, nullcontext
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
@@ -12,20 +10,19 @@ from unittest.mock import AsyncMock
 import click
 import pytest
 from click.testing import CliRunner
-from mobilerun_core import (
-    AppOperationError,
-    AsyncMobilerun,
-    DeviceDescriptor,
-    LocalDevices,
-)
-from mobilerun_sdk.types.connect.proxy_list_response import ProxyListResponse
+from mobilerun_core import AsyncMobilerun, DeviceDescriptor, LocalDevices
 
-from mobilerun.cli.base import menu
 from mobilerun.cli.base.errors import render_error
-from mobilerun.cli.devices.utils.connection import discovery
-from mobilerun.clients.cloud.transport import client as cloud_transport
-from mobilerun.clients.local.login_store import LoginStore
-from tests.support.devices import FakeDriver, fake_device
+from tests.support.async_listing import listing_mock
+
+
+def use_run(monkeypatch, module, **namespaces):
+    @asynccontextmanager
+    async def owner(**kwargs):
+        yield NS(**namespaces)
+
+    name = "core_session" if hasattr(module, "core_session") else "AsyncMobilerun"
+    monkeypatch.setattr(module, name, owner)
 
 
 def test_render_output_and_streams(monkeypatch):
@@ -73,30 +70,13 @@ def test_skills_list_short_long_and_json(monkeypatch):
     )
     runner = CliRunner()
     short = runner.invoke(module.list_command)
-    assert "Skills · 1" in short.stdout and "sample" in short.stdout
+    assert short.stdout == "Skills · 1\n\nsample    First sentence\n"
     assert "Second sentence" not in short.stdout
     assert "Second sentence" in runner.invoke(module.list_command, ["--long"]).stdout
     assert (
         json.loads(runner.invoke(module.list_command, ["--json"]).stdout)[0]["name"]
         == "sample"
     )
-
-
-def test_macro_list_missing_directory_and_json(tmp_path, monkeypatch):
-
-    command = importlib.import_module("mobilerun.macro.cli.list").list
-    missing = str(tmp_path / "missing")
-    runner = CliRunner()
-    for args in ([missing], [missing, "--json"]):
-        result = runner.invoke(command, args)
-        assert result.exit_code == 1
-        assert f"Macro directory not found: {missing}" in result.output
-    monkeypatch.chdir(tmp_path)
-    result = runner.invoke(command)
-    assert result.exit_code == 0 and "No macros" in result.stdout
-    result = runner.invoke(command, ["--json"])
-    assert result.exit_code == 0
-    assert json.loads(result.stdout) == []
 
 
 def test_pool_failure_lists_each_error_on_stderr():
@@ -124,7 +104,6 @@ def test_proxy_list_and_status_show_metadata_without_credentials(
 ) -> None:
 
     import mobilerun.cli.proxy as module
-    from mobilerun.clients.cloud.resources import proxies
 
     proxy = NS(
         id="proxy-1",
@@ -135,12 +114,8 @@ def test_proxy_list_and_status_show_metadata_without_credentials(
         password="secret",
         billing_mode="standalone_paid",
     )
-    monkeypatch.setattr(
-        proxies.Proxies,
-        "list",
-        AsyncMock(return_value=NS(items=[proxy], pagination=NS(has_next=False))),
-    )
-    monkeypatch.setattr(proxies.Proxies, "retrieve", AsyncMock(return_value=proxy))
+    use_run(monkeypatch, module, proxies=NS(connect=AsyncMock(return_value=proxy)))
+    monkeypatch.setattr(module, "list_proxies", AsyncMock(return_value=[proxy]))
     runner = CliRunner()
     human = runner.invoke(module.proxy, ["list"])
     assert (
@@ -158,7 +133,7 @@ def test_proxy_list_and_status_show_metadata_without_credentials(
 
 @pytest.fixture
 def fake_proxy_pages(monkeypatch):
-    from mobilerun.clients.cloud.transport import client as connection
+    import mobilerun.cli.proxy as module
 
     def item(id, **fields):
         return {
@@ -179,26 +154,28 @@ def fake_proxy_pages(monkeypatch):
         [item("included-proxy", billingMode="included")],
     ]
 
-    async def list_page(*, page, page_size):
-        return ProxyListResponse.model_validate(
-            {
-                "items": pages[page - 1],
-                "pagination": {
-                    "hasNext": page < 2,
-                    "hasPrev": page > 1,
-                    "page": page,
-                    "pages": 2,
-                    "pageSize": page_size,
-                    "total": sum(map(len, pages)),
-                },
-            }
-        )
+    async def list_page(*, page, page_size, **kwargs):
+        rows = [
+            NS(
+                id=row["id"],
+                name=row["name"],
+                country=row["country"],
+                status=row["status"],
+                type=row["type"],
+                billing_mode=row.get("billingMode"),
+            )
+            for row in pages[page - 1]
+        ]
+        return NS(items=rows, pagination=NS(has_next=page < len(pages)))
+
+    sdk = NS(connect=NS(proxies=NS(list=list_page)))
 
     @asynccontextmanager
-    async def client(*args, **kwargs):
-        yield NS(connect=NS(proxies=NS(list=list_page)))
+    async def owner():
+        async with AsyncMobilerun(client=sdk) as run:
+            yield run
 
-    monkeypatch.setattr(connection, "cloud_client", client)
+    monkeypatch.setattr(module, "AsyncMobilerun", owner)
     return pages
 
 
@@ -230,31 +207,6 @@ def test_proxy_list_included_keeps_paging_after_filtered_page(
     assert "never-print" not in result.output
 
 
-def test_proxy_menu_dispatches_included_list(monkeypatch, fake_proxy_pages):
-    from mobilerun.cli.app import cli
-
-    def select(message, choices):
-        assert message == "cli proxy: select a command"
-        assert [choice.label for choice in choices] == [
-            "bind",
-            "countries",
-            "create",
-            "included",
-            "list",
-            "release",
-            "status",
-            "Back",
-        ]
-        return "included"
-
-    monkeypatch.setattr(menu, "is_interactive", lambda: True)
-    monkeypatch.setattr(menu, "select_prompt", select)
-    result = CliRunner().invoke(cli, ["proxy"], prog_name="cli", catch_exceptions=False)
-    assert result.exit_code == 0, result.output
-    assert "included-proxy" in result.stdout
-    assert "paid-proxy" not in result.stdout and "unknown-proxy" not in result.stdout
-
-
 @pytest.mark.parametrize("as_json", [False, True])
 def test_proxy_list_included_empty(fake_proxy_pages, as_json):
     from mobilerun.cli.proxy import proxy
@@ -268,75 +220,6 @@ def test_proxy_list_included_empty(fake_proxy_pages, as_json):
     else:
         assert "No included proxies" in result.stdout
         assert "proxy create" not in result.stdout
-
-
-def test_number_and_mailbox_lists_show_metadata_and_json(monkeypatch):
-
-    import mobilerun.cli.mailbox as mailbox
-    import mobilerun.cli.phone_number as number
-
-    async def cloudphonenumber_rows():
-        for row in [
-            NS(id="n1", phone_number="+49123", country_code="DE", state="active")
-        ]:
-            yield row
-
-    monkeypatch.setattr(number.CloudPhoneNumber, "list", cloudphonenumber_rows)
-
-    async def cloudmailbox_rows():
-        for row in [NS(id="m1", address="person@example.test", status="active")]:
-            yield row
-
-    monkeypatch.setattr(mailbox.CloudMailbox, "list", cloudmailbox_rows)
-    for group, primary in [
-        (number.number, "+49123"),
-        (mailbox.mailbox, "person@example.test"),
-    ]:
-        human = CliRunner().invoke(group, ["list"])
-        assert (
-            human.exit_code == 0
-            and primary in human.stdout
-            and "active" in human.stdout
-        )
-        machine = CliRunner().invoke(group, ["list", "--json"])
-        assert json.loads(machine.stdout)[0]["id"]
-
-
-def test_doctor_result_starts_with_status_symbol(capsys):
-    from mobilerun.cli.doctor import _print_result
-    from mobilerun.diagnostics.results import CheckResult, Status
-
-    _print_result(CheckResult(name="ADB", status=Status.PASS, message="Ready"))
-    assert capsys.readouterr().out.startswith("✓ ADB: Ready")
-
-
-def test_auth_status_account_fields(monkeypatch):
-
-    module = importlib.import_module("mobilerun.cli.auth.status")
-    from mobilerun.models import WorkspaceInfo
-
-    monkeypatch.setattr(
-        module.Workspace,
-        "info",
-        AsyncMock(
-            return_value=WorkspaceInfo(
-                owner_id="owner", user_id="user-1", auth_method="session"
-            )
-        ),
-    )
-    monkeypatch.delenv("MOBILERUN_API_KEY", raising=False)
-    monkeypatch.setattr(LoginStore, "load", lambda self: {"access_token": "test"})
-    monkeypatch.setattr(
-        module.DeviceAuthorization,
-        "fetch_session",
-        AsyncMock(
-            return_value={"user": {"email": "person@example.test", "id": "user-1"}}
-        ),
-    )
-    result = CliRunner().invoke(module.whoami)
-    assert result.exit_code == 0
-    assert "Account: person@example.test" in result.stdout
-    assert "User ID: user-1" in result.stdout
 
 
 def test_spinner_only_uses_tty(monkeypatch):
@@ -363,38 +246,6 @@ def test_spinner_only_uses_tty(monkeypatch):
     assert calls == ["Working"]
 
 
-def test_uninstall_failure_result_is_not_reported_as_success(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from mobilerun.cli.devices import device
-    from mobilerun.cli.devices.base import selection
-
-    # The ADB route now translates its failure result to this typed core error.
-    driver = FakeDriver(
-        failures={
-            "uninstall_app": AppOperationError(
-                "App uninstall failed", reason="DELETE_FAILED_INTERNAL_ERROR"
-            )
-        }
-    )
-
-    @asynccontextmanager
-    async def owner(*, hitl_gate, **kwargs):
-        async with fake_device(driver=driver, hitl_gate=hitl_gate) as phone:
-            yield NS(connect=AsyncMock(return_value=phone))
-
-    monkeypatch.setattr(selection, "AsyncMobilerun", owner)
-
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", owner)
-    result = CliRunner().invoke(
-        device, ["app", "uninstall", "bad.package", "serial", "--android", "--yes"]
-    )
-    assert driver.calls == [("uninstall_app", ("bad.package",), {})]
-    assert result.exit_code == 1
-    assert "✓" not in result.stdout
-    assert "DELETE_FAILED_INTERNAL_ERROR" in result.stderr
-
-
 def test_no_color_disables_ansi_on_tty(monkeypatch):
     from io import StringIO
 
@@ -414,7 +265,9 @@ def test_no_color_disables_ansi_on_tty(monkeypatch):
     assert "\x1b[" not in output.getvalue()
 
 
-def test_device_list_uses_shared_renderer(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_device_list_uses_shared_renderer(
+    no_cloud_login, monkeypatch: pytest.MonkeyPatch
+) -> None:
     module = importlib.import_module("mobilerun.cli.devices.list")
 
     monkeypatch.setattr(
@@ -429,53 +282,44 @@ def test_device_list_uses_shared_renderer(monkeypatch: pytest.MonkeyPatch) -> No
         ),
     )
     monkeypatch.setattr(
-        AsyncMobilerun,
-        "list_devices",
+        module,
+        "discover_devices",
         AsyncMock(
             return_value=[
-                NS(
-                    info=lambda: DeviceDescriptor(
-                        "serial", "local-android-adb", "android"
-                    )
+                DeviceDescriptor(
+                    "serial", "local-android-adb", "android", state="device"
                 )
             ]
         ),
     )
-    monkeypatch.setattr(discovery.LoginStore, "resolve_api_key", lambda self: None)
     result = CliRunner().invoke(module.devices)
     assert result.exit_code == 0, result.output
     assert result.stdout == "Local devices · 1\n\nserial    device\n"
 
 
-def test_doctor_summary_uses_status_lines(capsys):
-    from mobilerun.cli.doctor import _print_summary
-    from mobilerun.diagnostics.results import CheckResult, Status
-
-    _print_summary([CheckResult("ADB", Status.WARN, "Unavailable")])
-    assert capsys.readouterr().out.splitlines() == ["! 1 warning", "! ADB: Unavailable"]
-
-
 def test_number_list_plain_and_json(monkeypatch):
     import mobilerun.cli.phone_number as module
 
-    async def cloudphonenumber_rows():
-        for row in [
-            NS(
-                id="abcdefgh-1234",
-                phone_number="+49123",
-                country_code="DE",
-                state="active",
-            ),
-            NS(
-                id="only-identifier",
-                phone_number=None,
-                country_code=None,
-                state="released",
-            ),
-        ]:
+    rows = [
+        NS(
+            id="abcdefgh-1234",
+            phone_number="+49123",
+            country_code="DE",
+            state="active",
+        ),
+        NS(
+            id="only-identifier",
+            phone_number=None,
+            country_code=None,
+            state="released",
+        ),
+    ]
+
+    async def list_numbers():
+        for row in rows:
             yield row
 
-    monkeypatch.setattr(module.CloudPhoneNumber, "list", cloudphonenumber_rows)
+    use_run(monkeypatch, module, phone_numbers=NS(list=list_numbers))
     runner = CliRunner()
     human = runner.invoke(module.number, ["list"], env={"NO_COLOR": "1"})
     assert human.exit_code == 0
@@ -489,218 +333,53 @@ def test_number_list_plain_and_json(monkeypatch):
     assert json.loads(machine.stdout)[0]["id"] == "abcdefgh-1234"
 
 
-def test_mailbox_empty_is_not_warning(monkeypatch):
+def test_mailbox_list_renders_data_and_empty_hint(monkeypatch):
     import mobilerun.cli.mailbox as module
 
-    async def cloudmailbox_rows():
-        for row in []:
-            yield row
-
-    monkeypatch.setattr(module.CloudMailbox, "list", cloudmailbox_rows)
-    result = CliRunner().invoke(module.mailbox, ["list"], env={"NO_COLOR": "1"})
+    listing = listing_mock([NS(id="m1", address="me@example.test", status="active")])
+    use_run(monkeypatch, module, mailboxes=NS(list=listing))
+    runner = CliRunner()
+    result = runner.invoke(module.mailbox, ["list"], env={"NO_COLOR": "1"})
+    assert (
+        result.exit_code == 0
+        and "me@example.test" in result.stdout
+        and "● active" in result.stdout
+    )
+    machine = runner.invoke(module.mailbox, ["list", "--json"])
+    assert machine.exit_code == 0 and json.loads(machine.stdout)[0]["id"] == "m1"
+    listing.return_value = []
+    result = runner.invoke(module.mailbox, ["list"], env={"NO_COLOR": "1"})
     assert result.stdout == "No mailboxes yet.\nCreate one: mobilerun mailbox create\n"
 
 
 def test_workspace_files_list_plain(monkeypatch):
+    from datetime import datetime, timezone
+
+    from mobilerun_core.models.files import WorkspaceFile
+
     import mobilerun.cli.workspace as module
 
-    monkeypatch.setattr(
-        module.Workspace,
-        "list_files",
-        AsyncMock(
-            return_value=[
-                NS(id="abcdefgh-1234", name="photo.png", size_bytes=42),
-            ]
+    use_run(
+        monkeypatch,
+        module,
+        workspace=NS(
+            list_files=AsyncMock(
+                return_value=[
+                    WorkspaceFile(
+                        "abcdefgh-1234",
+                        "photo.png",
+                        "image/png",
+                        42,
+                        datetime.now(timezone.utc),
+                    )
+                ]
+            )
         ),
     )
     result = CliRunner().invoke(
         module.workspace, ["files", "list"], env={"NO_COLOR": "1"}
     )
     assert result.stdout == "Files · 1\n\nphoto.png    42    abcdefgh-1234\n"
-
-
-@pytest.mark.parametrize(
-    "action,description",
-    [
-        ("delete file", "Delete file."),
-        ("release mailbox", "Release mailbox."),
-    ],
-    ids=["file-delete", "mailbox-release"],
-)
-def test_non_charge_confirmation_omits_billing(monkeypatch, action, description):
-    from mobilerun.cli.base.safety import confirm_action_async
-
-    monkeypatch.setattr(menu, "is_interactive", lambda: True)
-
-    @click.command()
-    def command():
-        asyncio.run(confirm_action_async(action, description, yes=True))
-
-    result = CliRunner().invoke(command)
+    result = CliRunner().invoke(module.workspace, ["files", "list", "--json"])
     assert result.exit_code == 0, result.output
-    assert result.stdout == description + "\n"
-
-
-def test_credentials_list_groups_by_app(monkeypatch):
-    import mobilerun.cli.credentials as module
-
-    records = [
-        {
-            "package": "com.example.app",
-            "name": "personal",
-            "fields": ["password", "username"],
-            "source": "1password",
-        },
-        {
-            "package": "com.example.app",
-            "name": "work",
-            "fields": ["username"],
-            "source": "vault",
-        },
-    ]
-    monkeypatch.setattr(
-        module, "_entries", lambda package=None, *, local: [] if local else records
-    )
-    result = CliRunner().invoke(module.credentials, ["list"], env={"NO_COLOR": "1"})
-    assert [line.rstrip() for line in result.stdout.splitlines()] == [
-        "Credentials · 2",
-        "",
-        "com.example.app",
-        "  personal    username, password    1password",
-        "  work        username              vault",
-    ]
-
-
-def test_skills_list_plain(monkeypatch):
-
-    from mobilerun.skills.bundle import Skill
-
-    module = importlib.import_module("mobilerun.skills.cli.list")
-    monkeypatch.setattr(module, "get_settings", lambda: NS(MOBILERUN_AGENTS={}))
-    monkeypatch.setattr(
-        module,
-        "list_skills",
-        lambda: [Skill(name="sample", description="Description.", path=Path("sample"))],
-    )
-    result = CliRunner().invoke(module.list_command, env={"NO_COLOR": "1"})
-    assert result.stdout == "Skills · 1\n\nsample    Description.\n"
-
-
-def test_mailbox_status_uses_status_dot_and_preserves_json(monkeypatch):
-    import mobilerun.cli.mailbox as module
-
-    monkeypatch.setattr(
-        module.CloudMailbox,
-        "get",
-        AsyncMock(
-            return_value=NS(id="mail-1", status="stopped", address="me@example.com")
-        ),
-    )
-    runner = CliRunner()
-    result = runner.invoke(module.mailbox, ["status", "mail-1"], env={"NO_COLOR": "1"})
-    assert result.stdout == "me@example.com    ○ stopped    mail-1\n"
-    assert (
-        json.loads(
-            runner.invoke(module.mailbox, ["status", "mail-1", "--json"]).stdout
-        )["id"]
-        == "mail-1"
-    )
-
-
-def test_proxy_status_is_a_status_not_a_success(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import mobilerun.cli.proxy as module
-    from mobilerun.clients.cloud.resources import proxies
-
-    monkeypatch.setattr(
-        proxies.Proxies,
-        "retrieve",
-        AsyncMock(
-            return_value=NS(
-                id="proxy-1",
-                name="Proxy 1",
-                status="active",
-                country="DE",
-                type="mobile",
-                billing_mode=None,
-            )
-        ),
-    )
-    result = CliRunner().invoke(
-        module.proxy, ["status", "proxy-1"], env={"NO_COLOR": "1"}
-    )
-    assert result.stdout == "proxy-1    DE    ● active    mobile\n"
-
-
-def test_task_status_dot_and_relative_timestamp_preserve_json(monkeypatch):
-    pytest.importorskip("mobilerun_agents", reason="requires mobilerun-agents add-on")
-
-    module = importlib.import_module("mobilerun_agents.cli.agent.task")
-    timestamp = (datetime.now(timezone.utc) - timedelta(minutes=3)).isoformat()
-    data = {"status": "running", "created_at": timestamp, "steps": 2}
-
-    @asynccontextmanager
-    async def fake_client():
-        yield object()
-
-    monkeypatch.setattr(module, "_client", fake_client)
-    monkeypatch.setattr(
-        module.tasks,
-        "status",
-        AsyncMock(return_value=NS(model_dump=lambda **kwargs: data)),
-    )
-    runner = CliRunner()
-    result = runner.invoke(module.task, ["status", "task-1"], env={"NO_COLOR": "1"})
-    assert result.exit_code == 0, result.output
-    assert "Status: ● running" in result.stdout
-    assert "Created at: 3 min ago" in result.stdout
-    assert (
-        json.loads(runner.invoke(module.task, ["status", "task-1", "--json"]).stdout)[
-            "created_at"
-        ]
-        == timestamp
-    )
-
-
-def test_included_resources_are_labelled_and_json_unchanged(monkeypatch):
-    import mobilerun.cli.mailbox as mailbox
-    import mobilerun.cli.phone_number as number
-
-    monkeypatch.setattr(
-        number.CloudPhoneNumber, "included_available", AsyncMock(return_value=2)
-    )
-    monkeypatch.setattr(
-        mailbox.CloudMailbox, "included_available", AsyncMock(return_value=3)
-    )
-    runner = CliRunner()
-    assert (
-        runner.invoke(number.number, ["included", "--country", "US"]).stdout
-        == "Included numbers (US): 2 remaining\n"
-    )
-    assert json.loads(
-        runner.invoke(number.number, ["included", "--country", "US", "--json"]).stdout
-    ) == {"country": "US", "remaining": 2}
-    assert (
-        runner.invoke(mailbox.mailbox, ["included"]).stdout
-        == "Included mailboxes: 3 remaining\n"
-    )
-    assert json.loads(
-        runner.invoke(mailbox.mailbox, ["included", "--json"]).stdout
-    ) == {"remaining": 3}
-
-
-def test_workspace_delete_acknowledges_and_preserves_json(monkeypatch):
-    import mobilerun.cli.workspace as module
-
-    monkeypatch.setattr(module.Workspace, "delete_file", AsyncMock())
-    runner = CliRunner()
-    result = runner.invoke(
-        module.workspace, ["files", "rm", "file-1", "--yes"], env={"NO_COLOR": "1"}
-    )
-    assert result.stdout == "✓ Workspace file file-1: deleted\n"
-    assert json.loads(
-        runner.invoke(
-            module.workspace, ["files", "rm", "file-1", "--yes", "--json"]
-        ).stdout
-    ) == [{"id": "file-1", "status": "deleted"}]
+    assert json.loads(result.stdout)[0]["id"] == "abcdefgh-1234"

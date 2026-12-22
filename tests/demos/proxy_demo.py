@@ -1,165 +1,96 @@
-"""Switch an existing cloud phone to another proxy, without creating a phone.
+"""Temporarily apply a Connect proxy to an existing cloud phone.
 
-Run with ``python -m tests.demos.proxy_demo``. Selecting an existing proxy is
-free. If ``--country`` needs to buy capacity, the switch is temporary: restore
-the original proxy before releasing the new one.
+Run: python -m tests.demos.proxy_demo
+Needs: Mobilerun login and a borrowed cloud phone.
+Cost: PLAN = "rent" may incur charges. Included capacity is not rented.
+Restores the previous proxy; never terminates the borrowed phone.
+Billing helpers are async, so this example uses AsyncMobilerun.
 """
 
-import argparse
 import asyncio
-import sys
-from pathlib import Path
 
-if __package__ in (None, ""):
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
+from mobilerun_core import AsyncMobilerun
 
-from mobilerun_core import (
-    AsyncDevice,
-    ConnectProxyRef,
-    HitlDenied,
-    ProxyOperationError,
-)  # noqa: E402
+from mobilerun.clients.cloud.billing.checkout import checkout
+from mobilerun.clients.cloud.billing.proxies import list_proxies
 
-from mobilerun.cli.devices.base.selection import open_client  # noqa: E402
-from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
-from mobilerun.core.proxy import CloudFixedProxy
-from tests.support.demo_cli import add_mode, choose_cloud, run_live  # noqa: E402
+# --- Change these ---
+CONFIRM_CHARGES = False
+CONFIRM_DEVICE_CHANGE = False
+PHONE_ID = "replace-with-cloud-phone-id"
+COUNTRY = "de"
+PLAN = "included"  # "included" or "rent"
+PROXY_TYPE = "residential"  # residential, dedicated_residential, or mobile
 
 
-def arguments(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
-    add_mode(parser)
-    target = parser.add_mutually_exclusive_group()
-    target.add_argument("--name", help="Existing phone name")
-    target.add_argument("--cloud-device", help="Existing cloud device ID")
-    selection = parser.add_mutually_exclusive_group()
-    selection.add_argument("--proxy-id", help="Existing active Connect proxy ID")
-    selection.add_argument("--country", help="Country code; may incur charges")
-    parser.add_argument(
-        "--yes",
-        action="store_true",
-        help="Approve proxy changes and any country proxy charges",
-    )
-    return parser.parse_args(argv)
+async def main() -> None:
+    # 1. Validate choices before contacting a service.
+    if PLAN not in ("included", "rent"):
+        raise ValueError("PLAN must be included or rent")
+    if PROXY_TYPE not in ("residential", "dedicated_residential", "mobile"):
+        raise ValueError("Invalid proxy type")
+    if PLAN == "included" and PROXY_TYPE != "residential":
+        raise ValueError("Included capacity requires residential proxy type")
+    if PLAN == "rent" and not CONFIRM_CHARGES:
+        print("Renting a proxy may incur charges; set CONFIRM_CHARGES = True.")
+        return
+    if not CONFIRM_DEVICE_CHANGE:
+        print("Changing a phone's proxy requires CONFIRM_DEVICE_CHANGE = True.")
+        return
 
-
-async def main(argv: list[str] | None = None) -> int:
-    args = arguments(argv)
-    if not args.live:
-        print("Offline preview: switch a borrowed phone to another Connect proxy.")
-        return 0
-    if args.country and not args.yes:
+    async with AsyncMobilerun() as run:
+        # 2. List account proxies and inspect the borrowed phone's current route.
+        proxies = [item async for item in run.proxies.list()]
+        print(f"Account proxies: {len(proxies)}")
+        phone = await run.devices.connect(PHONE_ID, cloud=True)
         try:
-            answer = input("This may incur charges. Continue? [y/N] ")
-        except EOFError:
-            answer = ""
-        if answer.strip().lower() not in ("y", "yes"):
-            print("Cancelled; no proxy was changed.", file=sys.stderr)
-            return 1
-
-    async with open_client(
-        cloud=True, hitl_gate=cli_hitl_gate(yes=args.yes or bool(args.country))
-    ) as run:
-        if args.name:
-            phones = await run.list_cloud_devices()
-            matches = [item for item in phones if item.name == args.name]
-            if len(matches) != 1:
-                names = ", ".join(str(item.name) for item in phones) or "(none)"
-                print(
-                    f"Phone {args.name!r} not found or not unique. Available: {names}",
-                    file=sys.stderr,
+            status = await phone.proxy_status()
+            if status.connected and not status.reference:
+                raise ValueError(
+                    "Cannot restore an unidentified proxy; refusing to switch"
                 )
-                return 1
-            identifier = matches[0].device_id
-        else:
-            identifier = await choose_cloud(run, args.cloud_device)
-        phone = await run.connect(identifier, backend="cloud")
-        args.name = args.name or "Selected phone"
-        try:
-            return await switch_proxy(phone, args)
-        except (HitlDenied, ProxyOperationError) as exc:
-            print(f"Proxy switch failed: {exc}", file=sys.stderr)
-            return 1
-
-
-async def switch_proxy(phone: AsyncDevice, args: argparse.Namespace) -> int:
-    status = await phone.proxy_status()
-    old = status.reference or "unknown"
-    print(
-        f"{args.name}: current proxy {old} ({'connected' if status.connected else 'disconnected'})"
-    )
-    items = [item async for item in CloudFixedProxy.list()]
-    for item in items:
-        print(f"  {item.ref.id}: {item.name} ({item.country}, {item.status})")
-    if status.connected and status.reference is None:
-        print("Cannot identify the current proxy; refusing to switch.", file=sys.stderr)
-        return 1
-    options = [
-        item
-        for item in items
-        if item.status == "active" and item.ref.id != status.reference
-    ]
-    if args.country:
-        options = [
-            item
-            for item in options
-            if item.country.lower() == args.country.lower()
-            and item.type == "residential"
-        ]
-    chosen = next(
-        (item for item in options if not args.proxy_id or item.ref.id == args.proxy_id),
-        None,
-    )
-    if chosen is not None:
-        proxy = CloudFixedProxy(chosen.ref, device=phone)
-        await proxy.apply(replace=True)
-        new_status = await proxy.status()
-        print(
-            f"{args.name}: proxy {old} → {chosen.ref.id} ({chosen.country}, "
-            f"{'connected' if new_status.connected else 'disconnected'})"
-        )
-        return 0
-    if not args.country:
-        print(
-            "No active alternative proxy available for that selection.", file=sys.stderr
-        )
-        return 1
-    if status.reference is None or not any(
-        item.ref.id == status.reference and item.status == "active" for item in items
-    ):
-        print(
-            "Cannot restore the previous proxy after a purchase; refusing to buy.",
-            file=sys.stderr,
-        )
-        return 1
-
-    previous = CloudFixedProxy(ConnectProxyRef(status.reference), device=phone)
-    purchased = await CloudFixedProxy.create(args.country, device=phone)
-    try:
-        await purchased.apply(replace=True)
-        print(
-            f"{args.name}: temporarily switched {old} → {purchased.id} ({args.country})."
-        )
-    finally:
-        try:
-            current = await phone.proxy_status()
-            if current.reference == purchased.id:
-                await previous.apply(replace=True)
-                print(f"Restored proxy {old}.")
-            elif current.reference is None:
-                raise ProxyOperationError(
-                    "Cannot confirm that the purchased proxy is detached"
-                )
-            await CloudFixedProxy(purchased.id).release()
-            print(f"Released proxy {purchased.id}.")
-        except (Exception, asyncio.CancelledError):
-            print(
-                f"Check phone routing and release purchased proxy {purchased.id} if unused.",
-                file=sys.stderr,
+            previous = (
+                await run.proxies.connect(status.reference)
+                if status.reference
+                else None
             )
-            raise
-    return 0
+            # 3. Borrow included capacity or rent a new proxy through billing.
+            if PLAN == "included":
+                included = await list_proxies(
+                    run, country=COUNTRY, proxy_type="residential", included=True
+                )
+                chosen = next(
+                    (item for item in included if item.status == "active"), None
+                )
+                if chosen is None:
+                    raise ValueError(
+                        "No active included residential proxy in this country"
+                    )
+                proxy = await run.proxies.connect(chosen.id)
+            else:
+                proxy = await checkout(
+                    run, run.proxies.create(country=COUNTRY, type=PROXY_TYPE)
+                )
+            try:
+                # 4. Apply the proxy and restore the old route even on failure.
+                try:
+                    await phone.set_proxy(proxy, replace=True)
+                    print("Applied proxy")
+                finally:
+                    if previous is None:
+                        await phone.clear_proxy()
+                    else:
+                        await phone.set_proxy(previous, replace=True)
+                    print("Restored previous proxy")
+            finally:
+                try:
+                    if PLAN == "rent":
+                        print(f"Rented proxy retained: {proxy.id}")
+                finally:
+                    await proxy.aclose()
+        finally:
+            # 5. Disconnect without terminating the borrowed phone.
+            await phone.aclose()
 
 
-if __name__ == "__main__":
-    sys.exit(run_live(main()))
+asyncio.run(main())

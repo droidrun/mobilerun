@@ -3,30 +3,29 @@
 from __future__ import annotations
 
 import asyncio
-import re
 from collections.abc import Sequence
 
-from mobilerun_core import AsyncDevice, Observation, Secret
+from mobilerun_core import AsyncDevice, Observation, Resource, Secret
 from pydantic import JsonValue
 
-from mobilerun.config.settings import get_settings
-from mobilerun.core.credentials.base import CredentialProvider
-from mobilerun.core.extensions import Extension
+from mobilerun.config.settings import IOS_CLOCK, IOS_SPRINGBOARD, get_settings
 from mobilerun.models.screen import ModelGeometry, ProjectedElement, ScreenView
-from mobilerun.utils.images import fit_dimensions_to_max_side
-from mobilerun.utils.prompts import load_prompt_text
+from mobilerun.models.screen.options import ScreenOptions
+from mobilerun.models.screen.snapshot import ScreenSnapshot
+from mobilerun.storage.prompts import load_prompt_text
+from mobilerun.utils.images import (
+    fit_dimensions_to_max_side,
+    resize_image_to_dimensions_with_grid,
+)
 from mobilerun.utils.screen.fingerprint import observation_fingerprint
 from mobilerun.utils.screen.labels import element_label
-from mobilerun.utils.screen.masking import is_password_field, mask_observation
+from mobilerun.utils.screen.masking import is_password_field
 
 from .filters import filter_elements, legacy_elements
 from .formatter import format_screen, format_screenshot_only
-from .options import ScreenOptions
-from .snapshot import ScreenSnapshot
+from .masker import ScreenMasker
 
 _NORMALIZED_NOTE = load_prompt_text("state/normalized_state_note.md")
-_IOS_SPRINGBOARD = "com.apple.springboard"
-_IOS_CLOCK = re.compile(r"\d{1,2}:\d{2}")
 
 
 class ScreenProvider:
@@ -42,16 +41,12 @@ class ScreenProvider:
         device: AsyncDevice,
         *,
         options: ScreenOptions | None = None,
-        extensions: Sequence[Extension] = (),
+        resources: Sequence[Resource] = (),
         mask: bool = False,
     ) -> None:
         self._device = device
         self._mask = mask
-        self._credentials = tuple(
-            extension
-            for extension in extensions
-            if isinstance(extension, CredentialProvider)
-        )
+        self._masker = ScreenMasker(resources)
         self._options = options if options is not None else ScreenOptions()
         self._current: ScreenSnapshot | None = None
 
@@ -65,14 +60,10 @@ class ScreenProvider:
         if screenshot is None:
             screenshot = not self._device.state_provider.tree_supported
         native_observation = await self._device.observe(screenshot=screenshot)
-        secrets = tuple(
-            secret for provider in self._credentials for secret in provider.secrets()
-        )
+        secrets = await self._masker.resolve(warn=self._mask)
         observation = native_observation
         if self._mask:
-            observation = await asyncio.to_thread(
-                mask_observation, native_observation, secrets
-            )
+            observation = await self._masker.mask(native_observation, secrets)
         state = await asyncio.to_thread(
             self._project, observation, native_observation, secrets
         )
@@ -149,11 +140,11 @@ class ScreenProvider:
             current_app, package_name = phone.current_app, phone.package_name
             if self._device.info().platform == "ios":
                 raw_tree = (native_observation.raw_state or {}).get("raw_a11y_tree")
-                if package_name == _IOS_SPRINGBOARD or (
+                if package_name == IOS_SPRINGBOARD or (
                     isinstance(raw_tree, str) and "Home screen icons" in raw_tree
                 ):
-                    package_name = _IOS_SPRINGBOARD
-                    if not current_app or _IOS_CLOCK.fullmatch(current_app):
+                    package_name = IOS_SPRINGBOARD
+                    if not current_app or IOS_CLOCK.fullmatch(current_app):
                         current_app = "Home Screen"
             phone_state = {
                 key: value
@@ -188,10 +179,26 @@ class ScreenProvider:
                     f"\n\nAll coordinates in this device state are in the {width}x{height} "
                     "screenshot shown to you, which carries a labeled coordinate grid."
                 )
+
+        def render(
+            pixels: bytes, size: tuple[int, int] | None, use_normalized: bool | None
+        ) -> bytes | None:
+            size = size or model_size
+            if size is None:
+                return None
+            if use_normalized is None:
+                use_normalized = normalized
+            return resize_image_to_dimensions_with_grid(
+                pixels,
+                *size,
+                divisions=0 if use_normalized or input_size is None else 10,
+            )
+
         return ScreenSnapshot(
             at=observation.timestamp,
             ui=ui.model_copy(update={"formatted_text": formatted}),
             _pixels=image,
+            _render=render,
             _targets=tuple(native_targets[node.node_id] for node in targets),
             _first_index=first_index,
             _fingerprint=observation_fingerprint(native_observation, secrets=secrets),

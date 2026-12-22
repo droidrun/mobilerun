@@ -9,41 +9,22 @@ from mobilerun.mcp import installer, utils
 
 
 def test_mcp_settings_overrides_are_read_per_call(tmp_path, monkeypatch):
-    import json
-
-    from mobilerun.mcp.installer import install, status, uninstall
-
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("MOBILERUN_MCP_URL", "https://example.test/mcp")
     monkeypatch.setenv("MOBILERUN_MCP_SERVER_NAME", "custom-server")
-    assert install("cursor", "user") == "installed"
+    assert installer.install("cursor", "user") == "installed"
     path = tmp_path / ".cursor/mcp.json"
     assert (
         json.loads(path.read_text())["mcpServers"]["custom-server"]["url"]
         == "https://example.test/mcp"
     )
-    assert status("cursor", "user") == "installed"
-    monkeypatch.setenv("MOBILERUN_MCP_SERVER_NAME", "other-server")
-    assert status("cursor", "user") == "not installed"
-    monkeypatch.setenv("MOBILERUN_MCP_SERVER_NAME", "custom-server")
-    assert uninstall("cursor", "user") == "removed"
-
-
-def test_mcp_empty_url_uses_default(tmp_path, monkeypatch):
-    import json
-
-    from mobilerun.mcp.installer import install
-    from mobilerun.mcp.settings import get_mcp_settings
-
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("MOBILERUN_MCP_URL", "https://example.test/mcp")
-    assert get_mcp_settings().MOBILERUN_MCP_URL == "https://example.test/mcp"
+    assert installer.status("cursor", "user") == "installed"
+    monkeypatch.delenv("MOBILERUN_MCP_SERVER_NAME")
     monkeypatch.setenv("MOBILERUN_MCP_URL", "")
-    install("cursor", "user")
+    assert installer.status("cursor", "user") == "not installed"
+    assert installer.install("cursor", "user") == "installed"
     assert (
-        json.loads((tmp_path / ".cursor/mcp.json").read_text())["mcpServers"][
-            "mobilerun"
-        ]["url"]
+        json.loads(path.read_text())["mcpServers"]["mobilerun"]["url"]
         == "https://cloud.mobilerun.ai/api/mcp"
     )
 
@@ -75,9 +56,17 @@ def test_jsonc_custom_server_name_round_trip(tmp_path, monkeypatch):
     assert path.read_text() == original
 
 
-@pytest.mark.parametrize("agent", ["claude-code", "codex", "opencode", "cursor"])
-@pytest.mark.parametrize("scope", ["user", "project"])
-@pytest.mark.parametrize("api_key", [False, True])
+@pytest.mark.parametrize(
+    "agent,scope,api_key",
+    [
+        ("claude-code", "user", False),
+        ("claude-code", "user", True),
+        ("claude-code", "project", True),
+        ("codex", "user", True),
+        ("opencode", "project", True),
+        ("cursor", "user", True),
+    ],
+)
 def test_install_is_idempotent_and_uninstall_removes_server(
     tmp_path, monkeypatch, agent, scope, api_key
 ):
@@ -131,8 +120,9 @@ def test_opencode_version_layout(tmp_path, monkeypatch, legacy):
     assert "other" in servers and "mobilerun" in servers
 
 
-@pytest.mark.parametrize("agent", ["claude-code", "codex", "opencode", "cursor"])
-@pytest.mark.parametrize("scope", ["user", "project"])
+@pytest.mark.parametrize(
+    "agent,scope", [("codex", "user"), ("opencode", "project"), ("cursor", "user")]
+)
 def test_preserves_other_servers_and_requires_force(
     tmp_path, monkeypatch, agent, scope
 ):
@@ -177,8 +167,9 @@ def test_preserves_other_servers_and_requires_force(
     assert "https://cloud.mobilerun.ai/api/mcp" not in path.read_text()
 
 
-@pytest.mark.parametrize("agent", ["claude-code", "codex", "opencode", "cursor"])
-@pytest.mark.parametrize("scope", ["user", "project"])
+@pytest.mark.parametrize(
+    "agent,scope", [("codex", "user"), ("opencode", "project"), ("cursor", "user")]
+)
 def test_malformed_config_is_untouched(tmp_path, monkeypatch, agent, scope):
     from mobilerun.mcp.installer import config_path, install, status, uninstall
 

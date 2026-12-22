@@ -2,12 +2,14 @@
 
 import asyncio
 
-from mobilerun_core import DiagnosticResult, LocalDevices, PortalError, PortalRelease
+from mobilerun_core import DiagnosticResult, PortalError, PortalRelease
+from mobilerun_core.local import LocalSetup
 
+from mobilerun.clients.github import get_latest_sdk_version
 from mobilerun.config.loader import ConfigLoader
-from mobilerun.diagnostics.results import CheckResult, Status
-from mobilerun.diagnostics.versions import get_latest_sdk_version, parse_version_tuple
+from mobilerun.diagnostics.versions import parse_version_tuple
 from mobilerun.errors.config import OutdatedConfigError
+from mobilerun.models.diagnostics import CheckResult, Status
 from mobilerun.version import __version__
 
 
@@ -62,7 +64,7 @@ async def check_config() -> CheckResult:
 
 
 async def portal_version_result(
-    local: LocalDevices, result: DiagnosticResult
+    local: LocalSetup, result: DiagnosticResult
 ) -> tuple[CheckResult, bool]:
     """Render compatibility and return whether a known older install needs repair."""
     name = result.check
@@ -86,8 +88,11 @@ async def portal_version_result(
             False,
         )
 
-    pinned = isinstance(expected, str) and bool(result.facts.get("mapping_fetched"))
-    older = pinned and PortalRelease(expected, None).update_available(installed) is True
+    older = (
+        isinstance(expected, str)
+        and bool(result.facts.get("mapping_fetched"))
+        and PortalRelease(expected, None).update_available(installed) is True
+    )
     hints = [f"expected {expected}"] if older else []
     try:
         release = await local.latest_portal_release()
@@ -173,7 +178,12 @@ def device_result(result: DiagnosticResult, serial: str | None) -> CheckResult:
             message = "could not configure or reach TCP"
     elif name.startswith("State ("):
         method = "tcp" if name == "State (tcp)" else "content_provider"
-        missing = facts.get("missing_keys", ())
+        keys = facts.get("missing_keys")
+        missing = (
+            [key for key in keys if isinstance(key, str)]
+            if isinstance(keys, (list, tuple))
+            else []
+        )
         if passed:
             message = f"a11y_tree, phone_state, device_context (via {method})"
         elif missing:
@@ -181,8 +191,11 @@ def device_result(result: DiagnosticResult, serial: str | None) -> CheckResult:
         else:
             message = "invalid response"
     elif name.startswith("Screenshot ("):
-        size = facts.get("bytes", 0)
-        message = f"ok ({size / 1024:.0f} KB)" if passed else "capture failed"
+        size = facts.get("bytes")
+        if passed:
+            message = f"ok ({size / 1024:.0f} KB)" if type(size) is int else "ok"
+        else:
+            message = "capture failed"
     elif name == "Keyboard":
         message = (
             "available"

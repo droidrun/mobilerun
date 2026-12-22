@@ -4,12 +4,12 @@ import asyncio
 import json
 import os
 import stat
-from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from mobilerun_core.errors import CloudCredentialsRequired
 from mobilerun_sdk import APIConnectionError, APIStatusError
 from pydantic import SecretStr
 
@@ -18,13 +18,7 @@ from mobilerun.clients.cloud.transport import client
 from mobilerun.clients.cloud.transport import device_flow as deviceauth
 from mobilerun.clients.cloud.transport.device_flow import DeviceAuthorization
 from mobilerun.clients.local.login_store import LoginStore
-from mobilerun.core.operator.cloud import CloudAgentOperator
-from mobilerun.errors.cloud import (
-    CloudAuthenticationError,
-    CloudConnectionError,
-    CloudPermissionDenied,
-    CloudServiceUnavailable,
-)
+from mobilerun.models.auth import CodeResponse
 
 
 def fake_client(monkeypatch, error=None):
@@ -47,38 +41,24 @@ def test_valid_key_uses_sdk(monkeypatch):
     assert endpoint.await_args.kwargs["page_size"] == 1
 
 
-def test_missing_credentials_hint_identifies_extension_client():
-    from mobilerun.errors.cloud import CloudAuthRequired
-
-    message = str(CloudAuthRequired(code="credentials_required"))
-    assert "pass api_key= (cloud extensions: client=)" in message
-
-
 @pytest.mark.parametrize(
-    "status,expected",
-    [
-        (401, CloudAuthenticationError),
-        (403, CloudPermissionDenied),
-        (500, CloudServiceUnavailable),
-    ],
+    "status", [401, None], ids=["http-rejection", "connection-failure"]
 )
-def test_http_errors(monkeypatch, status, expected):
-    response = httpx.Response(
-        status, request=httpx.Request("GET", "https://cloud.example/devices")
+def test_key_validation_preserves_sdk_errors(monkeypatch, status):
+    request = httpx.Request("GET", "https://cloud.example/devices")
+    error = (
+        APIConnectionError(request=request)
+        if status is None
+        else APIStatusError(
+            "private response",
+            response=httpx.Response(status, request=request),
+            body=None,
+        )
     )
-    error = APIStatusError("private response", response=response, body=None)
     fake_client(monkeypatch, error)
-    with pytest.raises(expected, match=f"HTTP {status}") as raised:
+    with pytest.raises(type(error)) as raised:
         asyncio.run(ApiKeys(api_key="key").validate())
-    assert raised.value.__cause__ is None and raised.value.__context__ is None
-    assert "private response" not in str(raised.value)
-
-
-def test_network_error(monkeypatch):
-    error = APIConnectionError(request=httpx.Request("GET", "https://example.com"))
-    fake_client(monkeypatch, error)
-    with pytest.raises(CloudConnectionError):
-        asyncio.run(ApiKeys(api_key="key").validate())
+    assert raised.value is error
 
 
 def test_device_code_request_does_not_leak_auth_transport_details(monkeypatch, caplog):
@@ -92,12 +72,11 @@ def test_device_code_request_does_not_leak_auth_transport_details(monkeypatch, c
     fake = httpx.AsyncClient(transport=httpx.MockTransport(respond))
     monkeypatch.setattr(deviceauth.httpx, "AsyncClient", lambda: fake)
     caplog.set_level("DEBUG", logger="httpx")
-    with pytest.raises(CloudPermissionDenied) as raised:
+    with pytest.raises(httpx.HTTPStatusError) as raised:
         asyncio.run(
             DeviceAuthorization(f"https://{secret}.test").request_code("client")
         )
-    assert raised.value.__cause__ is None and raised.value.__context__ is None
-    assert secret not in str(raised.value) and secret not in caplog.text
+    assert raised.value.response.status_code == 403
     assert fake.is_closed
 
 
@@ -115,54 +94,22 @@ def _mode(path):
     return stat.S_IMODE(path.stat().st_mode)
 
 
-def test_save_token_writes_private_file_and_repairs_directory_permissions(
-    monkeypatch, tmp_path
-):
+@pytest.mark.parametrize("existing", [False, True], ids=["create", "replace"])
+def test_save_token_is_private(tmp_path, existing):
     credential_dir = tmp_path / "credentials"
     credential_dir.mkdir(mode=0o755)
     credential_file = credential_dir / "mobilerun-cloud.json"
-    monkeypatch.setattr(
-        LoginStore, "from_settings", lambda: LoginStore(credential_file)
-    )
-
-    path = LoginStore.from_settings().save(
-        {
-            "access_token": "secret-token",
-            "auth_url": "https://cloud.mobilerun.ai/api/auth",
-        }
-    )
+    if existing:
+        credential_file.write_text("old")
+        credential_file.chmod(0o644)
+    payload = {"access_token": "secret-token", "auth_url": "https://auth.example"}
+    path = LoginStore(credential_file).save(payload)
 
     assert path == credential_file
-    assert json.loads(path.read_text()) == {
-        "access_token": "secret-token",
-        "auth_url": "https://cloud.mobilerun.ai/api/auth",
-    }
+    assert json.loads(path.read_text()) == payload
     if os.name != "nt":
         assert _mode(credential_dir) == 0o700
         assert _mode(path) == 0o600
-
-
-def test_save_token_overwrites_existing_token_privately(monkeypatch, tmp_path):
-    credential_dir = tmp_path / "credentials"
-    credential_dir.mkdir()
-    credential_file = credential_dir / "mobilerun-cloud.json"
-    credential_file.write_text("old")
-    if os.name != "nt":
-        os.chmod(credential_file, 0o644)
-    monkeypatch.setattr(
-        LoginStore, "from_settings", lambda: LoginStore(credential_file)
-    )
-
-    LoginStore.from_settings().save(
-        {"access_token": "new-token", "auth_url": "https://auth.example"}
-    )
-
-    assert json.loads(credential_file.read_text()) == {
-        "access_token": "new-token",
-        "auth_url": "https://auth.example",
-    }
-    if os.name != "nt":
-        assert _mode(credential_file) == 0o600
 
 
 def test_clear_credentials_removes_file_and_is_idempotent(monkeypatch, tmp_path):
@@ -179,7 +126,7 @@ def test_clear_credentials_removes_file_and_is_idempotent(monkeypatch, tmp_path)
 
 
 def _device_code(*, expires_in=60):
-    return deviceauth.CodeResponse(
+    return CodeResponse(
         device_code="device-code",
         user_code="USER",
         verification_uri="https://example.test",
@@ -230,16 +177,9 @@ def test_auth_transport_error_uses_operation_label(monkeypatch, method, args):
     _mock_auth_http(monkeypatch, fail)
     monkeypatch.setattr(deviceauth.asyncio, "sleep", AsyncMock())
     auth = DeviceAuthorization("https://auth.example")
-    with pytest.raises(CloudConnectionError) as raised:
+    with pytest.raises(httpx.ConnectError) as raised:
         asyncio.run(getattr(auth, method)(*args))
-    assert (
-        raised.value.operation
-        == {
-            "request_code": "Request device code",
-            "poll_token": "Exchange device code",
-            "fetch_session": "Retrieve authentication session",
-        }[method]
-    )
+    assert str(raised.value) == "offline"
 
 
 @pytest.mark.parametrize(
@@ -287,8 +227,35 @@ def test_poll_token_raises_on_expiration_or_denial(monkeypatch, reason, expected
 
 
 def _client_options(monkeypatch, *, api_key=None):
-    monkeypatch.setattr(client, "_GuardedCloudClient", lambda **options: options)
-    return client.cloud_client(api_key)
+    from mobilerun_core.config.settings import get_settings as core_settings
+
+    core_settings.cache_clear()
+    sdk = client.cloud_client(api_key)
+    try:
+        return {"api_key": sdk.api_key, "base_url": str(sdk.base_url).rstrip("/")}
+    finally:
+        asyncio.run(sdk.close())
+        core_settings.cache_clear()
+
+
+def test_cloud_client_uses_core_environment_and_saved_base_url(monkeypatch, tmp_path):
+    from mobilerun_core.config.settings import get_settings as core_settings
+
+    monkeypatch.delenv("MOBILERUN_API_KEY", raising=False)
+    monkeypatch.delenv("MOBILERUN_BASE_URL", raising=False)
+    monkeypatch.delenv("MOBILERUN_API_BASE_URL", raising=False)
+    monkeypatch.delenv("MOBILERUN_CLOUD_BASE_URL", raising=False)
+    monkeypatch.setenv("MOBILERUN_CLOUD_API_KEY", "cloud-key")
+    monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path))
+    LoginStore.from_settings().save({"base_url": "https://saved.example/v1"})
+    core_settings.cache_clear()
+    try:
+        sdk = client.cloud_client()
+        assert sdk.api_key == "cloud-key"
+        assert str(sdk.base_url).rstrip("/") == "https://saved.example/v1"
+        asyncio.run(sdk.close())
+    finally:
+        core_settings.cache_clear()
 
 
 @pytest.mark.parametrize(
@@ -318,15 +285,31 @@ def test_saved_login_key_variants(monkeypatch, tmp_path, field):
 
 
 def test_missing_credentials_raises_safe_auth_error(monkeypatch, tmp_path):
-    from mobilerun.errors import CloudAuthRequired
+    from mobilerun_core.config.settings import get_settings as core_settings
 
     monkeypatch.delenv("MOBILERUN_API_KEY", raising=False)
+    monkeypatch.delenv("MOBILERUN_CLOUD_API_KEY", raising=False)
     monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path))
 
-    with pytest.raises(CloudAuthRequired) as error:
-        client.cloud_client()
+    core_settings.cache_clear()
+    try:
+        with pytest.raises(CloudCredentialsRequired) as error:
+            client.cloud_client()
+    finally:
+        core_settings.cache_clear()
     assert "mobilerun account login" in str(error.value)
     assert "secret" not in str(error.value)
+
+
+def test_cloud_client_does_not_mask_unrelated_runtime_errors(monkeypatch):
+    class BrokenRun:
+        @property
+        def client(self):
+            raise RuntimeError("unexpected failure")
+
+    monkeypatch.setattr(client, "core_session", lambda **kwargs: BrokenRun())
+    with pytest.raises(RuntimeError, match="unexpected failure"):
+        client.cloud_client()
 
 
 def test_default_base_url_comes_from_settings(monkeypatch):
@@ -340,7 +323,7 @@ def test_default_base_url_comes_from_settings(monkeypatch):
 
 
 @pytest.mark.parametrize("field", ["api_key", "access_token"])
-def test_core_session_resolves_environment_then_saved_login(
+def test_core_session_defers_environment_and_saved_login_to_core(
     monkeypatch, tmp_path, field
 ):
     store = LoginStore(tmp_path / "login.json")
@@ -348,56 +331,33 @@ def test_core_session_resolves_environment_then_saved_login(
     monkeypatch.setattr(LoginStore, "from_settings", lambda: store)
     monkeypatch.setattr(client, "CoreMobilerun", lambda **options: options)
     monkeypatch.delenv("MOBILERUN_API_KEY", raising=False)
-    assert client.core_session()["bearer"] == "saved-secret"
+    assert client.core_session()["bearer"] is None
     monkeypatch.setenv("MOBILERUN_API_KEY", "environment-secret")
-    assert client.core_session(base_url="https://example.test", hitl_gate="gate") == {
-        "bearer": "environment-secret",
+    assert client.core_session(base_url="https://example.test") == {
+        "bearer": None,
         "base_url": "https://example.test",
-        "hitl_gate": "gate",
     }
 
 
 def test_core_session_missing_credentials(monkeypatch, tmp_path):
-    from mobilerun.errors import CloudAuthRequired
-
     monkeypatch.delenv("MOBILERUN_API_KEY", raising=False)
     monkeypatch.setattr(
         LoginStore, "from_settings", lambda: LoginStore(tmp_path / "missing")
     )
-    with pytest.raises(CloudAuthRequired) as error:
-        client.core_session()
-    assert error.value.code == "credentials_required"
+
+    async def local_only():
+        async with client.core_session() as run:
+            assert run.local is not None
+
+    asyncio.run(local_only())
+
+
+def test_core_session_passes_empty_explicit_key_to_core(monkeypatch):
+    monkeypatch.setattr(client, "CoreMobilerun", lambda **options: options)
+    assert client.core_session(api_key="")["bearer"] == ""
 
 
 def test_core_session_explicit_key_takes_precedence(monkeypatch):
     monkeypatch.setenv("MOBILERUN_API_KEY", "environment-secret")
     monkeypatch.setattr(client, "CoreMobilerun", lambda **options: options)
     assert client.core_session(api_key="explicit-secret")["bearer"] == "explicit-secret"
-
-
-def test_progress_disconnect_polls_without_stopping():
-    @asynccontextmanager
-    async def attach(task_id, *, timeout):
-        raise httpx.ReadError("disconnect")
-        yield
-
-    status = AsyncMock(
-        return_value=SimpleNamespace(
-            status="completed", terminal=True, succeeded=True, message="ok", steps=1
-        )
-    )
-    stop = AsyncMock()
-    service = SimpleNamespace(
-        run=AsyncMock(return_value=SimpleNamespace(id="id")),
-        with_streaming_response=SimpleNamespace(attach=attach),
-        get_status=status,
-        stop=stop,
-    )
-    operator = CloudAgentOperator(client=SimpleNamespace(tasks=service))
-    phone = SimpleNamespace(
-        device_id="phone", info=lambda: SimpleNamespace(backend="cloud")
-    )
-    result = asyncio.run(operator.do(phone, "fake"))
-    assert result.success
-    status.assert_awaited_once_with("id")
-    stop.assert_not_awaited()

@@ -1,31 +1,30 @@
 """Manage webhook endpoints."""
 
-import asyncio
 import json
 from http import HTTPStatus
 
 import click
+from mobilerun_core import AsyncMobilerun, Webhooks
+from mobilerun_core.config import DEFAULT_WEBHOOK_EVENT
+from mobilerun_core.models.webhooks import WebhookEndpoint
+from mobilerun_sdk import ConflictError
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
 from mobilerun.cli.base import render
 from mobilerun.cli.base.menu import MenuGroup, is_interactive
-from mobilerun.cli.base.prompts import SelectChoice, confirm_prompt, select_prompt
-from mobilerun.core.webhooks import (
-    DEFAULT_WEBHOOK_EVENT,
-    CloudWebhooks,
-)
-from mobilerun.errors.cloud import CloudAPIError, CloudConflict
-from mobilerun.models import WebhookEndpoint
+from mobilerun.cli.base.prompts import confirm_prompt, select_prompt
+from mobilerun.cli.base.run import coro
+from mobilerun.models.cli import SelectChoice
 
 
-def _endpoint_id(value: str | None) -> str:
+async def _endpoint_id(value: str | None, hooks: Webhooks) -> str:
     if value:
         return value
     if not is_interactive():
         raise click.UsageError("Missing required ID.")
-    endpoints = asyncio.run(CloudWebhooks().list())
+    endpoints = [endpoint async for endpoint in hooks.list()]
     if not endpoints:
         click.echo("No webhooks. Create one: mobilerun webhook register <url>")
         raise click.exceptions.Exit(0)
@@ -81,29 +80,28 @@ def webhook() -> None:
     is_flag=True,
     help="Output JSON, including the one-time secret on creation.",
 )
-def register(url: str | None, event_types: tuple[str, ...], as_json: bool) -> None:
+@coro
+async def register(
+    url: str | None, event_types: tuple[str, ...], as_json: bool
+) -> None:
     """Register URL unless a matching endpoint already exists."""
     destination = _destination(url)
-    hooks = CloudWebhooks()
-    endpoint = asyncio.run(hooks.find_by_url(destination))
-    created = endpoint is None
-    secret = None
-    if endpoint is None:
-        try:
-            registration = asyncio.run(
-                hooks.register(destination, event_types=event_types)
-            )
-            endpoint, secret = registration.endpoint, registration.secret
-        except CloudConflict as exc:
-            if exc.status != 409 or exc.code != "request_failed":
-                raise
+    async with AsyncMobilerun() as run:
+        hooks = run.webhooks
+        endpoint = await hooks.find_by_url(destination)
+        created = endpoint is None
+        secret = None
+        if endpoint is None:
             try:
-                endpoint = asyncio.run(hooks.find_by_url(destination))
-            except CloudAPIError:
-                endpoint = None
-            if endpoint is None:
-                raise
-            created = False
+                registration = await hooks.create(
+                    url=destination, event_types=event_types
+                )
+                endpoint, secret = registration.endpoint, registration.secret
+            except ConflictError:
+                endpoint = await hooks.find_by_url(destination)
+                if endpoint is None:
+                    raise
+                created = False
     data = _metadata(endpoint)
     data["created"] = created
     status = "Registered webhook" if created else "Webhook already registered"
@@ -154,9 +152,11 @@ def register(url: str | None, event_types: tuple[str, ...], as_json: bool) -> No
 
 @webhook.command("list")
 @click.option("--json", "as_json", is_flag=True, help="Output JSON.")
-def list_webhooks(as_json: bool) -> None:
+@coro
+async def list_webhooks(as_json: bool) -> None:
     """List endpoints with destination URLs."""
-    endpoints = asyncio.run(CloudWebhooks().list())
+    async with AsyncMobilerun() as run:
+        endpoints = [endpoint async for endpoint in run.webhooks.list()]
     if as_json:
         click.echo(json.dumps([_metadata(e) for e in endpoints], ensure_ascii=False))
     elif not endpoints:
@@ -198,9 +198,12 @@ def _fields(endpoint: WebhookEndpoint, show_kind: bool) -> dict[str, Text]:
 @webhook.command()
 @click.argument("id", required=False)
 @click.option("--json", "as_json", is_flag=True, help="Output JSON.")
-def get(id: str | None, as_json: bool) -> None:
+@coro
+async def get(id: str | None, as_json: bool) -> None:
     """Inspect a webhook with its destination URL."""
-    endpoint = asyncio.run(CloudWebhooks().get(_endpoint_id(id)))
+    async with AsyncMobilerun() as run:
+        endpoint_id = await _endpoint_id(id, run.webhooks)
+        endpoint = await run.webhooks.connect(endpoint_id)
     if as_json:
         click.echo(json.dumps(_metadata(endpoint), ensure_ascii=False))
     else:
@@ -214,10 +217,12 @@ def get(id: str | None, as_json: bool) -> None:
 
 @webhook.command()
 @click.argument("id", required=False)
-def ping(id: str | None) -> None:
+@coro
+async def ping(id: str | None) -> None:
     """Send a signed test event and report the receiver's HTTP result."""
-    endpoint_id = _endpoint_id(id)
-    success, status = asyncio.run(CloudWebhooks().ping(endpoint_id))
+    async with AsyncMobilerun() as run:
+        endpoint_id = await _endpoint_id(id, run.webhooks)
+        success, status = await run.webhooks.ping(endpoint_id)
     click.echo(f"Ping sent to {endpoint_id}")
     if status is None:
         message = (
@@ -244,13 +249,15 @@ def ping(id: str | None) -> None:
 @webhook.command()
 @click.argument("id", required=False)
 @click.option("--yes", "-y", is_flag=True, help="Delete without prompting.")
-def delete(id: str | None, yes: bool) -> None:
+@coro
+async def delete(id: str | None, yes: bool) -> None:
     """Delete the specified endpoint."""
-    endpoint_id = _endpoint_id(id)
-    if not yes:
-        if not is_interactive():
-            raise click.UsageError("Pass --yes to delete non-interactively.")
-        if not confirm_prompt("Delete this webhook endpoint?", default=False):
-            raise click.Abort()
-    asyncio.run(CloudWebhooks().delete(endpoint_id))
+    async with AsyncMobilerun() as run:
+        endpoint_id = await _endpoint_id(id, run.webhooks)
+        if not yes:
+            if not is_interactive():
+                raise click.UsageError("Pass --yes to delete non-interactively.")
+            if not confirm_prompt("Delete this webhook endpoint?", default=False):
+                raise click.Abort()
+        await run.webhooks.delete(endpoint_id)
     render.success("Webhook deleted.")

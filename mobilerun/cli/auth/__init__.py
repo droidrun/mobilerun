@@ -1,5 +1,1 @@
-"""Public package exports."""
-
-from .group import auth
-
-__all__ = ["auth"]
+"""Cloud authentication CLI commands."""

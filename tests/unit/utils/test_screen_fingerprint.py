@@ -90,3 +90,21 @@ def test_fingerprint_match_rejects_missing_observation_and_matches_app_only():
     assert not fingerprint_matches(empty, empty, 0.85)
     assert not fingerprint_matches(app_only, None, 0.85)
     assert fingerprint_matches(app_only, app_only, 0.85)
+
+
+def test_fingerprint_screen_model_is_immutable_and_validated():
+    import pytest
+    from pydantic import ValidationError
+
+    from mobilerun.models.screen import Fingerprint
+
+    fingerprint = Fingerprint(app="example", activity=None, elements=("button",))
+    assert fingerprint.model_dump() == {
+        "app": "example",
+        "activity": None,
+        "elements": ("button",),
+    }
+    with pytest.raises(ValidationError):
+        fingerprint.app = "other"
+    with pytest.raises(ValidationError):
+        Fingerprint(app="example", activity=None, elements=(), unknown=True)

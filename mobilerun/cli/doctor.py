@@ -3,21 +3,24 @@
 from collections.abc import Sequence
 
 import click
-from mobilerun_core import AsyncMobilerun, DiagnosticResult, HitlDenied, LocalDevices
+from mobilerun_core import AsyncMobilerun, DiagnosticResult
+from mobilerun_core.local import LocalSetup
 
 from mobilerun.cli.base import render
 from mobilerun.cli.base.errors import render_error
 from mobilerun.cli.base.menu import is_interactive
-from mobilerun.cli.base.prompts import SelectChoice, select_prompt
+from mobilerun.cli.base.prompts import select_prompt
 from mobilerun.cli.devices.base.device import run_command
-from mobilerun.cli.devices.utils.targets import classify_target
+from mobilerun.cli.utils.approval import confirm_device_action
+from mobilerun.cli.utils.targets import classify_target
 from mobilerun.diagnostics.checks import (
     check_config,
     check_sdk_version,
     device_result,
     portal_version_result,
 )
-from mobilerun.diagnostics.results import CheckResult, Status
+from mobilerun.models.cli import SelectChoice
+from mobilerun.models.diagnostics import CheckResult, Status
 from mobilerun.version import __version__
 
 
@@ -66,10 +69,10 @@ async def doctor(
         elif kind == "cloud":
             render.warn("doctor: device checks support Android only; ran local checks")
             serial = None
+    if serial is not None and fix:
+        await confirm_device_action("local setup portal")
     try:
-        await run_doctor(run.local, serial, bool(debug), fix=fix)
-    except HitlDenied as exc:
-        raise click.ClickException(exc.reason or "Portal repair denied.") from exc
+        await run_doctor(run.local_setup, serial, bool(debug), fix=fix)
     except click.exceptions.Exit:
         raise
     except Exception as exc:
@@ -89,7 +92,7 @@ def _print_result(result: CheckResult, debug: bool = False) -> None:
 
 
 async def run_doctor(
-    local: LocalDevices,
+    local: LocalSetup,
     device_serial: str | None = None,
     debug: bool = False,
     *,

@@ -2,34 +2,24 @@
 
 Opt in with `pytest --smoke tests/unit/smoke`; normal `pytest` skips this directory.
 Start with `pytest --smoke tests/unit/smoke/test_00_requirements.py -s` for a value-free requirements table.
-Use `-m smoke_device` for a local emulator (no service cost), `-m smoke_cloud` for cloud operations, or `-m smoke_llm` for local LLM calls. Cloud operations and tasks may incur charges; local LLM calls may consume provider tokens. Running all smoke tests invokes both. Select individual tests only after reviewing their source and prerequisites.
+Use `-m smoke_device` for a local emulator (no service cost) or `-m smoke_cloud` for cloud operations, which may incur charges. Review each test and its prerequisites before running it. Agent and task smoke tests live in `mobilerun-agents`.
 
 Install `.[dev]` in `.venv`. Set
 `MOBILERUN_SMOKE_SERIAL` (default `emulator-5554`),
-`MOBILERUN_SMOKE_CLOUD_DEVICE_ID` (default Tester 1), and
-`MOBILERUN_SMOKE_LLM_PROVIDER` (default `openai_oauth`) as needed. Source
+and `MOBILERUN_SMOKE_CLOUD_DEVICE_ID` (default Tester 1) as needed. Source
 `~/.agent-env` for `MOBILERUN_API_KEY`. Set `MOBILERUN_CLOUD_BASE_URL` when
 targeting a non-default cloud environment. The emulator must be online with
 Mobilerun Portal installed for Portal-dependent cases; the borrowed cloud
 phone must be ready. For the cloud-device creation cases that request it, set
 `MOBILERUN_SMOKE_CONNECT_PROXY_ID` to an existing active Connect proxy.
 
-The test harness redirects HOME and the config directory before importing application code. Secrets are restored in memory only for individual smoke tests. OAuth profiles, when needed, are copied read-only from the real config into a temporary directory; the original is never opened for writing. Tests can change device UI and end on the home screen.
+The test harness redirects HOME and the config directory before importing application code. Secrets are restored in memory only for individual smoke tests. Tests can change device UI and end on the home screen.
 
 Device tests use `mobilerun_core.AsyncMobilerun` and `AsyncDevice`. The CLI
 tests use explicit commands such as `mobilerun device cloud status` and
 `mobilerun device screen screenshot`; the generic device action catalogue is gone.
 
-`test_cloud_devices.py::test_cloud_info_and_wait_ready` and
-`test_cloud_devices.py::test_cloud_rejects_local_secrets` do not create a phone or run a task; check your account pricing before running cloud operations.
-`test_cloud_devices.py::test_paid_cloud_create_lifecycle` creates a billable
-phone and resets it; `test_auto_create_and_terminate` also creates a billable
-minute phone. Collect only until explicitly approved. The typed-output
-task smoke uses `CloudAgentOperator(client=..., extensions=...)` and checks
-trajectory and screenshot reads by task ID after `do`. The `do`/`expect`
-pair submits two paid tasks. The timeout and cancellation cases each submit
-one paid task and check that it stopped. All use the borrowed phone, return
-its UI to Home, and close the connection without terminating it.
+`test_cloud_devices.py::test_cloud_info_and_wait_ready` does not create a phone. `test_paid_cloud_create_lifecycle` and `test_auto_create_and_terminate` create billable phones; collect only until explicitly approved.
 
 ## Cloud resources and vaults
 
@@ -63,9 +53,7 @@ its UI to Home, and close the connection without terminating it.
   rented number is explicitly attached and detached on the disposable phone;
   the number is closed before the phone. Rented mailboxes are closed without
   using a phone. Provider cancellation can take effect at period end.
-- The local proxy case skips an already configured emulator and clears only
-  its own test setting. Local vault tests type a test value on the borrowed
-  emulator; only a named reference goes into the recording/macro.
+- Local vault tests type a test value on the borrowed emulator.
 
 ## Webhook CLI
 

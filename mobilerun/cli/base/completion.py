@@ -11,9 +11,9 @@ import click
 from click.shell_completion import ShellComplete, get_completion_class
 
 from mobilerun.cli.base import menu
-from mobilerun.cli.base.prompts import SelectChoice, confirm_prompt, select_prompt
-
-_SHELLS = ("zsh", "bash", "fish")
+from mobilerun.cli.base.prompts import confirm_prompt, select_prompt
+from mobilerun.config.settings import SHELLS
+from mobilerun.models.cli import SelectChoice
 
 
 def _bash_version() -> tuple[int, int]:
@@ -61,7 +61,7 @@ def _completion_script(shell: str) -> str:
 
 
 @click.command()
-@click.argument("shell", required=False, type=click.Choice(_SHELLS))
+@click.argument("shell", required=False, type=click.Choice(SHELLS))
 @click.option(
     "--print",
     "print_script",
@@ -76,12 +76,12 @@ def completion(shell: str | None, print_script: bool, yes: bool) -> None:
     tty = sys.stdout.isatty()
     if shell is None:
         detected = Path(os.environ.get("SHELL", "")).name
-        if detected in _SHELLS:
+        if detected in SHELLS:
             shell = detected
         elif tty:
             try:
                 shell = select_prompt(
-                    "Select your shell", [SelectChoice(s, s) for s in _SHELLS]
+                    "Select your shell", [SelectChoice(s, s) for s in SHELLS]
                 )
             except (KeyboardInterrupt, EOFError, click.Abort):
                 raise click.exceptions.Exit(130) from None

@@ -63,7 +63,7 @@ Each selected command accepts `[DEVICE]` or `--device/-d`; conflicting values fa
 | --- | --- |
 | `group.py`, `list.py`, `set_default.py`, `unset_default.py`, `ping.py`, `setup.py` | Root device commands |
 | [base/](base/README.md) | Shared Click plumbing and core client ownership |
-| [utils/](utils/README.md) | Target routing, safe labels, approval, and prompts |
+| [CLI utils/](../utils/README.md) | Target routing, safe labels, approval, and prompts |
 | [app/](app/README.md), [cloud/](cloud/README.md) | Apps and cloud lifecycle |
 | [file/](file/README.md), [input/](input/README.md), [screen/](screen/README.md), [settings/](settings/README.md) | File transfer, input, screen and environment controls |
 

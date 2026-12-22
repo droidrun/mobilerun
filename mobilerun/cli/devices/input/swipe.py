@@ -3,8 +3,8 @@ from mobilerun_core import AsyncDevice
 
 from mobilerun.cli.base import render
 from mobilerun.cli.devices.base.device import device_command
-from mobilerun.cli.devices.utils.coordinates import require_coordinate
-from mobilerun.cli.devices.utils.labels import display_label
+from mobilerun.cli.utils.coordinates import require_coordinate
+from mobilerun.cli.utils.labels import display_label
 
 
 @click.command("swipe")

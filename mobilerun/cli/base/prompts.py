@@ -3,21 +3,15 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Sequence
 
 import click
 
+from mobilerun.models.cli import SelectChoice
+
 if TYPE_CHECKING:
     from InquirerPy.base.simple import BaseSimplePrompt
     from prompt_toolkit.key_binding import KeyPressEvent
-
-
-@dataclass(frozen=True)
-class SelectChoice:
-    value: str
-    label: str
-    hint: str | None = None
 
 
 def _execute(prompt):

@@ -51,6 +51,9 @@ def mask_observation(
     def contains_secret(text: str | None) -> bool:
         return bool(text and any(value in text for value in values))
 
+    def mask_secret(text: str | None) -> str | None:
+        return "***" if contains_secret(text) else text
+
     masked_ids = set()
     bounds = []
     projected = {}
@@ -59,25 +62,29 @@ def mask_observation(
         sensitive = node.node_id in secure_ids or any(
             contains_secret(getattr(node, name)) for name in (*fields, *metadata)
         )
-        changes: dict[str, object] = {
-            name: "***" for name in metadata if contains_secret(getattr(node, name))
-        }
         if sensitive:
             masked_ids.add(node.node_id)
             if node.bounds is not None:
                 bounds.append(node.bounds)
-            changes.update(
-                {
-                    name: "***" if getattr(node, name) else getattr(node, name)
-                    for name in fields
-                }
-            )
-        if node.node_id in password_ids:
-            changes["password"] = True
-        # A legacy node's raw payload can contain unmasked child nodes.
-        if hasattr(node, "raw"):
-            changes["raw"] = None
-        projected[node.node_id] = replace(node, **changes)
+        projected[node.node_id] = replace(
+            node,
+            class_name=mask_secret(node.class_name),
+            resource_id=mask_secret(node.resource_id),
+            package_name=mask_secret(node.package_name),
+            text="***" if sensitive and node.text else node.text,
+            content_description=(
+                "***"
+                if sensitive and node.content_description
+                else node.content_description
+            ),
+            hint="***" if sensitive and node.hint else node.hint,
+            label="***" if sensitive and node.label else node.label,
+            value="***" if sensitive and node.value else node.value,
+            placeholder="***" if sensitive and node.placeholder else node.placeholder,
+            password=True if node.node_id in password_ids else node.password,
+            # A legacy node's raw payload can contain unmasked child nodes.
+            raw=None,
+        )
     focused_text = observation.focused_text
     sensitive_focus = contains_secret(focused_text) or (
         focus is not None and focus.node_id in password_ids
@@ -135,11 +142,9 @@ def mask_observation(
     if phone is not None:
         phone = replace(
             phone,
-            **{
-                name: "***"
-                for name in ("current_app", "package_name", "activity_name")
-                if contains_secret(getattr(phone, name))
-            },
+            current_app=mask_secret(phone.current_app),
+            package_name=mask_secret(phone.package_name),
+            activity_name=mask_secret(phone.activity_name),
         )
     return replace(
         observation,
@@ -154,11 +159,7 @@ def mask_observation(
             else None
         ),
         focused_input=projected.get(focus.node_id) if focus is not None else None,
-        focused_app=(
-            "***"
-            if contains_secret(observation.focused_app)
-            else observation.focused_app
-        ),
+        focused_app=mask_secret(observation.focused_app),
         phone_state=phone,
         focused_text=focused_text,
         raw_state=None,

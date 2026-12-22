@@ -21,10 +21,20 @@ def test_webhook_cli_lifecycle(real_env):
     ):
 
         def request(method, path, **kwargs):
-            try:
-                response = receiver.request(method, path, **kwargs)
-            except httpx.HTTPError:
-                pytest.fail("Webhook.site request did not complete", pytrace=False)
+            for attempt in range(3):
+                try:
+                    response = receiver.request(method, path, **kwargs)
+                    break
+                except httpx.HTTPError as error:
+                    # A dropped POST response may have created a token already.
+                    retryable = method != "POST" or isinstance(
+                        error, httpx.ConnectError
+                    )
+                    if not retryable or attempt == 2:
+                        pytest.fail(
+                            "Webhook.site request did not complete", pytrace=False
+                        )
+                    time.sleep(0.5 * (attempt + 1))
             if not response.is_success:
                 pytest.fail(
                     f"Webhook.site {method} failed: HTTP {response.status_code}",

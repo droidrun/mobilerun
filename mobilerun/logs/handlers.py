@@ -11,28 +11,14 @@ Provides CLILogHandler (Rich colored terminal output) and TUILogHandler
 
 import logging
 from collections.abc import Callable
-from typing import Literal, Protocol, TypeAlias, cast
+from typing import cast
 
 from rich.console import Console
 
-COLORS = frozenset(
-    {"blue", "cyan", "green", "red", "yellow", "magenta", "white", "dim"}
-)
-LogRecordData: TypeAlias = dict[str, str | bool | int | None]
-LogLevel: TypeAlias = Literal["quiet", "normal", "verbose", "debug"]
-VERBOSE = 15
+from mobilerun.config.settings import COLORS, LOG_LEVELS, VERBOSE, get_settings
+from mobilerun.models.logging import LoggingSettings, LogLevel, LogRecordData
+
 logging.addLevelName(VERBOSE, "VERBOSE")
-LOG_LEVELS: dict[LogLevel, int] = {
-    "quiet": logging.WARNING,
-    "normal": logging.INFO,
-    "verbose": VERBOSE,
-    "debug": logging.DEBUG,
-}
-
-
-class LoggingSettings(Protocol):
-    level: LogLevel
-    debug: bool
 
 
 def resolve_log_level(
@@ -55,8 +41,6 @@ def apply_log_level(
     config: LoggingSettings, cli: LogLevel | None = None, debug: bool | None = None
 ) -> LogLevel:
     """Apply one resolved verbosity to the configuration and shared logger."""
-    from mobilerun.config.settings import get_settings
-
     explicit = (
         cli
         if cli is not None

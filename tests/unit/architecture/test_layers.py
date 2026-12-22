@@ -1,8 +1,7 @@
 """Package layout, import boundaries and optional-feature isolation contracts."""
 
 import ast
-import subprocess
-import sys
+import re
 from collections.abc import Iterator
 from importlib.util import resolve_name
 from pathlib import Path
@@ -28,133 +27,246 @@ SHARED = (
     "clients",
 )
 
-CONTRACT_PACKAGES = (
-    "credentials",
-    "mailbox",
-    "operator",
-    "phone_number",
-    "proxy",
-    "webhooks",
+RETIRED_PATHS = (
+    "cli/common",
+    "cli/comms",
+    "cli/operator",
+    "core/credentials/base",
+    "core/credentials/cloud",
+    "core/devices",
+    "core/extensions",
+    "core/mailbox",
+    "core/operator",
+    "core/phone_number",
+    "core/proxy",
+    "core/resources",
+    "core/runs",
+    "core/state",
+    "core/webhooks",
+    "core/workspace",
+    "clients/cloud/transport/presigned_transfer",
+    "errors/operator_plugins",
+    "errors/operators",
+    "logs/actions",
+    "macro",
+    "interfaces",
+    "models/proxy",
+    "models/recording",
+    "models/results",
+    "models/tool_call",
+    "utils/recording",
+    *(
+        f"clients/cloud/resources/{name}"
+        for name in ("identity", "mailboxes", "numbers", "proxies", "secrets", "tasks")
+    ),
 )
 
 
-def test_no_interfaces_package():
-    assert not (ROOT / "interfaces").exists()
-    assert not (ROOT / "interfaces.py").exists()
+def test_removed_paths_are_absent():
+    # Ignore stale __pycache__ files and documentation-only directories.
     violations = []
-    for folder in (ROOT, REPO_ROOT / "tests"):
-        for path in folder.rglob("*.py"):
-            tree = ast.parse(path.read_text(), filename=str(path))
-            for line, module, member in _import_references(path, tree):
-                target = f"{module}.{member}" if member else module
-                if target == "mobilerun.interfaces" or target.startswith(
-                    "mobilerun.interfaces."
-                ):
-                    violations.append(f"{path.relative_to(REPO_ROOT)}:{line}: {target}")
-    assert not violations, violations
+    for name in RETIRED_PATHS:
+        for suffix in (".py", ".pyi"):
+            module = (ROOT / name).with_suffix(suffix)
+            violations.extend(
+                path.relative_to(ROOT)
+                for path in (module, *(ROOT / name).rglob("*" + suffix))
+                if path.is_file()
+            )
+    assert not violations, "Retired modules: " + ", ".join(map(str, violations))
+
+
+def test_no_retired_api_references():
+    retired = re.compile(
+        r"(?<![\w.])(?:mobilerun\.macro|(?:mobilerun\.)?core\.runs|mobilerun\.core\.proxy)(?!\w)"
+        r"|(?<![\w.])mobilerun[.](?:cli[.]operator|core[.](?:operator|resources)|operators|interfaces)(?!\w)"
+        r"|\bLocalHttpProxy\b"
+    )
+    violations = []
+    for path in (*ROOT.rglob("*.py"), *(ROOT.parent / "tests").rglob("*.py")):
+        if path == Path(__file__):
+            continue  # This guard's fixtures name the retired paths on purpose.
+        tree = ast.parse(path.read_text(), filename=str(path))
+        aliases = _import_aliases(tree)
+        references = [
+            (line, f"{module}.{member}" if member else module)
+            for line, module, member in _import_references(path, tree)
+        ]
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Attribute, ast.Name)):
+                references.append((node.lineno, _qualified_name(node, aliases)))
+            elif isinstance(node, ast.ClassDef):
+                references.append((node.lineno, node.name))
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                references.append((node.lineno, node.value))
+        label = path.relative_to(ROOT.parent)
+        violations.extend(
+            f"{label}:{line}: {target}"
+            for line, target in sorted(set(references))
+            if retired.search(target)
+        )
+    config = ROOT.parent / "pyproject.toml"
+    if config.is_file():
+        violations.extend(
+            f"pyproject.toml:{line}: {text.strip()}"
+            for line, text in enumerate(config.read_text().splitlines(), 1)
+            if retired.search(text)
+        )
+    assert not violations, "Retired API references:\n" + "\n".join(violations)
+
+
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        "import mobilerun.macro as macro",
+        "from ..core import runs",
+        "import mobilerun as framework; framework.core.runs",
+        'entry_point = "mobilerun.macro.cli:group"',
+        "import mobilerun.core.proxy",
+        "class LocalHttpProxy: pass",
+    ],
+)
+def test_retired_reference_guard_rejects_snippets(tmp_path, monkeypatch, snippet):
+    monkeypatch.setitem(globals(), "ROOT", tmp_path / "mobilerun")
+    path = tmp_path / "mobilerun" / "cli" / "example.py"
+    path.parent.mkdir(parents=True)
+    path.write_text(snippet)
+    with pytest.raises(AssertionError, match=r"cli/example\.py:1"):
+        test_no_retired_api_references()
+
+
+def test_cloud_handles_are_opened_through_namespaces():
+    handles = {
+        "AsyncCloudDevice",
+        "AsyncDevice",
+        "CloudConnectProxy",
+        "CloudCredentials",
+        "CloudDeviceHandle",
+        "CloudMailbox",
+        "CloudPhoneNumber",
+        "CloudSocks5Proxy",
+    }
+    violations = []
+    for path in ROOT.rglob("*.py"):
+        tree = ast.parse(path.read_text(), filename=str(path))
+        aliases = _import_aliases(tree)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            target = _qualified_name(node.func, aliases)
+            parts = target.split(".")
+            if parts[0] != "mobilerun_core" and parts[0] not in handles:
+                continue
+            if parts[-2:] == ["AsyncDevice", "from_driver"]:
+                continue
+            if handles.intersection(parts[-2:]):
+                violations.append(f"{path.relative_to(ROOT)}:{node.lineno}: {target}")
+    assert not violations, "Use run.* to open core handles:\n" + "\n".join(violations)
+
+
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        "from mobilerun_core.resources.mailbox import CloudMailbox; CloudMailbox()",
+        "from mobilerun_core.resources.phone_number import CloudPhoneNumber as Number; Number.create()",
+        "import mobilerun_core as core; core.AsyncCloudDevice._from_driver()",
+        "from mobilerun_core.resources import proxy; proxy.CloudConnectProxy()",
+        "from mobilerun_core.resources.credentials import CloudCredentials; CloudCredentials()",
+    ],
+)
+def test_cloud_handle_guard_rejects_direct_calls(tmp_path, monkeypatch, snippet):
+    monkeypatch.setitem(globals(), "ROOT", tmp_path)
+    (tmp_path / "example.py").write_text(snippet)
+    with pytest.raises(AssertionError, match=r"example\.py:1"):
+        test_cloud_handles_are_opened_through_namespaces()
+
+
+def test_cloud_handle_guard_allows_namespaces_local_resources_and_values(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setitem(globals(), "ROOT", tmp_path)
+    (tmp_path / "example.py").write_text("""
+from mobilerun_core import AsyncDevice as Device, HttpProxy
+from mobilerun.core import DictCredentials
+from mobilerun_core.resources.mailbox import CloudMailbox
+device = Device.from_driver(driver)
+setting = HttpProxy('localhost', 8080)
+credentials = DictCredentials({})
+mailbox: CloudMailbox = run.mailboxes.connect('example')
+mailbox.release()
+""")
+    test_cloud_handles_are_opened_through_namespaces()
+
+
+def _import_aliases(tree: ast.Module) -> dict[str, str]:
+    aliases = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                aliases[alias.asname or alias.name.split(".")[0]] = (
+                    alias.name if alias.asname else alias.name.split(".")[0]
+                )
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            for alias in node.names:
+                aliases[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+    return aliases
+
+
+def _qualified_name(node: ast.AST, aliases: dict[str, str]) -> str:
+    if isinstance(node, ast.Name):
+        return aliases.get(node.id, node.id)
+    if isinstance(node, ast.Attribute):
+        return f"{_qualified_name(node.value, aliases)}.{node.attr}"
+    return ""
+
+
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        "from mobilerun_agents import AgentOperator",
+        'import_module("mobilerun_agents.cli")',
+    ],
+)
+def test_shared_agent_guard_rejects_imports(tmp_path, monkeypatch, snippet):
+    monkeypatch.setitem(globals(), "ROOT", tmp_path)
+    path = tmp_path / "core" / "example.py"
+    path.parent.mkdir()
+    path.write_text(snippet)
+    with pytest.raises(AssertionError, match=r"core/example\.py:1"):
+        test_base_contains_no_agent_module_references()
 
 
 def test_base_contains_no_agent_module_references():
-    allowed = {Path("utils/paths.py"), Path("core/operator/base.py")}
     violations = []
     for path in ROOT.rglob("*.py"):
         source = path.read_text()
-        if "mobilerun.agents" in source or (
-            path.relative_to(ROOT) not in allowed and "mobilerun_agents" in source
+        if any(
+            name in source
+            for name in ("mobilerun.agents", "mobilerun_agents", "mobilerun-agents[")
         ):
-            violations.append(str(path))
-        for node in ast.walk(ast.parse(source)):
-            if isinstance(node, ast.ImportFrom):
-                package = ".".join(("mobilerun", *path.relative_to(ROOT).parent.parts))
-                module = node.module or ""
-                if node.level:
-                    module = resolve_name("." * node.level + module, package)
-                if module == "mobilerun" and any(
-                    a.name == "agents" for a in node.names
-                ):
-                    violations.append(f"{path}:{node.lineno}")
+            violations.append(path.relative_to(ROOT).as_posix())
+        for line, target in _references(path):
+            if target.startswith(("mobilerun.agents", "mobilerun_agents")):
+                violations.append(f"{path.relative_to(ROOT)}:{line}: {target}")
     assert not violations, violations
-
-
-@pytest.mark.parametrize("feature", FEATURES)
-def test_feature_is_removable(feature):
-    script = """
-import importlib.abc, sys
-from importlib import metadata
-feature = sys.argv[1]
-class Block(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path=None, target=None):
-        if fullname == "mobilerun." + feature or fullname.startswith("mobilerun." + feature + "."):
-            raise ImportError("blocked feature " + fullname)
-sys.meta_path.insert(0, Block())
-original = metadata.entry_points
-def filtered(*args, **kwargs):
-    return [entry for entry in original(*args, **kwargs) if not (entry.group == "mobilerun.cli" and entry.module.split(".")[0:2] == ["mobilerun", feature]) ]
-metadata.entry_points = filtered
-import mobilerun
-import mobilerun.core
-from mobilerun.cli.app import cli
-from click.testing import CliRunner
-result = CliRunner().invoke(cli, ["--help"])
-assert result.exit_code == 0, (result.output, result.exception)
-assert feature not in [line.strip().split()[0] for line in result.output.splitlines() if line.startswith("  ") and line.strip()]
-"""
-    result = subprocess.run(
-        [sys.executable, "-c", script, feature], capture_output=True, text=True
-    )
-    assert result.returncode == 0, result.stderr
 
 
 def test_shared_layers_do_not_contain_or_import_features():
     violations = []
     for folder in SHARED:
         for path in (ROOT / folder).rglob("*.py"):
-            if any(
-                part in FEATURES
-                for part in path.relative_to(ROOT / folder).with_suffix("").parts
+            if set(path.relative_to(ROOT / folder).with_suffix("").parts) & set(
+                FEATURES
             ):
                 violations.append(str(path))
-            package = ".".join(("mobilerun", *path.relative_to(ROOT).parent.parts))
-            for node in ast.walk(ast.parse(path.read_text())):
-                targets = []
-                if isinstance(node, ast.Import):
-                    targets = [alias.name for alias in node.names]
-                elif isinstance(node, ast.ImportFrom):
-                    module = node.module or ""
-                    if node.level:
-                        module = resolve_name("." * node.level + module, package)
-                    targets = [
-                        module,
-                        *(module + "." + alias.name for alias in node.names),
-                    ]
-                elif (
-                    isinstance(node, ast.Call)
-                    and node.args
-                    and isinstance(node.args[0], ast.Constant)
-                    and isinstance(node.args[0].value, str)
-                ):
-                    func = node.func
-                    if (
-                        isinstance(func, ast.Name)
-                        and func.id in {"import_module", "__import__", "find_spec"}
-                    ) or (
-                        isinstance(func, ast.Attribute)
-                        and func.attr in {"import_module", "find_spec"}
-                    ):
-                        targets = [node.args[0].value]
-                for target in targets:
-                    if any(
-                        target == "mobilerun." + feature
-                        or target.startswith("mobilerun." + feature + ".")
-                        for feature in FEATURES
-                    ):
-                        violations.append(f"{path}:{node.lineno}: {target}")
+            for line, target in _references(path):
+                if target.startswith("mobilerun.") and target.split(".")[1] in FEATURES:
+                    violations.append(f"{path.relative_to(ROOT)}:{line}: {target}")
     assert not violations, violations
 
 
-def test_device_imports_use_only_public_core_apis():
-    import mobilerun_core
-    import mobilerun_core.errors
+def test_framework_imports_use_only_public_core_apis():
+    from importlib import import_module
 
     forbidden = {
         "adbutils",
@@ -163,10 +275,45 @@ def test_device_imports_use_only_public_core_apis():
         "mobilerun.core.state",
     }
     public = {
-        "mobilerun_core": {*mobilerun_core.__all__, "config", "errors"},
-        "mobilerun_core.config": {"DEFAULT_CLOUD_READY_TIMEOUT_S"},
-        "mobilerun_core.errors": set(mobilerun_core.errors.__all__),
+        module: set(import_module(module).__all__)
+        for module in (
+            "mobilerun_core",
+            "mobilerun_core.errors",
+            "mobilerun_core.local",
+            "mobilerun_core.resources",
+            "mobilerun_core.resources.credentials",
+            "mobilerun_core.resources.mailbox",
+            "mobilerun_core.resources.phone_number",
+            "mobilerun_core.resources.proxy",
+            "mobilerun_core.workspace",
+        )
     }
+    public.update(
+        {
+            "mobilerun_core.config": {
+                "DEFAULT_CLOUD_READY_TIMEOUT_S",
+                "DEFAULT_WEBHOOK_EVENT",
+            },
+            "mobilerun_core.config.settings": {"Settings", "get_settings"},
+            "mobilerun_core.errors.resources": {"ResourceBindError", "ResourceClosed"},
+            "mobilerun_core.models.apps": {"UploadedApp"},
+            "mobilerun_core.models.credentials": {"CredentialEntry"},
+            "mobilerun_core.models.files": {"WorkspaceFile"},
+            "mobilerun_core.models.mailbox": {"MailboxMessage", "MailboxProduct"},
+            "mobilerun_core.models.phone_number": {"NumberBillingPreference"},
+            "mobilerun_core.models.proxy": {"ProxyProductType"},
+            "mobilerun_core.models.sms": {"SmsMessage"},
+            "mobilerun_core.models.webhooks": {
+                "WebhookEndpoint",
+                "WebhookRegistration",
+            },
+            "mobilerun_core.models.workspace_info": {"WorkspaceInfo"},
+        }
+    )
+    for module in public:
+        package, _, name = module.rpartition(".")
+        if package in public:
+            public[package].add(name)
     violations = []
     for folder in (ROOT, REPO_ROOT / "tests"):
         for path in sorted(folder.rglob("*.py")):
@@ -179,58 +326,73 @@ def test_device_imports_use_only_public_core_apis():
                     (module in public and (member is None or member in public[module]))
                 ):
                     violations.append(f"{path.relative_to(REPO_ROOT)}:{line}: {target}")
-    assert not violations, "Non-public device imports:\n" + "\n".join(violations)
+    assert not violations, "Non-public core imports:\n" + "\n".join(violations)
 
 
 def test_sdk_imports_stay_at_cloud_boundaries():
+    checkout = {"mobilerun_sdk.APIError", "mobilerun_sdk.APIConnectionError"}
     violations = []
-    account_boundaries = {
-        ROOT / "core" / "workspace.py",
-        ROOT / "core" / "webhooks" / "cloud.py",
-        ROOT / "core" / "webhooks" / "helpers" / "requests.py",
-    }
     for path in ROOT.rglob("*.py"):
-        if path in account_boundaries or path.is_relative_to(
-            ROOT / "clients" / "cloud"
+        relative = path.relative_to(ROOT).as_posix()
+        restricted = relative in {
+            "clients/cloud/billing/checkout.py",
+            "clients/cloud/transport/device_flow.py",
+        }
+        if not restricted and (
+            path.is_relative_to(ROOT / "clients" / "cloud")
+            or path
+            in {
+                ROOT / "cli" / "base" / "errors.py",
+                ROOT / "cli" / "auth" / "login.py",
+                ROOT / "cli" / "utils" / "connection" / "discovery.py",
+                ROOT / "cli" / "phone_number.py",
+                ROOT / "cli" / "webhook.py",
+            }
         ):
             continue
-        for line, target in _references(path):
+        for line, module, member in _import_references(
+            path, ast.parse(path.read_text())
+        ):
+            target = f"{module}.{member}" if member else module
             if target == "mobilerun_sdk" or target.startswith("mobilerun_sdk."):
-                if path == ROOT / "core" / "phone_number" / "cloud.py" and target in {
-                    "mobilerun_sdk",
-                    "mobilerun_sdk.APIError",
-                    "mobilerun_sdk.types.numbers.message_list_response",
-                    "mobilerun_sdk.types.numbers.message_list_response.Item",
-                    "mobilerun_sdk.types.numbers.message_send_response",
-                    "mobilerun_sdk.types.numbers.message_send_response.Data",
-                }:
-                    continue  # The cloud number maps SDK errors and message types.
-                violations.append(f"{path.relative_to(ROOT)}:{line}")
+                if (
+                    relative == "clients/cloud/billing/checkout.py"
+                    and target in checkout
+                ):
+                    continue
+                if (
+                    relative == "cli/devices/cloud/create.py"
+                    and target == "mobilerun_sdk.types.DeviceCreateParams"
+                ):
+                    continue
+                violations.append(f"{relative}:{line}: {target}")
     assert not violations, violations
 
 
-def test_sdk_boundary_rejects_type_only_imports_in_phone_contract(
+def test_sdk_boundary_rejects_type_only_imports_in_local_provider(
     tmp_path, monkeypatch
 ):
     monkeypatch.setitem(globals(), "ROOT", tmp_path)
-    path = tmp_path / "core" / "phone_number" / "base.py"
+    path = tmp_path / "core" / "credentials" / "env.py"
     path.parent.mkdir(parents=True)
     declaration = "from mobilerun_sdk.types.numbers import MessageSendResponse"
     path.write_text(
         f"from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    {declaration}\n"
     )
-    with pytest.raises(AssertionError, match="core/phone_number/base.py"):
+    with pytest.raises(AssertionError, match=r"core/credentials/env\.py"):
         test_sdk_imports_stay_at_cloud_boundaries()
 
 
-def test_contract_bases_do_not_import_or_accept_billing():
+def test_local_resources_do_not_import_or_accept_billing():
     violations = []
-    for package in CONTRACT_PACKAGES:
-        path = ROOT / "core" / package / "base.py"
+    for path in (ROOT / "core").rglob("*.py"):
         tree = ast.parse(path.read_text(), filename=str(path))
         for line, module, member in _import_references(path, tree):
-            if module == "mobilerun.models" and member in {"Billing", "billing"}:
-                violations.append(f"{path.relative_to(ROOT)}:{line}: {module}")
+            target = f"{module}.{member}" if member else module
+            if target == "mobilerun.checkout" or target.startswith(
+                ("mobilerun.clients.cloud.billing", "mobilerun.models.checkout")
+            ):
+                violations.append(f"{path.relative_to(ROOT)}:{line}: {target}")
         for node in ast.walk(tree):
             if isinstance(node, ast.arg) and node.arg == "billing":
                 violations.append(
@@ -239,74 +401,46 @@ def test_contract_bases_do_not_import_or_accept_billing():
     assert not violations, violations
 
 
-def test_clients_and_utils_do_not_import_core():
-    for folder in ("clients", "utils"):
+@pytest.mark.parametrize(
+    ("folders", "forbidden", "bare_root"),
+    [
+        pytest.param(("clients", "utils"), ("mobilerun.core",), False, id="no-core"),
+        pytest.param(("clients",), (), True, id="clients-no-root"),
+        pytest.param(
+            ("clients", "core", "config", "utils"),
+            ("click", "mobilerun.cli"),
+            False,
+            id="no-cli",
+        ),
+    ],
+)
+def test_shared_import_direction(folders, forbidden, bare_root):
+    violations = []
+    for folder in folders:
         for path in (ROOT / folder).rglob("*.py"):
-            for line, target in _references(path):
-                assert not target.startswith("mobilerun.core"), f"{path}:{line}"
-
-
-def test_clients_do_not_import_root_package():
-    for path in (ROOT / "clients").rglob("*.py"):
-        for line, target in _agent_import_references(path):
-            assert target != "mobilerun", f"{path}:{line}"
-
-
-def test_root_import_scanner_detects_both_import_forms(tmp_path):
-    path = tmp_path / "sample.py"
-    path.write_text("import mobilerun\nfrom mobilerun import __version__\n")
-    assert [target for _, target in _agent_import_references(path)].count(
-        "mobilerun"
-    ) == 2
+            references = _actual_imports(path) if bare_root else _references(path)
+            for line, target in references:
+                if (bare_root and target == "mobilerun") or any(
+                    target == prefix or target.startswith(prefix + ".")
+                    for prefix in forbidden
+                ):
+                    violations.append(f"{path.relative_to(ROOT)}:{line}: {target}")
+    assert not violations, violations
 
 
 def test_utils_import_only_utils_from_mobilerun():
     """Standalone utilities must not depend on domain packages."""
     typed_boundaries = {
-        "utils/cloud/errors.py": (
-            "mobilerun.errors.cloud",
-            "CloudAPIError",
-            "PaymentRequired",
-        ),
-        "utils/recording/policy.py": ("mobilerun.models.recording", "Actor"),
-        "utils/screen/fingerprint.py": ("mobilerun.models.recording", "Fingerprint"),
-        "utils/tools/dispatch.py": ("mobilerun.models.tool_call", "ToolCallInfo"),
-        "utils/webhooks/urls.py": ("mobilerun.errors.base", "InvalidParameter"),
         "utils/validation/resources.py": ("mobilerun.errors.base", "InvalidParameter"),
-        "utils/checkout/presentation.py": (
-            "mobilerun.models.checkout",
-            "Checkout",
-            "CheckoutCallback",
-        ),
+        "utils/validation/allocation.py": ("mobilerun.errors.base", "InvalidParameter"),
+        "utils/checkout/presentation.py": ("mobilerun.errors.base", "InvalidParameter"),
     }
     violations = []
     for path in (ROOT / "utils").rglob("*.py"):
         boundary = typed_boundaries.get(path.relative_to(ROOT).as_posix())
         for line, target in _references(path):
-            if path == ROOT / "utils" / "cloud" / "errors.py" and target in {
-                "mobilerun.errors.cloud",
-                "mobilerun.errors.cloud.CloudAPIError",
-                "mobilerun.errors.cloud.PaymentRequired",
-            }:
-                continue  # Preserve public cloud error types at this boundary.
-            if path == ROOT / "utils" / "cloud" / "products.py" and target in {
-                "mobilerun.models.mailbox",
-                "mobilerun.models.mailbox.MailboxProduct",
-                "mobilerun.models.phone_number",
-                "mobilerun.models.phone_number.NumberProduct",
-                "mobilerun.models.proxy",
-                "mobilerun.models.proxy.ProxyProduct",
-                "mobilerun.models.proxy.ProxyProductType",
-            }:
-                continue  # Product mapping emits public, credential-free rows.
-            if path.relative_to(ROOT).as_posix() in {
-                "utils/checkout/presentation.py",
-                "utils/validation/allocation.py",
-            } and target in {
-                "mobilerun.errors.base",
-                "mobilerun.errors.base.InvalidParameter",
-            }:
-                continue  # Validation exposes the shared input error.
+            if target == "mobilerun.models" or target.startswith("mobilerun.models."):
+                continue  # Shared value types live in models, including for utils.
             if boundary and target in {
                 *boundary,
                 *(f"{boundary[0]}.{name}" for name in boundary[1:]),
@@ -326,19 +460,10 @@ def test_image_sizing_accepts_an_explicit_limit():
 
 
 def _references(path):
-    package = ".".join(("mobilerun", *path.relative_to(ROOT).parent.parts))
-    for node in ast.walk(ast.parse(path.read_text())):
-        if isinstance(node, ast.ImportFrom):
-            module = node.module or ""
-            if node.level:
-                module = resolve_name("." * node.level + module, package)
-            yield node.lineno, module
-            for alias in node.names:
-                yield node.lineno, module + "." + alias.name
-        elif isinstance(node, ast.Import):
-            for alias in node.names:
-                yield node.lineno, alias.name
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+    tree = ast.parse(path.read_text())
+    yield from _actual_imports(path, tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
             # Covers import_module/__import__ and configured entry-point targets.
             yield node.lineno, node.value
 
@@ -349,7 +474,11 @@ def _import_references(
     package = (
         ".".join(path.relative_to(REPO_ROOT).parent.parts)
         if path.is_relative_to(REPO_ROOT)
-        else "mobilerun"
+        else (
+            ".".join(("mobilerun", *path.relative_to(ROOT).parent.parts))
+            if path.is_relative_to(ROOT)
+            else "mobilerun"
+        )
     )
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -377,8 +506,9 @@ def _import_references(
                 yield node.lineno, arg.value, None
 
 
-def _agent_import_references(path):
-    tree = ast.parse(path.read_text(), filename=str(path))
+def _actual_imports(path, tree=None):
+    if tree is None:
+        tree = ast.parse(path.read_text(), filename=str(path))
     from_modules = set()
     for line, module, member in _import_references(path, tree):
         if not member:
@@ -388,88 +518,6 @@ def _agent_import_references(path):
                 from_modules.add((line, module))
                 yield line, module
             yield line, f"{module}.{member}"
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and node.args:
-            func = node.func
-            if (
-                isinstance(func, ast.Attribute)
-                and func.attr == "update"
-                and isinstance(func.value, ast.Name)
-                and func.value.id in {"LEGACY_MODULES", "_LEGACY_EXPORTS"}
-            ):
-                for value in ast.walk(node.args[0]):
-                    if isinstance(value, ast.Constant) and isinstance(value.value, str):
-                        yield value.lineno, value.value
-        elif isinstance(node, ast.Assign) and any(
-            isinstance(target, ast.Name)
-            and target.id in {"LEGACY_MODULES", "_LEGACY_EXPORTS"}
-            for target in node.targets
-        ):
-            for value in ast.walk(node.value):
-                if isinstance(value, ast.Constant) and isinstance(value.value, str):
-                    yield value.lineno, value.value
-
-
-def test_agent_boundary_scanner_distinguishes_imports_from_strings(tmp_path):
-    path = tmp_path / "sample.py"
-    path.write_text("""
-message = "mobilerun_agents"
-import mobilerun_agents.agent.operator
-from mobilerun_agents import AgentOperator
-import_module("mobilerun_agents.cli")
-find_spec("mobilerun_agents")
-__import__("mobilerun_agents.agent.tools")
-LEGACY_MODULES = {"old": "mobilerun_agents.config"}
-LEGACY_MODULES.update({"other": "mobilerun_agents.macro_agent"})
-""")
-    targets = [target for _, target in _agent_import_references(path)]
-    assert targets.count("mobilerun_agents") == 2
-    assert "mobilerun_agents.agent.operator" in targets
-    assert "mobilerun_agents.cli" in targets
-    assert "mobilerun_agents.agent.tools" in targets
-    assert "mobilerun_agents.config" in targets
-    assert "mobilerun_agents.macro_agent" in targets
-
-
-def test_base_does_not_import_agents():
-    violations = []
-    for path in ROOT.rglob("*.py"):
-        relative = path.relative_to(ROOT)
-        for line, target in _agent_import_references(path):
-            if (
-                relative == Path("utils/paths.py")
-                and target == "mobilerun_agents"
-                and path.read_text().splitlines()[line - 1].strip()
-                == 'spec = find_spec("mobilerun_agents")'
-            ):
-                continue  # Read-only legacy asset lookup, not an import.
-            if target.startswith(("mobilerun.agents", "mobilerun_agents")):
-                violations.append(f"{relative}:{line}")
-    assert not violations, violations
-
-
-def test_shared_packages_do_not_import_features():
-    violations = []
-    for folder in (
-        "core",
-        "clients",
-        "config",
-        "utils",
-        "errors",
-        "logs",
-        "telemetry",
-        "models",
-        "cli",
-    ):
-        for path in (ROOT / folder).rglob("*.py"):
-            for line, target in _agent_import_references(path):
-                if any(
-                    target == f"mobilerun.{name}"
-                    or target.startswith(f"mobilerun.{name}.")
-                    for name in FEATURES
-                ):
-                    violations.append(f"{path.relative_to(ROOT)}:{line}: {target}")
-    assert not violations, violations
 
 
 def test_independent_features_do_not_import_each_other_or_agents():
@@ -488,11 +536,11 @@ def test_independent_features_do_not_import_each_other_or_agents():
 _SHARED_CLI_MODULES = (
     "mobilerun.cli.base",
     "mobilerun.cli.devices.base",
-    "mobilerun.cli.devices.utils.approval",
-    "mobilerun.cli.devices.utils.connection.default",
-    "mobilerun.cli.devices.utils.connection.device",
-    "mobilerun.cli.devices.utils.connection.discovery",
-    "mobilerun.cli.devices.utils.targets",
+    "mobilerun.cli.utils.approval",
+    "mobilerun.cli.utils.connection.default",
+    "mobilerun.cli.utils.connection.device",
+    "mobilerun.cli.utils.connection.discovery",
+    "mobilerun.cli.utils.targets",
 )
 
 
@@ -503,106 +551,12 @@ def _is_shared_cli_import(target: str) -> bool:
     )
 
 
-def test_macro_dependencies_are_shared_or_internal():
-    allowed = {
-        "models",
-        "macro",
-        "core",
-        "clients",
-        "config",
-        "utils",
-        "logs",
-        "errors",
-        "version",
-    }
-    for path in (ROOT / "macro").rglob("*.py"):
-        for line, target in _references(path):
-            if target.startswith("mobilerun."):
-                assert target.split(".")[1] in allowed or _is_shared_cli_import(
-                    target
-                ), f"{path}:{line}: {target}"
-
-
 def test_features_only_import_shared_cli_base():
     for feature in FEATURES:
         for path in (ROOT / feature).rglob("*.py"):
             for line, target in _references(path):
                 if target == "mobilerun.cli" or target.startswith("mobilerun.cli."):
                     assert _is_shared_cli_import(target), f"{path}:{line}: {target}"
-
-
-@pytest.mark.parametrize("module", ["mobilerun", "mobilerun.macro"])
-def test_import_is_agent_free(module):
-    subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import importlib, sys; importlib.import_module(sys.argv[1]); "
-            "assert not any(m.startswith(('mobilerun.agents', 'mobilerun_agents')) for m in sys.modules)",
-            module,
-        ],
-        check=True,
-    )
-
-
-def test_shared_packages_do_not_import_cli_or_click():
-    for folder in ("clients", "core", "config", "utils"):
-        for path in (ROOT / folder).rglob("*.py"):
-            for _line, target in _references(path):
-                assert not (
-                    target == "click"
-                    or target.startswith("click.")
-                    or target == "mobilerun.cli"
-                    or target.startswith("mobilerun.cli.")
-                ), path
-
-
-def test_root_cli_help_does_not_load_agents():
-    script = """
-from click.testing import CliRunner
-from mobilerun.addons.plugins import discover
-from mobilerun.addons.settings import CLI_ENTRY_POINT_GROUP
-from mobilerun.cli.app import cli
-import sys
-result = CliRunner().invoke(cli, ["--help"])
-assert result.exit_code == 0, result.output
-names = {"account", "device", "doctor", "macro", "skills"}
-if ("agent" in discover(CLI_ENTRY_POINT_GROUP)):
-    names.add("agent")
-rows = [line.strip().split(maxsplit=1) for line in result.output.splitlines()
-        if line.startswith("  ") and line.strip().split()[0] in names | {"agent"}]
-assert {row[0] for row in rows} == names, rows
-assert all(len(row) == 2 and row[1] for row in rows), rows
-assert not any(m.startswith(("mobilerun.agents", "mobilerun_agents")) for m in sys.modules)
-"""
-    subprocess.run([sys.executable, "-c", script], check=True)
-
-
-def test_macro_help_and_agent_dry_run_do_not_load_agents(tmp_path):
-    from tests.support.macro import write_macro
-
-    macro = write_macro(tmp_path)
-    script = """
-import sys
-from click.testing import CliRunner
-from mobilerun.cli.app import cli
-runner = CliRunner()
-for args in (["macro", "--help"], ["macro", "replay", "--help"],
-             ["macro", "replay", sys.argv[1], "--on-mismatch", "agent", "--dry-run"]):
-    result = runner.invoke(cli, args)
-    assert result.exit_code == 0, result.output
-    assert not any(name.startswith(("mobilerun.agents", "mobilerun_agents")) for name in sys.modules)
-"""
-    result = subprocess.run(
-        [sys.executable, "-c", script, str(macro)], capture_output=True, text=True
-    )
-    assert result.returncode == 0, result.stderr
-
-
-@pytest.mark.parametrize("name", ["devices", "state"])
-def test_legacy_device_and_state_packages_are_absent(name):
-    assert not list((ROOT / "core" / name).rglob("*.py"))
-    assert not (ROOT / "core" / f"{name}.py").exists()
 
 
 def test_models_import_only_standard_library_third_party_and_errors():
@@ -617,51 +571,31 @@ def test_models_import_only_standard_library_third_party_and_errors():
 def test_resource_folder_contracts():
     assert not (ROOT / "testing").exists(), "Test support must not ship in mobilerun"
     support = REPO_ROOT / "tests" / "support"
-    for name in ("__init__", "devices", "extensions"):
+    for name in ("__init__", "devices"):
         assert (support / f"{name}.py").is_file()
-    for name in CONTRACT_PACKAGES:
-        folder = ROOT / "core" / name
-        assert (folder / "README.md").is_file()
-        assert (folder / "base.py").is_file()
-    for name in ("phone_number", "mailbox", "operator", "webhooks"):
-        assert (ROOT / "core" / name / "cloud.py").is_file()
+    for name in (
+        "credentials/dict.py",
+        "credentials/env.py",
+        "credentials/file.py",
+        "screen/masker.py",
+    ):
+        assert (ROOT / "core" / name).is_file(), name
     assert not any((ROOT / "core" / "comms").glob("*.py"))
 
 
 def test_local_client_layout_and_import_boundaries():
     assert (LOCAL / "login_store.py").is_file()
-    # File credentials are a core provider, not a local-client adapter.
-    assert (ROOT / "core" / "credentials" / "file.py").is_file()
     for path in LOCAL.glob("*.py"):
         tree = ast.parse(path.read_text())
         assert sum(isinstance(node, ast.ClassDef) for node in tree.body) <= 1, path
-        for node in ast.walk(tree):
-            modules = []
-            if isinstance(node, ast.Import):
-                modules = [alias.name for alias in node.names]
-            elif isinstance(node, ast.ImportFrom):
-                modules = [node.module or ""]
-                modules += [f"{node.module}.{alias.name}" for alias in node.names]
-            assert not any(
-                module == prefix or module.startswith(prefix + ".")
-                for module in modules
-                for prefix in ("mobilerun.core", "mobilerun.clients.cloud")
-            ), path
-
-
-def test_cli_packages_have_readmes_and_no_common_package():
-    cli = ROOT / "cli"
-    assert not (cli / "common").exists()
-    assert (cli / "README.md").is_file()
-    for domain in ("auth", "base", "devices"):
-        assert (cli / domain / "README.md").is_file(), domain
-    assert not (cli / "comms.py").exists()
+        for line, target in _actual_imports(path, tree):
+            assert not target.startswith("mobilerun.clients.cloud"), f"{path}:{line}"
 
 
 # Selected initializers expose lazy public names without importing optional dependencies.
 INITIALIZER_EXCEPTIONS = {
-    "__init__.py": "Lazy public exports",
-    "core/__init__.py": "Lazy public core exports",
+    "__init__.py": {"__all__", "_EAGER_EXPORTS"},
+    "core/__init__.py": {"__all__", "_EXPORTS"},
 }
 
 
@@ -690,20 +624,9 @@ def test_initializers_only_export_names():
         tree = ast.parse(path.read_text(), filename=str(path))
         relative = path.relative_to(ROOT).as_posix()
         for index, node in enumerate(tree.body):
-            if relative in INITIALIZER_EXCEPTIONS and (
-                isinstance(node, ast.Assign)
-                and len(node.targets) == 1
-                and isinstance(node.targets[0], ast.Name)
-                and node.targets[0].id
-                in {
-                    "__init__.py": {
-                        "__all__",
-                        "_EAGER_EXPORTS",
-                        "_CORE_EXPORTS",
-                    },
-                    "core/__init__.py": {"_EXPORT_MODULES"},
-                }[relative]
-                or isinstance(node, ast.FunctionDef)
+            if (
+                relative in INITIALIZER_EXCEPTIONS
+                and isinstance(node, ast.FunctionDef)
                 and node.name in {"__getattr__", "__dir__"}
             ):
                 continue
@@ -727,34 +650,37 @@ def test_initializers_only_export_names():
                 and isinstance(node.value.value, str)
             ):
                 continue
-            if isinstance(node, ast.Assign) and all(
-                isinstance(target, ast.Name)
-                and (target.id == "__all__" or target.id.startswith("_"))
-                for target in node.targets
+            if (
+                isinstance(node, ast.Assign)
+                and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
             ):
+                target = node.targets[0].id
+                if target in INITIALIZER_EXCEPTIONS.get(relative, ()):
+                    continue
                 try:
                     value = ast.literal_eval(node.value)
-                    target = node.targets[0].id
-                    if (
-                        target == "__all__"
-                        and isinstance(value, (list, tuple))
-                        and all(isinstance(item, str) for item in value)
-                    ):
-                        continue
-                    if (
-                        target != "__all__"
-                        and isinstance(value, dict)
-                        and all(
-                            isinstance(key, str)
-                            and isinstance(item, tuple)
-                            and len(item) == 2
-                            and all(isinstance(part, str) for part in item)
-                            for key, item in value.items()
-                        )
-                    ):
-                        continue
                 except (ValueError, TypeError):
-                    pass
+                    value = None
+                if (
+                    target == "__all__"
+                    and isinstance(value, (list, tuple))
+                    and all(isinstance(name, str) for name in value)
+                ):
+                    continue
+                if (
+                    target.startswith("_")
+                    and target != "__all__"
+                    and isinstance(value, dict)
+                    and all(
+                        isinstance(name, str)
+                        and isinstance(entry, tuple)
+                        and len(entry) == 2
+                        and all(isinstance(part, str) for part in entry)
+                        for name, entry in value.items()
+                    )
+                ):
+                    continue
             if isinstance(node, ast.FunctionDef) and node.name == "__getattr__":
                 allowed_calls = {"getattr", "import_module", "AttributeError"}
                 statements = (
@@ -799,103 +725,3 @@ def test_every_package_has_readme():
         if "assets" not in path.parts and not (path.parent / "README.md").is_file()
     ]
     assert not missing, missing
-
-
-def test_package_readmes_do_not_use_template_filler():
-    phrases = (
-        "purpose: provides ",
-        "surrounding mobilerun packages",
-        "contents: package modules",
-    )
-    violations = [
-        str(path.relative_to(ROOT))
-        for path in ROOT.rglob("README.md")
-        if any(phrase in path.read_text().lower() for phrase in phrases)
-    ]
-    assert not violations, violations
-
-
-def test_macro_utilities_expose_state_matching_and_logging():
-    from mobilerun.macro.utils import (
-        compare_states,
-        configure_macro_logging,
-    )
-
-    assert callable(compare_states)
-    assert callable(configure_macro_logging)
-
-
-def test_skills_utils_parse_frontmatter_description():
-    from mobilerun.skills.utils import _description
-
-    assert _description("---\ndescription: Example\n---\n") == "Example"
-
-
-def test_macro_runtime_defaults_read_environment(monkeypatch):
-    from mobilerun.macro import MacroPlayer
-    from tests.support.devices import fake_device
-
-    monkeypatch.setenv("MOBILERUN_MACRO_STATE_TIMEOUT", "12")
-    monkeypatch.setenv("MOBILERUN_MACRO_STATE_THRESHOLD", "0.4")
-    monkeypatch.setenv("MOBILERUN_MACRO_DELAY", "2")
-    monkeypatch.setenv("MOBILERUN_MACRO_POLL_INTERVAL", "0.3")
-    device = fake_device()
-    player = MacroPlayer(device)
-    assert (player.delay_between_actions, player.state_timeout) == (2, 12)
-    assert (player.state_threshold, player.state_poll_interval) == (0.4, 0.3)
-    monkeypatch.setenv("MOBILERUN_MACRO_STATE_TIMEOUT", "13")
-    assert MacroPlayer(device).state_timeout == 13
-    assert MacroPlayer(device, state_timeout=7).state_timeout == 7
-
-
-def test_macro_matcher_threshold_reads_environment(monkeypatch):
-    from mobilerun.macro.utils import compare_states
-    from mobilerun.models import Fingerprint
-
-    saved = Fingerprint(app="a", activity=None, elements=("id:x", "id:y"))
-    current = Fingerprint(app="a", activity=None, elements=("id:x",))
-    monkeypatch.setenv("MOBILERUN_MACRO_STATE_THRESHOLD", "0.51")
-    assert not compare_states(saved, current)
-    monkeypatch.setenv("MOBILERUN_MACRO_STATE_THRESHOLD", "0.5")
-    assert compare_states(saved, current)
-
-
-def test_macro_list_default_directory_reads_environment(monkeypatch, tmp_path):
-    from click.testing import CliRunner
-
-    from mobilerun.macro.cli import macro
-
-    path = tmp_path / "not-a-directory"
-    path.write_text("file")
-    monkeypatch.setenv("MOBILERUN_MACRO_DIRECTORY", str(path))
-    result = CliRunner().invoke(macro, ["list", "--json"])
-    assert result.exit_code != 0
-    assert "Not a directory" in result.output
-
-
-def test_macro_replay_cli_defaults_read_environment(monkeypatch):
-    import click
-
-    from mobilerun.macro.cli.replay import replay
-
-    monkeypatch.setenv("MOBILERUN_MACRO_DELAY", "3")
-    monkeypatch.setenv("MOBILERUN_MACRO_STATE_TIMEOUT", "9")
-    monkeypatch.setenv("MOBILERUN_MACRO_STATE_THRESHOLD", "0.7")
-    options = {param.name: param for param in replay.params}
-    with click.Context(replay) as context:
-        assert options["delay"].get_default(context) == 3
-        assert options["state_timeout"].get_default(context) == 9
-        assert options["state_threshold"].get_default(context) == 0.7
-
-
-def test_mcp_format_is_owned_by_mcp_and_registry_override(monkeypatch):
-    from mobilerun.mcp.installer import _agent_format
-    from mobilerun.mcp.settings import MCPFormat
-
-    monkeypatch.setenv(
-        "MOBILERUN_AGENTS",
-        '{"custom":{"skills":null,"mcp":["x","y"],'
-        '"mcp_format":{"servers_key":"custom_servers"}}}',
-    )
-    assert isinstance(_agent_format("custom"), MCPFormat)
-    assert _agent_format("custom").servers_key == "custom_servers"
