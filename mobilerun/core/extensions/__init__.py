@@ -5,8 +5,8 @@ from mobilerun.errors.tools import (
     ToolCompilationError,
     ToolInvocationError,
 )
-from mobilerun.models.tool_call import ToolCallInfo
-from mobilerun.utils.tools.dispatch import tool_dispatch_guard
+from mobilerun.models.tool_call import ToolCall, ToolCallInfo, ToolEvent
+from mobilerun.utils.tools.dispatch import run_tool, tool_dispatch_guard, tool_hooks
 
 from .base import Extension
 from .functions import bind_atomic, function, get_function_declaration
@@ -21,13 +21,17 @@ __all__ = [
     "Extension",
     "Tool",
     "ToolArgumentsError",
+    "ToolCall",
     "ToolCallInfo",
     "ToolCompilationError",
+    "ToolEvent",
     "ToolInvocationError",
     "bind_atomic",
     "compile_tools",
     "function",
     "get_function_declaration",
+    "run_tool",
     "tool",
     "tool_dispatch_guard",
+    "tool_hooks",
 ]

@@ -127,7 +127,7 @@ class Labels(Extension):
 
 async def record_and_replay(phone):
     labels = Labels()
-    async with ActionRecording(phone, runs_dir=Path("runs"), extensions=[labels]) as rec:
+    async with ActionRecording(phone, runs_dir=Path("runs")) as rec:
         print(await labels.lookup("inbox"))
         rec.finish("succeeded")
     path = build_macro(rec.run_dir / "steps.jsonl", "labels-example")
@@ -137,11 +137,10 @@ async def record_and_replay(phone):
 This prints `INBOX`, records the call, and replays it by canonical tool name.
 `build_macro` publishes a new version in the configured macro directory.
 Pass the same extension to an operator with `extensions=[labels]`; use
-`MacroPlayer(phone, extensions=[labels])` for direct replay. `ScreenRecording`
-also accepts `extensions=`. An instance can belong to only one active recorder;
-concurrent runs need separate extension instances, or recording disabled on all
-but one run. Do not call a recorded instance from another task during recording:
-those calls are recorded into that run.
+`MacroPlayer(phone, extensions=[labels])` for direct replay. Recorders cover
+extension calls in the current task and its children. Pass `extensions=` to
+record only those instances. Supply credentials for screen masking with
+`resources=` or `extensions=` and enable `mask=True` on `ScreenRecording`.
 
 Set `requires = frozenset({"tap"})` when an extension needs a native action;
 operator preflight checks it. Override async `context()` for public metadata.
@@ -193,11 +192,10 @@ assert await labels.lookup("archive") == "ARCHIVE"
   JSON-safe result. Use `Tool.validate_arguments(arguments)` for the same strict
   validation and typed defaults without dispatch (for example, macro preflight).
   Direct Python calls return the original typed result.
-- Pass extensions to `ActionRecording` or `ScreenRecording` with `extensions=`
-  to record authorized `@tool` calls automatically. Both direct calls and
-  tool invocations record under the canonical tool name. Atomic aliases record
-  the decorated calls they make, not a separate alias row. `Extension.recorder`
-  is set while the recording is active and cleared on exit.
+- `ActionRecording` and `ScreenRecording` record authorized `@tool` calls
+  under the canonical tool name. Atomic aliases record the decorated calls they
+  make. `Extension.recorder` returns the innermost matching active recorder
+  in the current task.
   Tool arguments are recorded. Take vault references or `Secret`, never raw passwords;
   a `Secret` argument is never written, and that call is left out of the macro.
 - A synchronous `to_atomic` factory receives the bound method once per compile
@@ -220,6 +218,27 @@ assert await labels.lookup("archive") == "ARCHIVE"
 
 `compile_tools` finds `@tool` functions on the extension's classes and on the
 extension instance itself.
+
+### Log tool dispatch
+
+`tool_hooks` observes extension, bound native and local tools in the current
+task and its children. The async callbacks receive a `ToolCall` before execution
+and a `ToolEvent` after execution. Local callers can use
+`await run_tool(ToolCall(name, name, arguments, "local"), invoke)`, where
+`invoke` is an async callable that takes no arguments.
+Arguments, result and exception are original values and can contain secrets.
+
+```python
+import logging
+
+from mobilerun.core.extensions import ToolEvent, tool_hooks
+
+async def log_outcome(event: ToolEvent) -> None:
+    logging.info("Tool %s finished", event.call.name)
+
+async with tool_hooks(after=log_outcome):
+    await labels.lookup("inbox")
+```
 
 | File | Purpose |
 | --- | --- |

@@ -34,13 +34,13 @@ class ScreenRecording(ActionRecording):
         kind: RunKind = "recording",
         source_macro: str | None = None,
         by: Actor = "script",
-        extensions: Sequence[Extension] = (),
+        extensions: Sequence[Extension] | None = None,
         resources: Sequence[object] = (),
         mask: bool = False,
     ) -> None:
         self._resources = masking_resources(resources, mask=mask)
         self._providers = masking_providers(
-            device, (*extensions, *self._resources), mask=mask
+            device, (*(extensions or ()), *self._resources), mask=mask
         )
         super().__init__(
             device,
@@ -66,7 +66,7 @@ class ScreenRecording(ActionRecording):
         """Read pre-action evidence from the same device outside its transport lock."""
         await super().before_action(device, call)
         self._before = None
-        if self._allowed() and not self._in_extension():
+        if self._allowed() and not self._in_tool():
             self._before = await self._sample()
 
     async def after_action(self, device: Device, event: ActionEvent) -> None:
