@@ -55,11 +55,11 @@ class AndroidVersion(BaseModel):
     version: str
 
 
-def AgentOperator() -> "Operator":
+def _local_agent() -> "Operator":
     """Load the optional operator only when the agent demo is enabled."""
-    from mobilerun_agents import AgentOperator as operator
+    from mobilerun_agents import MobilerunAgent
 
-    return operator()
+    return MobilerunAgent()
 
 
 async def local_basics(device: Device) -> None:
@@ -316,7 +316,7 @@ async def main(*, serial: str | None = None, cloud_device: str | None = None) ->
         local_operator = cloud_operator = None
         if AGENT:
             sdk = run
-            local_operator = AgentOperator()
+            local_operator = _local_agent()
             cloud_operator = CloudAgentOperator(client=sdk)
         print_skills()
 

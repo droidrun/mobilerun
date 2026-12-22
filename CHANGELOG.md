@@ -4,6 +4,7 @@
 
 ### Added
 
+- Start a local task with `Operator.run(device=..., task=...)` or use `Tasks(device=..., agent=...)` to retain runs.
 - Framework tool dispatch exposes task-local `tool_hooks(before=, after=)` for
   extension, bound native and local tools. Local tools can dispatch with `run_tool`.
 - Read the original inputs through `Operator.selection` and the non-extension

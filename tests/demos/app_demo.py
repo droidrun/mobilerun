@@ -48,9 +48,9 @@ class CounterValue(BaseModel):
 
 def local_operator() -> Operator:
     """Load the optional agents add-on only when running the demo."""
-    from mobilerun_agents import AgentOperator
+    from mobilerun_agents import MobilerunAgent
 
-    return AgentOperator()
+    return MobilerunAgent()
 
 
 async def install_and_open(device: Device) -> None:

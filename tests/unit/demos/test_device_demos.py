@@ -38,9 +38,9 @@ def test_agent_demo_uses_public_operator(monkeypatch):
 
     addon = ModuleType("mobilerun_agents")
     operator = Mock()
-    monkeypatch.setattr(addon, "AgentOperator", operator, raising=False)
+    monkeypatch.setattr(addon, "MobilerunAgent", operator, raising=False)
     monkeypatch.setitem(sys.modules, addon.__name__, addon)
-    assert intro_demo.AgentOperator() is operator.return_value
+    assert intro_demo._local_agent() is operator.return_value
 
 
 def fake_run(monkeypatch, demo, *devices):

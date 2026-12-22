@@ -48,8 +48,13 @@ Omit `extensions` or pass `None` to use hosted defaults.
 
 The [local Tasks guide](../../../tests/demos/LOCAL_TASKS.md) runs the same task with a custom operator and an installed agent.
 
-Pass a configured operator to `Tasks`. For example, a third-party package
-can register the [TapOperator below](#build-your-own-operator) in its
+Start a task with `started = await agent.run(device=phone, task="tap")`, then
+call `await started.wait()`. The interface is `Operator`.
+Use `Tasks(device=phone, agent=agent)` to run multiple tasks and look up their
+handles by ID. Your own `Operator` subclass also goes in `agent=`.
+
+For example, a third-party package can register the
+[TapOperator below](#build-your-own-operator) in its
 `pyproject.toml` without installing `mobilerun-agents`.
 
 ```toml
@@ -64,8 +69,8 @@ Substituting an LLM operator may consume tokens.
 from mobilerun import Tasks
 from mobilerun.core.operator import load_operator
 
-operator = load_operator("tap")(extensions=[phone.tap])
-tasks = Tasks(device=phone, operator=operator)
+agent = load_operator("tap")(extensions=[phone.tap])
+tasks = Tasks(device=phone, agent=agent)
 started = await tasks.run(task="tap", execution_timeout=30)
 status = await started.wait()
 print(status.message)
@@ -152,7 +157,7 @@ Local implementations can use
 `operator.tools()` to compile [declared extension functions](../extensions/README.md)
 and `await operator.context()` to collect extension context in caller-provided
 order. Cloud submission does not compile tools. For local LLM execution, use
-`AgentOperator` from the separate `mobilerun-agents` package.
+`MobilerunAgent` from the separate `mobilerun-agents` package.
 
 ## Build your own operator
 

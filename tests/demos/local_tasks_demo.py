@@ -53,7 +53,7 @@ async def main(serial: str | None, operator_name: str | None) -> int:
         else FakeDevice.build()
     )
     async with device as phone:
-        tasks = Tasks(device=phone, operator=operator(extensions=[]))
+        tasks = Tasks(device=phone, agent=operator(extensions=[]))
         started = await tasks.run(task="Which app is in the foreground?", max_steps=3)
         status = await wait_or_stop(started, timeout=60)
         print(f"{status.status}: {status.message or status.failure_code}")

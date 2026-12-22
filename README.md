@@ -340,29 +340,44 @@ async with Devices() as devices, await devices.get("DEVICE_ID") as phone:
 #### Local agent
 
 ```python
-from mobilerun import Tasks
-from mobilerun_agents import AgentOperator, tool
+from mobilerun_agents import MobilerunAgent
 from mobilerun_core import LocalDevices
 
 
-@tool
 async def lookup_order(email: str) -> str:
     """Find the newest order for an email address."""
     return "A-17"
 
 
 async with await LocalDevices().get("emulator-5554") as phone:
-    agent = AgentOperator(tools=[lookup_order], extensions=[phone.tap, phone.type])
-    task = await Tasks(device=phone, operator=agent).run(task="Open the newest order")
+    agent = MobilerunAgent(tools=[lookup_order, phone.tap, phone.type])
+
+    task = await agent.run(device=phone, task="Open the newest order")
     result = await task.wait()
     print(result.message)
 ```
 
-`AgentOperator()` uses the phone's standard actions. Passing only `Extension`
-instances keeps those actions. Selecting domain objects, bound methods, or
-custom tools limits the agent to the actions and tools you select. Pass a mailbox
-or a saved login in `extensions=` the same way. A configured model may consume
-LLM tokens.
+Use `Tasks` when you want to list or look up several runs. With the same open
+phone and configured agent:
+
+```python
+from mobilerun import Tasks
+
+tasks = Tasks(device=phone, agent=agent)
+task = await tasks.run(task="Open the newest order")
+```
+
+`tools=` gives the agent exactly the tools you select. Pass your functions
+directly without a decorator. With no tool or extension list, the agent gets
+the phone's standard actions. Include the whole phone in the list to give it
+all the phone's actions. If you have an open mailbox, you can mix it with your
+function and selected phone actions in the same list:
+
+```python
+agent = MobilerunAgent(tools=[lookup_order, phone.tap, phone.type, mailbox])
+```
+
+A configured model may consume LLM tokens.
 
 Try the [local Tasks guide](tests/demos/LOCAL_TASKS.md) to run a task offline, connect an Android phone, or plug in your own agent loop. The offline example needs no model, account or device.
 

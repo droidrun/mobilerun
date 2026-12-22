@@ -500,7 +500,7 @@ def test_agent_boundary_scanner_distinguishes_imports_from_strings(tmp_path):
     path.write_text("""
 message = "mobilerun_agents"
 import mobilerun_agents.agent.operator
-from mobilerun_agents import AgentOperator
+from mobilerun_agents import MobilerunAgent
 import_module("mobilerun_agents.cli")
 find_spec("mobilerun_agents")
 __import__("mobilerun_agents.agent.tools")
