@@ -9,6 +9,7 @@ from click.core import ParameterSource
 from rich.console import Console
 
 from mobilerun.cli.base import render
+from mobilerun.cli.base.qr import print_qr
 from mobilerun.cli.base.run import coro
 from mobilerun.clients.cloud.resources.api_keys import ApiKeys
 from mobilerun.clients.cloud.transport.device_flow import DeviceAuthorization
@@ -75,6 +76,8 @@ async def login(auth_url: str | None, client_id: str, api_key: str | None) -> No
     except MobilerunError as e:
         raise click.ClickException(f"request device code: {e}") from e
 
+    if code.verification_uri_complete:
+        print_qr(code.verification_uri_complete)
     console.print(f"Visit: [bold]{code.verification_uri}[/]")
     console.print(f"Code:  [bold cyan]{code.user_code}[/]")
     if code.verification_uri_complete:

@@ -14,7 +14,7 @@ bound cloud adapter before saving it locally.
 of at least eight characters, a hint such as `…a1b2`. In JSON this hint is
 `api_key_hint`.
 
-With `mobilerun account login`, open the link and enter the code. Your approval
+With `mobilerun account login`, scan the QR code or open the link and enter the code. Your approval
 determines whether the CLI saves a session or a scoped API key.
 For a scoped key, `mobilerun account status` shows saved permissions by resource
 and the expiry time when available. Use `--json` for the original `scope` and

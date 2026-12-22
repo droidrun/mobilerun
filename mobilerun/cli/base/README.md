@@ -12,6 +12,7 @@ mobilerun completion --help
 | `checkout.py`, `safety.py` | Checkout and explicit confirmation for chargeable or destructive actions. |
 | `errors.py`, `handling.py`, `render.py` | Safe errors, exit behavior and output. |
 | `cleanup.py`, `run.py` | Cleanup reporting and async entry points. |
+| `qr.py` | Print a QR code when the terminal is wide enough. |
 | `completion.py` | Shell completion. |
 
 See [CLI overview](../README.md).

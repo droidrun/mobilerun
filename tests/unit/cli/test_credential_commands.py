@@ -124,6 +124,44 @@ def _device_login(monkeypatch, tmp_path, metadata, complete=""):
     return result, calls
 
 
+@pytest.mark.parametrize("mode", ["wide", "narrow", "pipe", "error"])
+def test_login_qr(monkeypatch, tmp_path, mode):
+    import shutil
+    import webbrowser
+    from io import StringIO
+    from unittest.mock import Mock
+
+    import segno
+
+    url = "https://example.test/verify?code=ABCD"
+    browser = Mock()
+    monkeypatch.setattr(webbrowser, "open", browser)
+    with CliRunner().isolation():
+        stream_type = type(sys.stderr)
+    monkeypatch.setattr(
+        stream_type, "isatty", lambda stream: stream is sys.stderr and mode != "pipe"
+    )
+    width = 10 if mode == "narrow" else 120
+    monkeypatch.setattr(
+        shutil, "get_terminal_size", lambda *args: os.terminal_size((width, 40))
+    )
+    if mode == "error":
+        monkeypatch.setattr(segno, "make_qr", Mock(side_effect=ValueError))
+
+    result, _ = _device_login(monkeypatch, tmp_path, {}, complete=url)
+    browser.assert_called_once_with(url)
+    assert "Visit: https://example.test" in result.stdout
+    assert "Code:  ABCD" in result.stdout
+    if mode == "wide":
+        expected = StringIO()
+        segno.make_qr(url).terminal(out=expected, compact=True)
+        assert result.stderr == "".join(
+            f"\x1b[97;40m{line}\x1b[0m\n" for line in expected.getvalue().splitlines()
+        )
+    else:
+        assert not result.stderr
+
+
 def test_login_flow(monkeypatch, tmp_path):
     result, calls = _device_login(
         monkeypatch, tmp_path, {"expires_in": 60, "scope": "openid"}

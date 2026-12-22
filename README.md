@@ -139,6 +139,9 @@ Start with one cloud phone for AI agents, then add phones as needed without main
 mobilerun account login
 ```
 
+Scan the QR code or open the link and enter the code. Choose the permissions
+you need, then run `mobilerun account status` to check the saved login.
+
 **2. Create a phone**
 
 ```bash
