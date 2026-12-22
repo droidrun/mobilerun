@@ -19,6 +19,8 @@
 
 ### Changed
 
+- Map Core cloud collection SDK errors to CLI status hints and preserve missing
+  device and vault package handling.
 - Local tasks explain failures and cancellation in SDK wait errors and flag common setup mistakes.
 - Action and screen recorders include extension calls by default. Pass
   `extensions=` to restrict recorded extensions to those instances. Enter the

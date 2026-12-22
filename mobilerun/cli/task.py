@@ -10,7 +10,7 @@ from typing import Any
 
 import click
 from mobilerun_core import Devices
-from mobilerun_core.domains import ResourceNotFound
+from mobilerun_core.domains.cloud import NotFoundError
 
 from mobilerun.cli.base import render
 from mobilerun.cli.base.menu import MenuGroup, PromptingArgument, is_interactive
@@ -143,7 +143,7 @@ async def run(
         assert session is not None
         try:
             device = await Devices(client=session).get(device_id)
-        except ResourceNotFound:
+        except NotFoundError:
             raise click.ClickException(f"Device not found: {device_id}") from None
         stack.push_async_callback(device.aclose)
         operator = CloudAgentOperator(

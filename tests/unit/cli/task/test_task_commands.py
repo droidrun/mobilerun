@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 from click.testing import CliRunner
-from mobilerun_sdk import AuthenticationError, NotFoundError
+from mobilerun_sdk import AsyncMobilerun, AuthenticationError, NotFoundError
 from mobilerun_sdk.types import TaskGetStatusResponse, TaskStopResponse
 
 from mobilerun.cli.base import menu, safety
@@ -297,6 +297,29 @@ def test_run_omitted_options_and_picker(cli, monkeypatch):
             },
         )
     ]
+
+
+def test_run_reports_missing_device(monkeypatch):
+    from mobilerun.cli.task import task
+
+    transport = httpx.MockTransport(
+        lambda _: httpx.Response(404, json={"message": "raw-body-canary"})
+    )
+
+    @asynccontextmanager
+    async def open_client(**kwargs):
+        async with AsyncMobilerun(
+            api_key="fixture",
+            base_url="https://sdk-fixture.invalid",
+            http_client=httpx.AsyncClient(transport=transport),
+        ) as sdk:
+            yield sdk
+
+    monkeypatch.setattr("mobilerun.cli.task.open_client", open_client)
+    device_id = "11111111-1111-1111-1111-111111111111"
+    result = CliRunner().invoke(task, ["run", "--device", device_id, "go", "--yes"])
+    assert result.exit_code == 1
+    assert result.stderr == f"Error: Device not found: {device_id}\n"
 
 
 def test_run_requires_confirmation_noninteractively(cli, monkeypatch):

@@ -4,8 +4,8 @@ import logging
 from contextlib import nullcontext
 
 import click
-from mobilerun_core import CloudLifecycleError, DeviceInfo, Devices, LocalDevices
-from mobilerun_core.domains.cloud import CloudClient
+from mobilerun_core import DeviceInfo, Devices, LocalDevices
+from mobilerun_core.domains.cloud import APIError, CloudClient
 
 from mobilerun.cli.base.errors import safe_error_message
 from mobilerun.cli.devices.base.selection import open_client
@@ -66,16 +66,16 @@ async def discover_devices(
         click.echo(f"Warning: {exc}", err=True)
     except Exception as exc:
         if strict:
-            if not isinstance(exc, CloudLifecycleError):
+            if not isinstance(exc, APIError):
                 raise click.ClickException(
                     "Error listing cloud devices: offline or unavailable (use --debug for details)."
                 ) from exc
             raise click.ClickException(
                 f"Error listing cloud devices: {safe_error_message(exc)}"
-            ) from exc
+            ) from None
         reason = (
             safe_error_message(exc)
-            if isinstance(exc, CloudLifecycleError)
+            if isinstance(exc, APIError)
             else "offline or unavailable"
         )
         click.echo(f"Warning: Error listing cloud devices: {reason}", err=True)

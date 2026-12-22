@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterable, Mapping
-from http import HTTPStatus
 
-from mobilerun_core import CloudLifecycleError, Credentials, Device, Secret
+from mobilerun_core import Credentials, Device, Secret
 from mobilerun_core.domains import Credential as CoreCredential
+from mobilerun_core.domains.cloud import NotFoundError
 
 from mobilerun.clients.cloud.resources.secrets import Vault
 from mobilerun.clients.cloud.transport.client import cloud_client
@@ -62,8 +62,8 @@ class CloudCredentials(DictCredentials):
                 if handle.source == "onepassword":
                     meta["source"] = "1password"
                 entries.append((meta, handle))
-        except CloudLifecycleError as error:
-            if package is None or error.status_code != HTTPStatus.NOT_FOUND:
+        except NotFoundError:
+            if package is None:
                 raise
             if create:
                 try:
