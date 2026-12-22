@@ -3,13 +3,14 @@
 from collections.abc import Sequence
 
 import click
-from mobilerun_core import DiagnosticResult, HitlDenied, LocalSetup
+from mobilerun_core import DiagnosticResult, LocalSetup
 
 from mobilerun.cli.base import render
 from mobilerun.cli.base.errors import render_error
 from mobilerun.cli.base.menu import is_interactive
 from mobilerun.cli.base.prompts import SelectChoice, select_prompt
 from mobilerun.cli.devices.base.device import run_command
+from mobilerun.cli.devices.utils.approval import Approve
 from mobilerun.cli.devices.utils.targets import classify_target
 from mobilerun.diagnostics.checks import (
     check_config,
@@ -47,6 +48,7 @@ class DoctorCommand(click.Command):
 @run_command
 async def doctor(
     local: LocalSetup,
+    approve: Approve,
     serial: str | None,
     debug: bool | None,
     fix: bool,
@@ -67,10 +69,8 @@ async def doctor(
             render.warn("doctor: device checks support Android only; ran local checks")
             serial = None
     try:
-        await run_doctor(local, serial, bool(debug), fix=fix)
-    except HitlDenied as exc:
-        raise click.ClickException(exc.reason or "Portal repair denied.") from exc
-    except click.exceptions.Exit:
+        await run_doctor(local, serial, bool(debug), fix=fix, approve=approve)
+    except (click.ClickException, click.exceptions.Exit):
         raise
     except Exception as exc:
         render_error(exc, debug=bool(debug))
@@ -94,6 +94,7 @@ async def run_doctor(
     debug: bool = False,
     *,
     fix: bool = False,
+    approve: Approve,
 ) -> None:
     """Report core diagnostics and request repairs only when explicitly asked."""
     render.kv([("Mobilerun Doctor", "system health")])
@@ -106,6 +107,8 @@ async def run_doctor(
     async def diagnose(
         *names: str, allow_changes: bool = False
     ) -> dict[str, DiagnosticResult]:
+        if allow_changes:
+            await approve("local.diagnose_android")
         checks = await local.diagnose_android(
             device_serial,
             client_version=__version__,
@@ -167,6 +170,7 @@ async def run_doctor(
     installed = preflight["Portal Installed"]
     if installed.facts.get("installed") is False and fix:
         _print_result(device_result(installed, device_serial), debug)
+        await approve("local.setup_portal")
         setup = await local.setup_portal(device_serial, client_version=__version__)
         if setup.success:
             render.success(
@@ -186,6 +190,7 @@ async def run_doctor(
         if fix and older:
             _print_result(version, debug)
             render.kv([("Action", "Updating portal")])
+            await approve("local.setup_portal")
             setup = await local.setup_portal(
                 device_serial, client_version=__version__, uninstall=False
             )
@@ -203,6 +208,7 @@ async def run_doctor(
         if fix and accessibility.status is Status.FAIL:
             _print_result(accessibility, debug)
             render.kv([("Action", "Enabling accessibility service")])
+            await approve("local.enable_portal_accessibility")
             enabled = await local.enable_portal_accessibility(device_serial)
             if enabled:
                 accessibility = CheckResult(

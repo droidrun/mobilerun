@@ -401,7 +401,7 @@ def setup_vault_demo(monkeypatch, *, initial="home", typed="demo-user", fail=Fal
         "search": [edit, clear],
         "missing": [],
     }[initial]
-    device = fake_device(driver=driver, hitl_gate=lambda _action, _args: True)
+    device = fake_device(driver=driver)
     monkeypatch.setattr(device, "wait", AsyncMock())
     run = fake_run(monkeypatch, vault_demo, device)
     real_tap = driver.tap

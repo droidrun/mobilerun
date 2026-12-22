@@ -43,9 +43,7 @@ def test_default_commands_replace_old_names():
 @pytest.fixture(autouse=True)
 def core(monkeypatch):
     class Factory:
-        def __init__(self, *, hitl_gate, **kwargs):
-            self.gate = hitl_gate
-            gates.append(hitl_gate)
+        def __init__(self):
             self.local = self
 
         async def __aenter__(self):
@@ -55,11 +53,9 @@ def core(monkeypatch):
             pass
 
         async def connect_android(self, address):
-            await self.gate("local.connect_android", {"serial": address})
             return await connect_android(address)
 
         async def disconnect_android(self, address):
-            await self.gate("local.disconnect_android", {"serial": address})
             return await disconnect_android(address)
 
         async def discover_ios(self):
@@ -74,7 +70,6 @@ def core(monkeypatch):
         async def list_cloud_devices(self):
             return await cloud_inventory()
 
-    gates = []
     connect_android = AsyncMock(side_effect=AssertionError("unexpected ADB connect"))
     disconnect_android = AsyncMock(
         side_effect=AssertionError("unexpected ADB disconnect")
@@ -97,7 +92,6 @@ def core(monkeypatch):
         connect=connect_android,
         disconnect=disconnect_android,
         attach=attach,
-        gates=gates,
         inventory=inventory,
         cloud_inventory=cloud_inventory,
     )

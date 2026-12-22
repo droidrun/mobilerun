@@ -29,11 +29,12 @@ Use `mobilerun device set-default --config other.yaml` to save a default in an
 existing alternate config, and `mobilerun device unset-default --config other.yaml`
 to clear that file's default.
 
-`@cloud_command` supplies the SDK client, selected ID and approval callback.
+`@cloud_command` supplies the SDK client, selected ID and CLI approval callback.
 It never attaches to the phone. `@run_command` supplies `LocalSetup` and the
-cloud base URL for discovery. All three decorators supply
-`--yes/-y`. Core's approval gate asks in a terminal, denies non-interactively
-without `--yes`, and never prints raw operation details.
+cloud base URL for discovery. `@device_command` and `@run_command` supply
+the callback when the handler declares `approve`. All three decorators supply
+`--yes/-y`. The CLI confirms device changes in the terminal and requires `--yes`
+in automation.
 
 | File | Role |
 | --- | --- |

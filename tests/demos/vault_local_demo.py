@@ -15,7 +15,6 @@ from contextlib import AsyncExitStack  # noqa: E402
 from mobilerun_core import Credentials, LocalDevices  # noqa: E402
 from mobilerun_core.domains import ref  # noqa: E402
 
-from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
 from mobilerun.clients.cloud.transport.client import (  # noqa: E402
     cloud_client,
 )
@@ -46,7 +45,7 @@ async def main() -> None:
                 f"Vault credential {CREDENTIAL_NAME!r} with field {FIELD!r} not found."
             )
         print(f"Loaded {entry.info.credential_name}: {', '.join(fields)}")
-        local = LocalDevices(hitl_gate=cli_hitl_gate(yes=True))
+        local = LocalDevices()
         try:
             devices = [d.info() async for d in local.list()]
             serial = next(

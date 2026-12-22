@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from uuid import uuid4
 
-from mobilerun_core import ConnectProxyRef, Device, HitlGate
+from mobilerun_core import ConnectProxyRef, Device
 from mobilerun_core.domains import CloudDevices
 from mobilerun_sdk import AsyncMobilerun
 
@@ -20,10 +20,9 @@ async def open_smoke_phone(
     name: str | None = None,
     proxy: ConnectProxyRef | None = None,
     ready_timeout: float = 300,
-    hitl_gate: HitlGate | None = None,
 ) -> AsyncIterator[Device]:
     """Borrow by ID or create, wait and always terminate a newly owned ID."""
-    devices = CloudDevices(client=run, hitl_gate=hitl_gate)
+    devices = CloudDevices(client=run)
     if device_id is not None:
         if name is not None or proxy is not None:
             raise ValueError("A borrowed smoke phone takes only a device ID")

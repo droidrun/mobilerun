@@ -1,4 +1,4 @@
-"""Local Android smoke checks for discovery, controls, diagnostics and emulator reuse."""
+"""Local Android smoke checks for discovery, controls and diagnostics."""
 
 import asyncio
 import os
@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
-from mobilerun_core import HitlDenied, LocalDevices, LocalSetup
+from mobilerun_core import LocalSetup
 
 from mobilerun import __version__
 from mobilerun.config.migrations import CURRENT_VERSION
@@ -98,22 +98,3 @@ def test_local_android_clipboard_reports_unsupported(local_ready):
     )
     assert result.returncode == 2
     assert "Clipboard commands require a cloud device ID." in result.stderr
-
-
-def test_reuse_running_emulator(local_ready):
-    avd = os.getenv("MOBILERUN_SMOKE_AVD")
-    if not avd or not SERIAL.startswith("emulator-"):
-        pytest.skip("set MOBILERUN_SMOKE_AVD to the AVD of the running smoke emulator")
-
-    async def run() -> None:
-        # The default gate denies starting a new process; a running AVD is borrowed.
-        core = LocalDevices()
-        try:
-            device = await LocalSetup().start_emulator(avd, keep=False)
-        except HitlDenied:
-            pytest.fail("Configured smoke AVD is not already running")
-        async with device:
-            assert device.id == SERIAL
-        assert SERIAL in {device.id async for device in core.list()}
-
-    asyncio.run(run())

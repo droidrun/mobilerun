@@ -76,7 +76,7 @@ def core_owner(monkeypatch):
     connect = AsyncMock(side_effect=AssertionError("unexpected device connection"))
 
     async def get(collection, *args, **kwargs):
-        return await connect(collection._hitl_gate, *args, **kwargs)
+        return await connect(*args, **kwargs)
 
     monkeypatch.setattr("mobilerun_core.LocalDevices.get", get)
     monkeypatch.setattr("mobilerun_core.domains.CloudDevices.get", get)
@@ -222,16 +222,12 @@ def test_install_passes_options_and_closes_device(monkeypatch, tmp_path, core_ow
         return_value=InstalledApp(AppIdentity("org.example", 1, "1.0"), "Example")
     )
 
-    async def connect(gate, *args, **kwargs):
+    async def connect(*args, **kwargs):
         phone = fake_device()
         close.side_effect = phone.aclose
         monkeypatch.setattr(phone, "aclose", close)
 
         async def install(source, **options):
-            assert await gate(
-                "device.install_app",
-                {"device_id": phone.device_id, "source": source, **options},
-            )
             return await write(source, **options)
 
         monkeypatch.setattr(phone, "install_app", install)
@@ -262,8 +258,8 @@ def test_uninstall_closes_device_even_on_failure(monkeypatch, core_owner):
     driver = FakeDriver(failures={"uninstall_app": RuntimeError("private detail")})
     close = AsyncMock()
 
-    async def connect(gate, *args, **kwargs):
-        phone = fake_device(driver=driver, hitl_gate=gate)
+    async def connect(*args, **kwargs):
+        phone = fake_device(driver=driver)
         close.side_effect = phone.aclose
         monkeypatch.setattr(phone, "aclose", close)
         return phone

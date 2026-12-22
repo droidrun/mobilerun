@@ -8,7 +8,7 @@ from mobilerun_core.domains.cloud import CloudClient
 from mobilerun.cli.base import render
 from mobilerun.cli.devices.base.commands.rename import RenameCommand
 from mobilerun.cli.devices.base.device import cloud_command
-from mobilerun.cli.devices.utils.approval import AsyncHitlGate
+from mobilerun.cli.devices.utils.approval import Approve
 from mobilerun.cli.devices.utils.labels import display_label
 from mobilerun.cli.devices.utils.prompts.pickers import require_text
 
@@ -20,7 +20,7 @@ from mobilerun.cli.devices.utils.prompts.pickers import require_text
 async def rename(
     client: CloudClient,
     device_id: str,
-    approve: AsyncHitlGate,
+    approve: Approve,
     name: str | None,
     as_json: bool,
 ) -> None:
@@ -28,7 +28,7 @@ async def rename(
     name = (await require_text(name, "Name")).strip()
     if not name:
         raise click.UsageError("NAME must not be empty.")
-    await approve("device.rename", {"device_id": device_id})
+    await approve("device.rename")
     await client.with_options(max_retries=0).devices.set_name(device_id, name=name)
     label = display_label(device_id)
     if as_json:

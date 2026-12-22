@@ -453,12 +453,10 @@ def proxy_phone(monkeypatch):
 
     async def get(collection, identifier):
         assert identifier == PHONE_ID
-        hitl_gate = collection._hitl_gate
 
         async def set_proxy(value, *, replace):
             if not replace and state.occupied:
                 raise ProxyAlreadyConfigured("occupied")
-            assert await hitl_gate("device.set_proxy", {"replace": replace})
             await write(value, replace=replace)
 
         monkeypatch.setattr(phone, "set_proxy", set_proxy)
@@ -475,7 +473,7 @@ def proxy_phone(monkeypatch):
         write=write,
         prompt=prompt,
         list_cloud_devices=AsyncMock(),
-        core_prompt=AsyncMock(return_value=True),
+        approval_prompt=AsyncMock(return_value=True),
     )
     from tests.support.devices import inventory_rows
 
@@ -489,7 +487,7 @@ def proxy_phone(monkeypatch):
     )
     monkeypatch.setattr(phone, "device_id", PHONE_ID)
     monkeypatch.setattr(proxy, "confirm_prompt_async", prompt)
-    monkeypatch.setattr(approval, "confirm_prompt_async", state.core_prompt)
+    monkeypatch.setattr(approval, "confirm_prompt_async", state.approval_prompt)
     monkeypatch.setattr(
         phone,
         "proxy_status",
@@ -544,13 +542,12 @@ def test_proxy_bind_conflict_confirmation_or_clean_cancellation(
     result = CliRunner().invoke(proxy.proxy, ["bind", "proxy", PHONE_ID])
     assert result.exit_code == 0, result.output
     proxy_phone.prompt.assert_awaited_once()
+    proxy_phone.approval_prompt.assert_awaited_once()
     if approved:
-        proxy_phone.core_prompt.assert_awaited_once()
         proxy_phone.write.assert_awaited_once_with(
             ConnectProxyRef("proxy"), replace=True
         )
     else:
-        proxy_phone.core_prompt.assert_not_awaited()
         assert "Cancelled.\n" in result.stderr
         assert not result.stdout
         proxy_phone.write.assert_not_awaited()
@@ -560,7 +557,7 @@ def test_proxy_bind_conflict_confirmation_or_clean_cancellation(
 def test_proxy_bind_noninteractive_conflict_recommends_force(monkeypatch, proxy_phone):
     monkeypatch.setattr(menu, "is_interactive", lambda: False)
     proxy_phone.occupied = True
-    result = CliRunner().invoke(proxy.proxy, ["bind", "proxy", PHONE_ID])
+    result = CliRunner().invoke(proxy.proxy, ["bind", "proxy", PHONE_ID, "--yes"])
     assert result.exit_code != 0
     assert "--force" in result.output
     assert "force=True" not in result.output

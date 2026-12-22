@@ -19,7 +19,7 @@ from mobilerun.cli.base.checkout import complete_checkout
 from mobilerun.cli.base.menu import is_interactive
 from mobilerun.cli.base.prompts import select_prompt_async
 from mobilerun.cli.base.run import coro
-from mobilerun.cli.devices.utils.approval import AsyncHitlGate, cli_hitl_gate
+from mobilerun.cli.devices.utils.approval import Approve, cli_approval
 from mobilerun.clients.cloud.transport.client import cloud_client
 from mobilerun.clients.cloud.transport.error_mapper import CloudErrorMapper
 
@@ -91,10 +91,10 @@ async def _create_phone(
     client: CloudClient,
     params: dict[str, Any],
     ready_timeout: float,
-    approve: AsyncHitlGate,
+    approve: Approve,
 ) -> DeviceInfo:
     """Ask for approval, create one phone, keep it, and wait until it is ready."""
-    await approve("device.create_cloud", {})
+    await approve("device.create_cloud")
     # A paid write is never retried by the SDK; one key covers the whole command.
     request_key = str(uuid4())
     create = asyncio.create_task(
@@ -218,7 +218,7 @@ async def create(
     params.update({key: value for key, value in optional.items() if value is not None})
     async with cloud_client(base_url=base_url) as client:
         phone = await complete_checkout(
-            _create_phone(client, params, ready_timeout, cli_hitl_gate(yes=yes))
+            _create_phone(client, params, ready_timeout, cli_approval(yes=yes))
         )
     if as_json:
         click.echo(

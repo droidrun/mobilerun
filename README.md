@@ -567,13 +567,15 @@ mobilerun task trajectory TASK_ID
 mobilerun workspace apps remove APP_ID  # remove only the app uploaded above
 ```
 
+The CLI asks for confirmation before installing the app. Use `--yes` for unattended installs.
+
 ```python
 from mobilerun import Workspace
 from mobilerun_core import Devices
 from mobilerun.core.operator.cloud import CloudAgentOperator
 
 async with (
-    Devices(hitl_gate=lambda action, args: action == "device.install_app") as devices,
+    Devices() as devices,
     await devices.get("DEVICE_ID") as phone,
 ):
     app = await Workspace().upload_app("app.apk")

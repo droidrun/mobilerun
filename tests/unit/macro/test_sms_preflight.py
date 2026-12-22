@@ -6,122 +6,17 @@ from unittest.mock import AsyncMock
 import pytest
 from click import Context
 from click.testing import CliRunner
-from mobilerun_core import HitlDenied, LocalDevices
+from mobilerun_core import LocalDevices
 from mobilerun_core.domains import CloudDevices
 
 from mobilerun.cli.base import safety
 from mobilerun.cli.base.safety import ConsentError
-from mobilerun.cli.devices.utils import approval
-from mobilerun.config.loader import ConfigLoader
-from mobilerun.config.user_config import MobileConfig
 from mobilerun.core.extensions import Extension, tool
 from mobilerun.macro import MacroOperator
 from mobilerun.macro.cli import macro
 from mobilerun.macro.cli.replay import run_replay
 from tests.support.devices import FakeDriver, fake_device
 from tests.support.macro import write_macro
-
-
-@pytest.mark.parametrize("flags", [(), ("--yes",), None])
-def test_replay_only_approves_automatic_portal_setup(monkeypatch, tmp_path, flags):
-    driver = FakeDriver(device_id="serial")
-    monkeypatch.setenv("MOBILERUN_MACRO_DIRECTORY", str(tmp_path))
-    folder = tmp_path / "routine"
-    folder.mkdir()
-    write_macro(folder, rows=[{"i": 1, "action": "tap", "args": {"x": 10, "y": 20}}])
-    monkeypatch.setattr(approval, "is_interactive", lambda: True)
-    prompt = AsyncMock(return_value=False)
-    monkeypatch.setattr(approval, "confirm_prompt_async", prompt)
-    monkeypatch.setattr(ConfigLoader, "load", lambda path: MobileConfig())
-    requests = []
-
-    async def caller_gate(action, args):
-        requests.append((action, args))
-        return action == "device.uninstall_app"
-
-    class ReplayWithUninstall(MacroOperator):
-        async def _execute(self, device, instruction, **kwargs):
-            await device.uninstall_app("example.app")
-            return await super()._execute(device, instruction, **kwargs)
-
-    class Core:
-        def __init__(self, *, hitl_gate, **kwargs):
-            self.gate = hitl_gate
-            self.local = self
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            pass
-
-        async def ensure_portal_ready(self, serial, *, client_version):
-            action = "local.ensure_portal_ready"
-            args = dict(
-                serial=serial,
-                package="com.mobilerun.portal",
-                client_version=client_version,
-                touches_accessibility=True,
-                will_install=False,
-            )
-            assert not await self.gate(action, {**args, "serial": "other"})
-            assert await self.gate(action, args)
-
-        async def get(self, serial, **kwargs):
-            if flags is not None:
-                assert not await self.gate("device.delete_file", {"device_id": serial})
-            return fake_device(driver=driver, hitl_gate=self.gate)
-
-    monkeypatch.setattr(
-        "mobilerun.cli.devices.utils.connection.device.LocalDevices", Core
-    )
-
-    monkeypatch.setattr(import_module("mobilerun.macro.cli.replay"), "LocalSetup", Core)
-    if flags is None:
-        run_replay(
-            ReplayWithUninstall,
-            path="routine",
-            target="serial",
-            device_kind="android",
-            delay=0,
-            start_from=1,
-            max_steps=None,
-            debug=False,
-            dry_run=False,
-            state_timeout=0,
-            state_threshold=0.85,
-            config_path=None,
-            hitl_gate=caller_gate,
-            yes=True,
-        )
-        assert requests == [
-            ("device.uninstall_app", {"device_id": "serial", "app_id": "example.app"})
-        ]
-        assert driver.calls == [
-            ("uninstall_app", ("example.app",), {}),
-            ("tap", (10, 20), {}),
-        ]
-    else:
-        execute = MacroOperator._execute
-
-        async def verify_strict_gate(operator, device, instruction, **kwargs):
-            with pytest.raises(HitlDenied, match="uninstall_app"):
-                await device.uninstall_app("example.app")
-            return await execute(operator, device, instruction, **kwargs)
-
-        monkeypatch.setattr(MacroOperator, "_execute", verify_strict_gate)
-        result = CliRunner().invoke(
-            macro, ["replay", "routine", "serial", "--delay", "0", *flags]
-        )
-        if not flags:
-            assert result.exit_code == 1
-            assert "not approved" in result.output
-            assert driver.calls == []
-            prompt.assert_awaited_once()
-            return
-        assert result.exit_code == 0, (result.output, result.exception)
-        assert driver.calls == [("tap", (10, 20), {})]
-    prompt.assert_not_awaited()
 
 
 class Outbox(Extension):

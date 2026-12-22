@@ -215,7 +215,7 @@ def test_unexpected_auth_failures_do_not_print_values(
     [
         ("set-default", "connect_android", ["host:5555", "--yes"]),
         ("ping", "ping_portal", ["serial"]),
-        ("setup", "setup_portal", ["serial"]),
+        ("setup", "setup_portal", ["serial", "--yes"]),
     ],
 )
 def test_unexpected_local_failures_do_not_print_values(

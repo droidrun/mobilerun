@@ -49,10 +49,6 @@ async def settings_search(device: Device) -> None:
     )
 
 
-async def approve_smoke_tap(action: str, _arguments: dict[str, object]) -> bool:
-    return action == "device.tap_element"
-
-
 @pytest.mark.smoke_device
 @pytest.mark.parametrize("kind", ["dict", "file", "env"])
 def test_credentials_type_real_field(local_ready, tmp_path, monkeypatch, caplog, kind):
@@ -66,7 +62,7 @@ def test_credentials_type_real_field(local_ready, tmp_path, monkeypatch, caplog,
     caplog.set_level("DEBUG")
 
     async def run():
-        core = LocalDevices(hitl_gate=approve_smoke_tap)
+        core = LocalDevices()
         device = await core.get(
             SERIAL,
             backend="local-android-adb",

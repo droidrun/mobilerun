@@ -11,7 +11,7 @@ from mobilerun_core import LocalSetup
 from mobilerun.cli.base.menu import is_interactive
 from mobilerun.cli.base.run import coro
 from mobilerun.cli.devices.base.selection import open_client
-from mobilerun.cli.devices.utils.approval import cli_hitl_gate
+from mobilerun.cli.devices.utils.approval import cli_approval
 from mobilerun.cli.devices.utils.connection.default import device_target
 from mobilerun.cli.devices.utils.connection.device import connect_device, pick_device
 from mobilerun.clients.cloud.resources.base import CloudResource
@@ -25,11 +25,13 @@ _KIND_FLAGS = ("android", "ios", "cloud", "remote")
 def _command(handler: Handler, *, mode: Literal["device", "cloud", "run"]) -> Command:
     @coro
     async def invoke(*, base_url: str | None, yes: bool, **kwargs: Any) -> None:
-        gate = cli_hitl_gate(yes=yes)
+        parameters = signature(handler).parameters
+        if "approve" in parameters:
+            kwargs["approve"] = cli_approval(yes=yes)
         if mode == "run":
-            if "base_url" in signature(handler).parameters:
+            if "base_url" in parameters:
                 kwargs["base_url"] = base_url
-            await handler(local=LocalSetup(hitl_gate=gate), **kwargs)
+            await handler(local=LocalSetup(), **kwargs)
             return
 
         arg, flag = kwargs.pop("device_arg"), kwargs.pop("device_option")
@@ -60,13 +62,9 @@ def _command(handler: Handler, *, mode: Literal["device", "cloud", "run"]) -> Co
             if mode == "cloud":
                 assert run is not None
                 with CloudResource._errors(f"Devices.{handler.__name__}"):
-                    await handler(
-                        client=run, device_id=identifier, approve=gate, **kwargs
-                    )
+                    await handler(client=run, device_id=identifier, **kwargs)
             else:
-                device = await connect_device(
-                    run, identifier, kind, config, discovered, gate
-                )
+                device = await connect_device(run, identifier, kind, config, discovered)
                 try:
                     await handler(device=device, **kwargs)
                 finally:
@@ -101,7 +99,7 @@ def device_command(handler: Handler) -> Command:
 
 
 def cloud_command(handler: Handler) -> Command:
-    """Inject a guarded SDK client, phone ID and command approval."""
+    """Inject a guarded SDK client and phone ID."""
     return _command(handler, mode="cloud")
 
 

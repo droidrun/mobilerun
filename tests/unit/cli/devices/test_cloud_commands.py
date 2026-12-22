@@ -183,7 +183,7 @@ def test_mutation_without_yes_refuses_noninteractively(run: FakeRun, verb: str) 
     run.closed.assert_called_once_with()
 
 
-def test_stop_remains_nonbillable_and_uses_core_approval(
+def test_stop_remains_nonbillable_and_asks_for_approval(
     run: FakeRun, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     prompt = interactive(monkeypatch, accepted=True)
@@ -195,7 +195,7 @@ def test_stop_remains_nonbillable_and_uses_core_approval(
 
 @pytest.mark.parametrize("verb", ["reboot", "terminate"])
 @pytest.mark.parametrize("accepted", [True, False])
-def test_destructive_mutation_uses_one_core_confirmation(
+def test_destructive_mutation_asks_for_confirmation_once(
     run: FakeRun,
     monkeypatch: pytest.MonkeyPatch,
     verb: str,
@@ -384,13 +384,13 @@ def test_cloud_choices_order_labels_country_and_read_only(run: FakeRun) -> None:
     "action",
     ["device.terminate", "device.delete", "device.release", "device.replace_proxy"],
 )
-def test_destructive_approval_stays_default_no_even_if_chargeable(monkeypatch, action):
+def test_destructive_approval_stays_default_no(monkeypatch, action):
     from mobilerun.cli.devices.utils import approval
 
     monkeypatch.setattr(approval, "is_interactive", lambda: True)
     prompt = AsyncMock(return_value=True)
     monkeypatch.setattr(approval, "confirm_prompt_async", prompt)
-    asyncio.run(approval.cli_hitl_gate()(action, {"may_be_charged": True}))
+    asyncio.run(approval.cli_approval()(action))
     assert prompt.await_args.kwargs["default"] is False
 
 

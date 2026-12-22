@@ -179,12 +179,13 @@ def test_cli_lists_and_reads_only_safe_account_fields(
 
 
 @pytest.mark.parametrize(
-    "case", ["first", "first_without_yes", "force", "approve", "unapproved"]
+    "case", ["first", "first_without_yes", "force", "approve", "unapproved", "yes"]
 )
-def test_cli_bind_uses_core_approval_and_separate_replacement_consent(
+def test_cli_bind_uses_cli_approval_and_separate_replacement_consent(
     monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
     calls: list[object] = []
+    approvals: list[str] = []
     closed: list[str] = []
     phone_id = "818c5ba1-e22a-4cc8-8408-aeef33d443cf"
     occupied = case in {"force", "approve", "unapproved"}
@@ -208,10 +209,7 @@ def test_cli_bind_uses_core_approval_and_separate_replacement_consent(
 
     async def get(collection, identifier):
         assert identifier == phone_id
-        hitl_gate = collection._hitl_gate
-        phone = ProxyDevice.from_driver(
-            FakeDriver(device_id=phone_id), hitl_gate=hitl_gate
-        )
+        phone = ProxyDevice.from_driver(FakeDriver(device_id=phone_id))
 
         original = phone.aclose
 
@@ -226,12 +224,20 @@ def test_cli_bind_uses_core_approval_and_separate_replacement_consent(
     monkeypatch.setattr(
         cloud_transport.LoginStore, "resolve_api_key", lambda self: "test-bearer"
     )
-    monkeypatch.setattr(group.menu, "is_interactive", lambda: case == "approve")
-    monkeypatch.setattr(approval, "is_interactive", lambda: False)
-    prompt = AsyncMock(return_value=True)
+
+    def confirm(message, *, default):
+        assert calls == []
+        approvals.append(message)
+        return True
+
+    interactive = case in {"first", "approve"}
+    monkeypatch.setattr(group.menu, "is_interactive", lambda: interactive)
+    monkeypatch.setattr(approval, "is_interactive", lambda: interactive)
+    prompt = AsyncMock(side_effect=confirm)
+    monkeypatch.setattr(approval, "confirm_prompt_async", prompt)
     monkeypatch.setattr(group, "confirm_prompt_async", prompt)
     args = ["bind", "id-1", phone_id, "--json"]
-    if case != "first_without_yes":
+    if case in {"force", "unapproved", "yes"}:
         args.append("--yes")
     if case == "force":
         args.append("--force")
@@ -241,10 +247,12 @@ def test_cli_bind_uses_core_approval_and_separate_replacement_consent(
         assert success.exit_code == 1 and "--yes" in success.stderr
         assert calls == []
         assert success.stdout == ""
+        prompt.assert_not_awaited()
         return
     if case == "unapproved":
         assert success.exit_code == 1 and "--force" in success.output
         assert calls == []
+        prompt.assert_not_awaited()
         return
     assert success.exit_code == 0, success.output
     assert json.loads(success.stdout) == {
@@ -253,4 +261,7 @@ def test_cli_bind_uses_core_approval_and_separate_replacement_consent(
         "device_id": phone_id,
     }
     assert calls == [ConnectProxyRef("id-1")]
-    assert prompt.await_count == int(case == "approve")
+    expected = ["Approve device set proxy?"] if interactive else []
+    if case == "approve":
+        expected.append(f"{phone_id} already has an active proxy. Replace it?")
+    assert approvals == expected

@@ -2,7 +2,6 @@
 
 import importlib
 import json
-from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 from inspect import signature
@@ -93,16 +92,13 @@ def driver(monkeypatch: pytest.MonkeyPatch) -> FakeDriver:
     )
 
     class Factory:
-        def __init__(
-            self, *, hitl_gate: Callable[..., Awaitable[bool]], **kwargs: Any
-        ) -> None:
-            self.gate = hitl_gate
+        def __init__(self, **kwargs: Any) -> None:
             self.cloud = "client" in kwargs
             self.phone: Device | None = None
 
         async def get(self, target: str, **kwargs: Any) -> Device:
             fake.calls.append(("connect", (target,), {}))
-            self.phone = fake_device(driver=fake, hitl_gate=self.gate)
+            self.phone = fake_device(driver=fake)
             info = replace(
                 self.phone.info(),
                 backend=(
@@ -114,15 +110,8 @@ def driver(monkeypatch: pytest.MonkeyPatch) -> FakeDriver:
             monkeypatch.setattr(self.phone, "info", lambda: info)
 
             # The caller-driver backend has no native install, list or delete
-            # route. Stub their public facade methods; exercise the real gate.
+            # route. Stub their public facade methods.
             async def install(source: object, **options: Any) -> InstalledApp:
-                action = "device.install_app"
-                details = {
-                    "device_id": self.phone.device_id,
-                    "source": source,
-                    **options,
-                }
-                assert await self.gate(action, details)
                 fake.calls.append(("install_app", (source,), options))
                 return InstalledApp(AppIdentity("org.example", 10, "1.0"), "Example")
 
@@ -131,9 +120,6 @@ def driver(monkeypatch: pytest.MonkeyPatch) -> FakeDriver:
                 return [FileEntry(f"{directory}/a.txt", "a.txt", 3, None, "file")]
 
             async def delete_file(path: str) -> None:
-                operation = "device.delete_file"
-                args = {"device_id": self.phone.device_id, "device_path": path}
-                assert await self.gate(operation, args)
                 fake.calls.append(("delete_file", (path,), {}))
 
             monkeypatch.setattr(self.phone, "install_app", install)
@@ -432,7 +418,7 @@ def test_bad_transfer_source_never_opens_device(
 
 
 @pytest.mark.parametrize("case", ["yes", "approve", "denied", "noninteractive"])
-def test_rm_uses_core_approval(
+def test_rm_uses_cli_approval(
     driver: FakeDriver,
     monkeypatch: pytest.MonkeyPatch,
     case: str,
@@ -475,7 +461,7 @@ def test_uninstall_failure_prints_package_manager_status(driver: FakeDriver) -> 
 
 
 @pytest.mark.parametrize("case", ["yes", "approve", "denied", "noninteractive"])
-def test_uninstall_uses_core_approval(driver, monkeypatch, case):
+def test_uninstall_uses_cli_approval(driver, monkeypatch, case):
     interactive = case in {"approve", "denied"}
     monkeypatch.setattr(approval, "is_interactive", lambda: interactive)
     prompt = AsyncMock(return_value=case == "approve")
