@@ -27,7 +27,7 @@ def _wait_failure(status: TaskStatus) -> WaitFailureError:
     if status.status == "cancelled":
         error.args = ("Local task was cancelled",)
     else:
-        error.args = (f"Local task failed: {status.message}",)
+        error.args = (f"Local task failed: {status.message or status.failure_code}",)
     return error
 
 
@@ -93,18 +93,18 @@ class LocalTask(Task):
         error = self._run.exception()
         if error is not None:
             expired = isinstance(error, TimeoutError) and self._deadline.expired()
-            message = (
-                str(error)
-                if isinstance(error, MobilerunError)
-                else type(error).__name__
-            )
+            message = str(error) if isinstance(error, MobilerunError) else ""
             raise _wait_failure(
                 TaskStatus(
                     status="failed",
                     terminal=True,
                     succeeded=False,
                     failureCode="execution_timeout" if expired else "agent_failed",
-                    message="Execution deadline expired" if expired else message,
+                    message=(
+                        "Execution deadline expired"
+                        if expired
+                        else message or type(error).__name__
+                    ),
                 )
             ) from error
         status = self._run.result()

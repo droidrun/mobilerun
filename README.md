@@ -358,9 +358,11 @@ async with await LocalDevices().get("emulator-5554") as phone:
     print(result.message)
 ```
 
-`AgentOperator()` uses the phone's standard actions. Passing objects or tools
-limits the agent to the actions and tools you select. Pass a mailbox or a saved
-login in `extensions=` the same way. A configured model may consume LLM tokens.
+`AgentOperator()` uses the phone's standard actions. Passing only `Extension`
+instances keeps those actions. Selecting domain objects, bound methods, or
+custom tools limits the agent to the actions and tools you select. Pass a mailbox
+or a saved login in `extensions=` the same way. A configured model may consume
+LLM tokens.
 
 Try the [local Tasks guide](tests/demos/LOCAL_TASKS.md) to run a task offline, connect an Android phone, or plug in your own agent loop. The offline example needs no model, account or device.
 

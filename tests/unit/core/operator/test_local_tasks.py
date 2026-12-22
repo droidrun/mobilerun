@@ -195,3 +195,15 @@ async def test_unsuccessful_result_preserves_answer_and_steps():
         with pytest.raises(WaitFailureError) as failure:
             await started.wait()
         assert str(failure.value) == "Local task failed: missing"
+
+
+async def test_unsuccessful_result_without_answer_reports_failure_code():
+    class Failed(Operator):
+        async def _execute(self, device, instruction, **options):
+            return ExecutionResult(device=device.id, success=False, answer=None)
+
+    async with FakeDevice.build() as phone:
+        started = await Tasks(device=phone, operator=Failed()).run(task="find")
+        with pytest.raises(WaitFailureError) as failure:
+            await started.wait()
+        assert str(failure.value) == "Local task failed: agent_failed"
