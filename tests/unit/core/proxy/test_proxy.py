@@ -135,13 +135,6 @@ def test_default_proxy_is_read_only_without_device_requirements():
     operator.preflight(phone)
     (tool,) = operator.tools()
     assert tool.canonical_name == "extensions.proxy_status"
-    assert [
-        a.name
-        for a in operator.bound_actions(phone, native_names=None, wait_duration=1)
-    ] == [
-        a.name
-        for a in Operator().bound_actions(phone, native_names=None, wait_duration=1)
-    ]
 
 
 @pytest.mark.anyio

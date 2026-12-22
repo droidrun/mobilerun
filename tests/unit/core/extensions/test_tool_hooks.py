@@ -68,11 +68,18 @@ async def test_tool_sources_have_one_call_and_outcome(source):
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     "mode",
-    ["failure", "cancel", "after_failure", "before_failure", "cancel_after_failure"],
+    [
+        "failure",
+        "cancel",
+        "after_failure",
+        "before_failure",
+        "cancel_after_failure",
+        "after_only",
+    ],
 )
 async def test_tool_hook_failure_and_cancellation(mode):
     events = []
-    invoked = False
+    invoked = 0
     primary = ValueError("tool failed")
     secondary = RuntimeError("hook failed")
     started = asyncio.Event()
@@ -83,7 +90,7 @@ async def test_tool_hook_failure_and_cancellation(mode):
 
     async def after(event):
         events.append(event)
-        if mode == "after_failure":
+        if mode in {"after_failure", "after_only"}:
             raise secondary
         if mode == "cancel_after_failure":
             started.set()
@@ -91,7 +98,9 @@ async def test_tool_hook_failure_and_cancellation(mode):
 
     async def invoke():
         nonlocal invoked
-        invoked = True
+        invoked += 1
+        if mode == "after_only":
+            return "ok"
         if mode == "cancel":
             started.set()
             await asyncio.Future()
@@ -106,12 +115,18 @@ async def test_tool_hook_failure_and_cancellation(mode):
             with pytest.raises(asyncio.CancelledError) as caught:
                 await task
         else:
-            expected = secondary if mode == "before_failure" else primary
+            expected = (
+                secondary if mode in {"before_failure", "after_only"} else primary
+            )
             with pytest.raises(type(expected)) as caught:
                 await run_tool(call, invoke)
             assert caught.value is expected
     if mode == "before_failure":
         assert not invoked and not events
+    elif mode == "after_only":
+        (event,) = events
+        assert invoked == 1
+        assert event.exception is None and event.result == "ok"
     else:
         (event,) = events
         expected = primary if mode == "cancel_after_failure" else caught.value

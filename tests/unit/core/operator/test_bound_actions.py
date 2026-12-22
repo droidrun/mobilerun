@@ -25,12 +25,13 @@ async def test_run_facts_supports_device_reads_from_legacy_selectors(monkeypatch
     async with FakeDevice.build() as phone:
         info = DeviceInfo(id="example", platform="ios", name="Test phone")
         monkeypatch.setattr(phone, "info", lambda: info)
+        monkeypatch.setattr(phone.state_provider, "tree_supported", False)
         facts = RunFacts.from_device(phone)
         monkeypatch.setattr(phone, "info", lambda: DeviceInfo(id="changed"))
 
     assert facts.info() is info
     assert facts.info().platform == "ios"
-    assert facts.state_provider.tree_supported is True
+    assert facts.state_provider.tree_supported is False
 
 
 def test_binding_never_adds_related_or_destructive_actions():

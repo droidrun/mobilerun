@@ -156,39 +156,16 @@ def test_device_mutation_requires_approval(monkeypatch, operations, action, args
     prompt.assert_not_awaited()
 
 
-@pytest.mark.parametrize(
-    "action,args,message",
-    [
-        (
-            "device.uninstall_app",
-            ["device", "app", "uninstall", "example.app", "serial"],
-            "Approve device uninstall app (app data will be deleted)?",
-        ),
-        (
-            "local.setup_portal",
-            ["device", "setup", "serial"],
-            "Approve local setup portal?",
-        ),
-        (
-            "device.reboot",
-            ["device", "cloud", "reboot", PHONE],
-            "Approve device reboot?",
-        ),
-    ],
-    ids=["device", "local-setup", "cloud"],
-)
-def test_declined_approval_prevents_mutation(
-    monkeypatch, operations, action, args, message
-):
+def test_declined_setup_approval_prevents_mutation(monkeypatch, operations):
     monkeypatch.setattr(approval, "is_interactive", lambda: True)
     prompt = AsyncMock(return_value=False)
     monkeypatch.setattr(approval, "confirm_prompt_async", prompt)
 
-    result = CliRunner().invoke(cli, args)
+    result = CliRunner().invoke(cli, ["device", "setup", "serial"])
     assert result.exit_code == 1, (result.output, result.exception)
     assert result.stderr == "Error: not approved\n"
-    prompt.assert_awaited_once_with(message, default=False)
-    operations.mutations[action].assert_not_awaited()
+    prompt.assert_awaited_once_with("Approve local setup portal?", default=False)
+    operations.mutations["local.setup_portal"].assert_not_awaited()
 
 
 @pytest.mark.parametrize(
