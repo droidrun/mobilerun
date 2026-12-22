@@ -15,9 +15,20 @@ from mobilerun_core.domains.cloud import (
 )
 from pydantic import BaseModel
 
+from mobilerun.errors import MobilerunError
+
 from .base import Operator
 
 logger = logging.getLogger(__name__)
+
+
+def _wait_failure(status: TaskStatus) -> WaitFailureError:
+    error = WaitFailureError(status)
+    if status.status == "cancelled":
+        error.args = ("Local task was cancelled",)
+    else:
+        error.args = (f"Local task failed: {status.message}",)
+    return error
 
 
 class LocalTask(Task):
@@ -76,28 +87,29 @@ class LocalTask(Task):
             if pending:
                 raise WaitTimeoutError("Timed out waiting for local task")
         if self._run.cancelled():
-            raise WaitFailureError(
+            raise _wait_failure(
                 TaskStatus(status="cancelled", terminal=True, succeeded=False)
             )
         error = self._run.exception()
         if error is not None:
             expired = isinstance(error, TimeoutError) and self._deadline.expired()
-            raise WaitFailureError(
+            message = (
+                str(error)
+                if isinstance(error, MobilerunError)
+                else type(error).__name__
+            )
+            raise _wait_failure(
                 TaskStatus(
                     status="failed",
                     terminal=True,
                     succeeded=False,
                     failureCode="execution_timeout" if expired else "agent_failed",
-                    message=(
-                        "Execution deadline expired"
-                        if expired
-                        else type(error).__name__
-                    ),
+                    message="Execution deadline expired" if expired else message,
                 )
             ) from error
         status = self._run.result()
         if not status.succeeded:
-            raise WaitFailureError(status)
+            raise _wait_failure(status)
         return status
 
     async def stop(self) -> TaskStop:

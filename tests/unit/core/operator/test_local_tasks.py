@@ -49,6 +49,16 @@ async def test_invalid_options_do_not_start_tasks():
         assert [item async for item in tasks.list()] == []
 
 
+async def test_operator_class_is_rejected_at_construction():
+    async with FakeDevice.build() as phone:
+        with pytest.raises(TypeError) as failure:
+            Tasks(device=phone, operator=GatedOperator)
+        assert (
+            str(failure.value)
+            == "operator must be an instance, for example AgentOperator()"
+        )
+
+
 async def test_stop_before_start_and_manager_scope():
     async with FakeDevice.build() as phone:
         operator = GatedOperator()
@@ -75,9 +85,12 @@ async def test_grant_from_different_handle_fails_even_with_same_device_id():
         status = await wait_or_stop(wrong)
         assert status.status == "failed" and status.terminal
         assert status.failure_code == "agent_failed"
-        assert status.message == "ExtensionBindError"
+        assert status.message == "Resources select a different device"
         with pytest.raises(WaitFailureError) as failure:
             await wrong.wait()
+        assert str(failure.value) == (
+            "Local task failed: Resources select a different device"
+        )
         assert isinstance(failure.value.__cause__, ExtensionBindError)
 
 
@@ -102,6 +115,7 @@ async def test_plugin_timeout_is_observed_before_wait_without_private_text(
         assert status.message == "TimeoutError"
         with pytest.raises(WaitFailureError) as failure:
             await started.wait()
+        assert str(failure.value) == "Local task failed: TimeoutError"
         assert isinstance(failure.value.__cause__, TimeoutError)
 
 
@@ -146,6 +160,7 @@ async def test_wait_or_stop_deadline_cleans_up_and_settles_other_waiters():
         assert operator.cleaned.is_set()
         with pytest.raises(WaitFailureError) as failure:
             await waiter
+        assert str(failure.value) == "Local task was cancelled"
         assert failure.value.response.status == "cancelled"
 
 
@@ -177,3 +192,6 @@ async def test_unsuccessful_result_preserves_answer_and_steps():
             2,
             "agent_failed",
         )
+        with pytest.raises(WaitFailureError) as failure:
+            await started.wait()
+        assert str(failure.value) == "Local task failed: missing"

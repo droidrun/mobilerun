@@ -15,6 +15,8 @@ class Tasks(CoreTasks):
     """Run a configured operator and retain its handles for this manager's lifetime."""
 
     def __init__(self, *, device: Device, operator: Operator) -> None:
+        if isinstance(operator, type):
+            raise TypeError("operator must be an instance, for example AgentOperator()")
         self._device = device
         self._operator = operator
         self._tasks: dict[str, Task] = {}

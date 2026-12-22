@@ -428,9 +428,16 @@ def test_a_hidden_parameter_without_a_default_is_refused():
         Operator(extensions=[Impl()])
 
 
-def test_an_object_without_a_kind_is_refused():
-    with pytest.raises(TypeError, match="declares no kind"):
-        Operator(extensions=[object()])
+@pytest.mark.parametrize(
+    "invalid", [object(), lambda: None], ids=["object", "function"]
+)
+def test_invalid_extension_explains_where_to_pass_functions(invalid):
+    with pytest.raises(TypeError) as failure:
+        Operator(extensions=[invalid])
+    assert str(failure.value) == (
+        "extensions= takes devices, mailboxes and other domain objects, "
+        "their methods, or Extension instances. Pass your own functions in tools=."
+    )
 
 
 @pytest.mark.anyio
