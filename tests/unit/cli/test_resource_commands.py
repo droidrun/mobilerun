@@ -1,170 +1,105 @@
 """CLI contracts for mailbox, phone number and proxy resources."""
 
 import json
+from contextlib import asynccontextmanager
 from types import SimpleNamespace as NS
-from unittest.mock import ANY, AsyncMock, Mock
+from unittest.mock import AsyncMock, create_autospec
 
 import click
 import pytest
 from click.testing import CliRunner
+from mobilerun_core.resources.mailbox import CloudMailbox, Mailboxes
+from mobilerun_core.resources.phone_number import CloudPhoneNumber, PhoneNumbers
 
 import mobilerun.cli.mailbox as mailbox_commands
 import mobilerun.cli.phone_number as number_commands
 from mobilerun.cli.app import cli
-from mobilerun.cli.mailbox import Mailbox
-from mobilerun.cli.phone_number import PhoneNumber
 
 
-@pytest.mark.parametrize(
-    "group,module,constructor",
-    [
-        ("number", number_commands, "PhoneNumber"),
-        ("mailbox", mailbox_commands, "Mailbox"),
-    ],
-    ids=["number", "mailbox"],
-)
-def test_cli_create_without_billing(monkeypatch, group, module, constructor):
-    create = AsyncMock(
-        return_value=NS(id="resource-id", address=None, phone_number=None)
-    )
-    monkeypatch.setattr(getattr(module, constructor), "create", create)
-    args = [group, "create", "--yes"]
-    result = CliRunner().invoke(cli, args)
-    assert result.exit_code == 0, result.output
-    assert f"Created {group} resource-id" in result.stdout
-    assert "billing" not in create.await_args.kwargs
+@pytest.mark.parametrize("group", ["mailbox", "proxy", "webhook"])
+def test_logged_out_resource_lists_show_login_hint(monkeypatch, tmp_path, group):
+    monkeypatch.delenv("MOBILERUN_API_KEY", raising=False)
+    monkeypatch.delenv("MOBILERUN_CLOUD_API_KEY", raising=False)
+    monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path))
+    result = CliRunner().invoke(cli, [group, "list"])
+    assert result.exit_code != 0
+    assert "mobilerun account login" in result.output
+    assert "unexpected failure" not in result.output
 
 
-@pytest.mark.parametrize(
-    "group,resource", [("number", PhoneNumber), ("mailbox", Mailbox)]
-)
-def test_cli_list_and_release(monkeypatch, group, resource):
-    item = NS(
-        id="resource-id",
-        address=None,
-        status="active",
-        phone_number=None,
-        country_code=None,
-        state="active",
-    )
-
-    async def listing():
-        yield item
-
-    monkeypatch.setattr(resource, "list", listing)
-    release = AsyncMock(return_value="cancel_scheduled")
+@pytest.fixture
+def resources(monkeypatch, group):
     if group == "mailbox":
-        monkeypatch.setattr(
-            mailbox_commands.CloudMailbox,
-            "release",
-            lambda resource, _release=release: _release(resource.id),
-        )
+        item = create_autospec(CloudMailbox, instance=True, spec_set=True)
+        item.status, item.address = "active", None
+        wait = item.wait_for_otp
+        namespace = create_autospec(Mailboxes, instance=True, spec_set=True)
+        run = NS(mailboxes=namespace)
+        commands = mailbox_commands
     else:
-        monkeypatch.setattr(
-            number_commands.CloudPhoneNumber,
-            "release",
-            lambda resource, _release=release: _release(resource.id),
-        )
-    assert "resource-id" in CliRunner().invoke(cli, [group, "list"]).output
-    assert (
-        CliRunner().invoke(cli, [group, "release", "resource-id", "--yes"]).exit_code
-        == 0
-    )
-    release.assert_awaited_once()
+        item = create_autospec(CloudPhoneNumber, instance=True, spec_set=True)
+        item.state, item.phone_number = "active", None
+        wait = item.wait_for_code
+        namespace = create_autospec(PhoneNumbers, instance=True, spec_set=True)
+        run = NS(phone_numbers=namespace)
+        commands = number_commands
+    item.id = "resource-id"
+    wait.return_value = "012345"
+    namespace.create.return_value = namespace.connect.return_value = item
 
+    @asynccontextmanager
+    async def open_run():
+        yield run
 
-@pytest.mark.parametrize(
-    "group,command,resource",
-    [("number", "code", PhoneNumber), ("mailbox", "code", Mailbox)],
-)
-def test_codes_are_only_explicit_cli_output(monkeypatch, group, command, resource):
-    wait = AsyncMock(return_value="012345")
-    monkeypatch.setattr(resource, "wait_for_code", wait)
-    result = CliRunner().invoke(
-        cli, [group, command, "resource-id", "--sender", "Example"]
-    )
-    assert result.exit_code == 0
-    assert result.stdout.strip() == "012345"
-    assert "Waiting" in result.stderr
-    wait.assert_awaited_once_with(sender="Example", timeout=60)
+    monkeypatch.setattr(commands, "AsyncMobilerun", open_run)
+
+    async def checkout(run, pending, **kwargs):
+        return await pending
+
+    monkeypatch.setattr(commands, "checkout", checkout)
+    return namespace, wait
 
 
 @pytest.mark.parametrize("group", ["number", "mailbox"])
-def test_create_rejects_removed_billing_option(group):
-    args = [group, "create", "--yes", "--billing", "paid"]
-    result = CliRunner().invoke(cli, args)
-    assert result.exit_code == 2
-    assert "No such option" in result.output
+def test_cli_create_without_billing(resources, group):
+    namespace, _ = resources
+    result = CliRunner().invoke(cli, [group, "create", "--yes"])
+    assert result.exit_code == 0, result.output
+    assert f"Created {group} resource-id" in result.stdout
+    if group == "mailbox":
+        assert "billing_preference" not in namespace.create.await_args.kwargs
 
 
-@pytest.mark.parametrize(
-    "group,module,name",
-    [
-        ("mailbox", mailbox_commands, "Mailbox"),
-        ("number", number_commands, "PhoneNumber"),
-    ],
-)
-def test_included_creation_prompts_about_included_capacity(
-    monkeypatch, group, module, name
-):
-    from mobilerun.cli.base import menu, safety
-
-    create = AsyncMock(
-        return_value=NS(id="resource-id", address=None, phone_number=None)
-    )
-    monkeypatch.setattr(
-        getattr(module, name),
-        "create",
-        lambda **kwargs: create(**kwargs),
-    )
-    monkeypatch.setattr(menu, "is_interactive", lambda: True)
-    monkeypatch.setattr(safety, "can_prompt", lambda _: True)
-    prompt = AsyncMock(return_value=True)
-    monkeypatch.setattr(safety, "confirm_prompt_async", prompt)
-    args = ["--country", "US"] if group == "number" else []
+@pytest.mark.parametrize("group", ["number", "mailbox"])
+def test_codes_are_only_explicit_cli_output(resources, group):
+    namespace, wait = resources
     result = CliRunner().invoke(
-        cli, [group, "create", "--plan", "included_only", *args]
+        cli, [group, "code", "resource-id", "--sender", "Example"]
     )
-    assert result.exit_code == 0
-    prompt.assert_awaited_once()
-    assert "uses only your plan's included allowance" in prompt.await_args.args[0]
-    assert create.await_args.kwargs["billing_preference"] == "included_only"
+    assert result.exit_code == 0, result.output
+    assert result.stdout.strip() == "012345"
+    assert "Waiting" in result.stderr
+    namespace.connect.assert_awaited_once_with("resource-id")
+    wait.assert_awaited_once_with(sender="Example", timeout=60)
 
 
 @pytest.fixture
 def cloud(monkeypatch):
-    from mobilerun_core import AsyncMobilerun
+    item = NS(attach_to_cloud_phone=AsyncMock(), detach=AsyncMock(return_value=True))
+    connect = AsyncMock(return_value=item)
 
-    def no_device(*args, **kwargs):
-        pytest.fail("binding commands must not open or manage a phone")
+    @asynccontextmanager
+    async def open_run():
+        yield NS(phone_numbers=NS(connect=connect))
 
-    monkeypatch.setattr(AsyncMobilerun, "connect", no_device)
-    monkeypatch.setattr(AsyncMobilerun, "cloud_device", no_device)
-    client = AsyncMock()
-    client.__aenter__.return_value = client
-    owner = Mock(return_value=client)
-    monkeypatch.setattr(number_commands, "cloud_client", owner)
-    capabilities = AsyncMock(return_value=NS(capabilities=NS(telephony=True)))
-    bind = AsyncMock(return_value=NS(binding=None))
-    current = AsyncMock(return_value=NS(binding=None))
-    unbind = AsyncMock()
-    retrieve = AsyncMock(return_value=NS(data=NS(device_binding=NS(device_id="dev-1"))))
-    client.devices.retrieve_capabilities = capabilities
-    client.devices.number = NS(bind=bind, retrieve=current, unbind=unbind)
-    client.numbers = NS(retrieve=retrieve)
-    return NS(
-        client=client,
-        owner=owner,
-        capabilities=capabilities,
-        bind=bind,
-        current=current,
-        unbind=unbind,
-        retrieve=retrieve,
-    )
+    monkeypatch.setattr(number_commands, "AsyncMobilerun", open_run)
+    return NS(item=item, connect=connect)
 
 
 def test_bind_passes_ids_and_outputs_json(cloud):
-    result = CliRunner().invoke(cli, ["number", "bind", "num-1", "dev-1", "--json"])
+    result = CliRunner().invoke(
+        cli, ["number", "bind", "num-1", "dev-1", "--json", "--yes"]
+    )
     assert result.exit_code == 0, result.output
     assert json.loads(result.output) == {
         "id": "num-1",
@@ -172,56 +107,54 @@ def test_bind_passes_ids_and_outputs_json(cloud):
         "number_id": "num-1",
         "device_id": "dev-1",
     }
-    cloud.owner.assert_called_once_with()
-    cloud.capabilities.assert_awaited_once_with("dev-1")
-    cloud.bind.assert_awaited_once_with("dev-1", number_id="num-1")
-    cloud.unbind.assert_not_awaited()
+    cloud.connect.assert_awaited_once_with("num-1")
+    cloud.item.attach_to_cloud_phone.assert_awaited_once_with("dev-1")
 
 
 def test_unsupported_device_fails_cleanly(cloud):
-    cloud.capabilities.return_value.capabilities.telephony = False
-    result = CliRunner().invoke(cli, ["number", "bind", "num-1", "dev-1"])
+    from mobilerun_core.errors.resources import ResourceBindError
+
+    cloud.item.attach_to_cloud_phone.side_effect = ResourceBindError(
+        "does not support cloud telephony"
+    )
+    result = CliRunner().invoke(cli, ["number", "bind", "num-1", "dev-1", "--yes"])
     assert result.exit_code == 1
     assert "does not support cloud telephony" in result.output
     assert "Traceback" not in result.output
-    cloud.bind.assert_not_awaited()
 
 
 def test_bind_rejects_existing_device_binding(cloud):
-    cloud.current.return_value.binding = NS(number_id="other")
-    result = CliRunner().invoke(cli, ["number", "bind", "num-1", "dev-1"])
+    from mobilerun_core.errors.resources import ResourceBindError
+
+    cloud.item.attach_to_cloud_phone.side_effect = ResourceBindError(
+        "already has a number"
+    )
+    result = CliRunner().invoke(cli, ["number", "bind", "num-1", "dev-1", "--yes"])
     assert result.exit_code == 1
     assert "already has" in result.output
-    cloud.bind.assert_not_awaited()
 
 
 def test_unbind_resolves_number_and_outputs_json(cloud):
-    cloud.current.return_value.binding = NS(number_id="num-1")
-    result = CliRunner().invoke(
-        cli,
-        ["number", "unbind", "num-1", "--json", "--yes"],
-    )
+    result = CliRunner().invoke(cli, ["number", "unbind", "num-1", "--json", "--yes"])
     assert result.exit_code == 0, result.output
     assert json.loads(result.output) == [{"id": "num-1", "status": "unbound"}]
-    cloud.retrieve.assert_awaited_once_with("num-1")
-    cloud.owner.assert_called_once_with()
-    cloud.unbind.assert_awaited_once_with("dev-1")
-    cloud.current.assert_awaited_once_with("dev-1")
+    cloud.connect.assert_awaited_once_with("num-1")
+    cloud.item.detach.assert_awaited_once()
 
 
 def test_unbind_unbound_number_reports_error(cloud):
-    cloud.retrieve.return_value.data.device_binding = None
+    cloud.item.detach.return_value = False
     result = CliRunner().invoke(cli, ["number", "unbind", "num-1", "--yes"])
     assert result.exit_code == 1
     assert "not bound" in result.output
-    cloud.unbind.assert_not_awaited()
 
 
 def test_unbind_does_not_remove_another_numbers_link(cloud):
-    cloud.current.return_value.binding = NS(number_id="other")
+    from mobilerun_core.errors.resources import ResourceBindError
+
+    cloud.item.detach.side_effect = ResourceBindError("number mismatch")
     result = CliRunner().invoke(cli, ["number", "unbind", "num-1", "--yes"])
     assert result.exit_code == 1
-    cloud.unbind.assert_not_awaited()
 
 
 def test_commands_are_in_number_menu():
@@ -230,93 +163,25 @@ def test_commands_are_in_number_menu():
     assert {"bind", "unbind"} <= names
 
 
-def test_proxy_list_paginates_and_status_omits_password(monkeypatch):
-    from mobilerun.clients.cloud.resources import proxies
-
-    listing = AsyncMock(
-        side_effect=[
-            NS(
-                items=[
-                    NS(
-                        id="one",
-                        name="One",
-                        country=None,
-                        status=None,
-                        type=None,
-                        billing_mode=None,
-                    )
-                ],
-                pagination=NS(has_next=True),
-            ),
-            NS(
-                items=[
-                    NS(
-                        id="two",
-                        name="Two",
-                        country=None,
-                        status=None,
-                        type=None,
-                        billing_mode=None,
-                    )
-                ],
-                pagination=NS(has_next=False),
-            ),
-        ]
-    )
-    monkeypatch.setattr(proxies.Proxies, "list", listing)
-    monkeypatch.setattr(
-        proxies.Proxies,
-        "retrieve",
-        AsyncMock(
-            return_value=NS(
-                id="one",
-                name="One",
-                status="active",
-                country=None,
-                type=None,
-                billing_mode=None,
-                password="never-print",
-            )
-        ),
-    )
-    result = CliRunner().invoke(cli, ["proxy", "list"])
-    assert result.exit_code == 0
-    assert [line.rstrip() for line in result.output.splitlines()] == [
-        "Proxies · 2",
-        "",
-        "one        ○ unknown",
-        "two        ○ unknown",
-    ]
-    listing.assert_awaited_with(page=2, page_size=100, included_only=False)
-    result = CliRunner().invoke(cli, ["proxy", "status", "one"])
-    assert result.exit_code == 0
-    assert "one" in result.output and "● active" in result.output
-    assert "never-print" not in result.output
-
-
 def test_proxy_create_omits_credentials(monkeypatch):
-    from mobilerun.clients.cloud.resources import proxies
+    import mobilerun.cli.proxy as commands
 
-    buy = AsyncMock(
-        return_value=NS(
-            id="new",
-            name="New",
-            country="DE",
-            status="active",
-            type="residential",
-            billing_mode="paid",
-            password="never-print",
-        )
+    item = NS(id="new", country="DE", status="active", password="never-print")
+    create = AsyncMock(return_value=item)
+
+    @asynccontextmanager
+    async def open_run():
+        yield NS(proxies=NS(create=create))
+
+    async def checkout(run, pending, **kwargs):
+        return await pending
+
+    monkeypatch.setattr(commands, "AsyncMobilerun", open_run)
+    monkeypatch.setattr(commands, "checkout", checkout)
+    result = CliRunner().invoke(
+        cli, ["proxy", "create", "--country", "DE", "--type", "mobile", "--yes"]
     )
-    monkeypatch.setattr(proxies.Proxies, "buy", buy)
-    result = CliRunner().invoke(cli, ["proxy", "create", "--country", "DE", "--yes"])
-    assert result.exit_code == 0
+    assert result.exit_code == 0, result.output
     assert result.output == "✓ Bought proxy new (DE)\n"
-    buy.assert_awaited_once_with(
-        "de",
-        type="residential",
-        checkout="browser",
-        payment_timeout=600,
-        on_checkout=None,
-        _on_created=ANY,
-    )
+    assert "never-print" not in result.output
+    create.assert_awaited_once_with(country="de", type="mobile")

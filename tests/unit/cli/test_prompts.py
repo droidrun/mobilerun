@@ -9,62 +9,14 @@ from unittest.mock import AsyncMock, Mock
 import click
 import pytest
 from click.testing import CliRunner
-from mobilerun_core import (
-    ConnectProxyRef,
-    DeviceDescriptor,
-    ProxyAlreadyConfigured,
-    SetupResult,
-)
 from prompt_toolkit.application import create_app_session
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
 import mobilerun.cli.credentials as credentials
-import mobilerun.cli.proxy as proxy
-from mobilerun.cli.base import menu, prompts, safety
-from mobilerun.cli.base.prompts import SelectChoice, select_prompt_async
-from mobilerun.cli.devices.app.uninstall import uninstall
-from mobilerun.cli.devices.base import selection
-from mobilerun.cli.devices.utils import approval
-from mobilerun.cli.devices.utils.prompts import pickers
-from mobilerun.clients.cloud.transport import client as cloud_transport
-from mobilerun.clients.local.login_store import LoginStore
-from tests.support.devices import FakeDriver, fake_device
-
-
-def test_select_inside_running_event_loop():
-    async def run():
-        with (
-            create_pipe_input() as input,
-            create_app_session(input=input, output=DummyOutput()),
-        ):
-            input.send_text("\r")
-            return await select_prompt_async("Select", [SelectChoice("one", "One")])
-
-    assert asyncio.run(run()) == "one"
-
-
-def test_uninstall_interactive_app_picker(monkeypatch):
-    driver = FakeDriver(apps=[{"package": "com.example", "label": "Example"}])
-
-    @asynccontextmanager
-    async def owner(*, hitl_gate, **kwargs):
-        async with fake_device(driver=driver, hitl_gate=hitl_gate) as phone:
-            yield SimpleNamespace(connect=AsyncMock(return_value=phone))
-
-    monkeypatch.setattr(selection, "AsyncMobilerun", owner)
-
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", owner)
-    monkeypatch.setattr(menu, "is_interactive", lambda: True)
-    monkeypatch.setattr(pickers, "is_interactive", lambda: True)
-    with (
-        create_pipe_input() as input,
-        create_app_session(input=input, output=DummyOutput()),
-    ):
-        input.send_text("\r")
-        result = CliRunner().invoke(uninstall, ["--yes", "--device", "fake"])
-    assert result.exit_code == 0, result.output
-    assert driver.calls[-1] == ("uninstall_app", ("com.example",), {})
+from mobilerun.cli.base import menu, prompts
+from mobilerun.cli.base.prompts import select_prompt_async
+from mobilerun.models.cli import SelectChoice
 
 
 def test_prompt_failure_has_clear_error(monkeypatch):
@@ -82,7 +34,13 @@ async def async_call(prompt):
 
 
 @pytest.mark.parametrize("kind", ["select", "text", "secret"])
-def test_timed_cancellation_closes_real_prompt_promptly(kind):
+def test_timed_cancellation_closes_real_prompt_promptly(kind, monkeypatch):
+    # PromptSession otherwise substitutes a separate dumb-terminal application.
+    import importlib
+
+    prompt_module = importlib.import_module("prompt_toolkit.shortcuts.prompt")
+    monkeypatch.setattr(prompt_module, "is_dumb_terminal", lambda: False)
+
     async def run():
         with (
             create_pipe_input() as input,
@@ -96,9 +54,10 @@ def test_timed_cancellation_closes_real_prompt_promptly(kind):
             application = (
                 prompt._application if kind == "select" else prompt._session.app
             )
+            ready = asyncio.Event()
+            application.before_render += lambda _: ready.set()
             task = asyncio.create_task(prompts._execute_async(prompt))
-            await asyncio.sleep(0.02)
-            assert application.is_running
+            await asyncio.wait_for(ready.wait(), timeout=1)
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await asyncio.wait_for(task, timeout=0.3)
@@ -113,7 +72,17 @@ def test_timed_cancellation_closes_real_prompt_promptly(kind):
 
 
 @pytest.mark.parametrize("key, expected", [("\x1b", None), ("\x03", KeyboardInterrupt)])
-def test_async_prompt_existing_cancel_keybindings(key, expected):
+def test_async_prompt_existing_cancel_keybindings(key, expected, monkeypatch):
+    original = prompts._select
+
+    def fast_select(*args, **kwargs):
+        prompt = original(*args, **kwargs)
+        prompt._application.ttimeoutlen = 0.01
+        prompt._application.timeoutlen = 0.01
+        return prompt
+
+    monkeypatch.setattr(prompts, "_select", fast_select)
+
     async def run():
         with (
             create_pipe_input() as input,
@@ -133,7 +102,21 @@ def test_async_prompt_existing_cancel_keybindings(key, expected):
 
 
 @pytest.mark.parametrize("secret", [False, True])
-def test_async_text_escape_retains_empty_cancel_result(secret):
+def test_async_text_escape_retains_empty_cancel_result(secret, monkeypatch):
+    import importlib
+
+    prompt_module = importlib.import_module("prompt_toolkit.shortcuts.prompt")
+    monkeypatch.setattr(prompt_module, "is_dumb_terminal", lambda: False)
+    original = prompts._text
+
+    def fast_text(*args, **kwargs):
+        prompt = original(*args, **kwargs)
+        prompt._session.app.ttimeoutlen = 0.01
+        prompt._session.app.timeoutlen = 0.01
+        return prompt
+
+    monkeypatch.setattr(prompts, "_text", fast_text)
+
     async def run():
         with (
             create_pipe_input() as input,
@@ -158,24 +141,56 @@ def test_sync_prompt_rejects_running_loop_before_creating_coroutine():
     asyncio.run(run())
 
 
-def test_direct_command_prompts_for_missing_integer(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(menu, "is_interactive", lambda: True)
-    monkeypatch.setattr(menu, "text_prompt", lambda message: "42", raising=False)
+@pytest.mark.parametrize(
+    "mode,interactive,provided,expected",
+    [
+        ("text", True, [], "value"),
+        ("choice", True, [], "value"),
+        ("integer", True, [], 42),
+        ("integer", False, [], None),
+        ("choice", True, ["explicit"], "explicit"),
+    ],
+    ids=["text", "choice", "integer", "no-tty", "explicit"],
+)
+def test_missing_argument_prompt_keeps_json_stdout_clean(
+    monkeypatch, mode, interactive, provided, expected
+):
+    monkeypatch.setattr(menu, "is_interactive", lambda: interactive)
+    argument_type = {
+        "text": str,
+        "integer": int,
+        "choice": click.Choice(["value", "explicit"]),
+    }[mode]
+
+    def display_prompt(*args):
+        print("prompt display")
+        return "42" if mode == "integer" else "value"
+
+    prompt = Mock(side_effect=display_prompt)
+    monkeypatch.setattr(
+        menu, "select_prompt" if mode == "choice" else "text_prompt", prompt
+    )
 
     @click.group(cls=menu.MenuGroup)
-    def group() -> None:
+    def group():
         pass
 
     @group.command()
-    @click.argument("x", type=int)
-    def tap(x: int) -> None:
-        click.echo(f"{x}:{type(x).__name__}")
+    @click.option("--json", "as_json", is_flag=True)
+    @click.argument("value", type=argument_type)
+    def command(value, as_json):
+        click.echo(json.dumps({"value": value}))
 
-    result = CliRunner().invoke(group, ["tap"])
-    assert result.exit_code == 0, result.output
-    assert "42:int" in result.output
+    result = CliRunner().invoke(group, ["command", *provided, "--json"])
+    if expected is None:
+        assert result.exit_code == 2 and "Missing argument 'VALUE'" in result.stderr
+        assert not result.stdout
+    else:
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout) == {"value": expected}
+    prompted = interactive and not provided
+    assert prompt.call_count == int(prompted)
+    assert ("prompt display" in result.stderr) == prompted
 
 
 def test_required_option_uses_typed_provider(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -193,7 +208,7 @@ def test_required_option_uses_typed_provider(monkeypatch: pytest.MonkeyPatch) ->
         "--device",
         required=True,
         cls=menu.PromptingOption,
-        choices=lambda ctx: [menu.SelectChoice("serial-1", "Device")],
+        choices=lambda ctx: [SelectChoice("serial-1", "Device")],
     )
     def show(device: str) -> None:
         click.echo(device)
@@ -228,81 +243,6 @@ def test_prompt_cancel(
     assert CliRunner().invoke(group, ["show"]).exit_code == expected
 
 
-def test_non_tty_retains_missing_argument(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(menu, "is_interactive", lambda: False)
-
-    @click.group(cls=menu.MenuGroup)
-    def group() -> None:
-        pass
-
-    @group.command()
-    @click.argument("x", type=int)
-    def tap(x: int) -> None:
-        pass
-
-    result = CliRunner().invoke(group, ["tap"])
-    assert result.exit_code == 2
-    assert "Missing argument 'X'" in result.output
-
-
-def test_menu_set_default_prompts_address(monkeypatch: pytest.MonkeyPatch) -> None:
-    from mobilerun.cli.devices import set_default as connect_module
-    from mobilerun.cli.devices.group import device
-
-    monkeypatch.setattr(menu, "is_interactive", lambda: True)
-    monkeypatch.setattr(menu, "select_prompt", lambda message, choices: "set-default")
-    monkeypatch.setattr(connect_module, "is_interactive", lambda: True)
-    monkeypatch.setattr(connect_module, "discover_devices", AsyncMock(return_value=[]))
-    seen = []
-    order = []
-
-    def select(message, choices):
-        order.append(message)
-        seen.extend(choice.label for choice in choices)
-        return "__add_address__"
-
-    def text(message):
-        order.append(message)
-        return "127.0.0.1:5555"
-
-    connect = AsyncMock()
-
-    @asynccontextmanager
-    async def owner(*, hitl_gate, **kwargs):
-        async def connect_address(serial):
-            await hitl_gate("local.connect_android", {"serial": serial})
-            return SetupResult(True, serial, "connect_android")
-
-        connect.side_effect = connect_address
-        yield SimpleNamespace(local=SimpleNamespace(connect_android=connect))
-
-    monkeypatch.setattr(selection, "AsyncMobilerun", owner)
-
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", owner)
-    monkeypatch.setattr(approval, "is_interactive", lambda: True)
-    monkeypatch.setattr(
-        approval,
-        "confirm_prompt_async",
-        AsyncMock(side_effect=lambda message, **_: order.append(message) or True),
-    )
-    monkeypatch.setattr(connect_module, "select_prompt", AsyncMock(side_effect=select))
-    monkeypatch.setattr(connect_module, "text_prompt", AsyncMock(side_effect=text))
-    saved = []
-    monkeypatch.setattr(
-        connect_module, "save_default_device", lambda target, **kw: saved.append(target)
-    )
-    result = CliRunner().invoke(device, [])
-    assert result.exit_code == 0, result.output
-    assert seen[-1] == "Add device by address (host:port)…"
-    assert saved == ["127.0.0.1:5555"]
-    connect.assert_awaited_once_with("127.0.0.1:5555")
-    assert order == [
-        "Select a device",
-        "Device address (host[:port])",
-        "Approve local connect android?",
-    ]
-
-
 def test_cli_command_tree_required_parameters_are_prompting() -> None:
     from mobilerun.cli.app import cli
 
@@ -324,100 +264,6 @@ def test_cli_command_tree_required_parameters_are_prompting() -> None:
                 walk(child, f"{path} {name}")
 
     walk(cli, "mobilerun")
-
-
-def test_unset_default_clears_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    from mobilerun.cli.devices import unset_default as disconnect_module
-    from mobilerun.cli.devices.group import device
-
-    monkeypatch.setattr(
-        disconnect_module.ConfigLoader,
-        "load",
-        lambda _: SimpleNamespace(device=SimpleNamespace(serial="serial-1")),
-    )
-
-    @asynccontextmanager
-    async def owner(**kwargs):
-        yield SimpleNamespace()
-
-    monkeypatch.setattr(selection, "AsyncMobilerun", owner)
-
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", owner)
-    saved = []
-    monkeypatch.setattr(
-        disconnect_module,
-        "save_default_device",
-        lambda target, **kw: saved.append(target),
-    )
-    result = CliRunner().invoke(device, ["unset-default"])
-    assert result.exit_code == 0, result.output
-    assert result.stdout.strip() == "✓ Disconnected serial-1"
-    assert saved == [None]
-
-
-def test_cloud_resource_choices_only_list_mailboxes(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock
-
-    from mobilerun.cli.base import choices
-
-    list_mailboxes = AsyncMock(
-        return_value=[SimpleNamespace(id="id-1", address="mail@example.test")]
-    )
-    monkeypatch.setattr(choices.Mailboxes, "list", list_mailboxes)
-    result = choices.mailboxes(click.Context(click.Command("test")))
-    assert result == [menu.SelectChoice("id-1", "mail@example.test")]
-    list_mailboxes.assert_awaited_once_with()
-
-
-def test_direct_tap_prompts_coordinates(monkeypatch: pytest.MonkeyPatch) -> None:
-    from mobilerun.cli.devices.base import device as device_commands
-    from mobilerun.cli.devices.group import device
-    from mobilerun.cli.devices.utils.connection import device as connection
-
-    monkeypatch.setattr(device_commands, "is_interactive", lambda: True)
-    monkeypatch.setattr(pickers, "is_interactive", lambda: True)
-    labels: list[str] = []
-
-    async def text(message: str) -> str:
-        connect.assert_awaited_once()
-        labels.append(message)
-        return {"X coordinate": "12", "Y coordinate": "34"}[message]
-
-    monkeypatch.setattr(pickers, "text_prompt_async", text)
-    driver = FakeDriver()
-    phone = fake_device(driver=driver)
-    connect = AsyncMock(return_value=phone)
-    monkeypatch.setattr(
-        connection,
-        "discover_devices",
-        AsyncMock(
-            return_value=[
-                DeviceDescriptor(
-                    "serial-1", "local-android-adb", "android", state="device"
-                ),
-            ]
-        ),
-    )
-
-    @asynccontextmanager
-    async def owner(**kwargs):
-        try:
-            yield SimpleNamespace(connect=connect)
-        finally:
-            await phone.aclose()
-
-    monkeypatch.setattr(selection, "AsyncMobilerun", owner)
-
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", owner)
-    result = CliRunner().invoke(device, ["input", "tap"])
-    assert result.exit_code == 0, result.output
-    assert labels == ["X coordinate", "Y coordinate"]
-    connect.assert_awaited_once()
-    assert connect.await_args.args == ("serial-1",)
-    assert driver.calls == [("tap", (12, 34), {})]
 
 
 def test_required_text_cancels_after_whitespace(
@@ -442,164 +288,38 @@ def test_required_text_cancels_after_whitespace(
     assert "connected:" not in result.output
 
 
-def test_sync_confirmation_default_and_escape(monkeypatch):
+@pytest.mark.parametrize(
+    ("default", "selection", "expected"),
+    [(False, None, False), (True, "yes", True)],
+    ids=["escape-refuses", "default-yes"],
+)
+def test_sync_confirmation_default_and_escape(
+    monkeypatch, default, selection, expected
+):
     seen = []
 
     def select(message, choices, *, default):
         seen.append((message, [choice.value for choice in choices], default))
-        return None
+        return selection
 
     monkeypatch.setattr(prompts, "select_prompt", select)
-    assert prompts.confirm_prompt("Continue?") is False
-    assert seen == [("Continue?", ["yes", "no"], "no")]
-
-
-def test_sync_confirmation_yes_with_default_yes(monkeypatch):
-    monkeypatch.setattr(
-        prompts, "select_prompt", lambda message, choices, *, default: default
-    )
-    assert prompts.confirm_prompt("Replace?", default=True) is True
-
-
-def test_async_safety_uses_prompt_and_yes_skips(monkeypatch):
-    monkeypatch.setattr(menu, "is_interactive", lambda: True)
-    prompt = AsyncMock(return_value=True)
-    monkeypatch.setattr(safety, "confirm_prompt_async", prompt, raising=False)
-
-    @click.command()
-    def command():
-        async def invoke():
-            await safety.confirm_action_async("delete", "Warning", yes=False)
-            await safety.confirm_action_async("delete", "Warning", yes=True)
-
-        asyncio.run(invoke())
-
-    result = CliRunner().invoke(command)
-    assert result.exit_code == 0, result.output
-    prompt.assert_awaited_once_with("Continue?", default=False)
-
-
-def test_async_safety_noninteractive_never_reads_prompt(monkeypatch):
-    monkeypatch.setattr(menu, "is_interactive", lambda: False)
-    prompt = AsyncMock()
-    monkeypatch.setattr(safety, "confirm_prompt_async", prompt, raising=False)
-
-    @click.command()
-    def command():
-        asyncio.run(safety.confirm_action_async("delete", "Warning", yes=False))
-
-    result = CliRunner().invoke(command, input="y\n")
-    assert result.exit_code == 1
-    assert "--yes" in result.output
-    prompt.assert_not_awaited()
-
-
-def test_async_safety_decline_exits_zero(monkeypatch):
-    monkeypatch.setattr(menu, "is_interactive", lambda: True)
-    prompt = AsyncMock(return_value=False)
-    monkeypatch.setattr(safety, "confirm_prompt_async", prompt)
-
-    @click.command()
-    def command():
-        asyncio.run(safety.confirm_action_async("delete", "Warning", yes=False))
-        click.echo("should not run")
-
-    result = CliRunner().invoke(command)
-    assert result.exit_code == 0
-    assert "should not run" not in result.output
-    prompt.assert_awaited_once_with("Continue?", default=False)
-
-
-def test_paid_proxy_json_requires_yes_without_a_terminal(monkeypatch):
-    import mobilerun.cli.proxy as group
-    from mobilerun.clients.cloud.transport import client as connection
-
-    client = AsyncMock(side_effect=AssertionError("must not construct a client"))
-    monkeypatch.setattr(connection, "cloud_client", client)
-    monkeypatch.setattr(safety, "confirm_prompt_async", AsyncMock(return_value=True))
-
-    result = CliRunner().invoke(group.proxy, ["create", "--country", "US", "--json"])
-    assert result.exit_code != 0
-    assert "without confirmation; pass --yes" in result.stderr
-    assert not result.stdout
-    client.assert_not_called()
-    safety.confirm_prompt_async.assert_not_awaited()
-
-
-def test_async_safety_noninteractive_yes_skips_prompt(monkeypatch):
-    monkeypatch.setattr(menu, "is_interactive", lambda: False)
-    prompt = AsyncMock()
-    monkeypatch.setattr(safety, "confirm_prompt_async", prompt)
-
-    @click.command()
-    def command():
-        asyncio.run(safety.confirm_action_async("delete", "Warning", yes=True))
-
-    result = CliRunner().invoke(command)
-    assert result.exit_code == 0, result.output
-    prompt.assert_not_awaited()
-
-
-@pytest.mark.parametrize("tty", [True, False])
-def test_proxy_replacement_requires_opt_in(monkeypatch, tty):
-    closed = []
-    writes = []
-    phone_id = "818c5ba1-e22a-4cc8-8408-aeef33d443cf"
-
-    @asynccontextmanager
-    async def owner(*, hitl_gate, **kwargs):
-        phone = fake_device()
-
-        async def set_proxy(value, *, replace=False):
-            if not replace:
-                raise ProxyAlreadyConfigured("occupied")
-            await hitl_gate("device.set_proxy", {})
-            writes.append(value)
-
-        monkeypatch.setattr(phone, "set_proxy", AsyncMock(side_effect=set_proxy))
-        monkeypatch.setattr(phone, "proxy_status", AsyncMock())
-        try:
-            yield SimpleNamespace(connect=AsyncMock(return_value=phone))
-        finally:
-            await phone.aclose()
-            closed.append(phone)
-
-    prompt = AsyncMock(side_effect=lambda message, *, default: default)
-    core_prompt = AsyncMock(return_value=False)
-    monkeypatch.setattr(proxy.menu, "is_interactive", lambda: tty)
-    monkeypatch.setattr(approval, "is_interactive", lambda: tty)
-    monkeypatch.setattr(selection, "AsyncMobilerun", owner)
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", owner)
-    monkeypatch.setattr(
-        cloud_transport.LoginStore, "resolve_api_key", lambda self: "test"
-    )
-    monkeypatch.setattr(approval, "confirm_prompt_async", core_prompt)
-    monkeypatch.setattr(proxy, "confirm_prompt_async", prompt)
-    result = CliRunner().invoke(proxy.proxy, ["bind", "new", phone_id])
-    assert len(closed) == 1
-    assert closed[0].set_proxy.await_args_list[0].args == (ConnectProxyRef("new"),)
-    assert closed[0].set_proxy.await_args_list[0].kwargs == {"replace": False}
-    assert closed[0].set_proxy.await_count == 1
-    closed[0].proxy_status.assert_not_awaited()
-    assert writes == []
-    assert prompt.await_count == int(tty)
-    core_prompt.assert_not_awaited()
-    assert result.exit_code == (0 if tty else 1), result.output
-    assert ("Cancelled." if tty else "--force") in result.output
+    assert prompts.confirm_prompt("Continue?", default=default) is expected
+    assert seen == [("Continue?", ["yes", "no"], "yes" if default else "no")]
 
 
 @pytest.mark.parametrize("tty", [True, False])
 def test_confirmed_credential_delete_skips_field_selection(monkeypatch, tty):
     delete = AsyncMock()
-    monkeypatch.setattr(
-        credentials.CloudCredentials,
-        "delete",
-        lambda vault, *args: delete(vault.package, *args),
-    )
-    monkeypatch.setattr(
-        "mobilerun.core.credentials.cloud.cloud_client",
-        lambda: SimpleNamespace(close=AsyncMock()),
-    )
+
+    @asynccontextmanager
+    async def owner():
+        async def connect(package):
+            assert package == "app"
+            return SimpleNamespace(delete=delete, aclose=AsyncMock())
+
+        yield SimpleNamespace(credentials=SimpleNamespace(connect=connect))
+
+    monkeypatch.setattr(credentials, "AsyncMobilerun", owner)
     monkeypatch.setattr(credentials, "is_interactive", lambda: tty)
     prompt = Mock(return_value=None)
     monkeypatch.setattr(credentials, "select_prompt", prompt)
@@ -608,7 +328,7 @@ def test_confirmed_credential_delete_skips_field_selection(monkeypatch, tty):
     )
     assert result.exit_code == 0, result.output
     prompt.assert_not_called()
-    delete.assert_awaited_once_with("app", "work", None)
+    delete.assert_awaited_once_with("work", None)
 
 
 def test_back_returns_to_parent_and_root_says_exit(
@@ -618,7 +338,7 @@ def test_back_returns_to_parent_and_root_says_exit(
     selections = iter(["child", "__back__", "__back__"])
     seen: list[list[str]] = []
 
-    def select(message: str, choices: list[menu.SelectChoice]) -> str:
+    def select(message: str, choices: list[SelectChoice]) -> str:
         seen.append([choice.label for choice in choices])
         return next(selections)
 
@@ -654,81 +374,6 @@ def test_unknown_command_suggests_nearest_match() -> None:
     result = CliRunner().invoke(group, ["devce"])
     assert result.exit_code == 2
     assert "Did you mean 'device'?" in result.output
-
-
-@pytest.mark.parametrize(
-    "module_name,command,args,action",
-    [
-        (
-            "mobilerun.cli.mailbox",
-            "mailbox",
-            ["release", "id1"],
-            "release mailbox",
-        ),
-        (
-            "mobilerun.cli.phone_number",
-            "number",
-            ["release", "id1"],
-            "release number",
-        ),
-    ],
-)
-def test_resource_actions_refuse_noninteractive_without_yes(
-    monkeypatch: pytest.MonkeyPatch,
-    module_name: str,
-    command: str,
-    args: list[str],
-    action: str,
-) -> None:
-    from importlib import import_module
-
-    monkeypatch.setattr(menu, "is_interactive", lambda: False)
-    group = getattr(import_module(module_name), command)
-    result = CliRunner().invoke(group, args)
-    assert result.exit_code == 1, result.output
-    assert f"Refusing to {action} without confirmation; pass --yes." in result.output
-
-
-def test_auth_status_json_omits_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    from mobilerun.cli.auth import status
-    from mobilerun.models import WorkspaceInfo
-
-    monkeypatch.setattr(
-        status.Workspace,
-        "info",
-        AsyncMock(
-            return_value=WorkspaceInfo(
-                owner_id="owner", user_id="user", auth_method="api_key"
-            )
-        ),
-    )
-
-    monkeypatch.setattr(LoginStore, "load", lambda self: None)
-    monkeypatch.setenv("MOBILERUN_API_KEY", "abcdefghijk")
-    result = CliRunner().invoke(status.whoami, ["--json"])
-    assert result.exit_code == 0, result.output
-    assert json.loads(result.output)["source"] == "environment"
-    assert "api_key" not in json.loads(result.output)
-    assert "abcdefghijk" not in result.output
-
-
-@pytest.mark.parametrize("shell", ["bash", "zsh", "fish"])
-def test_completion_works_for_each_shell(
-    shell: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import importlib
-
-    from mobilerun.cli.app import cli
-
-    monkeypatch.setattr(
-        importlib.import_module("mobilerun.cli.base.completion"),
-        "_bash_version",
-        lambda: (5, 2),
-    )
-    result = CliRunner().invoke(cli, ["completion", shell])
-    assert result.exit_code == 0, result.output
-    assert "_MOBILERUN_COMPLETE" in result.output
-    assert "_mobilerun_completion" in result.output
 
 
 def test_escape_returns_to_parent(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -786,48 +431,3 @@ def test_root_help_contains_examples() -> None:
         assert "mobilerun agent run" in result.output
     else:
         assert "mobilerun agent run" not in result.output
-
-
-def test_release_warns_and_yes_skips_confirmation(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import mobilerun.cli.mailbox as group
-
-    release = AsyncMock(return_value="cancel_scheduled")
-    monkeypatch.setattr(
-        group.CloudMailbox,
-        "release",
-        lambda resource, _release=release: _release(resource.id),
-    )
-    monkeypatch.setattr(menu, "is_interactive", lambda: True)
-    from mobilerun.cli.base import safety
-
-    prompt = AsyncMock(return_value=False)
-    monkeypatch.setattr(safety, "confirm_prompt_async", prompt)
-    denied = CliRunner().invoke(group.mailbox, ["release", "id1"], input="\n")
-    assert denied.exit_code == 0, denied.output
-    assert "Release 1 mailbox: id1." in denied.output
-    release.assert_not_awaited()
-    accepted = CliRunner().invoke(group.mailbox, ["release", "id1", "--yes"])
-    assert accepted.exit_code == 0, accepted.output
-    assert "✓ Mailbox id1: cancel_scheduled" in accepted.output
-    release.assert_awaited_once()
-
-
-def test_required_variadic_text_still_accepts_multiple_entries(monkeypatch):
-    monkeypatch.setattr(menu, "is_interactive", lambda: True)
-    replies = iter(["first", "second", ""])
-    monkeypatch.setattr(menu, "text_prompt", lambda _: next(replies))
-
-    @click.group(cls=menu.MenuGroup)
-    def group():
-        pass
-
-    @group.command()
-    @click.argument("values", nargs=-1, required=True)
-    def collect(values):
-        click.echo(",".join(values))
-
-    result = CliRunner().invoke(group, ["collect"])
-    assert result.exit_code == 0, result.output
-    assert "first,second" in result.output

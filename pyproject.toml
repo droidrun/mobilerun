@@ -1,13 +1,12 @@
 [project]
 name = "mobilerun"
-version = "1.0.1"
+version = "2.0.0"
 description = "A framework for controlling mobile devices through LLM agents"
 authors = [{ name = "Niels Schmidt", email = "niels@droidrun.ai" }]
 dependencies = [
     "pydantic>=2.11.10",
     "pydantic-settings>=2.16.0",
     "platformdirs>=4",
-    "Jinja2>=3.1.6",
     "prompt-toolkit>=3",
     "typing-extensions>=4",
     "rich>=14.1.0",
@@ -19,9 +18,8 @@ dependencies = [
     "tomlkit>=0.13",
     "requests>=2.0",
     "posthog>=7.9.12",
-    "aiofiles>=25.1.0",
-    "mobilerun-sdk>=6.4.0,<7",
-    "mobilerun-core[local]>=2.0.0,<3",
+    "mobilerun-sdk>=6.8.0,<7",
+    "mobilerun-core[local]>=3.0.0,<3.1",
     # Security floors also protect installations from the published wheel.
     "anyio>=4.14.2",
     "certifi>=2026.10.19",
@@ -86,7 +84,6 @@ exclude = ["/cloud-screenshot.png", "/local-screenshot.png", "/skills/**"]
 [tool.hatch.build.targets.sdist.force-include]
 "hatch_build.py" = "hatch_build.py"
 [project.entry-points."mobilerun.cli"]
-macro = "mobilerun.macro.cli.group:macro"
 mcp = "mobilerun.mcp.cli.group:mcp"
 skills = "mobilerun.skills.cli.group:skills"
 
@@ -103,6 +100,7 @@ extend-exclude = "^/(skills|tmp)/"
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+extend-exclude = ["skills", "tmp"]
 
 [tool.mypy]
 python_version = "3.11"
@@ -115,30 +113,12 @@ warn_unused_ignores = true
 # delete its line: this list only shrinks. New modules must pass.
 [[tool.mypy.overrides]]
 module = [
-    "mobilerun.cli.base.menu",
     "mobilerun.cli.base.prompts",
-    "mobilerun.cli.base.render",
-    "mobilerun.cli.credentials",
-    "mobilerun.cli.devices.app",
-    "mobilerun.cli.devices.file",
-    "mobilerun.cli.devices.input",
-    "mobilerun.cli.devices.screen",
-    "mobilerun.cli.devices.settings",
-    "mobilerun.clients.cloud.transport.error_mapper",
-    "mobilerun.clients.cloud.resources.mailboxes",
-    "mobilerun.clients.cloud.resources.numbers",
-    "mobilerun.clients.cloud.billing.checkout",
-    "mobilerun.clients.cloud.resources.proxies",
-    "mobilerun.clients.cloud.resources.tasks",
     "mobilerun.config.loader",
     "mobilerun.config.settings",
     "mobilerun.config.user_config",
-    "mobilerun.core.credentials.cloud",
     "mobilerun.core.credentials.file",
-    "mobilerun.core.mailbox.cloud",
-    "mobilerun.core.phone_number.cloud",
     "mobilerun.diagnostics.versions",
-    "mobilerun.errors.base",
     "mobilerun.mcp.settings",
     "mobilerun.mcp.utils",
     "mobilerun.skills.bundle",
@@ -156,7 +136,6 @@ markers = [
     "smoke: opt-in real-world smoke tests",
     "smoke_device: local emulator, no service cost",
     "smoke_cloud: cloud device and potentially cloud credits",
-    "smoke_llm: local agent using LLM tokens",
 ]
 
 [tool.ruff.lint]

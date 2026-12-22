@@ -7,7 +7,7 @@ from .ui import ui
 
 
 @click.group(cls=MenuGroup)
-def screen():
+def screen() -> None:
     """Capture screenshots and inspect the UI."""
 
 

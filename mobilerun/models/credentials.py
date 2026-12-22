@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING, Literal, Self, TypeAlias
 
 from pydantic import SecretStr
 from typing_extensions import NotRequired, TypedDict
@@ -13,6 +13,21 @@ from mobilerun.errors.credentials import CredentialFormatError
 
 if TYPE_CHECKING:
     from mobilerun_core import Secret
+
+
+FieldType: TypeAlias = Literal[
+    "email",
+    "username",
+    "password",
+    "api_token",
+    "phone_number",
+    "two_factor_secret",
+    "backup_codes",
+    "cc_number",
+    "cc_exp",
+    "cc_csc",
+    "cc_name",
+]
 
 
 class SavedLogin(TypedDict, total=False):

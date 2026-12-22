@@ -1,221 +1,101 @@
-import asyncio
-from types import SimpleNamespace as NS
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import pytest
-
-from mobilerun.clients.cloud.resources.numbers import Numbers
-from mobilerun.core.phone_number import CloudPhoneNumber
-from mobilerun.errors import PaymentRequired, PurchaseInProgress
-from mobilerun.errors.cloud import CloudAPIError
-from mobilerun.models.checkout import Checkout
+import httpx
+from mobilerun_sdk import APIStatusError
 
 
-def test_number_requires_existing_identifier():
-    with pytest.raises((TypeError, ValueError)):
-        CloudPhoneNumber()
-    with pytest.raises(ValueError):
-        CloudPhoneNumber("")
-
-
-def test_create_deadline_starts_at_response_and_covers_checkout(monkeypatch):
-    from mobilerun.clients.cloud.resources.numbers import Numbers
-
-    async def create(self, **kwargs):
-        await asyncio.sleep(0.02)  # POST is not part of the payment deadline.
-        kwargs["_on_created"]("n1")
-        await asyncio.Event().wait()
-
-    monkeypatch.setattr(Numbers, "create", create)
-
-    async def exercise():
-        with pytest.raises(TimeoutError, match="n1"):
-            async with asyncio.timeout(1):
-                await CloudPhoneNumber.create(payment_timeout=0.01)
-
-    asyncio.run(exercise())
-
-
-def test_account_list_returns_safe_products(monkeypatch):
-
-    row = NS(
-        id="n1",
-        phone_number="+123",
-        country_code="US",
-        state="active",
-        label="main",
-        device_binding=None,
-        checkout_url="secret",
+def conflict(code):
+    response = httpx.Response(
+        409, request=httpx.Request("POST", "https://fake.invalid")
     )
-    monkeypatch.setattr(Numbers, "list", AsyncMock(return_value=[row]))
-
-    async def collect():
-        return [item async for item in CloudPhoneNumber.list()]
-
-    products = asyncio.run(collect())
-    assert products[0].id == "n1"
-    assert "secret" not in repr(products[0])
-    assert not hasattr(products[0], "checkout_url")
+    return APIStatusError("conflict", response=response, body={"code": code})
 
 
-def test_purchase_and_release_are_explicit(monkeypatch):
+def test_cli_create_requires_confirmation_before_create(monkeypatch):
+    from click.testing import CliRunner
 
-    row = NS(
-        id="n1",
-        phone_number="+123",
-        country_code="US",
-        state="active",
-        label=None,
-        device_binding=None,
-        checkout_url=None,
+    from mobilerun.cli.phone_number import number
+
+    purchase = AsyncMock()
+    monkeypatch.setattr("mobilerun.cli.phone_number.checkout", purchase)
+    result = CliRunner().invoke(number, ["create", "--country", "US"])
+    assert result.exit_code != 0
+    purchase.assert_not_awaited()
+
+
+def test_cli_status_uses_borrowed_core_handle(monkeypatch):
+    from click.testing import CliRunner
+
+    from mobilerun.cli.phone_number import number
+
+    item = SimpleNamespace(id="n1", state="active", phone_number="+123", device_id=None)
+    namespace = SimpleNamespace(connect=AsyncMock(return_value=item))
+
+    class Run:
+        async def __aenter__(self):
+            return SimpleNamespace(phone_numbers=namespace)
+
+        async def __aexit__(self, *args):
+            pass
+
+    monkeypatch.setattr("mobilerun.cli.phone_number.AsyncMobilerun", Run)
+    result = CliRunner().invoke(number, ["status", "n1", "--json"])
+    assert result.exit_code == 0, result.output
+    assert '"status": "active"' in result.output
+    namespace.connect.assert_awaited_once_with("n1")
+
+
+def test_cli_create_forwards_only_supplied_fields_to_core(monkeypatch):
+    from click.testing import CliRunner
+
+    from mobilerun.cli.phone_number import number
+
+    handle = SimpleNamespace(id="n1", state="active", phone_number="+123")
+    create = AsyncMock(return_value=handle)
+
+    class Run:
+        async def __aenter__(self):
+            return SimpleNamespace(phone_numbers=SimpleNamespace(create=create))
+
+        async def __aexit__(self, *args):
+            pass
+
+    async def finish(run, pending, **kwargs):
+        return await pending
+
+    monkeypatch.setattr("mobilerun.cli.phone_number.AsyncMobilerun", Run)
+    monkeypatch.setattr("mobilerun.cli.phone_number.checkout", finish, raising=False)
+    result = CliRunner().invoke(number, ["create", "--yes", "--plan", "rent", "--json"])
+    assert result.exit_code == 0, result.output
+    create.assert_awaited_once_with(billing_preference="rent")
+
+
+def test_cli_conflict_does_not_adopt_or_retry(monkeypatch):
+    from click.testing import CliRunner
+
+    from mobilerun.cli.phone_number import number
+
+    namespace = SimpleNamespace(
+        create=AsyncMock(side_effect=conflict("purchase_in_progress")),
+        list=AsyncMock(),
+        connect=AsyncMock(),
     )
-    create = AsyncMock(return_value=NS(data=NS(number_id="n1")))
-    delete = AsyncMock(return_value=NS(data=NS(state="cancel_scheduled")))
-    monkeypatch.setattr(Numbers, "create", create)
-    monkeypatch.setattr(Numbers, "retrieve", AsyncMock(return_value=NS(data=row)))
-    monkeypatch.setattr(Numbers, "delete", delete)
-    product = asyncio.run(CloudPhoneNumber.create(" us "))
-    assert isinstance(product, CloudPhoneNumber)
-    assert product.phone_number == "+123"
-    assert product.id == "n1"
-    assert create.await_args.kwargs["country"] == "US"
-    assert asyncio.run(CloudPhoneNumber(product.id).release()) == "cancel_scheduled"
-    delete.assert_awaited_once_with("n1")
 
+    class Run:
+        async def __aenter__(self):
+            return SimpleNamespace(phone_numbers=namespace)
 
-def test_purchase_preserves_id_when_details_fail(monkeypatch):
+        async def __aexit__(self, *args):
+            pass
 
-    async def create(self, **kwargs):
-        kwargs["_on_created"]("n1")
-        return NS(data=NS(number_id="n1", state="provisioning"))
+    async def finish(run, pending, **kwargs):
+        return await pending
 
-    monkeypatch.setattr(Numbers, "create", create)
-    monkeypatch.setattr(
-        Numbers, "retrieve", AsyncMock(side_effect=CloudAPIError(status=503))
-    )
-    created = []
-    with pytest.raises(CloudAPIError) as caught:
-        asyncio.run(CloudPhoneNumber.create("US", _on_created=created.append))
-    assert caught.value.resource_id == "n1"
-    assert created == ["n1"]
-
-
-def test_payment_required_resume_returns_product(monkeypatch):
-
-    checkout = Checkout("https://example.test/secret", None, "phone number", "n1")
-
-    async def unused(timeout):
-        raise AssertionError("adapter resume is not the public product")
-
-    monkeypatch.setattr(
-        Numbers,
-        "create",
-        AsyncMock(side_effect=PaymentRequired(checkout, unused)),
-    )
-    row = NS(
-        id="n1",
-        phone_number="+123",
-        country_code="US",
-        state="active",
-        label=None,
-        device_binding=None,
-        checkout_url=None,
-    )
-    monkeypatch.setattr(Numbers, "retrieve", AsyncMock(return_value=NS(data=row)))
-
-    async def exercise():
-        with pytest.raises(PaymentRequired) as caught:
-            await CloudPhoneNumber.create()
-        product = await caught.value.wait_until_paid(timeout=1)
-        assert isinstance(product, CloudPhoneNumber)
-        assert product.phone_number == "+123"
-        assert await product is product
-        assert product.id == "n1"
-
-    asyncio.run(exercise())
-
-
-def test_account_error_does_not_expose_sdk_cause(monkeypatch):
-
-    async def fail(*args, **kwargs):
-        try:
-            raise RuntimeError("secret sdk body")
-        except RuntimeError as exc:
-            raise CloudAPIError(operation="Delete number", status=500) from exc
-
-    monkeypatch.setattr(Numbers, "delete", fail)
-    with pytest.raises(CloudAPIError) as caught:
-        asyncio.run(CloudPhoneNumber("n1").release())
-    assert caught.value.__cause__ is None
-    assert caught.value.__context__ is None
-    assert "secret sdk body" not in str(caught.value)
-
-
-def test_pending_purchase_checkout_callback_resumes_without_buying_again(monkeypatch):
-
-    checkout = Checkout("https://example.test/secret", None, "phone number", "n1")
-    create = AsyncMock(side_effect=PurchaseInProgress("n1", checkout))
-    monkeypatch.setattr(Numbers, "create", create)
-    row = NS(
-        id="n1",
-        phone_number="+123",
-        country_code="US",
-        state="active",
-        label=None,
-        device_binding=None,
-        checkout_url=None,
-    )
-    monkeypatch.setattr(Numbers, "retrieve", AsyncMock(return_value=NS(data=row)))
-    received = []
-    result = asyncio.run(CloudPhoneNumber.create(on_checkout=received.append))
-    assert result.id == "n1"
-    assert received == [checkout]
-    assert create.await_count == 1
-
-
-def test_pending_purchase_without_callback_is_resumable(monkeypatch):
-
-    checkout = Checkout("https://example.test/secret", None, "phone number", "n1")
-    create = AsyncMock(side_effect=PurchaseInProgress("n1", checkout))
-    monkeypatch.setattr(Numbers, "create", create)
-    row = NS(
-        id="n1",
-        phone_number="+123",
-        country_code="US",
-        state="active",
-        label=None,
-        device_binding=None,
-        checkout_url=None,
-    )
-    monkeypatch.setattr(Numbers, "retrieve", AsyncMock(return_value=NS(data=row)))
-
-    async def exercise():
-        with pytest.raises(PaymentRequired) as caught:
-            await CloudPhoneNumber.create()
-        assert caught.value.checkout == checkout
-        assert (await caught.value.wait_until_paid(timeout=1)).id == "n1"
-
-    asyncio.run(exercise())
-    assert create.await_count == 1
-
-
-def test_pending_purchase_without_checkout_fetches_checkout(monkeypatch):
-
-    monkeypatch.setattr(
-        Numbers, "create", AsyncMock(side_effect=PurchaseInProgress("n1", None))
-    )
-    monkeypatch.setattr(
-        Numbers,
-        "retrieve",
-        AsyncMock(
-            return_value=NS(
-                data=NS(
-                    state="awaiting_payment", checkout_url="https://example.test/pay"
-                )
-            )
-        ),
-    )
-    with pytest.raises(PaymentRequired) as caught:
-        asyncio.run(CloudPhoneNumber.create())
-    assert caught.value.checkout.resource_id == "n1"
-    assert caught.value.checkout.url == "https://example.test/pay"
+    monkeypatch.setattr("mobilerun.cli.phone_number.AsyncMobilerun", Run)
+    monkeypatch.setattr("mobilerun.cli.phone_number.checkout", finish)
+    result = CliRunner().invoke(number, ["create", "--yes", "--country", "US"])
+    assert result.exit_code != 0
+    namespace.create.assert_awaited_once_with(country="US")
+    namespace.list.assert_not_awaited()
+    namespace.connect.assert_not_awaited()

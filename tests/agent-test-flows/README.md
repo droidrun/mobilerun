@@ -7,7 +7,7 @@ and reports the results. Keep these short — the agent works out the details.
 ## How to use
 Point an agent at this folder and ask for a **smoke** pass (quick, ~10–15 min) or a **full** pass
 (thorough, can take hours). The agent plans the tasks, picks models, runs them via `mobilerun agent run …`
-(and `mobilerun device` / `mobilerun macro` / `mobilerun agent llm configure` as needed), and writes a
+(and `mobilerun device` / `mobilerun agent llm configure` as needed), and writes a
 comparison table with screenshots. Smoke = one cheap model + a few core checks; full = sweep the
 areas below.
 
@@ -18,7 +18,6 @@ areas below.
 - **Models & providers:** a representative set across Anthropic, OpenAI, Gemini, and the others in
   the registry — api-key and OAuth.
 - **OAuth:** login and token refresh per provider.
-- **Macros:** record a sequence (`mobilerun agent run … --save-trajectory action`) and replay it.
 - **Cloud:** the cloud device backend.
 - Any other mobilerun functionality worth a check.
 

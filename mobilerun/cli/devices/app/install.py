@@ -1,16 +1,15 @@
 import click
-from mobilerun_core import AppIdentity, AsyncDevice
+from mobilerun_core import AppIdentity, AsyncDevice, AsyncMobilerun
 
 from mobilerun.cli.base import render
-from mobilerun.cli.base.safety import STORAGE_BILLING, confirm_paid_action
 from mobilerun.cli.devices.base.commands.source import SourceCommand
 from mobilerun.cli.devices.base.device import device_command
-from mobilerun.cli.devices.utils.labels import display_label
-from mobilerun.cli.devices.utils.prompts.source import (
+from mobilerun.cli.utils.approval import confirm_device_action
+from mobilerun.cli.utils.labels import display_label
+from mobilerun.cli.utils.prompts.source import (
     select_source_async,
     source_arguments,
 )
-from mobilerun.core.workspace import Workspace
 
 
 @click.command(cls=SourceCommand)
@@ -26,10 +25,10 @@ async def install(
     reinstall: bool,
     grant: bool,
     device: AsyncDevice,
+    run: AsyncMobilerun,
 ) -> None:
     """Install an app on a device."""
-    base_url = click.get_current_context().params.get("base_url")
-    apk, app_id = await select_source_async(apk, app_id, apps=True, base_url=base_url)
+    apk, app_id = await select_source_async(apk, app_id, apps=True, run=run)
     if app_id and device.info().backend != "cloud":
         raise click.UsageError(
             "Workspace app IDs require a cloud device. "
@@ -37,19 +36,17 @@ async def install(
         )
     label = display_label(device.device_id)
     source: str | AppIdentity
+    warning = ""
     if app_id:
-        app = await Workspace(base_url=base_url).get_app(app_id)
+        app = await run.workspace.get_app(app_id)
         source = app.identity
     elif apk is not None:
-        if device.info().backend == "cloud":
-            await confirm_paid_action(
-                "Upload APK",
-                yes=click.get_current_context().params.get("yes", False),
-                billing=STORAGE_BILLING,
-            )
         source = apk
+        if device.info().backend == "cloud":
+            warning = " (the APK upload may incur workspace storage charges)"
     else:
         raise click.UsageError("Provide a local APK path or --app-id.")
+    await confirm_device_action("device install app", warning=warning)
     click.echo(f"Installing on {label}…", err=True)
     result = await device.install_app(
         source, reinstall=reinstall, grant_permissions=grant

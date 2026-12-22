@@ -6,8 +6,8 @@ import click
 from mobilerun_core import AsyncDevice
 
 from mobilerun.cli.devices.base.device import device_command
-from mobilerun.cli.devices.utils.labels import display_label
-from mobilerun.cli.devices.utils.prompts.pickers import require_text
+from mobilerun.cli.utils.labels import display_label
+from mobilerun.cli.utils.prompts.pickers import require_text
 
 
 @click.command("pull")

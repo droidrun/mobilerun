@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Iterator
-from contextlib import asynccontextmanager, contextmanager
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -24,33 +24,9 @@ class CloudResource:
         self._api_key = api_key
         self._base_url = base_url
 
-    @staticmethod
-    @contextmanager
-    def _errors(
-        key: str | None = None, *, label: str = "Cloud request"
-    ) -> Iterator[None]:
-        import httpx
-        from mobilerun_sdk import APIError
-
-        from mobilerun.clients.cloud.transport.error_mapper import CloudErrorMapper
-
-        try:
-            yield
-        except (APIError, httpx.HTTPError, httpx.InvalidURL) as exc:
-            failure = CloudErrorMapper.from_exception(exc, key, label=label)
-        else:
-            return
-        try:
-            raise failure from None
-        finally:
-            # contextlib throws the original into this generator, so Python
-            # can still set its implicit context outside the except block.
-            failure.__context__ = None
-
     @asynccontextmanager
     async def _request(self, key: str) -> AsyncIterator[AsyncMobilerun]:
         from mobilerun.clients.cloud.transport.client import use_cloud_client
 
         async with use_cloud_client(self._sdk, self._api_key, self._base_url) as sdk:
-            with self._errors(key):
-                yield sdk
+            yield sdk

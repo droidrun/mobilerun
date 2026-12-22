@@ -1,8 +1,6 @@
 """App and file CLI contracts with a fake core connection owner."""
 
-import importlib
 import json
-from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 from inspect import signature
@@ -19,85 +17,62 @@ from mobilerun_core import (
     InstalledApp,
 )
 from mobilerun_core.errors import AppOperationError
+from mobilerun_core.models.files import WorkspaceFile
 
 from mobilerun.cli.base import menu
-from mobilerun.cli.devices import device
 from mobilerun.cli.devices.base import selection
-from mobilerun.cli.devices.utils import approval
-from mobilerun.cli.devices.utils.prompts import pickers, source
-from mobilerun.clients.cloud.transport import client as cloud_client
+from mobilerun.cli.devices.group import device
+from mobilerun.cli.utils import approval
+from mobilerun.cli.utils.prompts import pickers, source
 from mobilerun.clients.cloud.transport import client as cloud_transport
-from mobilerun.core.workspace import Workspace
-from mobilerun.models import App, WorkspaceFile
+from mobilerun.models import App
 from tests.support.devices import FakeDriver, fake_device
 
 _CORE_SCAN = "scan_media" in signature(AsyncDevice.push_file).parameters
-_WORKSPACE_SCAN = "scan_media" in signature(Workspace.push_file).parameters
 
 
 @pytest.mark.parametrize(
     "group,verb,flag", [("app", "install", "--app-id"), ("file", "push", "--file-id")]
 )
 @pytest.mark.parametrize("interactive", [False, True])
-def test_transfer_workspace_uses_device_base_url(
+def test_transfer_workspace_uses_same_run(
     driver, monkeypatch, group, verb, flag, interactive
 ):
-    urls = []
     app = App(AppIdentity("org.example", 10, "1.0"), "Example", "asset")
     item = WorkspaceFile("asset", "image.png", "image/png", 3, datetime.now(UTC))
-
-    class FakeWorkspace:
-        def __init__(self, *, base_url=None):
-            urls.append(base_url)
-
-        async def list_apps(self):
-            return [app]
-
-        async def get_app(self, app_id):
-            assert app_id == "asset"
-            return app
-
-        async def list_files(self):
-            return [item]
-
-        async def push_file(self, item, device, path, *, scan_media):
-            assert item.id == "asset"
-
-    module = importlib.import_module(f"mobilerun.cli.devices.{group}.{verb}")
-    monkeypatch.setattr(module, "Workspace", FakeWorkspace)
-    monkeypatch.setattr(source, "Workspace", FakeWorkspace)
+    driver.workspace.list_apps.return_value = [app]
+    driver.workspace.get_app.return_value = app
+    driver.workspace.list_files.return_value = [item]
     monkeypatch.setattr(source, "is_interactive", lambda: True)
     monkeypatch.setattr(
         source, "select_prompt_async", AsyncMock(side_effect=["workspace", "asset"])
     )
-    args = [
-        group,
-        verb,
-        "--device",
-        "serial",
-        "--cloud",
-        "--yes",
-        "--base-url",
-        "https://staging.test",
-    ]
+    args = [group, verb, "--device", "serial", "--cloud", "--yes"]
     if not interactive:
         args.extend([flag, "asset"])
     result = CliRunner().invoke(device, args)
     assert result.exit_code == 0, repr(result.exception)
-    assert urls == ["https://staging.test"] * (2 if interactive else 1)
+    if group == "app":
+        driver.workspace.get_app.assert_awaited_once_with("asset")
+        assert driver.workspace.list_apps.await_count == int(interactive)
+    else:
+        assert driver.workspace.list_files.await_count == 1 + int(interactive)
+        driver.workspace.push_file.assert_awaited_once()
+    assert driver.calls[0][0] == "connect"
+    assert driver.calls[-1][0] == "close"
 
 
 @pytest.fixture
-def driver(monkeypatch: pytest.MonkeyPatch) -> FakeDriver:
+def driver(fake_cloud_login, monkeypatch: pytest.MonkeyPatch) -> FakeDriver:
     fake = FakeDriver(
         device_id="serial", apps=[{"label": "Browser", "package": "com.browser"}]
     )
 
+    fake.workspace = AsyncMock()
+
     class Factory:
-        def __init__(
-            self, *, hitl_gate: Callable[..., Awaitable[bool]], **kwargs: Any
-        ) -> None:
-            self.gate = hitl_gate
+        def __init__(self, **kwargs: Any) -> None:
+            self.workspace = fake.workspace
             self.phone: AsyncDevice | None = None
 
         async def __aenter__(self) -> "Factory":
@@ -110,22 +85,15 @@ def driver(monkeypatch: pytest.MonkeyPatch) -> FakeDriver:
 
         async def connect(self, target: str, **kwargs: Any) -> AsyncDevice:
             fake.calls.append(("connect", (target,), {}))
-            self.phone = fake_device(driver=fake, hitl_gate=self.gate)
+            self.phone = fake_device(driver=fake)
             info = replace(
                 self.phone.info(), backend=kwargs.get("backend") or "local-android-adb"
             )
             monkeypatch.setattr(self.phone, "info", lambda: info)
 
             # The caller-driver backend has no native install, list or delete
-            # route. Stub their public facade methods; exercise the real gate.
+            # route. Stub their public facade methods.
             async def install(source: object, **options: Any) -> InstalledApp:
-                action = "device.install_app"
-                details = {
-                    "device_id": self.phone.device_id,
-                    "source": source,
-                    **options,
-                }
-                assert await self.gate(action, details)
                 fake.calls.append(("install_app", (source,), options))
                 return InstalledApp(AppIdentity("org.example", 10, "1.0"), "Example")
 
@@ -134,9 +102,6 @@ def driver(monkeypatch: pytest.MonkeyPatch) -> FakeDriver:
                 return [FileEntry(f"{directory}/a.txt", "a.txt", 3, None, "file")]
 
             async def delete_file(path: str) -> None:
-                operation = "device.delete_file"
-                args = {"device_id": self.phone.device_id, "device_path": path}
-                assert await self.gate(operation, args)
                 fake.calls.append(("delete_file", (path,), {}))
 
             monkeypatch.setattr(self.phone, "install_app", install)
@@ -159,9 +124,6 @@ def driver(monkeypatch: pytest.MonkeyPatch) -> FakeDriver:
     monkeypatch.setattr(selection, "AsyncMobilerun", Factory)
 
     monkeypatch.setattr(cloud_transport, "CoreMobilerun", Factory)
-    monkeypatch.setattr(
-        cloud_transport.LoginStore, "resolve_api_key", lambda self: "test"
-    )
     return fake
 
 
@@ -214,10 +176,10 @@ def test_install_forwards_source_and_flags(
     driver: FakeDriver, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, workspace: bool
 ) -> None:
     if workspace:
-        lookup = AsyncMock(
-            return_value=App(AppIdentity("org.example", 10, "1.0"), "Example", "asset")
+        lookup = driver.workspace.get_app
+        lookup.return_value = App(
+            AppIdentity("org.example", 10, "1.0"), "Example", "asset"
         )
-        monkeypatch.setattr(Workspace, "get_app", lookup)
         source: str | AppIdentity = AppIdentity("org.example", 10, "1.0")
         args = ["--app-id", "asset", "serial", "--cloud"]
     else:
@@ -244,24 +206,15 @@ def test_install_forwards_source_and_flags(
 def test_install_cloud_apk_approved(driver, tmp_path):
     path = tmp_path / "app.apk"
     path.touch()
-    result = CliRunner().invoke(
-        device,
-        ["app", "install", str(path), "serial", "--cloud", "--yes"],
-    )
+    runner = CliRunner()
+    args = ["app", "install", str(path), "serial", "--cloud"]
+    refused = runner.invoke(device, args, input="y\n")
+    assert refused.exit_code == 1 and "--yes" in refused.stderr
+    assert not any(call[0] == "install_app" for call in driver.calls)
+    result = runner.invoke(device, [*args, "--yes"])
     calls = [call for call in driver.calls if call[0] == "install_app"]
     assert result.exit_code == 0, result.output
     assert len(calls) == 1 and calls[0][1] == (str(path),)
-
-
-def test_install_cloud_apk_refuses_without_confirmation(driver, tmp_path):
-    path = tmp_path / "app.apk"
-    path.touch()
-    result = CliRunner().invoke(
-        device, ["app", "install", str(path), "serial", "--cloud"]
-    )
-    assert result.exit_code == 1
-    assert "--yes" in result.stderr
-    assert not [call for call in driver.calls if call[0] == "install_app"]
 
 
 @pytest.mark.parametrize("machine", [False, True], ids=["plain", "json"])
@@ -306,7 +259,9 @@ def test_push_uses_legacy_destination(
 ) -> None:
     path = tmp_path / name
     path.write_bytes(b"\xff\x00")
-    result = CliRunner().invoke(device, ["file", "push", str(path), *flags, "serial"])
+    result = CliRunner().invoke(
+        device, ["file", "push", str(path), *flags, "serial", "--yes"]
+    )
     assert result.exit_code == 0, result.output
     assert result.stdout == f"{remote}\n"
     assert result.stderr == "Pushing to serial…\n"
@@ -331,13 +286,12 @@ def test_push_workspace_file(
     driver: FakeDriver, monkeypatch: pytest.MonkeyPatch, cloud: bool
 ) -> None:
     item = WorkspaceFile("asset", "image.png", "image/png", 3, datetime.now(UTC))
-    monkeypatch.setattr(Workspace, "list_files", AsyncMock(return_value=[item]))
-    client = AsyncMock()
-    client.__aenter__.return_value = client
-    response = AsyncMock()
-    response.read.return_value = b"png"
-    client.files.with_raw_response.download.return_value = response
-    monkeypatch.setattr(cloud_client, "cloud_client", lambda *args, **kwargs: client)
+    driver.workspace.list_files.return_value = [item]
+
+    async def push_file(item, device, path, *, scan_media):
+        await device.push_file(b"png", path, scan_media=scan_media)
+
+    driver.workspace.push_file.side_effect = push_file
     result = CliRunner().invoke(
         device,
         [
@@ -346,6 +300,7 @@ def test_push_workspace_file(
             "--file-id",
             "asset",
             "serial",
+            "--yes",
             *(["--cloud"] if cloud else []),
         ],
     )
@@ -387,7 +342,7 @@ def test_push_prompts_for_source_after_connecting(driver, monkeypatch, tmp_path)
 
     monkeypatch.setattr(source, "select_prompt_async", choose)
     monkeypatch.setattr(source, "text_prompt_async", AsyncMock(return_value=str(path)))
-    result = CliRunner().invoke(device, ["file", "push", "--device", "serial"])
+    result = CliRunner().invoke(device, ["file", "push", "--device", "serial", "--yes"])
     assert result.exit_code == 0, result.output
     assert result.stdout == "/sdcard/Download/a.txt\n"
     assert driver.files["/sdcard/Download/a.txt"] == b"hello"
@@ -395,8 +350,7 @@ def test_push_prompts_for_source_after_connecting(driver, monkeypatch, tmp_path)
 
 def test_unsupported_push_does_not_look_up_workspace_files(driver, monkeypatch):
     driver.supported.discard("push_file")
-    lookup = AsyncMock(return_value=[])
-    monkeypatch.setattr(Workspace, "list_files", lookup)
+    lookup = driver.workspace.list_files
 
     result = CliRunner().invoke(
         device, ["file", "push", "--file-id", "asset", "serial"]
@@ -425,29 +379,46 @@ def test_bad_transfer_source_never_opens_device(
     assert driver.calls == []
 
 
+@pytest.mark.parametrize(
+    "args,operand,action,warning,success",
+    [
+        (
+            ["file", "rm"],
+            "/files/a.txt",
+            "delete_file",
+            "delete file",
+            "Deleted /files/a.txt from serial",
+        ),
+        (
+            ["app", "uninstall"],
+            "org.example",
+            "uninstall_app",
+            "uninstall app (app data will be deleted)",
+            "Uninstalled org.example from serial",
+        ),
+    ],
+    ids=["rm", "uninstall"],
+)
 @pytest.mark.parametrize("case", ["yes", "approve", "denied", "noninteractive"])
-def test_rm_uses_core_approval(
-    driver: FakeDriver,
-    monkeypatch: pytest.MonkeyPatch,
-    case: str,
-) -> None:
+def test_destructive_device_command_consent(
+    driver, monkeypatch, args, operand, action, warning, success, case
+):
     interactive = case in {"approve", "denied"}
     monkeypatch.setattr(approval, "is_interactive", lambda: interactive)
     prompt = AsyncMock(return_value=case == "approve")
     monkeypatch.setattr(approval, "confirm_prompt_async", prompt)
     flags = ["--yes"] if case == "yes" else []
-    operand = "/files/a.txt"
-    result = CliRunner().invoke(device, ["file", "rm", operand, "serial", *flags])
+    result = CliRunner().invoke(device, [*args, operand, "serial", *flags])
     if interactive:
-        prompt.assert_awaited_once_with("Approve device delete file?", default=False)
+        prompt.assert_awaited_once_with(f"Approve device {warning}?", default=False)
     else:
         prompt.assert_not_awaited()
     approved = case in {"yes", "approve"}
     assert result.exit_code == (0 if approved else 1), result.output
-    assert result.stdout == (f"✓ Deleted {operand} from serial\n" if approved else "")
+    assert result.stdout == (f"✓ {success}\n" if approved else "")
     assert driver.calls == [
         ("connect", ("serial",), {}),
-        *([("delete_file", (operand,), {})] if approved else []),
+        *([(action, (operand,), {})] if approved else []),
         ("close", (), {}),
     ]
     if case == "noninteractive":
@@ -466,33 +437,6 @@ def test_uninstall_failure_prints_package_manager_status(driver: FakeDriver) -> 
     assert (
         result.stderr == "Error: App uninstall failed: DELETE_FAILED_INTERNAL_ERROR\n"
     )
-
-
-@pytest.mark.parametrize("case", ["yes", "approve", "denied", "noninteractive"])
-def test_uninstall_uses_core_approval(driver, monkeypatch, case):
-    interactive = case in {"approve", "denied"}
-    monkeypatch.setattr(approval, "is_interactive", lambda: interactive)
-    prompt = AsyncMock(return_value=case == "approve")
-    monkeypatch.setattr(approval, "confirm_prompt_async", prompt)
-    flags = ["--yes"] if case == "yes" else []
-    result = CliRunner().invoke(
-        device, ["app", "uninstall", "org.example", "serial", *flags]
-    )
-    approved = case in {"yes", "approve"}
-    assert result.exit_code == (0 if approved else 1), result.output
-    assert driver.calls == [
-        ("connect", ("serial",), {}),
-        *([("uninstall_app", ("org.example",), {})] if approved else []),
-        ("close", (), {}),
-    ]
-    if interactive:
-        prompt.assert_awaited_once_with(
-            "Approve device uninstall app (app data will be deleted)?", default=False
-        )
-    else:
-        prompt.assert_not_awaited()
-    if case == "noninteractive":
-        assert "--yes" in result.stderr
 
 
 def test_uninstall_picker_prompts_for_approval_after_choice(
@@ -540,12 +484,3 @@ def test_open_prompts_for_url_after_connecting(driver, monkeypatch):
     result = CliRunner().invoke(device, ["app", "open", "--device", "serial"])
     assert result.exit_code == 0, result.output
     assert result.stdout == "✓ Opened example://open on serial\n"
-
-
-def test_noninteractive_install_refuses_without_yes(driver, tmp_path):
-    path = tmp_path / "app.apk"
-    path.write_bytes(b"apk")
-    result = CliRunner().invoke(device, ["app", "install", str(path), "serial"])
-    assert result.exit_code == 1, result.output
-    assert "--yes" in result.stderr
-    assert not any(call[0] == "install_app" for call in driver.calls)

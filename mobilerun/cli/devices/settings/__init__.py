@@ -8,7 +8,7 @@ from .timezone import timezone
 
 
 @click.group(cls=MenuGroup)
-def settings():
+def settings() -> None:
     """Manage location, language and timezone."""
 
 

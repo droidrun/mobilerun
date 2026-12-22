@@ -3,32 +3,35 @@
 import json
 import sys
 from contextlib import nullcontext, redirect_stdout
-from typing import cast, get_args
+from typing import cast
 
 import click
-from mobilerun_core import AsyncDevice, ConnectProxyRef, ProxyAlreadyConfigured
+from mobilerun_core import AsyncDevice, AsyncMobilerun, ProxyAlreadyConfigured
+from mobilerun_core.models.proxy import ProxyProductType
 
 from mobilerun.cli.base import menu, render
+from mobilerun.cli.base.billing import paid
 from mobilerun.cli.base.checkout import complete_checkout
 from mobilerun.cli.base.choices import country_label, proxies
 from mobilerun.cli.base.cleanup import cleanup
 from mobilerun.cli.base.menu import MenuGroup, PromptingArgument
 from mobilerun.cli.base.prompts import (
-    SelectChoice,
     confirm_prompt_async,
     select_prompt_async,
 )
 from mobilerun.cli.base.run import coro
-from mobilerun.cli.base.safety import confirm_paid_action
 from mobilerun.cli.devices.base.device import device_command
-from mobilerun.cli.devices.utils.labels import display_label
-from mobilerun.cli.devices.utils.prompts.pickers import choose_value_async
-from mobilerun.clients.cloud.resources.proxies import Proxies
-from mobilerun.core.proxy import CloudFixedProxy
-from mobilerun.models.proxy import ProxyProductType
+from mobilerun.cli.utils.approval import confirm_device_action
+from mobilerun.cli.utils.country import country_code
+from mobilerun.cli.utils.labels import display_label
+from mobilerun.cli.utils.prompts.pickers import choose_value_async
+from mobilerun.clients.cloud.billing.checkout import checkout
+from mobilerun.clients.cloud.billing.proxies import list_proxies
+from mobilerun.config.settings import PROXY_TYPES
+from mobilerun.models.billing import Billing
+from mobilerun.models.cli import SelectChoice
+from mobilerun.utils.checkout.presentation import browser_checkout
 from mobilerun.utils.terminal import can_prompt
-
-_PROXY_TYPES = get_args(ProxyProductType)
 
 
 @click.group(cls=MenuGroup)
@@ -44,23 +47,25 @@ def proxy() -> None:
 @click.option("--json", "as_json", is_flag=True, help="Output JSON.")
 @coro
 async def proxy_release(proxy_id: tuple[str, ...], yes: bool, as_json: bool) -> None:
-    async def release(item_id: str) -> str:
-        await CloudFixedProxy(item_id).release()
-        return "released"
+    async with AsyncMobilerun() as run:
 
-    await cleanup(
-        proxy_id,
-        action="Release",
-        noun="proxy",
-        yes=yes,
-        as_json=as_json,
-        operation=release,
-        warning=(
-            "; phones using it lose it"
-            if len(set(proxy_id)) == 1
-            else "; phones using them lose them"
-        ),
-    )
+        async def release(item_id: str) -> str:
+            await (await run.proxies.connect(item_id)).release()
+            return "released"
+
+        await cleanup(
+            proxy_id,
+            action="Release",
+            noun="proxy",
+            yes=yes,
+            as_json=as_json,
+            operation=release,
+            warning=(
+                "; phones using it lose it"
+                if len(set(proxy_id)) == 1
+                else "; phones using them lose them"
+            ),
+        )
 
 
 class _BindCommand(click.Command):
@@ -79,26 +84,29 @@ class _BindCommand(click.Command):
 )
 @device_command
 async def proxy_bind(
-    proxy_id: str | None, device: AsyncDevice, force: bool, as_json: bool
+    proxy_id: str | None,
+    device: AsyncDevice,
+    run: AsyncMobilerun,
+    force: bool,
+    as_json: bool,
 ) -> None:
     # Binding an existing ID never buys capacity.
     choices = []
     if proxy_id is None and menu.is_interactive():
         try:
-            entries = [item async for item in CloudFixedProxy.list()]
+            entries = [item async for item in run.proxies.list()]
         except Exception:
             click.echo("Could not load proxies; enter a proxy ID manually.", err=True)
         else:
             entries.sort(key=lambda item: item.status != "active")
             choices = [
-                SelectChoice(
-                    item.ref.id, item.ref.id, f"{item.country} · {item.status}"
-                )
+                SelectChoice(item.id, item.id, f"{item.country} · {item.status}")
                 for item in entries
             ]
     proxy_id = await choose_value_async(proxy_id, "proxy ID", choices)
-    ref = ConnectProxyRef(proxy_id)
+    ref = await run.proxies.connect(proxy_id)
     device_id = display_label(device.device_id)
+    await confirm_device_action("bind Connect proxy")
     click.echo(f"Binding proxy {proxy_id} to {device_id}…", err=True)
     try:
         await device.set_proxy(ref, replace=force)
@@ -133,13 +141,14 @@ async def proxy_bind(
 @click.option("--json", "as_json", is_flag=True, help="Output JSON.")
 @coro
 async def proxy_list(as_json: bool, included: bool) -> None:
-    entries = [item async for item in CloudFixedProxy.list(included_only=included)]
+    async with AsyncMobilerun() as run:
+        entries = await list_proxies(run, included=included)
     if as_json:
         click.echo(
             json.dumps(
                 [
                     {
-                        "id": item.ref.id,
+                        "id": item.id,
                         "country": item.country,
                         "status": item.status,
                         "type": item.type,
@@ -159,7 +168,7 @@ async def proxy_list(as_json: bool, included: bool) -> None:
         render.table(
             [
                 [
-                    render.secondary(item.ref.id),
+                    render.secondary(item.id),
                     render.secondary(item.country),
                     render.status(item.status),
                     render.secondary(item.type),
@@ -179,11 +188,12 @@ def proxy_included(ctx: click.Context, as_json: bool) -> None:
 
 
 @proxy.command("countries", help="List supported proxy countries.")
-@click.option("--type", "proxy_type", type=click.Choice(_PROXY_TYPES))
+@click.option("--type", "proxy_type", type=click.Choice(PROXY_TYPES))
 @click.option("--json", "as_json", is_flag=True)
 @coro
 async def proxy_countries(proxy_type: ProxyProductType | None, as_json: bool) -> None:
-    items = await Proxies().countries(proxy_type)
+    async with AsyncMobilerun() as run:
+        items = await run.proxies.countries(proxy_type)
     if as_json:
         click.echo(
             json.dumps(
@@ -218,12 +228,13 @@ async def proxy_countries(proxy_type: ProxyProductType | None, as_json: bool) ->
 @click.argument("proxy_id", cls=PromptingArgument, choices=proxies)
 @coro
 async def proxy_status(proxy_id: str, as_json: bool) -> None:
-    result = await CloudFixedProxy.get(proxy_id)
+    async with AsyncMobilerun() as run:
+        result = await run.proxies.connect(proxy_id)
     if as_json:
         click.echo(
             json.dumps(
                 {
-                    "id": result.ref.id,
+                    "id": result.id,
                     "country": result.country,
                     "status": result.status,
                     "type": result.type,
@@ -237,29 +248,29 @@ async def proxy_status(proxy_id: str, as_json: bool) -> None:
                 render.secondary(proxy_id),
                 render.secondary(result.country),
                 render.status(result.status),
-                render.secondary(getattr(result, "type", None)),
+                render.secondary(result.type),
             ]
         ]
     )
 
 
+@paid(
+    Billing(
+        "a dedicated Connect proxy rental", plans=("included", "rent"), checkout=True
+    )
+)
 @proxy.command(
     "create",
-    help="Create a Connect proxy; residential traffic uses included allowance first, then prepaid balance and permitted overage. Dedicated proxies are subscriptions.",
+    help="Reuse active included residential capacity or rent a dedicated proxy. "
+    "Defaults to included for residential and rent for dedicated types.",
 )
-@click.option("--json", "as_json", is_flag=True)
-@click.option("--yes", "-y", is_flag=True, help="Confirm charges without prompting.")
 @click.option(
-    "--payment-timeout",
-    type=click.FloatRange(min=0, min_open=True),
-    default=600,
-    help="Payment wait timeout in seconds.",
+    "--country", type=country_code, default=None, help="Country code for the proxy."
 )
-@click.option("--country", default=None, help="Country code for the proxy.")
 @click.option(
     "--type",
     "proxy_type",
-    type=click.Choice(_PROXY_TYPES),
+    type=click.Choice(PROXY_TYPES),
     default=None,
     help="Proxy network type. Use dedicated_residential for a fixed IP.",
 )
@@ -267,7 +278,7 @@ async def proxy_status(proxy_id: str, as_json: bool) -> None:
 async def proxy_create(
     country: str | None,
     proxy_type: ProxyProductType | None,
-    yes: bool,
+    plan: str | None,
     payment_timeout: float,
     as_json: bool,
 ) -> None:
@@ -275,18 +286,26 @@ async def proxy_create(
     if not country and not interactive:
         raise click.UsageError("Missing option '--country'.")
     with redirect_stdout(sys.stderr) if as_json else nullcontext():
-        if proxy_type is None and interactive:
+        if proxy_type is None and interactive and plan is None:
             selected = await select_prompt_async(
                 "Choose a proxy type",
-                [SelectChoice(t, t) for t in _PROXY_TYPES],
+                [SelectChoice(t, t) for t in PROXY_TYPES],
                 default="residential",
             )
             if selected is None:
                 raise click.Abort()
             proxy_type = cast(ProxyProductType, selected)
-        proxy_type = proxy_type or "residential"
+        proxy_type = proxy_type or (
+            "dedicated_residential" if plan == "rent" else "residential"
+        )
+        plan = plan or ("included" if proxy_type == "residential" else "rent")
+        if plan == "included" and proxy_type != "residential":
+            raise click.UsageError("--plan included requires --type residential.")
+        if plan == "rent" and proxy_type == "residential":
+            raise click.UsageError("--plan rent requires a dedicated proxy type.")
         if not country:
-            countries = await Proxies().countries(proxy_type)
+            async with AsyncMobilerun() as run:
+                countries = await run.proxies.countries(proxy_type)
             if not countries:
                 raise click.ClickException(
                     "No countries are available for this proxy type."
@@ -300,22 +319,37 @@ async def proxy_create(
             )
             if country is None:
                 raise click.Abort()
-    await confirm_paid_action(
-        "Create a Connect proxy",
-        yes=yes,
-        billing="If payment is needed, a payment link opens before the proxy is active.",
-    )
-    result = await complete_checkout(
-        CloudFixedProxy.create(
-            country,
-            proxy_type=proxy_type,
-            checkout="browser",
-            payment_timeout=payment_timeout,
-        )
-    )
+            country = country.strip().upper()
+    async with AsyncMobilerun() as run:
+        if plan == "included":
+            normalized = country.lower()
+            entries = await list_proxies(
+                run, country=normalized, proxy_type="residential", included=True
+            )
+            selected_proxy = next(
+                (item for item in entries if item.status == "active"),
+                None,
+            )
+            if selected_proxy is None:
+                raise click.ClickException(
+                    "No active included residential Connect proxy found in the requested country."
+                )
+            result = await run.proxies.connect(selected_proxy.id)
+        else:
+            result = await complete_checkout(
+                checkout(
+                    run,
+                    run.proxies.create(country=country.lower(), type=proxy_type),
+                    on_checkout=browser_checkout,
+                    timeout=payment_timeout,
+                )
+            )
     if as_json:
         click.echo(
-            json.dumps({"id": result.id, "status": "active", "country": country})
+            json.dumps({"id": result.id, "status": result.status, "country": country})
         )
+    elif result.status != "active":
+        render.success(f"Proxy {result.id} ({country}; {result.status})")
     else:
-        render.success(f"Bought proxy {result.id} ({country})")
+        verb = "Selected" if plan == "included" else "Bought"
+        render.success(f"{verb} proxy {result.id} ({country})")

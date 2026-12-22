@@ -3,60 +3,103 @@
 import asyncio
 import json
 import sys
+from collections.abc import Awaitable, Callable, Iterable
 from contextlib import redirect_stdout
 from itertools import groupby
-from typing import get_args
+from typing import Concatenate, NoReturn, ParamSpec, TextIO, TypeVar, cast
 
 import click
+from mobilerun_core import AsyncMobilerun
 
 from mobilerun.cli.base import render
 from mobilerun.cli.base.menu import MenuGroup, is_interactive
 from mobilerun.cli.base.prompts import (
-    SelectChoice,
     confirm_prompt,
     multi_select_prompt,
     select_prompt,
     text_prompt,
 )
-from mobilerun.clients.cloud.resources.secrets import FieldType
-from mobilerun.config.settings import get_settings
-from mobilerun.core.credentials import CloudCredentials
+from mobilerun.config.settings import FIELD_ORDER, FIELD_TYPES, get_settings
 from mobilerun.core.credentials.file import FileCredentials
+from mobilerun.models.cli import SelectChoice
+from mobilerun.models.credentials import CredentialMetadata
 from mobilerun.utils.paths import local_store_path
 
-FIELD_ORDER = get_args(FieldType)
-FIELD_TYPES = frozenset(FIELD_ORDER)
+P = ParamSpec("P")
+T = TypeVar("T")
 
 
-def _run(local_call, cloud_call, *args, local):
-    async def invoke():
+def _run(
+    local_call: Callable[Concatenate[FileCredentials, P], Awaitable[T]],
+    cloud_call: Callable[Concatenate[AsyncMobilerun, P], Awaitable[T]],
+    local: bool,
+    /,
+    *args: P.args,
+    **kwargs: P.kwargs,
+) -> T:
+    async def invoke() -> T:
         if not local:
-            return await cloud_call(*args)
+            async with AsyncMobilerun() as run:
+                return await cloud_call(run, *args, **kwargs)
         store = FileCredentials(get_settings().local_credentials_path)
         try:
-            return await local_call(store, *args)
+            return await local_call(store, *args, **kwargs)
         finally:
-            await store.close()
+            await store.aclose()
 
     try:
         return asyncio.run(invoke())
     except PermissionError as exc:
-        raise click.ClickException(str(exc)) from None
+        if local and "chmod 600" in str(exc):
+            raise click.ClickException(
+                "Credentials file is accessible to others. Run chmod 600 on it."
+            ) from None
+        raise
 
 
-def _entries(package=None, *, local):
-    async def cloud_list(package):
-        return [item async for item in CloudCredentials.list(package)]
+def _entries(package: str | None = None, *, local: bool) -> list[CredentialMetadata]:
+    async def local_list(
+        store: FileCredentials, package: str | None
+    ) -> list[CredentialMetadata]:
+        return [
+            {
+                "package": item.package_name,
+                "name": item.credential_name,
+                "fields": list(item.fields),
+            }
+            for item in store.entries
+            if package is None or item.package_name == package
+        ]
 
-    return _run(FileCredentials.list_metadata, cloud_list, package, local=local)
+    async def cloud_list(
+        run: AsyncMobilerun, package: str | None
+    ) -> list[CredentialMetadata]:
+        handles = [handle async for handle in run.credentials.list()]
+        try:
+            return [
+                {
+                    "package": handle.package_name,
+                    "name": entry.credential_name,
+                    "fields": list(entry.fields),
+                    "source": "1password" if entry.source == "onepassword" else "vault",
+                }
+                for handle in handles
+                if package is None or handle.package_name == package
+                for entry in handle.entries
+            ]
+        finally:
+            for handle in handles:
+                await handle.aclose()
+
+    return _run(local_list, cloud_list, local, package)
 
 
-def _cancel():
+def _cancel() -> NoReturn:
     click.echo("Cancelled.")
     raise click.exceptions.Exit(0)
 
 
-def _pick(label, values):
+def _pick(label: str, values: Iterable[str | None]) -> str:
     values = sorted(set(value for value in values if value is not None))
     if not values:
         raise click.ClickException(f"No {label.lower()} found.")
@@ -66,7 +109,14 @@ def _pick(label, values):
     return result
 
 
-def _resolve(package, name, field=None, *, need_field=False, local=False):
+def _resolve(
+    package: str | None,
+    name: str | None,
+    field: str | None = None,
+    *,
+    need_field: bool = False,
+    local: bool = False,
+) -> tuple[str | None, str, str | None]:
     if package and name and (field or not need_field):
         return package, name, field
     if not is_interactive():
@@ -129,7 +179,7 @@ def _installed_packages() -> list[str]:
         return []
 
 
-def _save_package(local):
+def _save_package(local: bool) -> str | None:
     entries = _entries(local=local)
     packages = {item["package"] for item in entries if item["package"]}
     packages.update(_installed_packages())
@@ -153,15 +203,15 @@ def _save_package(local):
 
 @click.group(
     cls=MenuGroup,
-    help="Manage saved credentials for agents and macros (cloud vault or local file).",
+    help="Manage saved credentials for agents (cloud vault or local file).",
 )
-def credentials():
+def credentials() -> None:
     pass
 
 
 @credentials.command("path")
 @click.option("--json", "as_json", is_flag=True, help="Output JSON.")
-def path(as_json):
+def path(as_json: bool) -> None:
     """Show the local credentials file path."""
     settings = get_settings()
     info = local_store_path(
@@ -176,11 +226,13 @@ def path(as_json):
 @click.option("--json", "as_json", is_flag=True)
 @click.option("--local", is_flag=True)
 @click.option("--vault", is_flag=True)
-def list_credentials(package, as_json, local, vault):
+def list_credentials(
+    package: str | None, as_json: bool, local: bool, vault: bool
+) -> None:
     """List names and field names without values."""
     if local and vault:
         raise click.UsageError("Choose --local or --vault, not both.")
-    safe = []
+    safe: list[CredentialMetadata] = []
     for source in (["local"] if local else ["vault"] if vault else ["vault", "local"]):
         entries = _entries(package, local=source == "local")
         safe.extend(
@@ -232,7 +284,13 @@ def list_credentials(package, as_json, local, vault):
 )
 @click.option("--from-json", "json_file", type=click.File("r"))
 @click.option("--local", is_flag=True)
-def save(package, name, fields, json_file, local):
+def save(
+    package: str | None,
+    name: str | None,
+    fields: tuple[str, ...] | list[str] | None,
+    json_file: TextIO | None,
+    local: bool,
+) -> None:
     """Save fields from hidden prompts or a JSON object in FILE (or -)."""
     interactive = is_interactive()
     if interactive and not package:
@@ -279,6 +337,7 @@ def save(package, name, fields, json_file, local):
                 "JSON must be an object of supported field names and string values."
             )
     else:
+        assert fields  # Exactly one of fields and json_file was validated above.
         values = {field: click.prompt(field, hide_input=True) for field in fields}
     existing = _entries(package, local=local)
     if any(item["name"] == name and item["package"] == package for item in existing):
@@ -288,17 +347,19 @@ def save(package, name, fields, json_file, local):
             ):
                 raise click.Abort()
 
-    async def save_cloud(package, name, values):
-        provider = await CloudCredentials.create(package, name, values)
-        await provider.close()
+    async def save_cloud(
+        run: AsyncMobilerun, package: str | None, name: str, values: dict[str, str]
+    ) -> None:
+        provider = await run.credentials.upsert(cast(str, package), name, values)
+        await provider.aclose()
 
     _run(
         FileCredentials.save,
         save_cloud,
+        local,
         package,
         name,
         values,
-        local=local,
     )
     render.success("Credential saved.")
 
@@ -309,10 +370,16 @@ def save(package, name, fields, json_file, local):
 @click.argument("field", required=False)
 @click.option("--stdin", "from_stdin", is_flag=True, help="Read the value from stdin.")
 @click.option("--local", is_flag=True)
-def update(package, name, field, from_stdin, local):
+def update(
+    package: str | None,
+    name: str | None,
+    field: str | None,
+    from_stdin: bool,
+    local: bool,
+) -> None:
     """Update one field from a hidden prompt or stdin."""
     package, name, field = _resolve(package, name, field, need_field=True, local=local)
-    if field not in FIELD_TYPES:
+    if field is None or field not in FIELD_TYPES:
         raise click.UsageError("Unsupported credential field.")
     value = (
         click.get_text_stream("stdin").read().removesuffix("\n")
@@ -320,21 +387,23 @@ def update(package, name, field, from_stdin, local):
         else click.prompt(field, hide_input=True)
     )
 
-    async def cloud_update(package, name, field, value):
-        vault = CloudCredentials(package)
+    async def cloud_update(
+        run: AsyncMobilerun, package: str | None, name: str, field: str, value: str
+    ) -> None:
+        vault = await run.credentials.connect(cast(str, package))
         try:
             await vault.update(name, field, value)
         finally:
-            await vault.close()
+            await vault.aclose()
 
     _run(
         FileCredentials.update,
         cloud_update,
+        local,
         package,
         name,
         field,
         value,
-        local=local,
     )
     render.success("Credential updated.")
 
@@ -345,7 +414,9 @@ def update(package, name, field, from_stdin, local):
 @click.argument("field", required=False)
 @click.option("--yes", "-y", is_flag=True)
 @click.option("--local", is_flag=True)
-def delete(package, name, field, yes, local):
+def delete(
+    package: str | None, name: str | None, field: str | None, yes: bool, local: bool
+) -> None:
     """Delete a credential or one field."""
     package, name, field = _resolve(package, name, field, local=local)
     if field is None and not yes and is_interactive():
@@ -371,19 +442,21 @@ def delete(package, name, field, yes, local):
             ):
                 raise click.Abort()
 
-    async def cloud_delete(package, name, field):
-        vault = CloudCredentials(package)
+    async def cloud_delete(
+        run: AsyncMobilerun, package: str | None, name: str, field: str | None
+    ) -> None:
+        vault = await run.credentials.connect(cast(str, package))
         try:
             await vault.delete(name, field)
         finally:
-            await vault.close()
+            await vault.aclose()
 
     _run(
         FileCredentials.delete,
         cloud_delete,
+        local,
         package,
         name,
         field,
-        local=local,
     )
     render.success("Credential deleted.")

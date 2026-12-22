@@ -1,14 +1,15 @@
 """Clear the default device or disconnect a specific ADB TCP device."""
 
 import click
-from mobilerun_core import AsyncMobilerun, HitlDenied
+from mobilerun_core import AsyncMobilerun
 
 from mobilerun.cli.base import render
 from mobilerun.cli.base.errors import safe_error_message
 from mobilerun.cli.devices.base.device import run_command
-from mobilerun.cli.devices.utils.connection.default import save_default_device
-from mobilerun.cli.devices.utils.labels import display_label
-from mobilerun.cli.devices.utils.targets import adb_tcp_address
+from mobilerun.cli.utils.approval import confirm_device_action
+from mobilerun.cli.utils.connection.default import save_default_device
+from mobilerun.cli.utils.labels import display_label
+from mobilerun.cli.utils.targets import adb_tcp_address
 from mobilerun.config.loader import ConfigLoader
 
 
@@ -33,10 +34,9 @@ async def disconnect(
     if target != default and address is None:
         raise click.ClickException(f"{label} is not a TCP device address.")
     if address is not None:
+        await confirm_device_action("local disconnect android")
         try:
-            result = await run.local.disconnect_android(address)
-        except HitlDenied:
-            raise
+            result = await run.local_setup.disconnect_android(address)
         except Exception as exc:
             raise click.ClickException(
                 f"Failed to disconnect {label}: {safe_error_message(exc)}"

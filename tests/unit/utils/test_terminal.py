@@ -8,7 +8,8 @@ from unittest.mock import AsyncMock
 import pytest
 
 from mobilerun.cli.base import menu, safety
-from mobilerun.cli.base.safety import ConsentError, confirm_paid_action
+from mobilerun.cli.base.safety import confirm_paid_action
+from mobilerun.errors.consent import ConsentError
 from mobilerun.utils.terminal import can_prompt
 
 
@@ -44,9 +45,7 @@ def test_cli_and_consent_checks_differ_only_by_stream(
     prompt = AsyncMock(return_value=True)
     monkeypatch.setattr(safety, "confirm_prompt_async", prompt)
     try:
-        asyncio.run(
-            confirm_paid_action("Send SMS", yes=False, billing=safety.SMS_BILLING)
-        )
+        asyncio.run(confirm_paid_action("each SMS sent"))
     except ConsentError:
         consented = False
     else:
@@ -63,10 +62,8 @@ def test_paid_consent_asks_about_charges_without_a_billing_mode(monkeypatch):
     prompt = AsyncMock(return_value=False)
     monkeypatch.setattr(safety, "confirm_prompt_async", prompt)
     with pytest.raises(ConsentError, match="Cancelled"):
-        asyncio.run(
-            confirm_paid_action("Send SMS", yes=False, billing=safety.SMS_BILLING)
-        )
+        asyncio.run(confirm_paid_action("each SMS sent"))
     prompt.assert_awaited_once_with(
-        "Send SMS?\nSMS pricing depends on your account; sending may incur charges.",
-        default=True,
+        "May be charged: each SMS sent. Continue?",
+        default=False,
     )

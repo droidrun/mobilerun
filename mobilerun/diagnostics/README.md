@@ -20,7 +20,8 @@ missing executable from an ADB server error. A working TCP forward shows
 | File | Purpose |
 | --- | --- |
 | `checks.py` | Check framework version/config and format core diagnostic facts. |
-| `results.py` | Status and message used by the CLI renderer. |
-| `versions.py` | Look up the latest framework release and compare SDK versions. |
+| `versions.py` | Parse comparable SDK versions. |
+
+Status, results and version types live in [models/diagnostics.py](../models/diagnostics.py).
 
 See [CLI overview](../cli/README.md).

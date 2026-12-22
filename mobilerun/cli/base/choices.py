@@ -4,11 +4,11 @@ import asyncio
 
 import click
 from mobilerun_core import AsyncMobilerun
+from mobilerun_core.resources.mailbox import CloudMailbox
+from mobilerun_core.resources.phone_number import CloudPhoneNumber
 
-from mobilerun.cli.base.prompts import SelectChoice
-from mobilerun.clients.cloud.resources.mailboxes import Mailboxes
-from mobilerun.clients.cloud.resources.numbers import Numbers
-from mobilerun.clients.cloud.resources.proxies import Proxies
+from mobilerun.cli.devices.base.selection import open_client
+from mobilerun.models.cli import SelectChoice
 
 
 def country_label(code: str, name: str | None) -> str:
@@ -17,8 +17,6 @@ def country_label(code: str, name: str | None) -> str:
 
 
 def cloud_devices(ctx: click.Context) -> list[SelectChoice]:
-    from mobilerun.cli.devices.base.selection import open_client
-
     async def fetch() -> list[SelectChoice]:
         async with open_client(base_url=ctx.params.get("base_url"), cloud=True) as run:
             return await cloud_device_choices(run)
@@ -28,11 +26,11 @@ def cloud_devices(ctx: click.Context) -> list[SelectChoice]:
 
 async def cloud_device_choices(run: AsyncMobilerun) -> list[SelectChoice]:
     """Read and order cloud phone choices using a caller-owned core client."""
-    items = await run.list_cloud_devices()
+    items = await run.devices.list_cloud()
     return [
         SelectChoice(
-            item.device_id,
-            item.name or item.device_id,
+            item.id,
+            item.name or item.id,
             " · ".join(value for value in (item.state, item.country) if value),
         )
         for item in sorted(
@@ -43,27 +41,30 @@ async def cloud_device_choices(run: AsyncMobilerun) -> list[SelectChoice]:
 
 
 def mailboxes(ctx: click.Context) -> list[SelectChoice]:
-    items = asyncio.run(Mailboxes(base_url=ctx.params.get("base_url")).list())
-    items.sort(key=lambda item: getattr(item, "status", None) != "active")
+    async def fetch() -> list[CloudMailbox]:
+        async with open_client(base_url=ctx.params.get("base_url"), cloud=True) as run:
+            return [item async for item in run.mailboxes.list()]
+
+    items = asyncio.run(fetch())
+    items.sort(key=lambda item: item.status != "active")
     return [
-        SelectChoice(
-            str(item.id), str(item.address or item.id), getattr(item, "status", None)
-        )
+        SelectChoice(str(item.id), str(item.address or item.id), item.status)
         for item in items
     ]
 
 
 def numbers(ctx: click.Context) -> list[SelectChoice]:
-    items = asyncio.run(Numbers(base_url=ctx.params.get("base_url")).list())
-    items.sort(
-        key=lambda item: getattr(item, "state", None)
-        not in {"active", "cancel_scheduled"}
-    )
+    async def fetch() -> list[CloudPhoneNumber]:
+        async with open_client(base_url=ctx.params.get("base_url"), cloud=True) as run:
+            return [item async for item in run.phone_numbers.list()]
+
+    items = asyncio.run(fetch())
+    items.sort(key=lambda item: item.state not in {"active", "cancel_scheduled"})
     return [
         SelectChoice(
             str(item.id),
             str(item.phone_number or item.id),
-            getattr(item, "state", None),
+            item.state,
         )
         for item in items
     ]
@@ -71,36 +72,28 @@ def numbers(ctx: click.Context) -> list[SelectChoice]:
 
 def proxies(ctx: click.Context, *, usable_only: bool = False) -> list[SelectChoice]:
     async def fetch() -> list[SelectChoice]:
-        resource = Proxies(base_url=ctx.params.get("base_url"))
-        page = 1
-        items = []
-        while True:
-            response = await resource.list(page=page, page_size=100)
-            items.extend(response.items)
-            if not response.pagination.has_next:
-                if usable_only:
-                    items = [
-                        item
-                        for item in items
-                        if item.status in {"active", "cancelling"}
-                    ]
-                items.sort(key=lambda item: getattr(item, "status", None) != "active")
-                return [
-                    SelectChoice(
-                        str(item.id),
-                        str(item.id),
-                        " · ".join(
-                            str(value)
-                            for value in (
-                                item.country,
-                                getattr(item, "status", None),
-                                getattr(item, "type", None),
-                            )
-                            if value
-                        ),
-                    )
-                    for item in items
+        async with open_client(base_url=ctx.params.get("base_url"), cloud=True) as run:
+            items = [item async for item in run.proxies.list()]
+            if usable_only:
+                items = [
+                    item for item in items if item.status in {"active", "cancelling"}
                 ]
-            page += 1
+            items.sort(key=lambda item: item.status != "active")
+            return [
+                SelectChoice(
+                    str(item.id),
+                    str(item.id),
+                    " · ".join(
+                        str(value)
+                        for value in (
+                            item.country,
+                            item.status,
+                            item.type,
+                        )
+                        if value
+                    ),
+                )
+                for item in items
+            ]
 
     return asyncio.run(fetch())

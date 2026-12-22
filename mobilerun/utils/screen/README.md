@@ -9,4 +9,4 @@ Helpers for projecting native observations into framework screens and recordings
 | `fingerprint.py` | Compute structural observation fingerprints. |
 | `labels.py` | Select element labels. |
 
-See [screen views](../../core/screen/README.md) and [run evidence](../../core/runs/README.md).
+See [screen views](../../core/screen/README.md).

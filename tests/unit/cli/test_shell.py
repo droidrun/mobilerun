@@ -3,7 +3,6 @@
 import importlib
 import json
 import logging
-import subprocess
 import sys
 from contextlib import contextmanager
 from importlib.metadata import EntryPoint
@@ -14,7 +13,8 @@ from unittest.mock import AsyncMock
 import click
 import pytest
 from click.testing import CliRunner
-from mobilerun_core import LocalDevices, PortalStatus, PortalUnavailable
+from mobilerun_core import PortalUnavailable
+from mobilerun_core.local import LocalSetup
 
 from mobilerun.addons import plugins
 from mobilerun.cli.app import cli
@@ -59,19 +59,6 @@ def test_detected_zsh_installs_once_and_does_not_dump(
     script = tmp_path / ".mobilerun/completion.zsh"
     assert "_MOBILERUN_COMPLETE" in script.read_text()
     assert (tmp_path / ".zshrc").read_text().count("source ") == 1
-
-
-def test_decline_leaves_rc_unchanged(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("SHELL", "/bin/zsh")
-    rc = tmp_path / ".zshrc"
-    rc.write_text("# existing\n")
-    result = CompletionRunner().invoke(completion.completion, [], input="n\n")
-    assert result.exit_code == 0, result.output
-    assert rc.read_text() == "# existing\n"
-    assert (tmp_path / ".mobilerun/completion.zsh").exists()
 
 
 @pytest.mark.parametrize(
@@ -229,23 +216,16 @@ def test_root_completion_ignores_broken_plugin_target(tmp_path, monkeypatch):
 
 
 def test_import_main_returns_without_running_cli():
-    result = subprocess.run(
-        [sys.executable, "-c", "import mobilerun.__main__; print('imported')"],
-        text=True,
-        capture_output=True,
-    )
-    assert result.stdout.strip() == "imported"
+    import runpy
+
+    runpy.run_module("mobilerun.__main__", run_name="import_test")
 
 
 @pytest.mark.parametrize("command", [["account"], ["account", "logout"]])
 def test_account_help_with_invalid_unrelated_setting(command, monkeypatch):
     monkeypatch.setenv("MOBILERUN_PORTAL_REMOTE_PORT", "invalid")
-    result = subprocess.run(
-        [sys.executable, "-m", "mobilerun", *command, "--help"],
-        text=True,
-        capture_output=True,
-    )
-    assert result.returncode == 0, result.stderr
+    result = CliRunner().invoke(cli, [*command, "--help"])
+    assert result.exit_code == 0, result.output
     assert "Usage:" in result.stdout
 
 
@@ -294,22 +274,11 @@ def test_cli_log_handler_writes_to_stderr():
     assert "diagnostic" in result.stderr
 
 
-def test_ping_missing_device_fails_on_stderr(monkeypatch):
-    module = importlib.import_module("mobilerun.cli.devices.ping")
-    ping = AsyncMock(side_effect=PortalUnavailable("sensitive transport payload"))
-    monkeypatch.setattr(LocalDevices, "ping_portal", ping)
-    result = CliRunner().invoke(module.ping, ["missing-device"])
-    ping.assert_awaited_once_with("missing-device", tcp=False)
-    assert result.exit_code == 1
-    assert result.stdout == ""
-    assert result.stderr == "Error: missing-device: device not found\n"
-
-
 def test_ping_http_failure_uses_only_safe_target_label(monkeypatch):
     module = importlib.import_module("mobilerun.cli.devices.ping")
     monkeypatch.setenv("MOBILERUN_DEVICE_TOKEN", "token-canary")
     ping = AsyncMock(side_effect=PortalUnavailable("transport-canary"))
-    monkeypatch.setattr(LocalDevices, "ping_portal", ping)
+    monkeypatch.setattr(LocalSetup, "ping_portal", ping)
     url = "https://user:password@example.test/path?query=canary"
     result = CliRunner().invoke(module.ping, [url, "--debug"])
     ping.assert_awaited_once_with(url=url, token="token-canary")
@@ -318,35 +287,6 @@ def test_ping_http_failure_uses_only_safe_target_label(monkeypatch):
     assert (
         result.stderr == "Error: https://example.test: Portal HTTP is not reachable.\n"
     )
-
-
-def test_ping_success_names_device(monkeypatch):
-    module = importlib.import_module("mobilerun.cli.devices.ping")
-    ping = AsyncMock(return_value=PortalStatus("content", True))
-    monkeypatch.setattr(LocalDevices, "ping_portal", ping)
-    result = CliRunner().invoke(module.ping, ["test-device"])
-    ping.assert_awaited_once_with("test-device", tcp=False)
-    assert result.exit_code == 0
-    assert "✓" in result.stdout
-    assert "test-device" in result.stdout
-
-
-def test_interactive_group_invokes_selection(monkeypatch):
-
-    monkeypatch.setattr(menu, "is_interactive", lambda: True)
-    monkeypatch.setattr(menu, "select_prompt", lambda message, choices: "hello")
-
-    @click.group(cls=menu.MenuGroup)
-    def group():
-        pass
-
-    @group.command()
-    def hello():
-        click.echo("selected")
-
-    result = CliRunner().invoke(group, [])
-    assert result.exit_code == 0
-    assert "selected" in result.output
 
 
 def test_interactive_group_prints_epilog_before_prompt(monkeypatch):
@@ -368,20 +308,6 @@ def test_interactive_group_prints_epilog_before_prompt(monkeypatch):
     assert result.output.index("A helpful tip") < result.output.index("PROMPT")
 
 
-def test_interactive_group_without_epilog_prints_no_extra_hint(monkeypatch):
-
-    monkeypatch.setattr(menu, "is_interactive", lambda: True)
-    monkeypatch.setattr(menu, "select_prompt", lambda message, choices: None)
-
-    @click.group(cls=menu.MenuGroup)
-    def group():
-        pass
-
-    result = CliRunner().invoke(group, [])
-    assert result.exit_code == 0
-    assert "Usage:" not in result.output
-
-
 def test_noninteractive_group_still_shows_help():
     from mobilerun.cli.base.menu import MenuGroup
 
@@ -398,14 +324,6 @@ def test_noninteractive_group_still_shows_help():
     assert "Usage:" in result.output
 
 
-def test_workspace_apps_help_mentions_dashboard_app_store():
-    from mobilerun.cli.workspace import workspace
-
-    result = CliRunner().invoke(workspace, ["apps", "--help"])
-    assert result.exit_code == 0
-    assert "https://cloud.mobilerun.ai/apps" in result.output
-
-
 def test_root_menu_does_not_load_commands_until_selected(monkeypatch):
     from mobilerun.cli import app
 
@@ -416,36 +334,3 @@ def test_root_menu_does_not_load_commands_until_selected(monkeypatch):
     )
     result = CliRunner().invoke(app.cli, [])
     assert result.exit_code == 0
-
-
-def test_keyboard_interrupt_exits_130(monkeypatch):
-
-    monkeypatch.setattr(menu, "is_interactive", lambda: True)
-
-    def interrupt(message, choices):
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(menu, "select_prompt", interrupt)
-
-    @click.group(cls=menu.MenuGroup)
-    def group():
-        pass
-
-    assert CliRunner().invoke(group, []).exit_code == 130
-
-
-def test_required_choice_argument_is_selected_in_terminal(monkeypatch):
-
-    monkeypatch.setattr(menu, "is_interactive", lambda: True)
-    monkeypatch.setattr(menu, "select_prompt", lambda message, choices: "home")
-
-    @click.command()
-    @click.argument(
-        "button", cls=menu.ChoiceArgument, type=click.Choice(["back", "home"])
-    )
-    def press(button):
-        click.echo(button)
-
-    result = CliRunner().invoke(press, [])
-    assert result.exit_code == 0
-    assert "home" in result.output

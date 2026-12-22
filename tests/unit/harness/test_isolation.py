@@ -6,11 +6,11 @@ import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace as NS
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import platformdirs
 import pytest
-from mobilerun_core import ConnectProxyRef, DeviceDescriptor
+from mobilerun_core import DeviceDescriptor
 
 from mobilerun.config.settings import get_settings
 from tests.support import smoke_phone
@@ -240,11 +240,12 @@ def test_smoke_apk_defaults_to_user_cache_and_respects_override(monkeypatch, tmp
     assert get_settings().MOBILERUN_SMOKE_APK == override
 
 
-PROXY = ConnectProxyRef(id="existing-proxy")
+PROXY_ID = "existing-proxy"
+PROXY = NS(id=PROXY_ID)
 
 
 @pytest.fixture
-def phone_run():
+def phone_run(monkeypatch):
     # Factory fakes model the public lease contract. A second phone
     # with the same name makes name-based deletion/verification observable.
     inventory = {
@@ -260,18 +261,24 @@ def phone_run():
             "owned", "cloud", name=NAME, state="ready"
         )
 
-        async def close_owned():
-            del inventory["owned"]
+        return NS(device_id="owned", aclose=AsyncMock())
 
-        return NS(device_id="owned", aclose=close_owned)
+    async def terminate():
+        inventory.pop("owned", None)
 
     async def list_cloud_devices():
         return list(inventory.values())
 
+    create = AsyncMock(side_effect=create_cloud)
+
     return NS(
-        connect=AsyncMock(return_value=borrowed_lease("borrowed")),
-        create_cloud=AsyncMock(side_effect=create_cloud),
-        list_cloud_devices=AsyncMock(side_effect=list_cloud_devices),
+        devices=NS(
+            connect=AsyncMock(return_value=borrowed_lease("borrowed")),
+            create_cloud=create,
+            get_cloud=Mock(return_value=NS(terminate=terminate)),
+            list_cloud=AsyncMock(side_effect=list_cloud_devices),
+        ),
+        proxies=NS(connect=AsyncMock(return_value=PROXY)),
     )
 
 
@@ -279,9 +286,9 @@ def phone_run():
 async def test_smoke_phone_borrows_id_without_creating_or_cleaning_up(phone_run):
     async with smoke_phone.open_smoke_phone(phone_run, device_id="borrowed") as phone:
         assert phone.device_id == "borrowed"
-    phone_run.connect.assert_awaited_once_with("borrowed", backend="cloud")
-    phone_run.create_cloud.assert_not_awaited()
-    phone_run.list_cloud_devices.assert_not_awaited()
+    phone_run.devices.connect.assert_awaited_once_with("borrowed", backend="cloud")
+    phone_run.devices.create_cloud.assert_not_awaited()
+    phone_run.devices.list_cloud.assert_not_awaited()
 
 
 @pytest.mark.anyio
@@ -289,32 +296,32 @@ async def test_smoke_phone_checks_owned_id_after_body_failure(phone_run, monkeyp
     failure = RuntimeError("smoke body failed")
     with pytest.raises(RuntimeError) as caught:
         async with smoke_phone.open_smoke_phone(
-            phone_run, name=NAME, proxy=PROXY
+            phone_run, name=NAME, proxy=await phone_run.proxies.connect(PROXY_ID)
         ) as phone:
             assert phone.device_id == "owned"
             raise failure
     assert caught.value is failure
-    phone_run.create_cloud.assert_awaited_once()
-    arguments = phone_run.create_cloud.await_args.kwargs
+    phone_run.devices.create_cloud.assert_awaited_once()
+    arguments = phone_run.devices.create_cloud.await_args.kwargs
     assert arguments["name"] == NAME
-    assert arguments["proxy"] == PROXY
-    assert arguments["plan"] == "minute" and arguments["keep"] is False
-    phone_run.connect.assert_not_awaited()
-    phone_run.list_cloud_devices.assert_awaited_once()
-    assert [item.device_id for item in await phone_run.list_cloud_devices()] == [
-        "borrowed"
-    ]
+    assert arguments["proxy"] == {"connect": {"id": PROXY.id}}
+    assert arguments["billing"] == "minute" and arguments["keep"] is True
+    phone_run.devices.connect.assert_not_awaited()
+    phone_run.devices.list_cloud.assert_awaited_once()
+    assert [item.id for item in await phone_run.devices.list_cloud()] == ["borrowed"]
 
 
 @pytest.mark.anyio
 async def test_smoke_phone_reports_owned_id_still_in_inventory(phone_run, monkeypatch):
     monkeypatch.setattr(smoke_phone, "_VERIFY_TIMEOUT_S", 0.01)
-    phone_run.list_cloud_devices.side_effect = None
-    phone_run.list_cloud_devices.return_value = [
+    phone_run.devices.list_cloud.side_effect = None
+    phone_run.devices.list_cloud.return_value = [
         DeviceDescriptor("owned", "cloud", state="ready")
     ]
     with pytest.raises(AssertionError, match="owned"):
-        async with smoke_phone.open_smoke_phone(phone_run, name=NAME, proxy=PROXY):
+        async with smoke_phone.open_smoke_phone(
+            phone_run, name=NAME, proxy=await phone_run.proxies.connect(PROXY_ID)
+        ):
             pass
 
 
@@ -325,10 +332,14 @@ async def test_smoke_phone_reports_lease_cleanup_failure(phone_run):
     async def failed_cleanup():
         raise failure
 
-    phone_run.create_cloud.side_effect = None
-    phone_run.create_cloud.return_value = NS(device_id="owned", aclose=failed_cleanup)
+    phone_run.devices.create_cloud.side_effect = None
+    phone_run.devices.create_cloud.return_value = NS(
+        device_id="owned", aclose=failed_cleanup
+    )
     with pytest.raises(RuntimeError) as caught:
-        async with smoke_phone.open_smoke_phone(phone_run, name=NAME, proxy=PROXY):
+        async with smoke_phone.open_smoke_phone(
+            phone_run, name=NAME, proxy=await phone_run.proxies.connect(PROXY_ID)
+        ):
             pass
     assert caught.value is failure
     assert any("owned" in note for note in failure.__notes__)
@@ -338,16 +349,18 @@ async def test_smoke_phone_reports_lease_cleanup_failure(phone_run):
 async def test_smoke_phone_preserves_unknown_create_failure_without_scanning(phone_run):
     failure = TimeoutError("create response lost")
     failure.add_note("Cloud create outcome unknown; request key test-request")
-    phone_run.create_cloud.side_effect = failure
+    phone_run.devices.create_cloud.side_effect = failure
     with pytest.raises(TimeoutError) as caught:
-        async with smoke_phone.open_smoke_phone(phone_run, name=NAME, proxy=PROXY):
+        async with smoke_phone.open_smoke_phone(
+            phone_run, name=NAME, proxy=await phone_run.proxies.connect(PROXY_ID)
+        ):
             pytest.fail("must not yield without a confirmed lease")
     assert caught.value is failure
     assert failure.__notes__ == [
         "Cloud create outcome unknown; request key test-request"
     ]
-    phone_run.create_cloud.assert_awaited_once()
-    phone_run.list_cloud_devices.assert_not_awaited()
+    phone_run.devices.create_cloud.assert_awaited_once()
+    phone_run.devices.list_cloud.assert_not_awaited()
 
 
 def test_unit_network_guard_blocks_connections_and_dns(request):

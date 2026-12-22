@@ -1,4 +1,4 @@
-from mobilerun.cli.devices.utils.connection import adb
+from mobilerun.cli.utils.connection import adb
 
 
 def test_missing_adb_is_detected_from_path_not_error_message(monkeypatch):

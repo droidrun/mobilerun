@@ -9,6 +9,8 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
+from mobilerun.config.settings import STATUS_STYLES
+
 stdout = Console()
 stderr = Console(stderr=True)
 
@@ -33,13 +35,13 @@ def heading(count: int, noun: str) -> None:
 
 
 def table(rows: Iterable[Iterable[object]]) -> None:
-    rows = [list(row) for row in rows]
-    if not rows:
+    cells = [list(row) for row in rows]
+    if not cells:
         return
     grid = Table(box=None, show_header=False, padding=(0, 2), pad_edge=False)
-    for _ in range(max(map(len, rows))):
+    for _ in range(max(map(len, cells))):
         grid.add_column()
-    for row in rows:
+    for row in cells:
         grid.add_row(
             *(
                 (
@@ -53,33 +55,9 @@ def table(rows: Iterable[Iterable[object]]) -> None:
     _print(stdout, grid)
 
 
-_STATUS_STYLES = {
-    **dict.fromkeys(
-        ("active", "ready", "running", "connected", "completed"), ("●", "green")
-    ),
-    **dict.fromkeys(
-        (
-            "pending",
-            "awaiting_payment",
-            "provisioning",
-            "starting",
-            "prepared",
-            "queued",
-            "created",
-            "cancelling",
-        ),
-        ("●", "yellow"),
-    ),
-    **dict.fromkeys(
-        ("inactive", "stopped", "released", "expired", "cancelled"), ("○", "dim")
-    ),
-    **dict.fromkeys(("error", "failed"), ("●", "red")),
-}
-
-
 def status(value: object) -> Text:
     label = str(value or "unknown")
-    dot, style = _STATUS_STYLES.get(label.lower(), ("○", "dim"))
+    dot, style = STATUS_STYLES.get(label.lower(), ("○", "dim"))
     return Text(f"{dot} {label}", style=style)
 
 

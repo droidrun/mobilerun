@@ -7,7 +7,7 @@ from typing import Any, TypeVar
 import click
 
 from mobilerun.cli.base import menu, prompts
-from mobilerun.cli.base.menu import ChoiceOption
+from mobilerun.cli.base.menu import PromptingOption
 from mobilerun.config.settings import get_settings
 
 F = TypeVar("F", bound=Callable[..., Any])
@@ -37,7 +37,7 @@ def _skill_agents() -> list[str]:
     ]
 
 
-class _AgentOption(ChoiceOption):
+class _AgentOption(PromptingOption):
     """Resolve allowed agents when the command is invoked or help is rendered."""
 
     def process_value(self, ctx: click.Context, value: Any) -> Any:

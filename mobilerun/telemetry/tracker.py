@@ -17,10 +17,10 @@ from uuid import UUID, uuid4
 from weakref import WeakSet
 
 from filelock import FileLock
+from pydantic import JsonValue
 
 from mobilerun.config.loader import ConfigLoader
 from mobilerun.config.settings import Settings, get_settings
-from mobilerun.models.context import JSONValue
 
 if TYPE_CHECKING:
     from posthog import Posthog
@@ -92,7 +92,7 @@ class Telemetry:
     def capture(
         self,
         event: str,
-        properties: Mapping[str, JSONValue] | None = None,
+        properties: Mapping[str, JsonValue] | None = None,
     ) -> None:
         """Queue an event with JSON-serializable properties, unless disabled."""
         try:
@@ -124,7 +124,7 @@ class Telemetry:
         except Exception:
             return
 
-    def _initialize(self, event: str, payload: dict[str, JSONValue]) -> None:
+    def _initialize(self, event: str, payload: dict[str, JsonValue]) -> None:
         try:
             if self._disabled():
                 return

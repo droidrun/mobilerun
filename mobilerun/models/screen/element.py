@@ -1,11 +1,15 @@
 """A model-facing element without any native identities."""
 
-from typing import Self
+from __future__ import annotations
 
-from mobilerun_core import Element
+from typing import TYPE_CHECKING, Self
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from .geometry import Bounds
+
+if TYPE_CHECKING:
+    from mobilerun_core import Element
 
 
 class ProjectedElement(BaseModel):

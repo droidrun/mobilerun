@@ -6,33 +6,43 @@ import json
 from dataclasses import asdict
 
 import click
+from mobilerun_core import AsyncMobilerun
 
 from mobilerun.cli.auth.status import workspace_rows
 from mobilerun.cli.base import render
+from mobilerun.cli.base.billing import paid
 from mobilerun.cli.base.cleanup import cleanup
 from mobilerun.cli.base.errors import safe_error_message
 from mobilerun.cli.base.menu import MenuGroup, PromptingArgument
-from mobilerun.cli.base.prompts import SelectChoice
 from mobilerun.cli.base.run import coro
-from mobilerun.cli.base.safety import STORAGE_BILLING, confirm_paid_action
-from mobilerun.core.workspace import Workspace
-from mobilerun.errors.cloud import CloudAuthRequired
+from mobilerun.clients.local.login_store import LoginStore
+from mobilerun.models.billing import Billing
+from mobilerun.models.cli import SelectChoice
 
 
 def file_choices(ctx: click.Context) -> list[SelectChoice]:
-    return [
-        SelectChoice(item.id, item.name, item.id)
-        for item in asyncio.run(Workspace().list_files())
-    ]
+    async def choices() -> list[SelectChoice]:
+        async with AsyncMobilerun() as run:
+            items = await run.workspace.list_files()
+        return [
+            SelectChoice(item.file_id, item.filename, item.file_id) for item in items
+        ]
+
+    return asyncio.run(choices())
 
 
 def app_choices(ctx: click.Context) -> list[SelectChoice]:
-    return [
-        SelectChoice(
-            item.resource_id, item.name or item.identity.app_id, item.resource_id
-        )
-        for item in asyncio.run(Workspace().list_apps())
-    ]
+    async def choices() -> list[SelectChoice]:
+        async with AsyncMobilerun() as run:
+            items = await run.workspace.list_apps()
+        return [
+            SelectChoice(
+                item.resource_id, item.name or item.identity.app_id, item.resource_id
+            )
+            for item in items
+        ]
+
+    return asyncio.run(choices())
 
 
 @click.group(cls=MenuGroup)
@@ -46,8 +56,11 @@ def workspace() -> None:
 async def current(as_json: bool) -> None:
     """Show which workspace (account) the current login uses."""
     try:
-        info = await Workspace().info()
-    except CloudAuthRequired:
+        async with AsyncMobilerun() as run:
+            info = await run.workspace.info()
+    except RuntimeError:
+        if LoginStore.from_settings().resolve_api_key():
+            raise
         raise click.ClickException(
             "Not logged in (run `mobilerun account login`)."
         ) from None
@@ -62,38 +75,35 @@ def files() -> None:
     """Manage workspace files."""
 
 
+@paid(Billing("workspace storage"))
 @files.command("upload")
-@click.option("--json", "as_json", is_flag=True)
-@click.option("--yes", "-y", is_flag=True, help="Approve without prompting.")
 @click.argument(
     "paths", nargs=-1, required=True, type=click.Path(exists=True, dir_okay=False)
 )
 @coro
-async def upload_files(paths: tuple[str, ...], as_json: bool, yes: bool) -> None:
+async def upload_files(paths: tuple[str, ...], as_json: bool) -> None:
     """Upload local files to the workspace."""
-    await confirm_paid_action(
-        "Upload workspace files",
-        yes=yes,
-        billing=STORAGE_BILLING,
-    )
     entries = []
-    for path in paths:
-        click.echo(f"Uploading {path}…", err=True)
-        try:
-            item = await Workspace().upload_file(path)
-        except (click.Abort, click.exceptions.Exit):
-            raise
-        except Exception as exc:
-            if not as_json:
+    async with AsyncMobilerun() as run:
+        for path in paths:
+            click.echo(f"Uploading {path}…", err=True)
+            try:
+                item = await run.workspace.upload_file(path)
+            except (click.Abort, click.exceptions.Exit):
                 raise
+            except Exception as exc:
+                if not as_json:
+                    raise
+                entries.append(
+                    {"path": path, "status": "failed", "error": safe_error_message(exc)}
+                )
+                continue
             entries.append(
-                {"path": path, "status": "failed", "error": safe_error_message(exc)}
+                {"id": item.file_id, "status": "uploaded", "name": item.filename}
             )
-            continue
-        entries.append({"id": item.id, "status": "uploaded", "name": item.name})
-        if not as_json:
-            render.success(f"Uploaded {item.name}")
-            render.kv([("File ID", render.secondary(item.id))])
+            if not as_json:
+                render.success(f"Uploaded {item.filename}")
+                render.kv([("File ID", render.secondary(item.file_id))])
     if as_json:
         click.echo(json.dumps(entries))
         if any(entry["status"] == "failed" for entry in entries):
@@ -105,9 +115,24 @@ async def upload_files(paths: tuple[str, ...], as_json: bool, yes: bool) -> None
 @coro
 async def list_files(as_json: bool) -> None:
     """List workspace files."""
-    items = await Workspace().list_files()
+    async with AsyncMobilerun() as run:
+        items = await run.workspace.list_files()
     if as_json:
-        click.echo(json.dumps([asdict(item) for item in items], default=str))
+        click.echo(
+            json.dumps(
+                [
+                    {
+                        "id": item.file_id,
+                        "name": item.filename,
+                        "mime_type": item.mime_type,
+                        "size_bytes": item.size_bytes,
+                        "created_at": item.created_at,
+                    }
+                    for item in items
+                ],
+                default=str,
+            )
+        )
     else:
         if not items:
             render.empty("files", "Upload one: mobilerun workspace files upload")
@@ -115,7 +140,7 @@ async def list_files(as_json: bool) -> None:
         render.heading(len(items), "file")
         render.table(
             [
-                [item.name, str(item.size_bytes), render.secondary(item.id)]
+                [item.filename, str(item.size_bytes), render.secondary(item.file_id)]
                 for item in items
             ]
         )
@@ -129,7 +154,8 @@ async def list_files(as_json: bool) -> None:
 async def download_file(file_id: str, dest: str, as_json: bool) -> None:
     """Download a workspace file."""
     click.echo(f"Downloading {file_id}…", err=True)
-    path = await Workspace().download_file(file_id, dest)
+    async with AsyncMobilerun() as run:
+        path = await run.workspace.download_file(file_id, dest)
     click.echo(
         json.dumps({"id": file_id, "status": "downloaded", "path": str(path)})
         if as_json
@@ -147,18 +173,20 @@ async def download_file(file_id: str, dest: str, as_json: bool) -> None:
 async def delete_file(file_id: tuple[str, ...], yes: bool, as_json: bool) -> None:
     """Delete workspace files."""
 
-    async def remove(item_id: str) -> str:
-        await Workspace().delete_file(item_id)
-        return "deleted"
+    async with AsyncMobilerun() as run:
 
-    await cleanup(
-        file_id,
-        action="Delete",
-        noun="workspace file",
-        yes=yes,
-        as_json=as_json,
-        operation=remove,
-    )
+        async def remove(item_id: str) -> str:
+            await run.workspace.delete_file(item_id)
+            return "deleted"
+
+        await cleanup(
+            file_id,
+            action="Delete",
+            noun="workspace file",
+            yes=yes,
+            as_json=as_json,
+            operation=remove,
+        )
 
 
 _remove_file = copy.copy(delete_file)
@@ -180,7 +208,8 @@ def apps() -> None:
 @coro
 async def list_apps(as_json: bool) -> None:
     """List workspace apps."""
-    items = await Workspace().list_apps()
+    async with AsyncMobilerun() as run:
+        items = await run.workspace.list_apps()
     if as_json:
         click.echo(
             json.dumps(
@@ -191,7 +220,7 @@ async def list_apps(as_json: bool) -> None:
                         "package": item.identity.app_id,
                         "version": item.identity.version_name or "",
                         "version_code": item.identity.version_code,
-                        "path": item.path,
+                        "path": None,
                     }
                     for item in items
                 ],
@@ -218,22 +247,17 @@ async def list_apps(as_json: bool) -> None:
         )
 
 
+@paid(Billing("workspace storage"))
 @apps.command("upload")
-@click.option("--json", "as_json", is_flag=True)
-@click.option("--yes", "-y", is_flag=True, help="Approve without prompting.")
 @click.argument(
     "apk", cls=PromptingArgument, type=click.Path(exists=True, dir_okay=False)
 )
 @coro
-async def upload_app(apk: str, as_json: bool, yes: bool) -> None:
+async def upload_app(apk: str, as_json: bool) -> None:
     """Upload an APK to the workspace."""
-    await confirm_paid_action(
-        "Upload a workspace APK",
-        yes=yes,
-        billing=STORAGE_BILLING,
-    )
     click.echo(f"Uploading {apk}…", err=True)
-    item = await Workspace().upload_app(apk)
+    async with AsyncMobilerun() as run:
+        item = await run.workspace.upload_app(apk)
     if as_json:
         click.echo(
             json.dumps(
@@ -265,15 +289,17 @@ async def upload_app(apk: str, as_json: bool, yes: bool) -> None:
 async def delete_app(app_id: tuple[str, ...], yes: bool, as_json: bool) -> None:
     """Delete apps from the workspace."""
 
-    async def remove(item_id: str) -> str:
-        await Workspace().delete_app(item_id)
-        return "deleted"
+    async with AsyncMobilerun() as run:
 
-    await cleanup(
-        app_id,
-        action="Delete",
-        noun="workspace app",
-        yes=yes,
-        as_json=as_json,
-        operation=remove,
-    )
+        async def remove(item_id: str) -> str:
+            await run.workspace.delete_app(item_id)
+            return "deleted"
+
+        await cleanup(
+            app_id,
+            action="Delete",
+            noun="workspace app",
+            yes=yes,
+            as_json=as_json,
+            operation=remove,
+        )

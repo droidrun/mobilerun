@@ -1,64 +1,41 @@
 """Offline coverage for cloud phone creation."""
 
+import asyncio
 import json
 from unittest.mock import AsyncMock, Mock
 
-import click
+import httpx
 import pytest
 from click.testing import CliRunner
-from mobilerun_core import ConnectProxyRef, DeviceDescriptor
+from mobilerun_core import DeviceDescriptor
+from mobilerun_sdk import APIConnectionError
 
 from mobilerun.cli.app import cli
-from mobilerun.cli.base.prompts import SelectChoice
 from mobilerun.cli.devices.base import selection
-from mobilerun.cli.devices.utils import approval
 from mobilerun.clients.cloud.transport import client as cloud_transport
+from mobilerun.models.cli import SelectChoice
 
 
 @pytest.fixture
-def fake_run(monkeypatch: pytest.MonkeyPatch) -> Mock:
+def fake_run(fake_cloud_login, monkeypatch: pytest.MonkeyPatch) -> Mock:
     run = Mock()
     run.__aenter__ = AsyncMock(return_value=run)
     run.__aexit__ = AsyncMock(return_value=None)
-    run.create_write = AsyncMock()
     phone = Mock()
     phone.info.return_value = DeviceDescriptor(
-        device_id="phone-1", backend="cloud", name="Test", state="running"
+        id="phone-1", backend="cloud", name="Test", state="running"
     )
 
-    async def create_cloud(**kwargs: object) -> Mock:
-        await run.gate("device.create_cloud", {})
-        await run.create_write(**kwargs)
-        return phone
-
-    run.create_cloud = AsyncMock(side_effect=create_cloud)
+    run.devices.create_cloud = AsyncMock(return_value=phone)
+    run.create_write = run.devices.create_cloud
 
     def factory(**kwargs: object) -> Mock:
-        run.gate = kwargs["hitl_gate"]
         return run
 
     monkeypatch.setattr(selection, "AsyncMobilerun", factory)
 
     monkeypatch.setattr(cloud_transport, "CoreMobilerun", factory)
-    monkeypatch.setattr(
-        cloud_transport.LoginStore, "resolve_api_key", lambda self: "key"
-    )
     return run
-
-
-def test_create_is_listed_in_cloud_help() -> None:
-    result = CliRunner().invoke(cli, ["device", "cloud", "--help"])
-    assert result.exit_code == 0
-    assert "create" in result.output
-
-
-def test_cloud_menu_explains_reboot_does_not_start_stopped_phone() -> None:
-    from mobilerun.cli.devices.cloud import cloud
-
-    ctx = click.Context(cloud)
-    hints = {item.value: item.hint for item in cloud.menu_choices(ctx)}
-    assert "resume" in hints["reboot"]
-    assert "stopped" in hints["reboot"]
 
 
 def test_create_json_maps_options(fake_run: Mock) -> None:
@@ -72,6 +49,14 @@ def test_create_json_maps_options(fake_run: Mock) -> None:
             "Test",
             "--plan",
             "minute",
+            "--device-type",
+            "android_cloud_phone",
+            "--android-version",
+            "14",
+            "--app",
+            "app-1",
+            "--ready-timeout",
+            "42.5",
             "--proxy",
             "proxy-1",
             "--yes",
@@ -86,58 +71,100 @@ def test_create_json_maps_options(fake_run: Mock) -> None:
     }
     kwargs = fake_run.create_write.await_args.kwargs
     assert kwargs["name"] == "Test"
-    assert kwargs["plan"] == "minute"
-    assert kwargs["proxy"] == ConnectProxyRef(id="proxy-1")
+    assert kwargs["billing"] == "minute"
+    assert kwargs["device_type"] == "android_cloud_phone"
+    assert kwargs["android_version"] == 14
+    assert kwargs["apps"] == ("app-1",)
+    assert kwargs["ready_timeout"] == 42.5
     assert kwargs["keep"] is True
-
-
-def test_create_requires_approval(fake_run: Mock) -> None:
-    result = CliRunner().invoke(
-        cli, ["device", "cloud", "create", "--proxy", "proxy-1"]
-    )
-    assert result.exit_code == 1 and "--yes" in result.stderr
-    fake_run.create_write.assert_not_awaited()
-
-
-def test_create_json_keeps_approval_output_off_stdout(
-    fake_run: Mock, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(approval, "is_interactive", lambda: True)
-
-    async def confirm(*args: object, **kwargs: object) -> bool:
-        print("Approval prompt")
-        return True
-
-    monkeypatch.setattr(approval, "confirm_prompt_async", confirm)
-    result = CliRunner().invoke(
-        cli, ["device", "cloud", "create", "--proxy", "proxy-1", "--json"]
-    )
-    assert result.exit_code == 0, result.output
-    assert json.loads(result.stdout)["id"] == "phone-1"
-    assert "Approval prompt" in result.stderr
-
-
-def test_declined_create_does_not_create(
-    fake_run: Mock, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(approval, "is_interactive", lambda: True)
-    prompt = AsyncMock(return_value=False)
-    monkeypatch.setattr(approval, "confirm_prompt_async", prompt)
-    result = CliRunner().invoke(
-        cli, ["device", "cloud", "create", "--proxy", "proxy-1"]
-    )
-    assert result.exit_code == 1
-    prompt.assert_awaited_once_with(
-        "Approve device create cloud?\nPhone time uses included credits first, then prepaid credits and permitted paid overage.",
-        default=True,
-    )
-    fake_run.create_write.assert_not_awaited()
+    assert kwargs["proxy"] == {"connect": {"id": "proxy-1"}}
+    fake_run.__aexit__.assert_awaited_once()
 
 
 def test_missing_proxy_noninteractive(fake_run: Mock) -> None:
     result = CliRunner().invoke(cli, ["device", "cloud", "create", "--yes"])
     assert result.exit_code != 0 and "--proxy" in result.stderr
     fake_run.create_write.assert_not_awaited()
+
+
+def test_create_without_type_defaults_to_android_cloud_phone(fake_run: Mock) -> None:
+    result = CliRunner().invoke(
+        cli, ["device", "cloud", "create", "--proxy", "proxy-1", "--yes", "--json"]
+    )
+
+    assert result.exit_code == 0, result.output
+    fake_run.create_write.assert_awaited_once_with(
+        device_type="android_cloud_phone",
+        proxy={"connect": {"id": "proxy-1"}},
+        keep=True,
+        ready_timeout=300.0,
+    )
+
+
+@pytest.mark.parametrize("receipt", [False, True])
+def test_create_transport_failure_reports_what_to_check(fake_run: Mock, receipt: bool):
+    error = APIConnectionError(
+        request=httpx.Request("GET" if receipt else "POST", "https://example.test")
+    )
+    if receipt:
+        error.add_note("Cloud create returned device phone-1")
+        error.add_note(
+            "Cloud create rollback failed; check the device state before retrying."
+        )
+    fake_run.create_write.side_effect = error
+
+    result = CliRunner().invoke(
+        cli, ["device", "cloud", "create", "--proxy", "proxy-1", "--yes", "--json"]
+    )
+
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert (
+        "creation outcome unknown; check inventory before retrying"
+        in result.stderr.lower()
+    ) is not receipt
+    if receipt:
+        assert "rollback failed; check the device state" in result.stderr
+    fake_run.create_write.assert_awaited_once()
+
+
+def test_create_non_sdk_failure_reports_rollback_note(fake_run: Mock):
+    error = RuntimeError("private implementation detail")
+    error.add_note("Cloud create returned device phone-1")
+    error.add_note(
+        "Cloud create rollback failed; check the device state before retrying."
+    )
+    fake_run.create_write.side_effect = error
+
+    result = CliRunner().invoke(
+        cli, ["device", "cloud", "create", "--proxy", "proxy-1", "--yes", "--json"]
+    )
+
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "Cloud create returned device phone-1" in result.stderr
+    assert "rollback failed; check the device state" in result.stderr
+    assert "private implementation detail" not in result.stderr
+
+
+@pytest.mark.parametrize("interrupt", [asyncio.CancelledError, KeyboardInterrupt])
+def test_create_interrupt_reports_device_receipt(fake_run: Mock, interrupt):
+    error = interrupt()
+    error.add_note("Cloud create returned device phone-1")
+    error.add_note(
+        "Cloud create rollback failed; check the device state before retrying."
+    )
+    fake_run.create_write.side_effect = error
+
+    result = CliRunner().invoke(
+        cli, ["device", "cloud", "create", "--proxy", "proxy-1", "--yes", "--json"]
+    )
+
+    assert result.exit_code == 130
+    assert result.stdout == ""
+    assert "Cloud create returned device phone-1" in result.stderr
+    assert result.stderr.count("phone-1") == 1
+    assert "rollback failed; check the device state" in result.stderr
 
 
 @pytest.mark.parametrize("found", [True, False])
@@ -161,9 +188,9 @@ def test_interactive_proxy_picker(
     if found:
         assert result.exit_code == 0, result.output
         picker.assert_awaited_once()
-        assert fake_run.create_write.await_args.kwargs["proxy"] == ConnectProxyRef(
-            id="proxy-1"
-        )
+        assert fake_run.create_write.await_args.kwargs["proxy"] == {
+            "connect": {"id": "proxy-1"}
+        }
     else:
         assert (
             result.exit_code != 0

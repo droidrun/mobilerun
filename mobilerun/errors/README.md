@@ -1,6 +1,6 @@
 # errors/
 
-Shared exceptions for account resources, credentials, operators, and other
+Shared exceptions for account resources, credentials and other
 framework failures. Feature packages keep their own errors. Catch native phone
 failures such as `UnsupportedOperation` from `mobilerun_core.errors`.
 
@@ -11,13 +11,14 @@ failures such as `UnsupportedOperation` from `mobilerun_core.errors`.
 | Path | Purpose |
 | --- | --- |
 | `__init__.py`, `base.py` | Public exports and shared error hierarchy, including `InvalidParameter` for local input validation |
-| `cloud.py` | Cloud API, authentication, checkout and proxy failures |
+| `payment_required.py` | Actionable payment and checkout details |
+| `payment_outcome_unknown.py` | Resumable error when checkout cannot determine payment state |
 | `config.py` | Config loading and schema failures |
+| `consent.py` | Missing consent for a CLI action |
 | `credentials.py` | Credential lookup, file and policy failures |
 | `device.py` | OAuth device-flow login errors (account authentication) |
-| `operators.py` | Operator, extension and expectation failures |
-| `operator_plugins.py`, `tools.py` | Operator plugin and tool failures |
-| `plugins.py` | Plugin API compatibility failures shared by the CLI and operators |
+| `tools.py` | Invocation errors handled by mailbox and phone-number CLI commands |
+| `plugins.py` | Plugin API compatibility failures |
 
 ## Quick example
 
@@ -36,25 +37,12 @@ See [diagnostics](../diagnostics/README.md).
 
 **Depends on / used by:** Uses standard exception types; used across shared packages and features.
 
-## Cloud error safety
+## Cloud errors
 
-Construct cloud errors with keyword diagnostic fields, for example
-`CloudServiceUnavailable(operation="List SMS messages", status=503)`.
-These instances render fixed message templates, known
-operation labels, validated HTTP status codes and support request IDs. Raw
-`status`, `detail` and other diagnostic attributes remain available for inspection;
-they are not arbitrary message text. Do not put credentials in reference fields.
+SDK errors pass through unchanged. Framework errors describe failures detected
+by framework logic. Agent execution and operator plugin errors live in
+`mobilerun-agents`.
 
-Use `code` for the
-supported fixed remediation templates. An extension tool failure reports the
-tool name without carrying a provider error message or cause. Direct service
-calls do not pass through the tool boundary.
-
-The cloud mapper recognizes credential-reference errors during task submission:
-`CloudTaskCredentialInvalid` for invalid references and
-`CloudTaskCredentialServiceUnavailable` when the service cannot validate them.
-Missing devices and tasks both map to `CloudResourceNotFound` when the service
-returns HTTP 404 without a specific code.
-
-Stock cloud errors render a private, write-once message rather than mutable
-`.args`. Hint rendering reads static class data without invoking properties.
+`PaymentOutcomeUnknown` provides `resource_id` and `wait_until_paid()` for a
+purchase whose payment state needs checking. Keep the original run open when
+resuming; check the account before releasing the resource.

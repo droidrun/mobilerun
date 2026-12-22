@@ -1,20 +1,17 @@
 """Config migration, asset resolution, and environment-backed storage paths."""
 
-import ast
-import inspect
 import json
 import os
 import runpy
 import stat
-from enum import Enum
 from pathlib import Path
-from typing import Any, get_args
+from typing import Any
 
 import pytest
 import yaml
 from click.testing import CliRunner
 from filelock import FileLock, Timeout
-from pydantic import BaseModel, SecretStr, ValidationError
+from pydantic import BaseModel
 
 from mobilerun.cli.app import cli
 from mobilerun.config.file import ConfigFile
@@ -23,16 +20,14 @@ from mobilerun.config.migrations import CURRENT_VERSION
 from mobilerun.config.settings import Settings, get_settings
 from mobilerun.config.user_config import MobileConfig
 from mobilerun.errors.config import OutdatedConfigError
-from mobilerun.macro.settings import MacroSettings
-from mobilerun.mcp.settings import MCPSettings
-from mobilerun.utils import paths
-from mobilerun.utils.paths import PathResolver
+from mobilerun.storage import path_resolver
+from mobilerun.storage.path_resolver import PathResolver
 
 
 def test_resolve_still_finds_bundled_assets(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     asset = PathResolver.resolve(
-        "assets/prompts/devices/expect.jinja2", must_exist=True
+        "assets/prompts/state/normalized_state_note.md", must_exist=True
     )
     assert asset.is_file()
 
@@ -231,6 +226,22 @@ def test_addon_config_file_loads_defaults_without_first_run_write(addon_config_f
     assert path.name == "agents.yaml"
     assert addon_config_file.load() == ExampleConfig()
     assert not path.parent.exists()
+
+
+def test_addon_config_file_round_trips_in_default_user_directory(
+    addon_config_file, tmp_path, monkeypatch
+):
+    monkeypatch.delenv("MOBILERUN_USER_CONFIG_DIR")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+
+    assert addon_config_file.load().mode == "auto"
+    path = addon_config_file.save(ExampleConfig(mode="manual"))
+
+    assert path.is_relative_to(tmp_path)
+    assert yaml.safe_load(path.read_text()) == {"mode": "manual"}
+    assert addon_config_file.load().mode == "manual"
 
 
 def test_addon_config_file_can_customize_yaml_and_saves_without_migration(
@@ -476,8 +487,8 @@ def test_migrate_and_save_symlinked_config(tmp_path, monkeypatch):
 
 
 def test_standalone_resolver_reads_package_asset(tmp_path, monkeypatch):
-    # Load the utility alone, with no registration from config.migrations.
-    resolver = runpy.run_path(paths.__file__)["PathResolver"]
+    # Load the resolver alone, with no registration from config.migrations.
+    resolver = runpy.run_path(path_resolver.__file__)["PathResolver"]
     monkeypatch.setattr(resolver, "get_project_root", lambda: tmp_path)
     bundled = tmp_path / "assets/prompts/test.jinja2"
     bundled.parent.mkdir(parents=True)
@@ -485,27 +496,9 @@ def test_standalone_resolver_reads_package_asset(tmp_path, monkeypatch):
     assert resolver.resolve("assets/prompts/test.jinja2", must_exist=True) == bundled
 
 
-@pytest.mark.parametrize("dotenv", [False, True])
-def test_macro_override_equal_to_default_has_env_source(monkeypatch, tmp_path, dotenv):
-
-    monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path))
-    monkeypatch.delenv("MOBILERUN_MACRO_DIRECTORY", raising=False)
-    directory = str(tmp_path / "macros")
-    if dotenv:
-        env_file = tmp_path / "settings.env"
-        env_file.write_text(f"MOBILERUN_MACRO_DIRECTORY={directory}\n")
-        monkeypatch.setitem(MacroSettings.model_config, "env_file", str(env_file))
-    else:
-        monkeypatch.setenv("MOBILERUN_MACRO_DIRECTORY", directory)
-    result = CliRunner().invoke(cli, ["macro", "path", "--json"])
-    assert result.exit_code == 0, result.output
-    assert json.loads(result.output)["source"] == "env"
-
-
 @pytest.mark.parametrize(
     "group,variable,name",
     [
-        ("macro", "MOBILERUN_MACRO_DIRECTORY", "macros"),
         ("credentials", "MOBILERUN_CREDENTIALS_FILE", "credentials.yaml"),
     ],
 )
@@ -520,11 +513,6 @@ def test_empty_override_uses_default(monkeypatch, tmp_path, group, variable, nam
         "exists": False,
         "source": "default",
     }
-    if group == "macro":
-        (tmp_path / "wrong").mkdir()
-        (tmp_path / "wrong" / "macro.json").write_text("{}")
-        result = CliRunner().invoke(cli, ["macro", "list", "--json"])
-        assert json.loads(result.output) == []
 
 
 def test_credentials_path_existing_directory_and_symlink(monkeypatch, tmp_path):
@@ -544,7 +532,6 @@ def test_credentials_path_existing_directory_and_symlink(monkeypatch, tmp_path):
 @pytest.mark.parametrize(
     "group,variable",
     [
-        ("macro", "MOBILERUN_MACRO_DIRECTORY"),
         ("credentials", "MOBILERUN_CREDENTIALS_FILE"),
     ],
 )
@@ -553,43 +540,19 @@ def test_path_source_from_dotenv(monkeypatch, tmp_path, group, variable):
     monkeypatch.delenv(variable, raising=False)
     env_file = tmp_path / "settings.env"
     env_file.write_text(f"{variable}={tmp_path / 'custom'}\n")
-    model = MacroSettings if group == "macro" else Settings
+    model = Settings
     monkeypatch.setitem(model.model_config, "env_file", str(env_file))
     result = CliRunner().invoke(cli, [group, "path", "--json"])
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)["source"] == "env"
 
 
-def test_macro_default_path_and_list(monkeypatch, tmp_path):
-    from tests.support.macro import write_macro
-
-    monkeypatch.delenv("MOBILERUN_MACRO_DIRECTORY", raising=False)
-    monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path))
-    runner = CliRunner()
-    result = runner.invoke(cli, ["macro", "path", "--json"])
-    assert result.exit_code == 0, result.output
-    assert json.loads(result.output) == {
-        "path": str(tmp_path / "macros"),
-        "exists": False,
-        "source": "default",
-    }
-    folder = tmp_path / "macros" / "demo"
-    folder.mkdir(parents=True)
-    write_macro(folder)
-    result = runner.invoke(cli, ["macro", "list", "--json"])
-    assert result.exit_code == 0, result.output
-    assert [entry["name"] for entry in json.loads(result.output)] == ["demo"]
-
-
 def test_local_path_overrides_and_existence(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("MOBILERUN_MACRO_DIRECTORY", "relative")
     monkeypatch.setenv("MOBILERUN_CREDENTIALS_FILE", "creds.yaml")
-    (tmp_path / "relative").mkdir()
     (tmp_path / "creds.yaml").touch()
     runner = CliRunner()
     for group, path in [
-        ("macro", tmp_path / "relative"),
         ("credentials", tmp_path / "creds.yaml"),
     ]:
         result = runner.invoke(cli, [group, "path", "--json"])
@@ -614,125 +577,6 @@ def test_credentials_default_json(monkeypatch, tmp_path):
     }
 
 
-def test_macro_home_override_does_not_use_package_fallback(monkeypatch, tmp_path):
-
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("MOBILERUN_MACRO_DIRECTORY", "~/missing")
-    result = CliRunner().invoke(cli, ["macro", "path", "--json"])
-    assert json.loads(result.output) == {
-        "path": str(tmp_path / "missing"),
-        "exists": False,
-        "source": "env",
-    }
-
-    package = tmp_path / "package"
-    (package / "relative" / "fallback").mkdir(parents=True)
-    (package / "relative" / "fallback" / "macro.json").write_text("{}")
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("MOBILERUN_MACRO_DIRECTORY", "relative")
-    monkeypatch.setattr(PathResolver, "get_project_root", lambda: package)
-    result = CliRunner().invoke(cli, ["macro", "list", "--json"])
-    assert result.exit_code == 0, result.output
-    assert json.loads(result.output) == []
-
-
-MODELS = (Settings, MCPSettings, MacroSettings)
-
-
-@pytest.mark.parametrize(
-    "model,name",
-    [(model, name) for model in MODELS for name in model.model_fields],
-    ids=lambda value: value.__name__ if isinstance(value, type) else value,
-)
-def test_exact_documented_environment_field(monkeypatch, model, name):
-    field = model.model_fields[name]
-    assert name == name.upper()
-    assert field.validation_alias is None
-    assert field.description
-    annotation = field.annotation
-    types = get_args(annotation) or (annotation,)
-    default = field.get_default(call_default_factory=True)
-    if SecretStr in types:
-        raw = "dummy-secret-for-test"
-        expected = SecretStr(raw)
-    elif Path in types:
-        raw = "/dummy/settings-test"
-        expected = Path(raw)
-    elif isinstance(default, Enum):
-        raw = default.value
-        expected = default
-    elif isinstance(default, bool):
-        raw, expected = "false", False
-    elif isinstance(default, int):
-        raw, expected = "42", 42
-    elif isinstance(default, float):
-        raw, expected = "12.5", 12.5
-    elif name == "MOBILERUN_AGENTS":
-        from mobilerun.config.settings import AgentPaths
-
-        raw = '{"test": {"skills": ["global", "project"], "mcp": null}}'
-        expected = {"test": AgentPaths(skills=("global", "project"), mcp=None)}
-    elif isinstance(default, dict):
-        raw = '{"test": ["global", "project"]}'
-        expected = {"test": ("global", "project")}
-    elif isinstance(default, (list, tuple)):
-        raw = json.dumps([0.1, 0.2])
-        expected = type(default)([0.1, 0.2])
-    else:
-        raw = "debug" if name == "MOBILERUN_LOG_LEVEL" else "dummy-value"
-        expected = raw
-    monkeypatch.setenv(name, raw)
-    assert getattr(model(), name) == expected
-
-
-def test_base_models_do_not_own_agent_fields():
-    assert not (set(Settings.model_fields) & {"PHOENIX_URL", "PHOENIX_PROJECT_NAME"})
-
-
-@pytest.mark.parametrize("model", MODELS)
-def test_fields_are_single_line_with_attribute_docstrings(model):
-    cls = ast.parse(inspect.getsource(model)).body[0]
-    for index, node in enumerate(cls.body):
-        if not isinstance(node, ast.AnnAssign):
-            continue
-        assert node.lineno == node.end_lineno, node.target.id
-        description = cls.body[index + 1]
-        assert isinstance(description, ast.Expr)
-        assert isinstance(description.value, ast.Constant)
-        assert isinstance(description.value.value, str)
-        assert description.lineno == description.end_lineno
-        assert description.lineno == node.end_lineno + 1
-        if isinstance(node.value, ast.Call) and ast.unparse(node.value.func) == "Field":
-            assert {keyword.arg for keyword in node.value.keywords} <= {
-                "gt",
-                "ge",
-                "le",
-                "min_length",
-                "default_factory",
-                "allow_inf_nan",
-            }
-            assert node.value.keywords
-
-
-def test_get_settings_reads_environment_on_every_call(monkeypatch):
-    monkeypatch.setenv("MOBILERUN_CLOUD_API_TIMEOUT", "10")
-    first = get_settings()
-    monkeypatch.setenv("MOBILERUN_CLOUD_API_TIMEOUT", "20")
-    assert first.MOBILERUN_CLOUD_API_TIMEOUT == 10
-    assert get_settings().MOBILERUN_CLOUD_API_TIMEOUT == 20
-
-
-@pytest.mark.parametrize("value", ["inf", "nan"])
-def test_cloud_task_stop_timeout_rejects_nonfinite_values(
-    monkeypatch: pytest.MonkeyPatch, value: str
-) -> None:
-    name = "MOBILERUN_CLOUD_TASK_STOP_TIMEOUT_SECONDS"
-    monkeypatch.setenv(name, value)
-    with pytest.raises(ValidationError) as error:
-        get_settings()
-    assert [detail["loc"] for detail in error.value.errors()] == [(name,)]
-
-
 def test_local_credentials_path_defaults_to_user_config_dir(monkeypatch, tmp_path):
     monkeypatch.delenv("MOBILERUN_CREDENTIALS_FILE", raising=False)
     monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path))
@@ -753,19 +597,3 @@ def test_local_credentials_path_expands_default_directory(monkeypatch):
         get_settings().local_credentials_path
         == Path.home() / "custom-config/credentials.yaml"
     )
-
-
-@pytest.mark.parametrize("raw", [None, "", "~/custom-runs"])
-def test_run_defaults_and_directory_override(monkeypatch, tmp_path, raw):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path / "config"))
-    for name in (
-        "MOBILERUN_RUNS_DIR",
-        "MOBILERUN_RUN_SETTLE_SECONDS",
-    ):
-        monkeypatch.delenv(name, raising=False)
-    if raw is not None:
-        monkeypatch.setenv("MOBILERUN_RUNS_DIR", raw)
-    settings = get_settings()
-    assert settings.runs_dir == tmp_path / ("custom-runs" if raw else "config/runs")
-    assert settings.MOBILERUN_RUN_SETTLE_SECONDS == 0.25

@@ -1,48 +1,31 @@
 # Phone numbers
 
-`CloudPhoneNumber` operates on one existing account number. Purchase and release
-are explicit account operations. Purchases and SMS sends may incur charges.
+Cloud numbers are run-scoped handles from `mobilerun_core`. Buying a number and
+sending SMS may incur charges. Release a purchased number explicitly.
 
 ```python
-from mobilerun.core.phone_number import CloudPhoneNumber
+from mobilerun import checkout
+from mobilerun_core import AsyncMobilerun
 
-# May incur charges. Keep the ID to release the number explicitly.
-number = await CloudPhoneNumber.create("US", billing_preference="included_only")
-try:
-    async with number:
-        await number.attach(phone)  # a mobilerun_core.AsyncDevice
+async with AsyncMobilerun() as run:
+    # May incur charges. Payment may raise PaymentRequired.
+    number = await checkout(run, run.phone_numbers.create(country="US", billing_preference="included_only"))
+    phone = await run.devices.connect("cloud:DEVICE_ID")
+    try:
+        await number.attach(phone)  # a connected cloud device
         code = await number.wait_for_code(timeout=60)
-finally:
-    await number.release()
+    finally:
+        await number.detach()
+        await number.release()  # explicitly release the account number
+        await number.aclose()
 ```
 
-`CloudPhoneNumber.list()` is an async iterator over all account numbers. `CloudPhoneNumber.get(id)`
-returns a `NumberProduct`; these products exclude checkout URLs and credentials.
-`CloudPhoneNumber.included_available(country)` returns a capacity snapshot, not a reservation.
-Each account operation accepts an optional borrowed `client`. Without one, the
-usual environment key or saved login is used.
-
-`CloudPhoneNumber.create` accepts `billing_preference`, `label`, `checkout`,
-`payment_timeout`, and `on_checkout`. A pending payment raises `PaymentRequired`
-with `wait_until_paid`; checkout callback, print and browser modes wait for
-payment. Creation and resumption return an active, loaded `CloudPhoneNumber`.
-If loading fails after a successful purchase, the error preserves the ID so you
-can inspect or release it. An existing pending purchase also exposes a resumable
-`PaymentRequired` when its checkout is available.
-
-An instance is awaitable and retrieves its number; it never creates or releases
-one. `wait_ready()` polls provisioning and raises `PaymentRequired` for pending
-payment. The timeout defaults to `MOBILERUN_CLOUD_NUMBER_READY_TIMEOUT_SECONDS`.
-`attach` and `detach` operate on a cloud phone. `attach_to_cloud_phone(device_id)`
+Use `async for number in run.phone_numbers.list()` to iterate over handles and
+`await run.phone_numbers.connect(id)` to borrow one. `create` sends one request;
+`checkout` handles payment and readiness. `attach_to_cloud_phone(device_id)`
 works without a UI transport. Replacing a different binding requires
-`replace=True` and is not atomic. Closing an instance detaches only a binding
-created by that instance, never a pre-existing binding or the number itself.
+`replace=True` and is not atomic. `detach` explicitly removes a binding;
+`aclose` removes only a binding created by that handle, never the number itself.
 
-`messages()` and `wait_for_code()` are operator tools; `send(to, text)` is a
-Python/CLI operation. Do not print or store verification codes.
-
-| File | Purpose |
-| --- | --- |
-| `base.py` | Number extension interface |
-| `cloud.py` | One number's attachment and SMS tools |
-| `__init__.py` | Public exports |
+Use `messages()` and `wait_for_code()` to read SMS, and `send(to, text)` to send.
+Do not print or store verification codes.

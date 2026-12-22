@@ -8,8 +8,9 @@ from mobilerun_core import CloudDeviceHandle
 from mobilerun.cli.base import render
 from mobilerun.cli.devices.base.commands.rename import RenameCommand
 from mobilerun.cli.devices.base.device import cloud_command
-from mobilerun.cli.devices.utils.labels import display_label
-from mobilerun.cli.devices.utils.prompts.pickers import require_text
+from mobilerun.cli.utils.approval import confirm_device_action
+from mobilerun.cli.utils.labels import display_label
+from mobilerun.cli.utils.prompts.pickers import require_text
 
 
 @click.command(cls=RenameCommand)
@@ -21,6 +22,7 @@ async def rename(device: CloudDeviceHandle, name: str | None, as_json: bool) -> 
     name = (await require_text(name, "Name")).strip()
     if not name:
         raise click.UsageError("NAME must not be empty.")
+    await confirm_device_action("device rename")
     await device.rename(name)
     label = display_label(device.device_id)
     if as_json:

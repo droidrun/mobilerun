@@ -1,17 +1,17 @@
 """CLI mappings to core's public local device API; no real devices."""
 
 import importlib
-from collections.abc import Awaitable, Callable
 from types import TracebackType
 from typing import Literal
 from unittest.mock import AsyncMock
 
 import pytest
 from click.testing import CliRunner
-from mobilerun_core import LocalDevices, PortalStatus, SetupResult
+from mobilerun_core import PortalStatus, SetupResult
+from mobilerun_core.local import LocalSetup
 
 from mobilerun.cli.app import cli
-from mobilerun.cli.devices.utils import approval
+from mobilerun.cli.utils import approval
 from mobilerun.clients.cloud.transport import client as cloud_transport
 
 
@@ -35,7 +35,7 @@ def test_ping_uses_requested_transport(
 ) -> None:
     monkeypatch.setenv("MOBILERUN_DEVICE_TOKEN", "test-token")
     probe = AsyncMock(return_value=PortalStatus(transport, True))
-    monkeypatch.setattr(LocalDevices, "ping_portal", probe)
+    monkeypatch.setattr(LocalSetup, "ping_portal", probe)
     result = CliRunner().invoke(cli, ["device", "ping", *args])
     assert result.exit_code == 0, result.output
     probe.assert_awaited_once_with(*expected[0], **expected[1])
@@ -44,7 +44,7 @@ def test_ping_uses_requested_transport(
 
 def test_ping_not_reachable_exits_one(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        LocalDevices,
+        LocalSetup,
         "ping_portal",
         AsyncMock(return_value=PortalStatus("content", False)),
     )
@@ -72,14 +72,9 @@ def test_setup_gate(
     writes: list[str | None] = []
 
     class Core:
-        def __init__(
-            self,
-            *,
-            hitl_gate: Callable[[str, dict[str, object]], Awaitable[bool]],
-            **kwargs: object,
-        ) -> None:
-            self.hitl_gate = hitl_gate
+        def __init__(self, **kwargs: object) -> None:
             self.local = self
+            self.local_setup = self
 
         async def __aenter__(self) -> "Core":
             return self
@@ -98,21 +93,6 @@ def test_setup_gate(
             portal_version: str | None,
             latest: bool,
         ) -> SetupResult:
-            action = "local.setup_portal"
-            details = {
-                "serial": serial,
-                "client_version": client_version,
-                "apk_path": apk_path,
-                "portal_version": portal_version,
-                "latest": latest,
-                "uninstall": True,
-                "package": "com.mobilerun.portal",
-                "will_install": True,
-                "touches_accessibility": True,
-                "selected_version": portal_version,
-                "source": "github.com",
-            }
-            assert await self.hitl_gate(action, details)
             writes.append(portal_version)
             return SetupResult(
                 True,
@@ -144,7 +124,7 @@ def test_setup_manual_accessibility_is_not_success(
     setup = importlib.import_module("mobilerun.cli.devices.setup")
     monkeypatch.setattr(setup, "adb_missing", lambda: False)
     monkeypatch.setattr(
-        LocalDevices,
+        LocalSetup,
         "setup_portal",
         AsyncMock(
             return_value=SetupResult(
@@ -159,7 +139,7 @@ def test_setup_manual_accessibility_is_not_success(
             )
         ),
     )
-    result = CliRunner().invoke(cli, ["device", "setup", "serial"])
+    result = CliRunner().invoke(cli, ["device", "setup", "serial", "--yes"])
     assert result.exit_code == 1, result.output
     assert "manually enable" in result.output
     assert "Setup complete!" not in result.output

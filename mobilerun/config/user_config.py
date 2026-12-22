@@ -9,6 +9,7 @@ from typing import Any, Literal, Self
 import yaml
 
 from mobilerun.config.migrations import CURRENT_VERSION, migrate
+from mobilerun.models.logging import LogLevel
 
 
 @dataclass
@@ -44,7 +45,7 @@ class DeviceConfig:
 @dataclass
 class LoggingConfig:
     debug: bool = False
-    level: Literal["quiet", "normal", "verbose", "debug"] = "normal"
+    level: LogLevel = "normal"
 
 
 @dataclass

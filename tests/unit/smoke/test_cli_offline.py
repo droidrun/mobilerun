@@ -7,23 +7,10 @@ from pathlib import Path
 import pytest
 
 
-def test_task_run_help_offline():
-    result = subprocess.run(
-        [sys.executable, "-m", "mobilerun", "task", "run", "--help"],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert result.returncode == 0, result.stderr
-    assert "--model" in result.stdout
-    assert "--vision" in result.stdout
-    assert "--reasoning" in result.stdout
-
-
 @pytest.mark.parametrize(
     ("words", "index", "expected"),
     [
-        ("mobilerun ", "1", {"plain,account", "plain,device", "plain,macro"}),
+        ("mobilerun ", "1", {"plain,account", "plain,device"}),
         ("mobilerun device ", "2", {"plain,app", "plain,input", "plain,screen"}),
     ],
 )
@@ -65,28 +52,6 @@ def test_offline_cli_protects_local_skill_notes(tmp_path):
     refused = cli("skills", "uninstall", name, *options)
     assert refused.returncode != 0
     assert notes.read_text() == "keep me"
-
-
-def test_offline_cli_previews_generated_macro_without_key(tmp_path, monkeypatch):
-    from mobilerun.macro import build_macro
-    from tests.support.macro import write_steps
-
-    monkeypatch.delenv("MOBILERUN_API_KEY", raising=False)
-    monkeypatch.setenv("MOBILERUN_MACRO_DIRECTORY", str(tmp_path / "macros"))
-    steps = write_steps(
-        tmp_path, {"args": {"x": 4, "y": 5}, "note": "SYNTHETIC-PRIVATE"}
-    )
-    assert build_macro(steps, "example").name == "v1.jsonl"
-    preview = subprocess.run(
-        [sys.executable, "-m", "mobilerun", "macro", "replay", "example", "--dry-run"],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert preview.returncode == 0, preview.stderr
-    assert "tap x=4 y=5" in preview.stdout
-    assert "SYNTHETIC-PRIVATE" not in preview.stdout + preview.stderr
 
 
 def test_local_workspace_id_fails_without_device_or_credentials(monkeypatch):

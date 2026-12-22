@@ -1,56 +1,26 @@
 # Changelog
 
-## Unreleased
+## 2.0.0 (Unreleased)
 
-### Added
+### Changes for existing users
 
-- Extensions and operators expose `is_cloud` to identify eligibility for hosted Mobilerun scripts.
+- SDK errors pass through unchanged. The SDK minimum is 6.8.0.
 
-### Breaking / Removed
+- Mailbox and number purchases use core create followed by framework checkout. `--plan` maps to `billing_preference`; an omitted plan is not sent. Rentals are never auto-released. A lost response before an ID means the outcome is unknown: check inventory before retrying. Check inventory with `mobilerun number list`, `mobilerun mailbox list`, or `mobilerun proxy list` before retrying an uncertain purchase.
+- Billing lives in the framework, not `mobilerun-core`. Paid CLI commands share `--yes` and `--json`, plus `--plan` and `--payment-timeout` where applicable. Cloud device create, resume and reboot require consent. The CLI keeps successfully created phones; core rolls back failed creation only for newly created, terminable phones.
+- `proxy create --plan included` reuses an active included proxy without buying; `--plan rent` uses `run.proxies.create(...)` followed by framework checkout. The `rent_proxy` helper is removed, and rented proxies are never auto-released. Without `--plan`, residential defaults to included and dedicated types to rent. `mobilerun billing commands` lists chargeable built-in and plugin commands. Plugins declare their billing options with `@paid(Billing(...))` from `mobilerun.cli.base.billing`.
+- Core has no approval gate. The CLI confirms device changes itself before the core call: `device app install`, `device app uninstall`, `proxy bind`, number binding, file push, settings changes, setup repairs and cloud lifecycle commands ask in a terminal and refuse non-interactively without `--yes`. Replacing a phone's active proxy still needs `--force` or an interactive confirmation. For `device app install`, a local APK on a cloud phone warns about storage charges in the prompt.
+- Paid commands ask "May be charged: …" before any picker or network call. Paid creates send one request without retries; SDK errors pass through unchanged.
+- Recording removed: `ActionRecording`, `ScreenRecording`, and `mobilerun.core.runs`.
+- Macros removed: `mobilerun macro`, `build_macro`, and `mobilerun.macro`.
+- Removed `LocalHttpProxy`.
+- Core pinned to `>=3.0.0,<3.1`.
+- Hosted tasks, the operator plugin API and the resource tool adapter moved to `mobilerun-agents`. Use `mobilerun agent` in the CLI and `CloudAgentOperator(run)` and `CloudTasks(run)` in async Python code.
+- The agent action log formatter (`mobilerun.logs.actions`) and the Jinja prompt renderer moved to `mobilerun-agents`.
 
-Cloud resource classes are now the only Python entry points for their resources.
-Constructors bind an existing resource and never buy it. Creation returns a ready
-instance. Closing an instance never releases it; call `await resource.release()`
-explicitly. An injected `client=` is borrowed.
+### Checkout outcomes
 
-| Class | Class API | Instance API |
-| --- | --- | --- |
-| `CloudMailbox` | `create`, `list`, `get`, `included_available` | `release`, email tools |
-| `CloudPhoneNumber` | `create`, `list`, `get`, `included_available(country)` | `release`, `attach`, `detach`, SMS tools |
-| `CloudFixedProxy` | `create`, `list`, `get` | `release`, `as_device_proxy`, device proxy tools |
-| `CloudRotatingProxy` | `create`, `list`, `get`; `create` selects existing active capacity and never buys | `release`, `as_device_proxy`, device proxy tools |
-| `CloudCredentials` | `create`, `list` (all packages or one), `get`, `included_available` | Package-scoped `update`, `delete`, `list_metadata`, `type_secret` |
-
-List and get return credential-free product rows or metadata. On a credential
-provider instance, use `await vault.list_metadata()` for the bound package; the
-operator tool is still named `list`.
-Connect does not report a fixed-versus-rotating flag. Fixed catalogue reads
-cover all Connect products; rotating catalogue reads include only
-`residential` products, which can also appear in the fixed view.
-
-**Payment:** Creating a mailbox, number, or fixed proxy can incur charges. With
-the default `checkout="error"`, a payment requirement raises `PaymentRequired`.
-No callback is required. `checkout="print"`, `checkout="browser"`, and
-`on_checkout=` are optional. The CLI still asks before paid actions.
-
-```python
-from mobilerun.core.mailbox import CloudMailbox
-from mobilerun.errors import PaymentRequired
-
-try:
-    mailbox = await CloudMailbox.create(client=client)
-except PaymentRequired as exc:
-    print(exc.checkout.url)  # show the payer privately
-    mailbox = await exc.wait_until_paid(timeout=120)
-
-existing = await CloudMailbox("mb_123", client=client)
-async for row in CloudMailbox.list(client=client):
-    print(row.id)
-```
-
-Resuming returns the ready instance without another purchase. Timeouts and
-other failures after creation preserve the known resource ID; they do not
-release it automatically.
+Use `await checkout(run, run.mailboxes.create(...))` (or `run.phone_numbers.create(...)` / `run.proxies.create(...)`) with the same open run. Checkout returns active rentals, usable mailboxes and numbers in `cancel_scheduled`, and Connect proxies in `cancelling`. `PaymentRequired` means payment is needed; resume with `wait_until_paid()` on the same run. A definite failure raises its error; `PaymentOutcomeUnknown` means payment or readiness could not be confirmed, so check the resource before retrying or releasing. Checkout never automatically releases purchases. A lost creation response before an ID is known also requires an inventory check before retrying.
 
 ## 1.0.1
 
@@ -110,7 +80,7 @@ The framework uses `mobilerun-core[local]>=2.0.0,<3`. Import native devices, val
 | `DevicePool`, `DeviceWrapper` | No drop-in replacements. Manage core handles directly and loop over them instead of using a pool. |
 | `RecordingDevice`, `StealthDevice` | Use `ActionRecording(device)` or `ScreenRecording(device)` from `mobilerun.core.runs` on the original device. Keep actions outside the recording scope to omit them. There is no stealth wrapper. |
 | `DriverDevice(driver)` | `AsyncDevice.from_driver(driver)` for a caller-owned driver; declare supported verbs with `supported`. |
-| `AndroidDevice(avd=...)` | `await run.start_emulator(avd, ...)`. |
+| `AndroidDevice(avd=...)` | `await run.local_setup.start_emulator(avd, ...)`. |
 | `device.close()` | `await device.aclose()` or an async context manager. The `AsyncMobilerun` context also closes its handles. |
 | `device.input_text(...)`, `device.press_button(...)`, `device.press_key_code(...)` | `await device.type(...)`, `await device.key(name_or_code)`. Tap, swipe and drag are core verbs; `swipe` and `drag` use `ms=` and `wait` uses `seconds`. |
 | `device.start_app(package, activity)`, `device.install_apk(path)`, `device.open_url(url)`, `InstallOptions`, `Workspace.install_app(app, device)` | Use `await device.start_app(app_id, activity=...)` and `await device.open_deep_link(url)`. Install a local artifact with `await device.install_app(Path(...))` or install from the cloud library on a cloud phone with `await device.install_app(CloudAppRef(...))`. Pass install options as keywords. |
@@ -123,7 +93,7 @@ The framework uses `mobilerun-core[local]>=2.0.0,<3`. Import native devices, val
 | `mobilerun.models.DeviceFile`, `mobilerun.clients.cloud.files.list_device_files` | Use `await device.list_files(directory)` with core `FileEntry` values. `WorkspaceFile` still represents an account library file, not a device file. |
 | `device.supported_operations`, `DeviceOperationNotSupported` for native calls, framework `NoFocusedInput` and `UnsupportedStateCapability` | Use `device.supports(verb)` and `device.capabilities`; handle core `UnsupportedOperation` and `mobilerun_core.errors.NoFocusedInput`. Protected input uses `await device.type_secret(Secret(value))` and requires verified editable focus. |
 | `CredentialLookup`, `PlaceholderError`, `LocalCredentialsNotAllowed` | Removed. |
-| `mobilerun.models.billing.Plan` | Use `mobilerun_core.CloudPlan` or its string literals. |
+| `mobilerun.models.billing.Plan` | Use `auto`, `subscription` or `minute` with the framework's phone billing helper. |
 | Framework `DeviceNotReady`, `StateFetchFailed`, `ProxyNotActive` | No one-to-one exceptions. Use the core cloud handle's `wait_ready()`, native `observe()` with core errors, and `proxy_status()` for connected state. |
 | `proxy.bind(device, force=True)` | Core binds with `await device.set_proxy(value, replace=True)` and exposes `proxy_status()` and `clear_proxy()` where supported. Framework products still handle catalogue, purchase and selection; `proxy.apply(replace=True)` uses a device supplied explicitly. |
 | `ProxyTarget`, `CloudProxyTarget`, `AndroidProxyTarget` in `mobilerun.core.proxy.target` | Use `Proxy.status()` on a framework proxy configured with `device=`, or call the native `device.proxy_status()` directly. |
@@ -132,7 +102,7 @@ The framework uses `mobilerun-core[local]>=2.0.0,<3`. Import native devices, val
 | New `CloudDevice(...)` or `mobilerun.clients.cloud.devices.create(...)` | Use `await run.create_cloud(...)` with an explicit `ConnectProxyRef`, plan and core approval gate. |
 | `MOBILERUN_CLOUD_DEVICE_TYPE` | Pass `device_type=` when provisioning a non-default type; core defaults to Android. |
 | `devices.list_devices`, `devices.retrieve`, `devices.set_name` and old cloud lifecycle calls | `await run.list_cloud_devices()` for records; use `run.cloud_device(id)` to `refresh`, `wait_ready`, `rename`, `stop`, `resume`, `reboot`, `reset` or `terminate` without a UI connection. |
-| Framework Portal ping, release lookup, setup and Android diagnostic adapters | Use `run.local` for `ping_portal()`, `latest_portal_release()`, setup and `diagnose_android()`. Portal recovery is explicit. |
+| Framework Portal ping, release lookup, setup and Android diagnostic adapters | Use `run.local_setup` for `ping_portal()`, `latest_portal_release()`, setup and `diagnose_android()`. Portal recovery is explicit. |
 | `mobilerun.clients.portal.state_fetch.fetch_state_with_retry`, `mobilerun.clients.portal.errors_text.ACCESSIBILITY_SERVICE_NOT_AVAILABLE` | Use native `device.observe()` and handle typed core Portal errors instead of matching error strings. |
 | `mobilerun.core.runs.capture.FingerprintCapture`, `mobilerun.core.runs.session.RecordingSession` | Use `ActionRecording` or `ScreenRecording`. They install `device.use_action_hooks(before=..., after=...)`; `ScreenRecording` captures screen evidence. |
 | `rec.extension_call(name, args)` and `MacroPlayer(..., recorder=rec)` | Pass `extensions=[...]` to the recorder. Authorized `@function` calls are recorded automatically, including during replay. The low-level recorder method is now `record_extension`. |

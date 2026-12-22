@@ -4,10 +4,11 @@ from io import BytesIO
 from typing import Any, cast
 
 import pytest
-from mobilerun_core import HitlDenied, StaleElement
+from mobilerun_core import StaleElement
 from PIL import Image
 
-from mobilerun.core.screen import ScreenOptions, ScreenProvider
+from mobilerun.core.screen import ScreenProvider
+from mobilerun.models.screen.options import ScreenOptions
 from tests.support.devices import FakeDriver, fake_device
 
 pytestmark = pytest.mark.anyio
@@ -226,7 +227,7 @@ async def test_filters_reindex_the_remaining_native_targets(
 
 async def test_index_dispatches_once_through_core(settings_tree: dict) -> None:
     driver = FakeDriver(ui_tree=settings_tree)
-    async with fake_device(driver=driver, hitl_gate=lambda *_: True) as device:
+    async with fake_device(driver=driver) as device:
         view = ScreenProvider(device)
         state = await view.observe()
         await device.tap_element(state.element(2))
@@ -237,7 +238,7 @@ async def test_index_dispatches_once_through_core(settings_tree: dict) -> None:
 
 async def test_stale_index_surfaces_core_error(settings_tree: dict) -> None:
     driver = FakeDriver(ui_tree=settings_tree)
-    async with fake_device(driver=driver, hitl_gate=lambda *_: True) as device:
+    async with fake_device(driver=driver) as device:
         view = ScreenProvider(device)
         previous = await view.observe()
         cast(dict[str, Any], driver.ui_tree["a11y_tree"])["children"][0][
@@ -246,16 +247,6 @@ async def test_stale_index_surfaces_core_error(settings_tree: dict) -> None:
         await view.observe()
         with pytest.raises(StaleElement):
             await device.tap_element(previous.element(2))
-    assert not any(name == "tap" for name, *_ in driver.calls)
-
-
-async def test_denied_index_never_falls_back_to_direct_tap(settings_tree: dict) -> None:
-    driver = FakeDriver(ui_tree=settings_tree)
-    async with fake_device(driver=driver) as device:
-        view = ScreenProvider(device)
-        state = await view.observe()
-        with pytest.raises(HitlDenied):
-            await device.tap_element(state.element(2))
     assert not any(name == "tap" for name, *_ in driver.calls)
 
 

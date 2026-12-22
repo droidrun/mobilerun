@@ -4,6 +4,8 @@ import json
 from dataclasses import asdict
 
 import click
+from mobilerun_core import AsyncMobilerun
+from mobilerun_core.models.workspace_info import WorkspaceInfo
 from rich.text import Text
 
 from mobilerun.cli.base import render
@@ -11,9 +13,7 @@ from mobilerun.cli.base.run import coro
 from mobilerun.clients.cloud.transport.device_flow import DeviceAuthorization
 from mobilerun.clients.local.login_store import LoginStore
 from mobilerun.config.settings import get_settings
-from mobilerun.core.workspace import Workspace
 from mobilerun.errors.base import MobilerunError
-from mobilerun.models import WorkspaceInfo
 from mobilerun.models.credentials import SavedLogin
 
 
@@ -38,7 +38,8 @@ async def whoami(as_json: bool) -> None:
         creds = LoginStore.from_settings().load() or {}
         api_key = creds.get("api_key")
     if api_key:
-        workspace = await Workspace().info()
+        async with AsyncMobilerun() as run:
+            workspace = await run.workspace.info()
         hint = f"…{api_key.get_secret_value()[-4:]}" if len(api_key) >= 8 else None
         if as_json:
             payload = {"source": source, "workspace": asdict(workspace)}
@@ -62,7 +63,8 @@ async def whoami(as_json: bool) -> None:
             "Session not recognized (run `mobilerun account login` again)."
         )
     user = info.get("user", {})
-    workspace = await Workspace().info()
+    async with AsyncMobilerun() as run:
+        workspace = await run.workspace.info()
     if as_json:
         click.echo(
             json.dumps(
@@ -86,6 +88,3 @@ async def whoami(as_json: bool) -> None:
             if label != "User ID"
         ]
     )
-
-
-status = whoami

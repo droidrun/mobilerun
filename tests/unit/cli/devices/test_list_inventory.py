@@ -12,18 +12,17 @@ from click.testing import CliRunner
 from mobilerun_core import AsyncDevice, DeviceDescriptor
 
 from mobilerun.cli.app import cli
-from mobilerun.cli.base.prompts import SelectChoice
-from mobilerun.cli.devices import device
 from mobilerun.cli.devices import set_default as connect
 from mobilerun.cli.devices.base import device as device_base
 from mobilerun.cli.devices.base import selection
-from mobilerun.cli.devices.utils import approval
-from mobilerun.cli.devices.utils.connection import discovery
+from mobilerun.cli.devices.group import device
+from mobilerun.cli.utils import approval
 from mobilerun.clients.cloud.transport import client as cloud_transport
+from mobilerun.models.cli import SelectChoice
 
 
 @pytest.fixture
-def inventory(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
+def inventory(no_cloud_login, monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     adb = AsyncMock(
         return_value=[
             DeviceDescriptor("off", "local-android-adb", "android", state="offline"),
@@ -46,6 +45,7 @@ def inventory(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     class FakeMobilerun:
         def __init__(self, **kwargs: object) -> None:
             self.local = SimpleNamespace(list_android_devices=adb)
+            self.devices = SimpleNamespace(list=self.list_devices, connect=self.connect)
 
         async def __aenter__(self) -> "FakeMobilerun":
             return self
@@ -56,12 +56,10 @@ def inventory(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
         async def connect(self, serial: str, **kwargs: object) -> SimpleNamespace:
             return SimpleNamespace(device_id=serial)
 
-        async def list_devices(
-            self, *, scope: str, ready_only: bool = True
-        ) -> list[SimpleNamespace]:
+        async def list_devices(self, *, scope: str, ready_only: bool = True):
             await adb()
             assert scope == "local"
-            return [
+            for item in [
                 SimpleNamespace(
                     info=lambda: DeviceDescriptor(
                         "online", "local-android-adb", "android", state="device"
@@ -72,12 +70,12 @@ def inventory(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
                         "https://user:secret@portal.test", "local-ios-http", "ios"
                     )
                 ),
-            ]
+            ]:
+                yield item
 
     monkeypatch.setattr(selection, "AsyncMobilerun", FakeMobilerun)
 
     monkeypatch.setattr(cloud_transport, "CoreMobilerun", FakeMobilerun)
-    monkeypatch.setattr(discovery.LoginStore, "resolve_api_key", lambda self: None)
     monkeypatch.setattr(
         approval,
         "confirm_prompt_async",

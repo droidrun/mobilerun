@@ -16,9 +16,9 @@ from mobilerun_core import (
 
 from mobilerun.cli.base.errors import safe_error_message
 from mobilerun.cli.base.menu import is_interactive
-from mobilerun.cli.devices.utils.connection.default import device_target
-from mobilerun.cli.devices.utils.connection.device import pick_device
-from mobilerun.cli.devices.utils.targets import classify_target
+from mobilerun.cli.utils.connection.default import device_target
+from mobilerun.cli.utils.connection.device import pick_device
+from mobilerun.cli.utils.targets import classify_target
 from mobilerun.config.loader import ConfigLoader
 from mobilerun.errors.base import MobilerunError
 

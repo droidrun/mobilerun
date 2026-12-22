@@ -4,32 +4,8 @@ from collections.abc import Sequence
 
 from mobilerun_core import Element
 
-from mobilerun.config.settings import get_settings
+from mobilerun.config.settings import IOS_ACTIONABLE, IOS_LAYOUT, get_settings
 from mobilerun.utils.screen.labels import element_label
-
-_IOS_LAYOUT = {
-    "Window",
-    "Window (Main)",
-    "ScrollView",
-    "CollectionView",
-    "Table",
-    "Toolbar",
-    "TabBar",
-    "StatusBar",
-    "PageIndicator",
-}
-_IOS_ACTIONABLE = {
-    "Icon",
-    "Button",
-    "SearchField",
-    "TextField",
-    "SecureTextField",
-    "TextView",
-    "Cell",
-    "StaticText",
-    "Image",
-    "Switch",
-}
 
 
 def legacy_elements(elements: Sequence[Element]) -> list[Element]:
@@ -37,7 +13,7 @@ def legacy_elements(elements: Sequence[Element]) -> list[Element]:
     seen: set[tuple[str | None, str, tuple[int, ...]]] = set()
     kept: list[Element] = []
     for node in elements:
-        if node.bounds is None or node.class_name in _IOS_LAYOUT:
+        if node.bounds is None or node.class_name in IOS_LAYOUT:
             continue
         left, top, right, bottom = node.bounds
         if right <= left or bottom <= top:
@@ -52,7 +28,7 @@ def legacy_elements(elements: Sequence[Element]) -> list[Element]:
     return sorted(
         kept,
         key=lambda node: not (
-            node.class_name in _IOS_ACTIONABLE and element_label(node, legacy_ios=True)
+            node.class_name in IOS_ACTIONABLE and element_label(node, legacy_ios=True)
         ),
     )
 

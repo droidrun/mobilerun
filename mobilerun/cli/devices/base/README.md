@@ -5,12 +5,13 @@ Decorate async Click handlers directly. `@device_command` injects a connected
 `ANDROID_SERIAL`, then the saved default. Without a target, it offers a picker
 in a terminal and otherwise asks for `--device`. Core owns the connection and
 closes it after the command; it does not stop or delete the phone.
+The picker writes to stderr so JSON output stays clean on stdout.
 
 ```python
 import click
 from mobilerun_core import AsyncDevice
 from mobilerun.cli.devices.base.device import device_command
-from mobilerun.cli.devices.utils.prompts.pickers import choose_app
+from mobilerun.cli.utils.prompts.pickers import choose_app
 
 @click.command()
 @click.argument("package", required=False)
@@ -33,8 +34,8 @@ to clear that file's default.
 `@cloud_command` injects a `CloudDeviceHandle` as `device`, without connecting
 to the phone. `@run_command` injects only `run: AsyncMobilerun` for commands that
 use `run.local` or need to resolve their own inputs. All three decorators supply
-`--yes/-y`. Core's approval gate asks in a terminal, denies non-interactively
-without `--yes`, and never prints raw operation details.
+`--yes/-y`. Commands that change a device call `confirm_device_action` before the
+core call: it asks in a terminal and refuses non-interactively without `--yes`.
 
 | File | Role |
 | --- | --- |
@@ -42,4 +43,4 @@ without `--yes`, and never prints raw operation details.
 | `selection.py` | Own a core client for one command |
 | [commands/](commands/README.md) | Click command classes for argument parsing and preflight |
 
-See [device CLI utilities](../utils/README.md) for target routing, prompts, and labels.
+See [device CLI utilities](../../utils/README.md) for target routing, prompts, and labels.

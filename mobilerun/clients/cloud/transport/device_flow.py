@@ -4,28 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import time
-from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
 from pydantic import SecretStr
 
-from mobilerun.clients.cloud.transport.error_mapper import CloudErrorMapper
 from mobilerun.config.settings import get_settings
-from mobilerun.errors import CloudAPIError, DeviceAuthError
+from mobilerun.errors import CloudError, DeviceAuthError
+from mobilerun.models.auth import CodeResponse
 from mobilerun.utils.network.quiet import quiet_transport_logs
-
-
-@dataclass
-class CodeResponse:
-    """Values returned by the OAuth device authorization flow."""
-
-    device_code: str = field(repr=False)
-    user_code: str = field(repr=False)
-    verification_uri: str
-    verification_uri_complete: str = field(repr=False)
-    expires_in: int
-    interval: int
 
 
 class DeviceAuthorization:
@@ -53,7 +40,7 @@ class DeviceAuthorization:
         if token is not None:
             value = token.get_secret_value() if isinstance(token, SecretStr) else token
             headers["Authorization"] = f"Bearer {value}"
-        failure: CloudAPIError
+        failure: CloudError
         try:
             with quiet_transport_logs():
                 async with httpx.AsyncClient() as client:
@@ -81,11 +68,9 @@ class DeviceAuthorization:
             payload = response.json()
             if payload is None or isinstance(payload, dict):
                 return payload
-            failure = CloudAPIError(operation=label, code="auth_failed")
-        except (httpx.HTTPError, httpx.InvalidURL) as exc:
-            failure = CloudErrorMapper.from_exception(exc, key)
+            failure = CloudError(operation=label, code="auth_failed")
         except ValueError:
-            failure = CloudAPIError(operation=label, code="auth_failed")
+            failure = CloudError(operation=label, code="auth_failed")
         # Do not attach the URL, response body, or authorization headers.
         raise failure from None
 
@@ -110,7 +95,7 @@ class DeviceAuthorization:
                 )
         except (KeyError, TypeError, ValueError, OverflowError):
             pass
-        raise CloudAPIError(operation="Request device code", code="auth_failed")
+        raise CloudError(operation="Request device code", code="auth_failed")
 
     async def poll_token(self, client_id: str, code: CodeResponse) -> str:
         """Poll for approval; raise on denial or expiration."""
@@ -142,7 +127,7 @@ class DeviceAuthorization:
             else:
                 token = data.get("access_token") if data is not None else None
                 if not isinstance(token, str) or not token:
-                    raise CloudAPIError(
+                    raise CloudError(
                         operation="Exchange device code", code="missing_token"
                     )
                 return token

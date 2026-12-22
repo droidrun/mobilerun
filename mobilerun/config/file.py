@@ -15,7 +15,7 @@ from typing import Any, ClassVar, Generic, TypeVar
 import yaml  # type: ignore[import-untyped, unused-ignore]
 from filelock import FileLock
 
-from mobilerun.config.settings import Settings
+from mobilerun.config.settings import get_settings
 from mobilerun.errors.base import ConfigError
 
 T = TypeVar("T")
@@ -59,10 +59,7 @@ class ConfigFile(ABC, Generic[T]):
 
     @classmethod
     def get_user_config_dir(cls) -> Path:
-        directory = os.environ.get("MOBILERUN_USER_CONFIG_DIR")
-        return (
-            Path(directory) if directory is not None else Settings._default_config_dir()
-        )
+        return get_settings().MOBILERUN_USER_CONFIG_DIR
 
     @classmethod
     def get_user_config_path(cls) -> Path:

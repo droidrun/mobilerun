@@ -1,8 +1,4 @@
-from typing import TypeAlias
-
-import requests
-
-VersionTuple: TypeAlias = tuple[int, ...]
+from mobilerun.models.diagnostics import VersionTuple
 
 
 def parse_version_tuple(version_str: str) -> VersionTuple:
@@ -15,18 +11,3 @@ def parse_version_tuple(version_str: str) -> VersionTuple:
         except ValueError:
             parts.append(0)
     return tuple(parts)
-
-
-def get_latest_sdk_version() -> str | None:
-    """Return the latest framework GitHub release tag, if available."""
-    try:
-        response = requests.get(
-            "https://api.github.com/repos/droidrun/mobilerun/releases/latest",
-            timeout=10,
-        )
-        response.raise_for_status()
-        data = response.json()
-        tag = data.get("tag_name") if isinstance(data, dict) else None
-        return tag.removeprefix("v") if isinstance(tag, str) and tag else None
-    except (requests.RequestException, ValueError):
-        return None

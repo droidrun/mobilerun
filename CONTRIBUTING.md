@@ -54,7 +54,7 @@ Thank you for your interest in contributing to Mobilerun! This document provides
 ## Device boundary
 
 - Implement native actions, observation and lifecycle in [mobilerun-core](https://github.com/droidrun/mobilerun-core). Use its public async API from this repository; do not import driver packages or `adbutils` directly.
-- Keep operators, extensions, prompt screens, recording, macro replay and CLI wiring here. See the [package map](mobilerun/README.md) and [agent guide](AGENTS.md).
+- Keep local providers, prompt screens and generic CLI wiring here. Core owns resources and the generic operator contract; `mobilerun agent`, the operator plugin API and the resource tool adapter live in `mobilerun-agents`. See the [package map](mobilerun/README.md) and [agent guide](AGENTS.md).
 - Use `AsyncDevice.from_driver()` with a fake driver for framework unit tests. Test native behavior in the core repository. The [architecture tests](tests/unit/architecture/test_layers.py) enforce the public core import boundary in both framework code and tests.
 
 ## Documentation
@@ -132,4 +132,4 @@ black .
 ruff check .
 ```
 
-The normal unit run skips opt-in smoke tests. The requirements check is read-only; the full `pytest --smoke tests/unit/smoke` suite exercises real devices, cloud tasks and LLMs and can incur charges. Read [smoke setup and cleanup](tests/unit/smoke/README.md) before opting in. CI checks Black 26.10.1 using `--check --diff --verbose`; Ruff is an additional local check, not the Black CI job.
+The normal unit run skips opt-in smoke tests. The requirements check is read-only; the full `pytest --smoke tests/unit/smoke` suite exercises real devices and cloud resources and can incur charges. Read [smoke setup and cleanup](tests/unit/smoke/README.md) before opting in. CI checks Black 26.10.1 using `--check --diff --verbose`; Ruff is an additional local check, not the Black CI job.

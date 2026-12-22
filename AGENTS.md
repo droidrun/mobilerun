@@ -1,7 +1,7 @@
 # Coding agent guide
 
 Mobilerun is a Python framework for controlling local and cloud mobile devices.
-It provides a CLI, deterministic macros and coding-agent skills. LLM agent
+It provides a CLI and coding-agent skills. LLM agent
 execution is provided by the separate `mobilerun-agents` add-on.
 
 ## Agent skills
@@ -15,14 +15,14 @@ Agent skills live in the `skills/` submodule (`droidrun/skills`).
 See [mobilerun/README.md](mobilerun/README.md) for the detailed package map,
 examples, and dependency diagram.
 
-- `mobilerun/core/`: operators, extensions, screen views, recording and account resources.
-- `mobilerun-core` (separate package): native device actions, observation, lifecycle and action hooks.
+- `mobilerun/core/`: local providers and screen views.
+- `mobilerun-core` (separate package): resources, the generic operator contract, native device actions, observation, lifecycle and action hooks.
 - `mobilerun/core/webhooks/`: organization webhook endpoints; commands in `mobilerun/cli/webhook.py`.
-- LLM-backed agent execution is in the separate `mobilerun-agents` package (not yet publicly published).
+- `mobilerun agent`, the operator plugin API and the resource tool adapter live in `mobilerun-agents` (not yet publicly published).
 - `mobilerun/clients/`: account service adapters and shared client helpers.
 - `mobilerun/models/`, `config/`, `errors/`, `logs/`, `utils/`: shared types and support.
 - `mobilerun/cli/`: command groups and shared CLI helpers.
-- `mobilerun/macro/`, `mcp/`, `skills/`: independent framework features.
+- `mobilerun/mcp/`, `skills/`: independent framework features.
 - `mobilerun-agents` (separate package): agent execution, integrations and agent commands.
 - `tests/unit/`: unit tests and opt-in real-world smoke tests.
 - `skills/`: git submodule; `hatch_build.py` bundles its files in the wheel.
@@ -36,14 +36,13 @@ for the CLI entry point and fake-driver exceptions.
 ## Where code goes
 
 **Could someone delete this folder and still use the rest of Mobilerun?**
-If yes, it belongs in an optional feature (`mcp/`, `macro/`, `skills/`);
+If yes, it belongs in an optional feature (`mcp/`, `skills/`);
 if not, put it in `core/` or a shared package.
-For example, `macro/` is removable; `core/webhooks/` is not, because the
-webhook CLI uses it. In `mobilerun/`, `core/` holds domain
-contracts that use a device, plus account resources. A service's contract lives
-in its own core package's `base.py`, not in a separate interfaces package.
-Native phone behavior lives in `mobilerun-core`. Account resources live in their
-own core folders or on `Workspace`. See the [topic map](mobilerun/core/README.md#topic-map).
+For example, `mcp/` is removable; `core/webhooks/` is not, because the
+webhook CLI uses it. In `mobilerun/`, `core/` holds
+local providers and screen views. Native phone behavior and cloud
+account resources live in `mobilerun-core` and are accessed through `run.*`
+namespaces. See the [topic map](mobilerun/core/README.md#topic-map).
 
 Features keep their own CLI, errors, models, settings, and utilities in their
 folders. Shared packages (including `cli/`) do not import features. Features do
@@ -57,18 +56,17 @@ are part of core, not features: they never get their own `settings.py`,
 `config/settings.py`, helpers in `utils/<topic>/`, errors in `errors/`, models in
 `models/`. Domain constants that callers need (e.g. a default event type) are
 exported from the subpackage's `__init__.py`; backend limits stay private in
-the module that uses them. Feature packages (`macro/`, `mcp/`, `skills/`,
+the module that uses them. Feature packages (`mcp/`, `skills/`,
 `addons/`) may own a `settings.py`.
 
 | New code | Location |
 | --- | --- |
 | Native device operation | `mobilerun-core` repository |
-| Operator or prompt screen view | `mobilerun/core/operator/` or `mobilerun/core/screen/` |
-| Action or screen recording | `mobilerun/core/runs/` |
-| Macro error | `mobilerun/macro/errors.py` |
+| Prompt screen view | `mobilerun/core/screen/` |
 | Core tunable (e.g. webhook page size) | `mobilerun/config/settings.py` |
 | Framework core helper (e.g. verification-code extraction) | `mobilerun/utils/` |
-| Framework cloud account adapter | `mobilerun/clients/cloud/resources/` |
+| Cloud account adapter | `mobilerun-core` repository |
+| Agent operator, task history, plugin loader or resource tool | `mobilerun-agents` repository |
 | Proxy CLI command | `mobilerun/cli/proxy.py` |
 | Webhook CLI command | `mobilerun/cli/webhook.py` |
 | Skills CLI | `mobilerun/skills/cli/` |
@@ -139,9 +137,10 @@ security checks (`bandit -r mobilerun`, `safety scan`) and external docs updates
   Do not put module-level functions beside classes except private helpers used
   only by that file's base class. Use a classmethod for an instance builder.
 - Use one interface per concept. Call it directly: no pass-through wrappers or
-  one-caller hops. Keep config/settings modules declarative.
+  one-caller hops. Keep config/settings modules declarative; the settings
+  accessor (`get_settings()`) stays in `config/settings.py`, not in `utils/`.
 - Give Mobilerun-owned packages a compatible range: a lower bound at the tested
-  version and an upper bound below the next major (or next minor for 0.x).
+  version and an upper bound below the next minor (e.g. `>=3.0.0,<3.1`).
   Exact versions live in `uv.lock` and CI. Give third-party dependencies a lower
   bound only, without an exact pin or upper bound.
 - Put framework core tunables in `mobilerun/config/settings.py` and feature
@@ -153,27 +152,25 @@ security checks (`bandit -r mobilerun`, `safety scan`) and external docs updates
   `AsyncMobilerun`; use `AsyncDevice.from_driver()` for caller-owned drivers or
   fakes. Check `device.supports(verb)` where needed. Use native errors from
   `mobilerun_core.errors`, or `UnsupportedOperation` from `mobilerun_core`.
-- Pass devices to operators per call and extensions to the operator constructor.
-  Do not attach an operator or an extension registry to a device.
+- Hosted execution and task history live in `mobilerun-agents`. Pass resources when constructing an agent operator; do not attach agents or resource registries to devices.
 - In device action flows, use `await device.wait(seconds)` rather than
-  `asyncio.sleep`: recording captures device waits for macro replay. The screen
-  recorder's settle timer is host-only; an action hook must not call another
-  action on the same device.
+  `asyncio.sleep`. An action hook must not call another action on the same device.
 - Use `async with` for core handles or `aclose()` when managing them manually.
   Close framework resources through their own APIs. Release resources created
   in this run, not resources supplied by ID; preserve ownership on reuse.
-- Omit secrets from diagnostic output. Pass credentials to screen providers and
-  recordings for masking; see the credential README for its limits. Cloud tasks
-  use vault references from `CloudCredentials`, not local credential values.
+- Omit secrets from diagnostic output. Pass credentials to screen providers
+  for masking; see the credential README for its limits. Cloud tasks use vault references from `CloudCredentials`, not local credential values.
 - CLI commands should prompt for missing values when interactive, confirm paid
   or destructive actions, and support `--yes` and non-interactive operation.
-  Use the decorators in `mobilerun.cli.devices.base.device` so device commands
-  use core's approval gate. Do not approve unrelated operations.
+  Declare billable commands with `@paid(Billing(...))` from
+  `mobilerun.cli.base.billing`. Confirm other device changes with
+  `confirm_device_action` before the core call. Do not approve unrelated operations.
   Proxy replacement requires `--force` or interactive confirmation.
 - No compatibility layer: use the current public API and CLI command paths; agent code comes from the `mobilerun-agents` add-on.
 
 ## Documentation
 
+- **Demos:** keep very easy example scripts for the public API in `tests/demos/`: CAPS constants at the top, then plain top-level code (no functions, flags or fakes; one `async def main()` only for async APIs; paid steps behind `CONFIRM_CHARGES = False`). Add or update a demo with every public feature and list it in `tests/demos/README.md`. Tests never run demos; a static test checks them.
 - Give each package folder a `README.md`: purpose, quick example, files table and
   links to related documentation.
 - Update the package README when changing a public API. Mark examples that can

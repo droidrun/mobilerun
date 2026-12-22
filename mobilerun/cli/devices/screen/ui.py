@@ -2,8 +2,9 @@ import click
 from mobilerun_core import AsyncDevice
 
 from mobilerun.cli.devices.base.device import device_command
-from mobilerun.core.screen import ScreenOptions, ScreenProvider
+from mobilerun.core.screen import ScreenProvider
 from mobilerun.logs.progress import log_progress_to_stderr
+from mobilerun.models.screen.options import ScreenOptions
 
 
 @click.command()

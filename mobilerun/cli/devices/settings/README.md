@@ -2,7 +2,7 @@
 
 `mobilerun device settings` contains `location get/set/reset`, `language get/set`
 and `timezone get/set`. Commands use `mobilerun_core.AsyncDevice`. Reads do not
-require approval. Core asks for approval before set or reset; pass `--yes` to
+require approval. The CLI asks for approval before set or reset; pass `--yes` to
 approve without a prompt. In a terminal, omitted setting values are prompted for
 after device selection. Use `--device` to name the device when omitting values.
 Unsupported backends report an error. Location get accepts `--json`.

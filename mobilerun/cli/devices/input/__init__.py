@@ -11,7 +11,7 @@ from .type import type_text
 
 
 @click.group(cls=MenuGroup)
-def input():
+def input() -> None:
     """Send input and manage the clipboard."""
 
 

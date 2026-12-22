@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from mobilerun_core import Observation, Secret
 
-from mobilerun.models.recording import Fingerprint
+from mobilerun.models.screen import Fingerprint
 from mobilerun.utils.screen.masking import mask_observation
 
 

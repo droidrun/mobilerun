@@ -1,26 +1,47 @@
-import asyncio
 import json
+import traceback
 from pathlib import Path
 
 import pytest
+from mobilerun_core import Credentials, Secret
+from mobilerun_core.models.credentials import CredentialEntry
+from mobilerun_core.resources.credentials import ANY_PACKAGE
 
-from mobilerun.core.credentials import (
-    CredentialProvider,
-    DictCredentials,
-    EnvCredentials,
-    FileCredentials,
-)
-from mobilerun.core.extensions import compile_tools
-from mobilerun.errors.tools import ToolInvocationError
-from mobilerun.macro.models import MacroStep
-from mobilerun.macro.player import MacroPlayer
+from mobilerun.core.credentials import DictCredentials, EnvCredentials, FileCredentials
 from tests.support.devices import FakeDriver, fake_device
 
 CANARY = "protected-input-canary"
 
 
+@pytest.fixture(autouse=True)
+def isolate_device_discovery():
+    """These tests use only explicit fake devices."""
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("kind", ["dict", "env", "file"])
-def test_local_providers_type_resolved_value(kind, tmp_path: Path, monkeypatch):
+async def test_local_provider_types_secret(kind, tmp_path: Path, monkeypatch):
+    if kind == "dict":
+        vault = DictCredentials({"login": CANARY})
+    elif kind == "env":
+        monkeypatch.setenv("TEST_VAULT_login", CANARY)
+        vault = EnvCredentials("TEST_VAULT_")
+    else:
+        path = tmp_path / "credentials.json"
+        path.write_text(json.dumps({"login": CANARY}))
+        path.chmod(0o600)
+        vault = FileCredentials(path)
+    assert isinstance(vault, Credentials)
+    assert vault.id is None
+    assert vault.credential_names == ("login",)
+    assert vault.entries == (CredentialEntry("login", ("password",), None),)
+    assert CANARY not in repr(vault.entries)
+    with pytest.raises(AttributeError):
+        vault.entries = ()
+    with pytest.raises(AttributeError):
+        vault.credential_names = ("other",)
+    assert isinstance(await vault.lookup("login"), Secret)
+    assert CANARY not in repr(vault)
     driver = FakeDriver()
     received = []
 
@@ -29,227 +50,99 @@ def test_local_providers_type_resolved_value(kind, tmp_path: Path, monkeypatch):
         return True
 
     driver.input_text = input_probe
-
-    async def run():
-        async with fake_device(driver=driver) as device:
-            if kind == "dict":
-                vault = DictCredentials({"login": CANARY}, device=device)
-            elif kind == "env":
-                monkeypatch.setenv("TEST_VAULT_login", CANARY)
-                vault = EnvCredentials("TEST_VAULT_", device=device)
-            else:
-                path = tmp_path / "credentials.json"
-                path.write_text(json.dumps({"login": CANARY}))
-                path.chmod(0o600)
-                vault = FileCredentials(path, device=device)
-            await vault.type_secret("login")
-            await vault.close()
-
-    asyncio.run(run())
+    async with fake_device(driver=driver) as device:
+        await vault.type_secret(device, "login")
     assert received == [CANARY]
+    await vault.aclose()
 
 
 @pytest.mark.anyio
-async def test_secret_requires_focused_editable_input() -> None:
-    driver = FakeDriver()
-    driver.ui_tree["a11y_tree"][0]["isFocused"] = False
-    async with fake_device(driver=driver) as device:
-        vault = DictCredentials({"login": CANARY}, device=device)
-        with pytest.raises(ToolInvocationError, match="vault.type_secret") as caught:
-            await vault.type_secret("login")
-        assert caught.value.code == "NoFocusedInput"
-        assert not any(call[0] == "input_text" for call in driver.calls)
-
-
-@pytest.mark.anyio
-async def test_file_credentials_skip_empty_fields(tmp_path: Path) -> None:
-    path = tmp_path / "credentials.json"
-    path.write_text(
-        json.dumps({"app.test": {"login": {"email": "", "password": CANARY}}})
+async def test_lookup_fields_and_ambiguity():
+    vault = DictCredentials({"app": {"login": {"email": "mail", "password": CANARY}}})
+    assert (await vault.lookup("login")).reveal() == CANARY
+    assert (await vault.lookup("login", field="email")).reveal() == "mail"
+    with pytest.raises(ValueError):
+        await vault.lookup("login", field="missing")
+    duplicate = DictCredentials(
+        {"app": {"login": {"password": CANARY}}, "login": "other"}
     )
-    path.chmod(0o600)
-    driver = FakeDriver()
-    async with fake_device(driver=driver) as device:
-        vault = FileCredentials(path, device=device)
-        assert await vault.list_metadata() == [
-            {"package": "app.test", "name": "login", "fields": ["password"]}
-        ]
-        await vault.type_secret("login", package="app.test")
-        assert any(
-            call[0] == "input_text" and call[1] == (CANARY,) for call in driver.calls
-        )
+    with pytest.raises(ValueError):
+        await duplicate.lookup("login")
 
 
 @pytest.mark.anyio
-async def test_secret_action_hook_receives_masked_argument() -> None:
-    calls = []
+async def test_subclass_lookup_failure_is_redacted():
+    class CustomCredentials(DictCredentials):
+        async def lookup(self, credential_name, *, field=None, package_name=None):
+            raise RuntimeError(CANARY)
+
+    vault = CustomCredentials({})
     async with fake_device() as device:
-
-        async def before(device, call):
-            calls.append(call)
-
-        async with device.use_action_hooks(before=before):
-            await DictCredentials({"login": CANARY}, device=device).type_secret("login")
-    assert calls[-1].action.arguments["secret"] == "***"
-    assert CANARY not in repr(calls)
+        with pytest.raises(ValueError) as caught:
+            await vault.type_secret(device, "login")
+    assert CANARY not in str(caught.value)
+    assert CANARY not in repr(caught.value)
+    assert CANARY not in "".join(traceback.format_exception(caught.value))
 
 
-def test_provider_needs_no_private_hooks_for_an_empty_vault() -> None:
-    vault = CredentialProvider()
-    assert asyncio.run(vault.list_metadata()) == []
-    assert [tool.name for tool in compile_tools([vault])] == ["vault.list"]
+@pytest.mark.anyio
+async def test_file_writes_refresh_lookup(tmp_path: Path):
+    vault = FileCredentials(tmp_path / "secrets.yaml")
+    assert vault.credential_names == ()
+    assert vault.entries == ()
+    await vault.save(None, "login", {"password": CANARY})
+    assert vault.credential_names == ("login",)
+    assert vault.entries == (CredentialEntry("login", ("password",), None),)
+    assert (await vault.lookup("login")).reveal() == CANARY
+    await vault.update(None, "login", "password", "changed")
+    assert (await vault.lookup("login")).reveal() == "changed"
+    await vault.delete(None, "login")
+    assert vault.credential_names == ()
+    assert vault.entries == ()
+    with pytest.raises(ValueError):
+        await vault.lookup("login")
 
 
-def test_vault_exposes_read_only_device_binding() -> None:
-    device = fake_device()
-    vault = DictCredentials({}, device=device)
-    assert vault.device is device
-    assert DictCredentials({}).device is None
-    with pytest.raises(AttributeError):
-        vault.device = None  # type: ignore[misc]
+def test_credential_names_preserve_duplicate_entries():
+    vault = DictCredentials({"app": {"login": {"password": CANARY}}, "login": "other"})
+    assert vault.credential_names == ("login", "login")
+    assert CANARY not in repr(vault.credential_names)
+    assert vault.entries == (
+        CredentialEntry("login", ("password",), None, package_name="app"),
+        CredentialEntry("login", ("password",), None),
+    )
 
 
-def test_type_secret_requires_explicit_device() -> None:
-    vault = DictCredentials({"github": "private-canary"})
-    with pytest.raises(ToolInvocationError, match="vault.type_secret") as caught:
-        asyncio.run(vault.type_secret("github"))
-    assert "private-canary" not in str(caught.value)
-    assert "private-canary" not in repr(caught.value)
-    assert asyncio.run(vault.list_metadata()) == [
-        {"package": None, "name": "github", "fields": ["password"]}
-    ]
+def test_entries_only_contain_populated_field_names():
+    vault = DictCredentials({"app": {"login": {"email": "", "password": CANARY}}})
+    assert vault.entries == (CredentialEntry("login", ("password",), None, "app"),)
 
 
-def test_compile_secret_atomics_without_exposing_values() -> None:
-    vault = DictCredentials({"gmail": "private-canary", "github": "another-canary"})
-    tools = compile_tools([vault])
-    assert [tool.name for tool in tools] == [
-        "vault.list",
-        "vault.type_secret_github",
-        "vault.type_secret_gmail",
-    ]
-    for tool in tools[1:]:
-        assert tool.input_schema["properties"] == {}
-        assert tool.name.removeprefix("vault.type_secret_") in tool.description
-        assert "canary" not in json.dumps([tool.input_schema, tool.output_schema])
-
-
-def test_duplicate_credential_names_get_distinct_package_aliases_and_replay() -> None:
-    first_canary = "first-package-secret-canary"
-    second_canary = "second-package-secret-canary"
+@pytest.mark.anyio
+async def test_lookup_and_typing_select_package():
+    vault = DictCredentials({"app": {"login": {"password": CANARY}}, "login": "other"})
+    assert (await vault.lookup("login", package_name="app")).reveal() == CANARY
+    assert (await vault.lookup("login", package_name=None)).reveal() == "other"
+    for package in (ANY_PACKAGE,):
+        with pytest.raises(ValueError):
+            await vault.lookup("login", package_name=package)
+    with pytest.raises(ValueError):
+        await vault.lookup("login")
+    with pytest.raises(ValueError) as caught:
+        await vault.lookup("login", package_name="missing")
+    assert CANARY not in str(caught.value)
     driver = FakeDriver()
-    written_packages = []
+    received = []
 
-    async def input_probe(
-        text: str, *, clear: bool = False, humanize: bool = False
-    ) -> bool:
-        written_packages.append(
-            "a.b" if text == first_canary else "a_b" if text == second_canary else None
-        )
+    async def input_probe(text: str, **kwargs: object) -> bool:
+        received.append(text)
         return True
 
     driver.input_text = input_probe
-    entries = {
-        "a_b": {"login": {"password": second_canary}},
-        "a.b": {"login": {"password": first_canary}},
-        # This legal credential name would collide under naïve concatenation.
-        "a_b_login": CANARY,
-    }
-
-    async def run() -> None:
-        async with fake_device(driver=driver) as device:
-            vault = DictCredentials(entries, device=device)
-            first_name = "vault.type_secret__encoded_p612e62_n6c6f67696e"
-            second_name = "vault.type_secret__encoded_p615f62_n6c6f67696e"
-            tools = {tool.name: tool for tool in compile_tools([vault])}
-            assert set(tools) == {
-                "vault.list",
-                "vault.type_secret_a_b_login",
-                first_name,
-                second_name,
-            }
-            player = MacroPlayer(device, extensions=[vault])
-            for alias, package in ((first_name, "a.b"), (second_name, "a_b")):
-                tool = tools[alias]
-                assert tool.input_schema["properties"] == {}
-                visible = repr(
-                    (
-                        tool.name,
-                        tool.description,
-                        tool.input_schema,
-                        tool.output_schema,
-                        tool,
-                    )
-                )
-                if any(
-                    value in visible for value in (first_canary, second_canary, CANARY)
-                ):
-                    pytest.fail(
-                        "A credential value was exposed in its descriptor",
-                        pytrace=False,
-                    )
-                await tool.invoke({})
-                await player.play_step(
-                    MacroStep(
-                        schema_version=3,
-                        i=1,
-                        action="extension_call",
-                        args={
-                            "name": tool.canonical_name,
-                            "arguments": {"name": "login", "package": package},
-                        },
-                    )
-                )
-
-    asyncio.run(run())
-    assert written_packages == ["a.b", "a.b", "a_b", "a_b"]
-
-
-def test_flat_credential_is_reachable_when_a_package_reuses_its_name() -> None:
-    driver = FakeDriver()
-    typed = []
-
-    async def input_probe(
-        text: str, *, clear: bool = False, humanize: bool = False
-    ) -> bool:
-        typed.append(text == CANARY)
-        return True
-
-    driver.input_text = input_probe
-
-    async def run() -> None:
-        async with fake_device(driver=driver) as device:
-            vault = DictCredentials(
-                {"login": CANARY, "app": {"login": {"password": "scoped-canary"}}},
-                device=device,
-            )
-            tools = compile_tools([vault])
-            assert [tool.name for tool in tools] == [
-                "vault.list",
-                "vault.type_secret__encoded_u_n6c6f67696e",
-                "vault.type_secret__encoded_p617070_n6c6f67696e",
-            ]
-            for tool in tools[1:]:
-                await tool.invoke({})
-
-    asyncio.run(run())
-    assert typed == [True, False]
-
-
-def test_lookup_failure_discards_unsafe_exception(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def fail(package: str | None) -> None:
-        raise RuntimeError(CANARY)
-
-    async def run() -> None:
-        async with fake_device() as device:
-            vault = DictCredentials({"github": CANARY}, device=device)
-            monkeypatch.setattr(vault, "_list_credentials", fail)
-            with pytest.raises(ToolInvocationError) as caught:
-                await vault.type_secret("github")
-            assert CANARY not in str(caught.value)
-            assert CANARY not in repr(caught.value)
-            assert caught.value.__context__ is None
-
-    asyncio.run(run())
+    async with fake_device(driver=driver) as device:
+        await vault.type_secret(device, "login", package_name="app")
+        await vault.type_secret(device, "login", package_name=None)
+        with pytest.raises(ValueError) as caught:
+            await vault.type_secret(device, "login", package_name="missing")
+    assert received == [CANARY, "other"]
+    assert CANARY not in str(caught.value)

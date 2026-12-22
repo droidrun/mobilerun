@@ -4,8 +4,9 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from mobilerun_core import AsyncDevice, AsyncMobilerun, ConnectProxyRef
+from mobilerun_core import AsyncDevice, AsyncMobilerun
 from mobilerun_core.config import DEFAULT_CLOUD_READY_TIMEOUT_S
+from mobilerun_core.resources.proxy import Proxy
 
 _VERIFY_TIMEOUT_S = 30.0
 
@@ -16,26 +17,27 @@ async def open_smoke_phone(
     *,
     device_id: str | None = None,
     name: str | None = None,
-    proxy: ConnectProxyRef | None = None,
+    proxy: Proxy | None = None,
     ready_timeout: float = DEFAULT_CLOUD_READY_TIMEOUT_S,
 ) -> AsyncIterator[AsyncDevice]:
     """Borrow by ID, or create a minute phone and verify its lease cleanup."""
     if device_id is not None:
         if name is not None or proxy is not None:
             raise ValueError("A borrowed smoke phone takes only a device ID")
-        async with await run.connect(device_id, backend="cloud") as borrowed:
+        async with await run.devices.connect(device_id, backend="cloud") as borrowed:
             yield borrowed
         return
     if name is None or proxy is None:
         raise ValueError("A disposable smoke phone requires a name and Connect proxy")
 
-    # Core rolls back known IDs if create cannot return a lease. An ambiguous
+    # Core rolls back known IDs if create cannot return a device. An ambiguous
     # create must never lead to an inventory search or deletion by name.
-    device = await run.create_cloud(
+    device = await run.devices.create_cloud(
+        device_type="android_cloud_phone",
         name=name,
-        proxy=proxy,
-        plan="minute",
-        keep=False,
+        proxy={"connect": {"id": proxy.id}},
+        billing="minute",
+        keep=True,
         ready_timeout=ready_timeout,
     )
     owned_id = device.device_id
@@ -43,12 +45,15 @@ async def open_smoke_phone(
         try:
             yield device
         finally:
-            await device.aclose()
+            try:
+                await device.aclose()
+            finally:
+                await run.devices.get_cloud(owned_id).terminate()
             try:
                 async with asyncio.timeout(_VERIFY_TIMEOUT_S):
                     while any(
-                        item.device_id == owned_id and item.state != "terminated"
-                        for item in await run.list_cloud_devices()
+                        item.id == owned_id and item.state != "terminated"
+                        for item in await run.devices.list_cloud()
                     ):
                         await asyncio.sleep(1)
             except TimeoutError as exc:

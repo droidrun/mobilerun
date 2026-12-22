@@ -8,6 +8,7 @@ import pytest
 from click.testing import CliRunner
 from mobilerun_core import (
     AsyncMobilerun,
+    Devices,
     DiagnosticResult,
     PortalRelease,
     PortalUnavailable,
@@ -15,12 +16,27 @@ from mobilerun_core import (
 )
 
 from mobilerun.cli.app import cli
-from mobilerun.cli.base.prompts import SelectChoice
 from mobilerun.cli.devices.base import selection
-from mobilerun.cli.devices.utils import approval
 from mobilerun.cli.doctor import doctor
+from mobilerun.cli.utils import approval
 from mobilerun.clients.cloud.transport import client as cloud_transport
+from mobilerun.diagnostics.checks import device_result
+from mobilerun.models.cli import SelectChoice
 from tests.support.doctor import checks as checks
+
+
+@pytest.mark.parametrize(
+    ("name", "status", "facts", "message"),
+    [
+        ("State (tcp)", "fail", {"missing_keys": 1}, "invalid response"),
+        ("Screenshot (tcp)", "pass", {"bytes": "unknown"}, "ok"),
+    ],
+)
+def test_doctor_handles_unusable_diagnostic_facts(name, status, facts, message):
+    result = device_result(DiagnosticResult(name, status, facts=facts), None)
+
+    assert result.message == message
+
 
 doctor_module = importlib.import_module("mobilerun.cli.doctor")
 
@@ -70,8 +86,8 @@ def test_doctor_no_target_only_runs_adb_check_even_with_an_environment_serial(
 ) -> None:
     monkeypatch.setenv("ANDROID_SERIAL", "ignored-serial")
     monkeypatch.setattr(
-        AsyncMobilerun,
-        "list_devices",
+        Devices,
+        "list",
         AsyncMock(side_effect=AssertionError("discovery")),
     )
     result = CliRunner().invoke(cli, ["doctor"])
@@ -268,34 +284,11 @@ def test_doctor_fix_installs_and_rechecks(checks: SimpleNamespace, monkeypatch) 
         "Portal Installed", "fail", {"installed": False}
     )
 
-    gates = []
-
-    class ProbeClient(AsyncMobilerun):
-        def __init__(self, *, hitl_gate, **kwargs):
-            super().__init__(hitl_gate=hitl_gate, **kwargs)
-            gates.append(hitl_gate)
-
-    monkeypatch.setattr(selection, "AsyncMobilerun", ProbeClient)
-
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", ProbeClient)
+    monkeypatch.setattr(selection, "AsyncMobilerun", AsyncMobilerun)
+    monkeypatch.setattr(cloud_transport, "CoreMobilerun", AsyncMobilerun)
     monkeypatch.setattr(approval, "is_interactive", lambda: False)
 
     async def repair(serial: str, **options: object) -> SetupResult:
-        details = dict(
-            serial=serial,
-            **options,
-            apk_path=None,
-            latest=False,
-            uninstall=True,
-            package="com.mobilerun.portal",
-            will_install=True,
-            touches_accessibility=True,
-            portal_version="0.7.1",
-            selected_version="0.7.1",
-            source="github.com",
-        )
-        gate = gates[-1]
-        assert await gate("local.setup_portal", details)
         checks.normal["Portal Installed"] = DiagnosticResult(
             "Portal Installed", "pass", {"installed": True}
         )

@@ -1,7 +1,8 @@
 """Interactive navigation and required-parameter prompts for Click commands."""
 
+import asyncio
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from contextlib import redirect_stdout
 from difflib import get_close_matches
 from typing import Any
@@ -10,20 +11,17 @@ import click
 
 from mobilerun.cli.base.errors import render_error
 from mobilerun.cli.base.prompts import (
-    SelectChoice,
     multi_select_prompt,
     select_prompt,
     text_prompt,
 )
+from mobilerun.models.cli import ChoicesProvider, SelectChoice
 from mobilerun.utils.terminal import can_prompt
 
 
 def is_interactive() -> bool:
     """Return whether a prompt drawn on stdout can be answered."""
     return can_prompt(sys.stdout)
-
-
-ChoicesProvider = Callable[[click.Context], Sequence[SelectChoice]]
 
 
 class PromptingParameter(click.Parameter):
@@ -80,7 +78,8 @@ class PromptingParameter(click.Parameter):
                             selected = multi_select_prompt(label, choices)
                         value = tuple(selected) if selected else None
                     else:
-                        value = select_prompt(label, choices)
+                        with redirect_stdout(sys.stderr):
+                            value = select_prompt(label, choices)
                 elif self.nargs == -1 and self.prompt_once:
                     with redirect_stdout(sys.stderr):
                         item = text_prompt(label).strip()
@@ -89,7 +88,7 @@ class PromptingParameter(click.Parameter):
                         ctx.exit(0)
                     value = (item,)
                 elif self.nargs == -1:
-                    entries = []
+                    entries: list[str] = []
                     while True:
                         with redirect_stdout(sys.stderr):
                             item = text_prompt(label).strip()
@@ -101,7 +100,8 @@ class PromptingParameter(click.Parameter):
                         entries.append(item)
                     value = tuple(entries)
                 else:
-                    value = text_prompt(label).strip()
+                    with redirect_stdout(sys.stderr):
+                        value = text_prompt(label).strip()
                     if not value:
                         click.echo("Cancelled.", err=True)
                         ctx.exit(0)
@@ -122,10 +122,6 @@ class PromptingOption(PromptingParameter, click.Option):
 
 
 # Backwards compatibility for existing declarations.
-ChoiceArgument = PromptingArgument
-ChoiceOption = PromptingOption
-
-
 def prepare_command(command: click.Command) -> click.Command:
     """Adapt ordinary required parameters, including pre-registered commands."""
     params: list[click.Parameter] = []
@@ -212,7 +208,7 @@ class MenuGroup(click.Group):
                     break
                 except _MenuBack as back:
                     args = (["--debug"] if debug else []) + back.path
-        except (KeyboardInterrupt, click.Abort):
+        except (asyncio.CancelledError, KeyboardInterrupt, click.Abort):
             if not standalone_mode:
                 raise
             raise SystemExit(130) from None

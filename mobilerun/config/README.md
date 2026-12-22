@@ -12,7 +12,7 @@ Runtime settings, user configuration loading, migrations, and secrets access.
 | `file.py` | Generic typed YAML persistence and migration lifecycle |
 | `loader.py` | Shared `config.yaml` loading and migrations |
 | [migrations/](migrations/README.md) | Versioned configuration migrations |
-| `settings.py` | Runtime settings |
+| `settings.py` | Shared constants and environment-backed runtime settings |
 | `user_config.py` | Shared user configuration models |
 
 ## Quick example
@@ -113,7 +113,7 @@ up the original as `<file>.v<old_version>.bak` before replacing it. Override
 `MOBILERUN_CLOUD_NUMBER_READY_TIMEOUT_SECONDS` is the number-activation wait
 budget (600 seconds by default; must be positive). Number readiness is
 `numbers.retrieve(...).data.state == "active"`, not device readiness or SMS
-arrival. Debug logging on `mobilerun.core.phone_number.cloud` shows progress.
+arrival.
 
 All shared settings are read afresh by `get_settings()`. Field names equal their
 case-sensitive environment names.
@@ -126,21 +126,16 @@ they do not configure shared authenticated clients.
 
 | Section | Environment variables |
 | --- | --- |
-| Paths | `MOBILERUN_USER_CONFIG_DIR`, `MOBILERUN_CONFIG`, `MOBILERUN_CREDENTIALS_FILE`, `MOBILERUN_MACRO_DIRECTORY` (macro list; defaults to `<MOBILERUN_USER_CONFIG_DIR>/macros`), `MOBILERUN_LOG_LEVEL` |
+| Paths | `MOBILERUN_USER_CONFIG_DIR`, `MOBILERUN_CONFIG`, `MOBILERUN_CREDENTIALS_FILE`, `MOBILERUN_LOG_LEVEL` |
 | Telemetry | `DO_NOT_TRACK` (default `false`; set to `1` to disable [telemetry](../telemetry/README.md)). |
 | Telemetry destination | `MOBILERUN_POSTHOG_HOST` (default `https://eu.i.posthog.com`), `MOBILERUN_POSTHOG_PROJECT_API_KEY` (public project key). |
 | Telemetry timing | `MOBILERUN_TELEMETRY_EXIT_TIMEOUT` and `MOBILERUN_TELEMETRY_REQUEST_TIMEOUT` (default `2.0` seconds), `MOBILERUN_TELEMETRY_FLUSH_INTERVAL` (default `0.5` seconds). |
-| Run recording | `MOBILERUN_RUNS_DIR` (unset or empty: `<MOBILERUN_USER_CONFIG_DIR>/runs`, resolved by `get_settings().runs_dir`), `MOBILERUN_RUN_SETTLE_SECONDS` (default `0.25`, full capture only) |
-| Cloud | `MOBILERUN_CLOUD_PROXY_COUNTRY` (default `us`), `MOBILERUN_CLOUD_PROXY_SMART_IP`, `MOBILERUN_CLOUD_BASE_URL`, `MOBILERUN_CLOUD_API_TIMEOUT`, `MOBILERUN_CLOUD_NUMBER_READY_TIMEOUT_SECONDS`, `MOBILERUN_CLOUD_TASK_TIMEOUT_SECONDS`, `MOBILERUN_CLOUD_TASK_POLL_INTERVAL_SECONDS` |
+| Cloud | `MOBILERUN_CLOUD_PROXY_COUNTRY` (default `us`), `MOBILERUN_CLOUD_PROXY_SMART_IP`, `MOBILERUN_CLOUD_BASE_URL`, `MOBILERUN_CLOUD_API_TIMEOUT`, `MOBILERUN_CLOUD_NUMBER_READY_TIMEOUT_SECONDS` |
 | Cloud webhooks | `MOBILERUN_WEBHOOK_PAGE_SIZE` (default `100`, from `1` to `100`), `MOBILERUN_WEBHOOK_PING_TIMEOUT` (default `15` seconds, greater than `0` and at most `60`) |
 | Account login (OAuth device flow) | `MOBILERUN_AUTH_URL`, `MOBILERUN_DEVICE_AUTH_REQUEST_TIMEOUT`, `MOBILERUN_DEVICE_AUTH_MIN_POLL_INTERVAL`, `MOBILERUN_DEVICE_AUTH_SLOW_DOWN_BUMP` |
 | Screen presentation | `MOBILERUN_MODEL_SCREENSHOT_MAX_SIDE`, `MOBILERUN_SCREEN_CONCISE_MIN_ELEMENT_SIZE`, `MOBILERUN_SCREEN_DETAILED_MIN_VISIBILITY` |
 
-Choose `ActionRecording` for actions only or `ScreenRecording` for actions with
-UI state and screenshots, raw by default. Set `mask=True` and pass
-`extensions=[vault]` to replace password and held credential values in UI tree
-text, descriptions and hints with `***` and black out those regions in screenshots.
-See [masking limits](../core/credentials/README.md#limits).
+Screen views are raw by default. Set `mask=True` and pass `resources=[vault]` to mask password and held credential values. See [masking limits](../core/credentials/README.md#limits).
 
 `MOBILERUN_AGENTS` overrides the agent registry as a JSON object. Each agent has `skills` and `mcp` user/project path pairs and can supply an `mcp_format` override. Hints can use `{server_name}`. Set an unsupported integration to `null`. MCP-specific environment settings are documented in [mcp/](../mcp/README.md).
 

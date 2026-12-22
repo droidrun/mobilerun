@@ -10,14 +10,16 @@ import httpx
 import pytest
 from click.testing import CliRunner
 from mobilerun_core import (
+    AsyncMobilerun,
     DeviceDescriptor,
     DeviceDisconnectedError,
     UnsupportedOperation,
 )
+from mobilerun_core.errors import CloudCredentialsRequired
 
-from mobilerun.cli.devices import device
 from mobilerun.cli.devices.base import selection
-from mobilerun.cli.devices.utils.connection import discovery
+from mobilerun.cli.devices.group import device
+from mobilerun.cli.utils.connection import discovery
 from mobilerun.clients.cloud.transport import client as cloud_transport
 from mobilerun.clients.local.login_store import LoginStore
 from mobilerun.config.loader import ConfigLoader
@@ -36,15 +38,12 @@ def core(monkeypatch):
     cloud = AsyncMock(return_value=[])
     connect = AsyncMock(return_value=fake_device(driver=driver))
     inventory = AsyncMock(side_effect=AssertionError("unexpected picker inventory"))
-    options = []
 
     class Factory:
         def __init__(self, **kwargs):
-            options.append(kwargs)
             self.local = SimpleNamespace(list_android_devices=adb)
             self.connect = connect
-            self.list_devices = inventory
-            self.list_cloud_devices = cloud
+            self.devices = SimpleNamespace(list=inventory, list_cloud=cloud)
 
         async def __aenter__(self):
             return self
@@ -60,7 +59,6 @@ def core(monkeypatch):
         cloud=cloud,
         connect=connect,
         driver=driver,
-        options=options,
         inventory=inventory,
     )
 
@@ -71,7 +69,7 @@ def test_discovery_local_and_cloud(monkeypatch, core):
     ]
     monkeypatch.setenv("MOBILERUN_API_KEY", "fake-key")
     devices = asyncio.run(discovery.discover_devices())
-    assert [(d.device_id, d.backend, d.ready) for d in devices] == [
+    assert [(d.id, d.backend, d.ready) for d in devices] == [
         ("usb", "local-android-adb", True),
         ("cloud-1", "cloud", False),
     ]
@@ -91,15 +89,16 @@ def test_discovery_local_and_cloud(monkeypatch, core):
     ]
 
 
-def test_missing_key_skips_cloud(core):
+def test_missing_key_skips_cloud(core, capsys):
+    core.cloud.side_effect = CloudCredentialsRequired()
     assert asyncio.run(discovery.discover_devices(local=False)) == []
-    core.cloud.assert_not_awaited()
+    assert capsys.readouterr().err == ""
 
 
 def test_cloud_error_warns_and_returns_local(monkeypatch, capsys, core):
     core.cloud.side_effect = RuntimeError("private upstream detail")
     monkeypatch.setenv("MOBILERUN_API_KEY", "fake-key")
-    assert [d.device_id for d in asyncio.run(discovery.discover_devices())] == ["usb"]
+    assert [d.id for d in asyncio.run(discovery.discover_devices())] == ["usb"]
     output = capsys.readouterr().err
     assert (
         "offline or unavailable" in output and "private upstream detail" not in output
@@ -117,20 +116,23 @@ def test_cloud_discovery_debug_log_omits_http_query(monkeypatch, caplog, capsys,
     monkeypatch.setattr(logging.getLogger("mobilerun"), "propagate", True)
 
     with caplog.at_level(logging.DEBUG, logger=discovery.__name__):
-        assert [d.device_id for d in asyncio.run(discovery.discover_devices())] == [
-            "usb"
-        ]
+        assert [d.id for d in asyncio.run(discovery.discover_devices())] == ["usb"]
 
     assert "Cloud discovery fail" in caplog.text
     assert secret not in caplog.text
     assert secret not in capsys.readouterr().err
 
 
-def test_cloud_listing_uses_settings_base_url(monkeypatch, core):
+def test_core_session_uses_saved_login_and_settings_base_url(monkeypatch):
     monkeypatch.setenv("MOBILERUN_CLOUD_BASE_URL", "https://configured.example")
-    monkeypatch.setenv("MOBILERUN_API_KEY", "fake-key")
-    asyncio.run(discovery.discover_devices(local=False))
-    assert core.options[0]["base_url"] == "https://configured.example"
+    LoginStore.from_settings().save({"api_key": "fake-saved-key"})
+
+    async def check():
+        async with cloud_transport.core_session() as run:
+            assert run.client.api_key == "fake-saved-key"
+            assert str(run.client.base_url).rstrip("/") == "https://configured.example"
+
+    asyncio.run(check())
 
 
 def test_cloud_list_errors_are_fatal(monkeypatch, core):
@@ -144,15 +146,19 @@ def test_cloud_list_errors_are_fatal(monkeypatch, core):
 
 @pytest.mark.parametrize("args", [[], ["--json"], ["--cloud"]])
 def test_bad_login_does_not_hide_local_state(core, tmp_path, monkeypatch, args):
-    path = tmp_path / "bad.json"
+    monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path))
+    path = LoginStore.from_settings().path
+    path.parent.mkdir()
     path.write_text("{")
-    credential_reads = []
+    sdk = AsyncMock(side_effect=AssertionError("invalid login must not open the SDK"))
+    monkeypatch.setattr("mobilerun_sdk.AsyncMobilerun", sdk)
 
-    def store():
-        credential_reads.append(core.adb.await_count)
-        return LoginStore(path)
+    async def resolve_login():
+        async with AsyncMobilerun() as run:
+            _ = run.client
+        pytest.fail("invalid login did not stop cloud discovery")
 
-    monkeypatch.setattr(LoginStore, "from_settings", store)
+    core.cloud.side_effect = resolve_login
     result = CliRunner().invoke(device, ["list", *args])
     assert "credentials" in result.stderr.lower()
     if "--cloud" in args:
@@ -162,7 +168,8 @@ def test_bad_login_does_not_hide_local_state(core, tmp_path, monkeypatch, args):
         assert json.loads(result.stdout)[0]["state"] == "device"
     else:
         assert result.exit_code == 0 and "usb" in result.stdout
-    assert credential_reads == ([0] if "--cloud" in args else [1])
+    assert core.adb.await_count == (0 if "--cloud" in args else 1)
+    sdk.assert_not_called()
 
 
 def test_list_marks_saved_default(core):
