@@ -127,7 +127,7 @@ async def test_local_tasks_run_loaded_operator_with_only_selected_grants(entry):
     entry[1].return_value = InventoryOperator
     async with FakeDevice.build() as phone:
         operator = load_operator("inventory")(extensions=[phone.tap])
-        tasks = Tasks(device=phone, operator=operator)
+        tasks = Tasks(device=phone, agent=operator)
         started = await tasks.run(
             device_id=phone.id,
             task="count",

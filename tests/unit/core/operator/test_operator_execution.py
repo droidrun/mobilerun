@@ -401,7 +401,7 @@ async def test_do_keeps_device_identity_and_core_hooks() -> None:
 async def test_operator_base_raises_without_implementation() -> None:
     async with fake_device() as phone:
         with pytest.raises(
-            OperatorNotAvailable, match="from mobilerun_agents import AgentOperator"
+            OperatorNotAvailable, match="from mobilerun_agents import MobilerunAgent"
         ):
             await Operator().do(phone, "hello")
 

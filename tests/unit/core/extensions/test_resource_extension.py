@@ -9,13 +9,16 @@ from mobilerun_core.domains import (
     Resource,
 )
 from mobilerun_core.testing import FakeCredential, FakeMailbox
+from mobilerun_sdk import AsyncConnectProxy
 
 from mobilerun.core.extensions import (
     Extension,
     ToolArgumentsError,
     ToolInvocationError,
+    is_selectable,
 )
 from mobilerun.core.operator import Operator
+from mobilerun.core.proxy import apply_proxy
 from mobilerun.errors.operators import ExtensionBindError
 from mobilerun.models.context import ContextItem
 from tests.support.devices import fake_device
@@ -35,6 +38,35 @@ def resources():
 
 def tools_of(extension):
     return {tool.name: tool for tool in extension.tools()}
+
+
+class Foreign:
+    def method(self):
+        pass
+
+
+@pytest.mark.parametrize(
+    ("make_item", "expected"),
+    [
+        pytest.param(fake_device, True, id="device"),
+        pytest.param(lambda: fake_device().tap, True, id="device-action"),
+        pytest.param(lambda: fake_device().observe, False, id="device-observation"),
+        pytest.param(FakeMailbox, True, id="mailbox"),
+        pytest.param(lambda: FakeMailbox().wait_for_otp, True, id="mailbox-method"),
+        pytest.param(Extension, True, id="extension"),
+        pytest.param(
+            lambda: apply_proxy(AsyncConnectProxy(None, "proxy")),
+            True,
+            id="apply-proxy",
+        ),
+        pytest.param(lambda: FakeMailbox, False, id="class"),
+        pytest.param(lambda: resources, False, id="function"),
+        pytest.param(lambda: Foreign().method, False, id="foreign-method"),
+        pytest.param(object, False, id="foreign-object"),
+    ],
+)
+def test_is_selectable(make_item, expected):
+    assert is_selectable(make_item()) is expected
 
 
 def test_two_mailboxes_and_three_credentials_give_exactly_three_tools():

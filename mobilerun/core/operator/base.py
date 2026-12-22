@@ -7,6 +7,7 @@ from inspect import isfunction
 from typing import ClassVar, Self, TypeVar
 
 from mobilerun_core import Device
+from mobilerun_core.domains import Task
 from pydantic import BaseModel
 
 from mobilerun.core.extensions import (
@@ -176,6 +177,25 @@ class Operator(ABC):  # noqa: B024 - the base implementation deliberately raises
             items.extend(await extension.context())
         return (*items, *self._context)
 
+    async def run(
+        self,
+        *,
+        device: Device,
+        task: str,
+        output_schema: type[BaseModel] | None = None,
+        max_steps: int | None = None,
+        execution_timeout: float | None = None,
+    ) -> Task:
+        """Start the task and return its handle. Call wait() on it for the result."""
+        from .tasks import Tasks
+
+        return await Tasks(device=device, agent=self).run(
+            task=task,
+            output_schema=output_schema,
+            max_steps=max_steps,
+            execution_timeout=execution_timeout,
+        )
+
     async def do(
         self,
         device: Device,
@@ -243,6 +263,6 @@ class Operator(ABC):  # noqa: B024 - the base implementation deliberately raises
         """Implementation hook for subclasses; callers should use ``do``."""
         raise OperatorNotAvailable(
             f"No operator implementation for {type(device).__name__}. Choose a concrete operator, "
-            "e.g. AgentOperator() from the mobilerun-agents add-on "
-            "(from mobilerun_agents import AgentOperator)."
+            "e.g. MobilerunAgent() from the mobilerun-agents add-on "
+            "(from mobilerun_agents import MobilerunAgent)."
         )

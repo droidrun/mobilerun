@@ -10,6 +10,7 @@ from typing import Any, Literal
 from mobilerun_core import ConnectProxyRef, Device
 from mobilerun_core.domains import (
     Credential,
+    Interface,
     Mailbox,
     NotCloudResolvable,
     PhoneNumber,
@@ -20,14 +21,16 @@ from mobilerun_core.domains import (
     type_credential,
 )
 
-from mobilerun.core.extensions import Extension, tool
-from mobilerun.core.extensions.helpers.resource_interface import InterfaceMethod
 from mobilerun.core.phone_number.messages import bind_number, wait_for_code
 from mobilerun.core.phone_number.messages import messages as sms_messages
 from mobilerun.core.proxy.grants import apply
 from mobilerun.errors.operators import ExtensionBindError
 from mobilerun.models.context import ContextItem
 from mobilerun.utils.codes import wait_for_otp
+
+from .base import Extension
+from .functions import tool
+from .helpers.resource_interface import InterfaceMethod
 
 
 async def messages(mailbox: Any) -> list[dict[str, Any]]:
@@ -116,6 +119,61 @@ def _operation(
     return tool(name=name, description=method.description)(call)
 
 
+def _resource_selection(
+    supplied: Any,
+) -> tuple[Any, Interface, bool, str | None, dict[str, Callable[..., Any]]]:
+    applying = isinstance(supplied, partial)
+    if applying:
+        if (
+            type(supplied) is not partial
+            or supplied.func is not apply
+            or len(supplied.args) != 1
+            or supplied.keywords
+        ):
+            raise TypeError("Only apply_proxy(proxy) may be supplied as a partial")
+        supplied = supplied.args[0]
+    bound = inspect.ismethod(supplied)
+    item = supplied.__self__ if bound else supplied
+    if isinstance(item, type) or inspect.isfunction(item):
+        raise TypeError(_INVALID_EXTENSION)
+    try:
+        interface = interface_of(item)
+    except TypeError:
+        raise TypeError(_INVALID_EXTENSION) from None
+    if applying and (bound or isinstance(item, partial) or interface.cls is not Proxy):
+        raise TypeError("Expected a Core account proxy")
+    selected = supplied.__name__ if bound else None
+    declared: dict[str, Callable[..., Any]] = {
+        fn.__name__: fn
+        for fn in interface.methods
+        if not applying
+        and fn.__name__ not in {"aclose", "close"}
+        and (selected is None or fn.__name__ == selected)
+    }
+    if selected is not None and (
+        not declared or getattr(item, selected, None) != supplied
+    ):
+        raise TypeError("Method is outside the domain interface")
+    return item, interface, applying, selected, declared
+
+
+def is_selectable(item: object) -> bool:
+    """Return whether an item is an extension or a selectable domain grant."""
+    try:
+        if isinstance(item, Extension):
+            return True
+        _, interface, _, selected, _ = _resource_selection(item)
+        if selected is not None and (
+            interface.kind == "device" or Device in interface.cls.__mro__
+        ):
+            from mobilerun.core.operator.bindings import NATIVE_NAMES
+
+            return selected in NATIVE_NAMES
+    except Exception:
+        return False
+    return True
+
+
 def _resource_tools(
     resources: Sequence[Any],
     device: Callable[[], Device],
@@ -129,41 +187,9 @@ def _resource_tools(
     cloud_native = True
     connect_proxy_ids: set[str] = set()
     for supplied in resources:
-        applying = isinstance(supplied, partial)
-        if applying:
-            if (
-                type(supplied) is not partial
-                or supplied.func is not apply
-                or len(supplied.args) != 1
-                or supplied.keywords
-            ):
-                raise TypeError("Only apply_proxy(proxy) may be supplied as a partial")
-            supplied = supplied.args[0]
-        bound = inspect.ismethod(supplied)
-        item = supplied.__self__ if bound else supplied
-        if isinstance(item, type) or inspect.isfunction(item):
-            raise TypeError(_INVALID_EXTENSION)
-        try:
-            interface = interface_of(item)
-        except TypeError:
-            raise TypeError(_INVALID_EXTENSION) from None
-        if applying and (
-            bound or isinstance(item, partial) or interface.cls is not Proxy
-        ):
-            raise TypeError("Expected a Core account proxy")
+        item, interface, applying, selected, declared = _resource_selection(supplied)
         kind = interface.kind
-        selected = supplied.__name__ if bound else None
-        declared = {
-            fn.__name__: fn
-            for fn in interface.methods
-            if not applying
-            and fn.__name__ not in {"aclose", "close"}
-            and (selected is None or fn.__name__ == selected)
-        }
-        if selected is not None and (
-            not declared or getattr(item, selected, None) != supplied
-        ):
-            raise TypeError("Method is outside the domain interface")
+        bound = selected is not None
         if kind == "device" or Device in interface.cls.__mro__:
             cloud_native = False
             select_device(item, selected)

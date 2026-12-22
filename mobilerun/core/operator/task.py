@@ -20,6 +20,7 @@ from mobilerun.errors import MobilerunError
 from .base import Operator
 
 logger = logging.getLogger(__name__)
+_running_tasks: set[asyncio.Task[TaskStatus]] = set()
 
 
 def _wait_failure(status: TaskStatus) -> WaitFailureError:
@@ -66,10 +67,12 @@ class LocalTask(Task):
             )
 
         def observe(run: asyncio.Task[TaskStatus]) -> None:
+            _running_tasks.discard(run)
             if not run.cancelled() and (error := run.exception()) is not None:
                 logger.debug("Local task %s failed: %s", self.id, type(error).__name__)
 
         self._run = asyncio.create_task(execute())
+        _running_tasks.add(self._run)
         self._run.add_done_callback(observe)
 
     @property
