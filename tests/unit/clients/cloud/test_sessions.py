@@ -198,6 +198,52 @@ def _mock_auth_http(monkeypatch, respond):
     )
 
 
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"expires_in": True},
+        {"expires_in": "90"},
+        {"expires_in": -1},
+        {"scope": ["device:read"]},
+        {},
+    ],
+)
+def test_poll_credential_ignores_invalid_metadata(monkeypatch, metadata):
+    calls = []
+
+    def respond(request):
+        calls.append(request.url.path)
+        return httpx.Response(
+            200,
+            json={
+                "access_token": "fixture-login",
+                "credential_type": "api_key",
+                **metadata,
+            },
+        )
+
+    _mock_auth_http(monkeypatch, respond)
+    monkeypatch.setattr(deviceauth.asyncio, "sleep", AsyncMock())
+    auth = DeviceAuthorization("https://auth.example/")
+    token = asyncio.run(auth.poll_credential("client", _device_code()))
+    assert calls == ["/device/token"]
+    assert token.is_api_key
+    assert token.access_token == SecretStr("fixture-login")
+    assert "fixture-login" not in repr(token)
+    assert token.scope is None
+    assert token.expires_in is None
+
+
+@pytest.mark.parametrize("field", ["scope", "expires_at"])
+def test_login_store_rejects_non_string_metadata(tmp_path, field):
+    from mobilerun.errors.credentials import CredentialFormatError
+
+    store = LoginStore(tmp_path / "login.json")
+    store.path.write_text(json.dumps({field: []}))
+    with pytest.raises(CredentialFormatError):
+        store.load()
+
+
 def test_device_session_uses_saved_token_as_http_bearer(monkeypatch, tmp_path):
     store = LoginStore(tmp_path / "login.json")
     store.save({"access_token": "fixture-session-token"})

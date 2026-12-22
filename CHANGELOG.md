@@ -4,6 +4,7 @@
 
 ### Added
 
+- `mobilerun account login` saves scoped API keys and `mobilerun account status` shows their permissions and expiry.
 - Extensions and operators expose `is_cloud` to identify eligibility for hosted Mobilerun scripts.
 
 ### Breaking / Removed

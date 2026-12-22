@@ -9,9 +9,11 @@ import stat
 import subprocess
 import sys
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from click.testing import CliRunner
 from pydantic import SecretStr
@@ -19,12 +21,16 @@ from pydantic import SecretStr
 import mobilerun.cli.credentials as group
 from mobilerun.cli.app import cli
 from mobilerun.clients.cloud.resources import api_keys
-from mobilerun.clients.cloud.transport.device_flow import DeviceAuthorization
+from mobilerun.clients.cloud.transport.device_flow import (
+    DeviceAuthorization,
+    DeviceToken,
+)
 from mobilerun.clients.local.login_store import LoginStore
 from mobilerun.core.credentials import file as credential_file
 from mobilerun.core.credentials.file import FileCredentials
 from mobilerun.errors import CloudAPIError, InvalidAPIKeyError
 from tests.support.devices import FakeDriver, fake_device
+from tests.unit.clients.cloud.test_sessions import _mock_auth_http
 
 
 def mock_vault_account(monkeypatch, store):
@@ -79,28 +85,124 @@ def test_account_help_and_commands():
     assert "llm" in agent.output and "run" in agent.output
 
 
-def test_login_flow(monkeypatch, tmp_path):
-    code = SimpleNamespace(
-        verification_uri="https://example.test",
-        user_code="ABCD",
-        verification_uri_complete="",
-        expires_in=60,
-    )
-    monkeypatch.setattr(
-        DeviceAuthorization, "request_code", AsyncMock(return_value=code)
-    )
-    monkeypatch.setattr(
-        DeviceAuthorization, "poll_token", AsyncMock(return_value="placeholder")
-    )
-    monkeypatch.setattr(LoginStore, "save", lambda *a: tmp_path / "auth.json")
-    monkeypatch.setattr(
-        DeviceAuthorization,
-        "fetch_session",
-        AsyncMock(return_value={"user": {"email": "tester@example.test"}}),
-    )
+def _device_login(monkeypatch, tmp_path, metadata, complete=""):
+    monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setenv("MOBILERUN_AUTH_URL", "https://auth.example.test")
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+    calls = []
+
+    def respond(request):
+        calls.append(request.url.path)
+        if request.url.path == "/device/code":
+            return httpx.Response(
+                200,
+                json={
+                    "device_code": "private-device-code",
+                    "verification_uri": "https://example.test",
+                    "verification_uri_complete": complete,
+                    "user_code": "ABCD",
+                    "expires_in": 60,
+                },
+            )
+        if request.url.path == "/device/token":
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": "fixture-login",
+                    "token_type": "Bearer",
+                    **metadata,
+                },
+            )
+        assert request.url.path == "/get-session"
+        return httpx.Response(200, json={"user": {"email": "tester@example.test"}})
+
+    _mock_auth_http(monkeypatch, respond)
     result = CliRunner().invoke(cli, ["account", "login"])
     assert result.exit_code == 0, result.output
+    assert "private-device-code" not in result.output
+    assert "fixture-login" not in result.output
+    return result, calls
+
+
+def test_login_flow(monkeypatch, tmp_path):
+    result, calls = _device_login(
+        monkeypatch, tmp_path, {"expires_in": 60, "scope": "openid"}
+    )
+    assert calls == ["/device/code", "/device/token", "/get-session"]
     assert "Logged in as tester@example.test." in result.output
+    assert json.loads(LoginStore.from_settings().path.read_text()) == {
+        "access_token": "fixture-login",
+        "auth_url": "https://auth.example.test",
+    }
+
+
+def test_scoped_login(monkeypatch, tmp_path):
+    result, calls = _device_login(
+        monkeypatch,
+        tmp_path,
+        {
+            "credential_type": "api_key",
+            "expires_in": 7776000,
+            "scope": "device:control device:read task:read",
+        },
+    )
+    assert calls == ["/device/code", "/device/token"]
+    path = LoginStore.from_settings().path
+    saved = json.loads(path.read_text())
+    assert saved["api_key"] == "fixture-login"
+    assert saved["auth_type"] == "api_key"
+    assert saved["auth_url"] == "https://auth.example.test"
+    assert saved["scope"] == "device:control device:read task:read"
+    assert "access_token" not in saved
+    assert datetime.fromisoformat(saved["expires_at"]) - datetime.fromisoformat(
+        saved["saved_at"]
+    ) == timedelta(seconds=7776000)
+    if os.name != "nt":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert "Logged in with a scoped API key." in result.output
+    assert "Credentials saved to" in result.output
+    assert f"Expires: {saved['expires_at']}" in result.output
+
+
+@pytest.mark.parametrize(
+    "scope,display",
+    [
+        ("device:control task:read device:read", "device: control, read\ntask: read"),
+        ("", "none"),
+    ],
+)
+def test_scoped_status(monkeypatch, tmp_path, scope, display):
+    from mobilerun.core.workspace import Workspace
+    from mobilerun.models import WorkspaceInfo
+
+    monkeypatch.setattr(
+        Workspace,
+        "info",
+        AsyncMock(
+            return_value=WorkspaceInfo(
+                owner_id="owner", user_id="user", auth_method="api_key"
+            )
+        ),
+    )
+    monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path))
+    monkeypatch.delenv("MOBILERUN_API_KEY", raising=False)
+    store = LoginStore.from_settings()
+    store.save(
+        {"api_key": "fixture-login", "scope": scope, "expires_at": "unknown date"}
+    )
+    runner = CliRunner()
+    result = runner.invoke(cli, ["account", "status"])
+    assert result.exit_code == 0
+    assert f"Permissions: {display}" in result.output
+    assert "Expires: unknown date" in result.output
+    payload = json.loads(runner.invoke(cli, ["account", "status", "--json"]).output)
+    assert payload["scope"] == scope
+    assert payload["expires_at"] == "unknown date"
+    monkeypatch.setenv("MOBILERUN_API_KEY", "fixture-env")
+    result = runner.invoke(cli, ["account", "status"])
+    assert "Permissions" not in result.output and "Expires" not in result.output
+    payload = json.loads(runner.invoke(cli, ["account", "status", "--json"]).output)
+    assert "scope" not in payload and "expires_at" not in payload
 
 
 @pytest.mark.parametrize(
@@ -169,7 +271,11 @@ def test_login_auth_url_option_and_environment(monkeypatch, tmp_path):
         AsyncMock(side_effect=lambda client: calls.append(client) or code),
     )
     monkeypatch.setattr(
-        DeviceAuthorization, "poll_token", AsyncMock(return_value="placeholder")
+        DeviceAuthorization,
+        "poll_credential",
+        AsyncMock(
+            return_value=DeviceToken(SecretStr("placeholder"), False, None, None)
+        ),
     )
     monkeypatch.setattr(LoginStore, "save", lambda *args: tmp_path / "auth.json")
     monkeypatch.setattr(
@@ -268,6 +374,7 @@ def test_api_key_status_logout_and_switching(monkeypatch, tmp_path):
     result = runner.invoke(cli, ["account", "status", "--json"])
     output = json.loads(result.output)
     assert output["source"] == "saved"
+    assert "scope" not in output and "expires_at" not in output
     assert output["api_key_hint"] == "…9876"
     assert key not in result.output
     monkeypatch.setenv("MOBILERUN_API_KEY", "env-key-1234")
@@ -344,7 +451,11 @@ def test_login_reports_optional_browser_and_session_failures(monkeypatch, tmp_pa
         DeviceAuthorization, "request_code", AsyncMock(return_value=code)
     )
     monkeypatch.setattr(
-        DeviceAuthorization, "poll_token", AsyncMock(return_value="placeholder")
+        DeviceAuthorization,
+        "poll_credential",
+        AsyncMock(
+            return_value=DeviceToken(SecretStr("placeholder"), False, None, None)
+        ),
     )
     monkeypatch.setattr(LoginStore, "save", lambda *args: tmp_path / "auth.json")
     monkeypatch.setattr(

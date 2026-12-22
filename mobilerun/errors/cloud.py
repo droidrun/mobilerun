@@ -23,7 +23,8 @@ class CloudPermissionDenied(CloudAPIError):
     """The caller lacks permission for the operation."""
 
     _hint: ClassVar[str] = (
-        "This API key isn't allowed to do this; check its permissions."
+        "This API key isn't allowed to do this. Run `mobilerun account login` "
+        "again and grant the permission, or check the key in MOBILERUN_API_KEY."
     )
 
 

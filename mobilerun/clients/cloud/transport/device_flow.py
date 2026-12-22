@@ -28,6 +28,16 @@ class CodeResponse:
     interval: int
 
 
+@dataclass(frozen=True)
+class DeviceToken:
+    """Redeemed credential and optional server-provided metadata."""
+
+    access_token: SecretStr
+    is_api_key: bool
+    expires_in: int | None
+    scope: str | None
+
+
 class DeviceAuthorization:
     """Bind an auth server and use a short-lived, unaffiliated HTTP client."""
 
@@ -113,6 +123,11 @@ class DeviceAuthorization:
         raise CloudAPIError(operation="Request device code", code="auth_failed")
 
     async def poll_token(self, client_id: str, code: CodeResponse) -> str:
+        """Return the raw token for callers that only need the credential."""
+        credential = await self.poll_credential(client_id, code)
+        return credential.access_token.get_secret_value()
+
+    async def poll_credential(self, client_id: str, code: CodeResponse) -> DeviceToken:
         """Poll for approval; raise on denial or expiration."""
         key = "DeviceAuthorization.poll_token"
         settings = get_settings()
@@ -140,12 +155,22 @@ class DeviceAuthorization:
                 elif exc.code != "authorization_pending":
                     raise
             else:
-                token = data.get("access_token") if data is not None else None
+                data = data or {}
+                token = data.get("access_token")
                 if not isinstance(token, str) or not token:
                     raise CloudAPIError(
                         operation="Exchange device code", code="missing_token"
                     )
-                return token
+                expires = data.get("expires_in")
+                scope = data.get("scope")
+                return DeviceToken(
+                    access_token=SecretStr(token),
+                    is_api_key=data.get("credential_type") == "api_key",
+                    expires_in=(
+                        expires if type(expires) is int and expires > 0 else None
+                    ),
+                    scope=scope if isinstance(scope, str) else None,
+                )
             if time.monotonic() > deadline:
                 raise DeviceAuthError("expired_token", "device code expired")
 
