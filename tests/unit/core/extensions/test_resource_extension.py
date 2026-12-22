@@ -8,7 +8,7 @@ from mobilerun_core import Device
 from mobilerun_core.domains import (
     Resource,
 )
-from mobilerun_core.testing import FakeCredential, FakeDevice, FakeMailbox
+from mobilerun_core.testing import FakeCredential, FakeDevice, FakeDevices, FakeMailbox
 from mobilerun_sdk import AsyncConnectProxy
 
 from mobilerun.core.extensions import (
@@ -63,6 +63,8 @@ class ClosableMailbox(FakeMailbox):
         pytest.param(lambda: FakeMailbox().wait_for_otp, True, id="mailbox-method"),
         pytest.param(lambda: ClosableMailbox().aclose, True, id="mailbox-close"),
         pytest.param(Extension, True, id="extension"),
+        pytest.param(lambda: Extension().context, True, id="extension-method"),
+        pytest.param(lambda: FakeDevices().get, True, id="collection-method"),
         pytest.param(
             lambda: apply_proxy(AsyncConnectProxy(None, "proxy")),
             True,
@@ -288,11 +290,23 @@ STANDARD_ACTIONS = [
         pytest.param(lambda phone: (), STANDARD_ACTIONS, id="empty-tuple"),
         pytest.param(lambda phone: [Extension()], STANDARD_ACTIONS, id="extension"),
         pytest.param(lambda phone: [phone.tap], ["tap"], id="device-action"),
-        pytest.param(lambda phone: [FakeMailbox()], [], id="mailbox"),
+        pytest.param(lambda phone: [FakeMailbox()], STANDARD_ACTIONS, id="mailbox"),
+        pytest.param(
+            lambda phone: [FakeCredential("com.example", "login", ["password"])],
+            STANDARD_ACTIONS,
+            id="credential",
+        ),
+        pytest.param(
+            lambda phone: [FakeMailbox(), phone.tap], ["tap"], id="mailbox-and-tap"
+        ),
     ],
 )
-async def test_native_defaults_follow_domain_selection(select, expected):
+async def test_native_defaults_follow_domain_selection(select, expected, monkeypatch):
     async with FakeDevice.build() as phone:
+        supports = phone.supports
+        monkeypatch.setattr(
+            phone, "supports", lambda name: name == "type_secret" or supports(name)
+        )
         operator = Operator(extensions=select(phone))
         operator.preflight(phone)
         assert [action.name for action in _actions(operator, phone)] == expected
@@ -491,7 +505,9 @@ def test_a_hidden_parameter_without_a_default_is_refused():
 
 
 @pytest.mark.parametrize(
-    "invalid", [object(), lambda: None], ids=["object", "function"]
+    "invalid",
+    [object(), lambda: None, Extension().context, FakeDevices().get],
+    ids=["object", "function", "extension-method", "collection-method"],
 )
 def test_invalid_extension_explains_where_to_pass_functions(invalid):
     with pytest.raises(TypeError) as failure:
@@ -499,6 +515,7 @@ def test_invalid_extension_explains_where_to_pass_functions(invalid):
     assert str(failure.value) == (
         "extensions= takes devices, mailboxes and other domain objects, "
         "their methods, or Extension instances. Pass your own functions in tools=."
+        " Pass the extension itself, not one of its methods."
     )
 
 

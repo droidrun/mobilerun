@@ -15,9 +15,8 @@ borrow the original objects, including bound methods.
 After preflight, `bound_actions(device, native_names=..., wait_duration=...)`
 binds the supported union of explicit native names and device selections
 in native order. With `native_names=None`, the following rule applies.
-Your own functions and extensions add to the phone's standard actions.
-As soon as you pass the phone, one of its actions or another domain object,
-the agent gets exactly what you pass. See [resources](../extensions/README.md#resources).
+Everything you pass adds to the phone's standard actions. Name single
+phone actions, such as `phone.tap`, to limit the phone to these. See [resources](../extensions/README.md#resources).
 
 Use `blocked_sends()` for the canonical tool names that require host
 authorization. Resource sends stay blocked when device or task grants

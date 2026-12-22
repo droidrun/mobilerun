@@ -5,17 +5,32 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
-from mobilerun_core import StaleElement, UnsupportedOperation
+from mobilerun_core import DeviceInfo, StaleElement, UnsupportedOperation
 from mobilerun_core.domains import DictCredentials
+from mobilerun_core.testing import FakeDevice
 
 from mobilerun.core.operator.bindings import (
     InvalidOperation,
+    RunFacts,
     bind_actions,
     observation_callback,
 )
 from mobilerun.core.operator.recording import check_recorder, recording_session
 from mobilerun.core.runs import ActionRecording, ScreenRecording, recording_scope
 from tests.support.devices import FakeDriver, fake_device
+
+
+@pytest.mark.anyio
+async def test_run_facts_supports_device_reads_from_legacy_selectors(monkeypatch):
+    async with FakeDevice.build() as phone:
+        info = DeviceInfo(id="example", platform="ios", name="Test phone")
+        monkeypatch.setattr(phone, "info", lambda: info)
+        facts = RunFacts.from_device(phone)
+        monkeypatch.setattr(phone, "info", lambda: DeviceInfo(id="changed"))
+
+    assert facts.info() is info
+    assert facts.info().platform == "ios"
+    assert facts.state_provider.tree_supported is True
 
 
 def test_binding_never_adds_related_or_destructive_actions():

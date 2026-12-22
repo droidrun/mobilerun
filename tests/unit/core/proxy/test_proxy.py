@@ -135,7 +135,13 @@ def test_default_proxy_is_read_only_without_device_requirements():
     operator.preflight(phone)
     (tool,) = operator.tools()
     assert tool.canonical_name == "extensions.proxy_status"
-    assert not list(operator.bound_actions(phone, native_names=None, wait_duration=1))
+    assert [
+        a.name
+        for a in operator.bound_actions(phone, native_names=None, wait_duration=1)
+    ] == [
+        a.name
+        for a in Operator().bound_actions(phone, native_names=None, wait_duration=1)
+    ]
 
 
 @pytest.mark.anyio
@@ -159,7 +165,7 @@ async def test_apply_only_and_mixed_grants_do_not_share_ids(monkeypatch):
         monkeypatch.setattr(phone, "supports", lambda name: True)
         monkeypatch.setattr(phone, "set_proxy", AsyncMock())
     original.preflight(first)
-    assert not list(original.bound_actions(first, native_names=None, wait_duration=1))
+    assert list(original.bound_actions(first, native_names=None, wait_duration=1))
     cloned = copy(original)
     tools = {t.name: t for t in cloned.tools()}
     with pytest.raises(ToolInvocationError):

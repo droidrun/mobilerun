@@ -13,9 +13,8 @@ to `False` and are independent.
 ## Resources
 
 Pass the domain objects or bound methods the agent may use to the operator.
-Your own functions and extensions add to the phone's standard actions.
-As soon as you pass the phone, one of its actions or another domain object,
-the agent gets exactly what you pass.
+Everything you pass adds to the phone's standard actions. Name single
+phone actions, such as `phone.tap`, to limit the phone to these.
 Only async interface methods with JSON-scalar inputs required from the agent
 become tools. The operator supplies an injected device. Optional non-scalar
 parameters keep their defaults. A bound method grants only that operation.

@@ -367,9 +367,8 @@ tasks = Tasks(device=phone, agent=agent)
 task = await tasks.run(task="Open the newest order")
 ```
 
-Your own functions and extensions add to the phone's standard actions.
-As soon as you pass the phone, one of its actions or another domain object,
-the agent gets exactly what you pass. Include the whole phone in the list
+Everything you pass adds to the phone's standard actions. Name single
+phone actions, such as `phone.tap`, to limit the phone to these. Include the whole phone in the list
 to give it all the phone's actions. Pass your functions directly without a
 decorator. If you have an open mailbox, you can include it in the same list:
 

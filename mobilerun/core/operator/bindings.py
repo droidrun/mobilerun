@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Collection, Iterator
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
 from mobilerun_core import Device as Device
 from mobilerun_core import DeviceDisconnectedError as DeviceDisconnectedError
-from mobilerun_core import DriverDevice, StaleElement, UnsupportedOperation
+from mobilerun_core import DeviceInfo, DriverDevice, StaleElement, UnsupportedOperation
 from pydantic import BaseModel
 
 from mobilerun.core.screen import ScreenOptions, ScreenSnapshot
@@ -23,6 +23,17 @@ class RunFacts:
     tree_supported: bool = True
     buttons: tuple[str, ...] = ()
     device_id: str = ""
+    _info: DeviceInfo | None = field(
+        default=None, repr=False, compare=False, kw_only=True
+    )
+
+    # Selectors written for mobilerun-agents 0.1.0 read these attributes on the device.
+    def info(self) -> DeviceInfo:
+        return self._info or DeviceInfo(id=self.device_id, platform=self.platform)
+
+    @property
+    def state_provider(self) -> RunFacts:
+        return self
 
     @classmethod
     def from_device(cls, device: Device) -> RunFacts:
@@ -32,6 +43,7 @@ class RunFacts:
             device.state_provider.tree_supported,
             tuple(device.capabilities["buttons"]),
             info.id,
+            _info=info,
         )
 
 

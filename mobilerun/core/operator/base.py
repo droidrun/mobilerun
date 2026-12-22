@@ -108,7 +108,7 @@ class Operator(ABC):  # noqa: B024 - the base implementation deliberately raises
         if self._needs_device and self._bound_device() is not device:
             raise ExtensionBindError("Resources are bound to a different device")
         if native_names is None:
-            native_names = NATIVE_NAMES if not self._resources else ()
+            native_names = NATIVE_NAMES if not self._selected_actions else ()
         return bind_actions(
             device,
             self._selected_actions.union(native_names),

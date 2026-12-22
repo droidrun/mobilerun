@@ -36,7 +36,7 @@ from tests.demos.local_tasks_demo import ForegroundOperator
 
 async def main():
     async with FakeDevice.build() as phone:
-        tasks = Tasks(device=phone, agent=ForegroundOperator(extensions=[]))
+        tasks = Tasks(device=phone, agent=ForegroundOperator())
         first = await tasks.run(task="Which app is open?")
         print((await first.wait()).message)
 

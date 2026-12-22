@@ -181,7 +181,7 @@ def test_agent_run_device_option_reaches_runner(
     monkeypatch.setattr(module, "load_config", lambda path: AgentConfig())
     monkeypatch.setattr(module, "configure_cli_logging", lambda **kwargs: None)
     monkeypatch.setattr(module, "build_setup", AsyncMock(return_value=SetupSpec()))
-    monkeypatch.setattr(module.AgentOperator, "do", do)
+    monkeypatch.setattr(module.MobilerunAgent, "do", do)
     result = CliRunner().invoke(cli, ["agent", "run", "Open settings", flag, "serial"])
     assert result.exit_code == 0, (result.output, result.exception)
     (owner,) = core.owners

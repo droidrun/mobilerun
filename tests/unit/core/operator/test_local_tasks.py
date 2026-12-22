@@ -39,13 +39,11 @@ async def test_agent_run_returns_a_task_and_forwards_options():
     class Output(BaseModel):
         order: str
 
+    calls = []
+
     class Agent(Operator):
         async def _execute(self, device, instruction, *, output, max_steps, timeout):
-            assert device is phone
-            assert instruction == "Find the order"
-            assert output is Output
-            assert max_steps == 3
-            assert timeout == 30
+            calls.append((device, instruction, output, max_steps, timeout))
             return ExecutionResult(
                 device=device.id,
                 success=True,
@@ -62,6 +60,7 @@ async def test_agent_run_returns_a_task_and_forwards_options():
             execution_timeout=30,
         )
         status = await started.wait()
+        assert calls == [(phone, "Find the order", Output, 3, 30)]
         assert status.message == "Found"
         assert status.output == {"order": "A-17"}
 
