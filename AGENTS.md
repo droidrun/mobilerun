@@ -172,8 +172,7 @@ security checks (`bandit -r mobilerun`, `safety scan`) and external docs updates
   use vault references from `CloudCredentials`, not local credential values.
 - CLI commands should prompt for missing values when interactive, confirm paid
   or destructive actions, and support `--yes` and non-interactive operation.
-  Use the decorators in `mobilerun.cli.devices.base.device` so device commands
-  use core's approval gate. Do not approve unrelated operations.
+  Use the decorators in `mobilerun.cli.devices.base.device` for device commands.
   Proxy replacement requires `--force` or interactive confirmation.
 - No compatibility layer: use the current public API and CLI command paths; agent code comes from the `mobilerun-agents` add-on.
 

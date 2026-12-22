@@ -79,6 +79,10 @@ _EXTRA: dict[type, tuple[Callable[..., Any], ...]] = {
     Credential: (type_field,),
     PhoneNumber: (sms_messages, wait_for_code),
 }
+_INVALID_EXTENSION = (
+    "extensions= takes devices, mailboxes and other domain objects, "
+    "their methods, or Extension instances. Pass your own functions in tools=."
+)
 
 
 def _operation(
@@ -138,8 +142,11 @@ def _resource_tools(
         bound = inspect.ismethod(supplied)
         item = supplied.__self__ if bound else supplied
         if isinstance(item, type) or inspect.isfunction(item):
-            raise TypeError("Pass a domain object or a bound domain method")
-        interface = interface_of(item)
+            raise TypeError(_INVALID_EXTENSION)
+        try:
+            interface = interface_of(item)
+        except TypeError:
+            raise TypeError(_INVALID_EXTENSION) from None
         if applying and (
             bound or isinstance(item, partial) or interface.cls is not Proxy
         ):

@@ -89,7 +89,11 @@ must be finite and positive, even though local waits do not poll. A waiter
 timeout raises SDK `WaitTimeoutError`. Neither that timeout nor cancelling
 the waiter stops execution. Use `await started.stop()` to cancel and await cleanup. A failed
 or cancelled run raises SDK `WaitFailureError` with its status in
-`.response`. An execution deadline produces a failed status with
+`.response`. The error reads `Local task failed: <status.message>` for failures
+or `Local task was cancelled` for cancellation. On failure, `status.message`
+contains the operator's unsuccessful answer, the text of a Framework
+`MobilerunError`, or the class name of any other exception. An execution deadline
+sets the message to `Execution deadline expired` and produces a failed status with
 `failure_code="execution_timeout"`. Core's `wait_or_stop` returns terminal
 statuses and stops execution if the waiter times out or is cancelled.
 
