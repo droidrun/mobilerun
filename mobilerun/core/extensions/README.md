@@ -13,8 +13,8 @@ to `False` and are independent.
 ## Resources
 
 Pass the domain objects or bound methods the agent may use to the operator.
-Everything you pass adds to the phone's standard actions. Name single
-phone actions, such as `phone.tap`, to limit the phone to these.
+See [Local agent](../../../README.md#local-agent) for how the selection affects
+standard phone actions.
 Only async interface methods with JSON-scalar inputs required from the agent
 become tools. The operator supplies an injected device. Optional non-scalar
 parameters keep their defaults. A bound method grants only that operation.

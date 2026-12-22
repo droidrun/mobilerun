@@ -14,9 +14,8 @@ borrow the original objects, including bound methods.
 `tools()` returns extension tools followed by non-device resource tools.
 After preflight, `bound_actions(device, native_names=..., wait_duration=...)`
 binds the supported union of explicit native names and device selections
-in native order. With `native_names=None`, the following rule applies.
-Everything you pass adds to the phone's standard actions. Name single
-phone actions, such as `phone.tap`, to limit the phone to these. See [resources](../extensions/README.md#resources).
+in native order. With `native_names=None`, see [Local agent](../../../README.md#local-agent)
+for how the selection affects standard actions.
 
 Use `blocked_sends()` for the canonical tool names that require host
 authorization. Resource sends stay blocked when device or task grants
@@ -209,9 +208,8 @@ instance for each concurrent recorded run, or disable recording on all but one.
 Register a concrete `Operator` subclass under `mobilerun.operators`. Inherit
 the base constructor or accept `extensions=None` with no other required
 arguments, as in `TapOperator` above. Forward the value unchanged to
-`super().__init__(extensions=extensions)`. Local operators keep standard
-actions when the argument is omitted or empty. Forward it as received to
-preserve the distinction in `selection`.
+`super().__init__(extensions=extensions)` to preserve the distinction in
+`selection`.
 
 The loader imports only the selected entry and checks whether its signature
 binds with `extensions=None`. It never constructs the operator or checks how
