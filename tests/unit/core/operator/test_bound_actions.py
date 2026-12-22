@@ -8,7 +8,6 @@ import pytest
 from mobilerun_core import StaleElement, UnsupportedOperation
 from mobilerun_core.domains import DictCredentials
 
-from mobilerun.core.operator.approval import IndexedTapApproval
 from mobilerun.core.operator.bindings import (
     InvalidOperation,
     bind_actions,
@@ -31,23 +30,6 @@ def test_binding_never_adds_related_or_destructive_actions():
             assert [name for name, *_ in driver.calls] == ["tap"]
             screen = await observation_callback(phone)(screenshot=False)
             assert screen.screenshot is None
-
-    asyncio.run(run())
-
-
-def test_approval_expires_and_is_scoped_to_handle_and_verb():
-    async def run():
-        grant = IndexedTapApproval()
-        async with fake_device() as phone, fake_device() as other:
-            args = {"observation_device_id": phone.observation_device_id}
-            with grant.arm(phone):
-                assert await grant("device.tap_element", args)
-                assert not await grant("device.uninstall_app", args)
-                assert not await grant(
-                    "device.tap_element",
-                    {"observation_device_id": other.observation_device_id},
-                )
-            assert not await grant("device.tap_element", args)
 
     asyncio.run(run())
 
@@ -127,27 +109,6 @@ async def test_binding_errors_hide_driver_details():
             with pytest.raises(InvalidOperation) as error:
                 await tap.invoke({"x": 1, "y": 2}, None)
             assert str(error.value) == message
-
-
-@pytest.mark.anyio
-async def test_indexed_approval_is_exclusive_and_requires_support():
-    grant = IndexedTapApproval()
-    async with fake_device() as phone:
-        args = {"observation_device_id": phone.observation_device_id}
-        # Create the independent task before arming, outside the run's context.
-        other = asyncio.create_task(grant("device.tap_element", args))
-        with grant.arm(phone):
-            assert not await other
-            with pytest.raises(RuntimeError, match="already armed"), grant.arm(phone):
-                pass
-            assert await grant("device.tap_element", args)
-    async with fake_device(driver=FakeDriver(supported={"swipe"})) as phone:
-        assert not tuple(bind_actions(phone, ["tap_element"], wait_duration=0))
-        with grant.arm(phone):
-            assert not await grant(
-                "device.tap_element",
-                {"observation_device_id": phone.observation_device_id},
-            )
 
 
 @pytest.mark.anyio

@@ -17,7 +17,7 @@ from mobilerun.cli.base import render
 from mobilerun.cli.base.menu import is_interactive
 from mobilerun.cli.base.safety import SMS_BILLING, confirm_paid_action
 from mobilerun.cli.devices.base.selection import open_client
-from mobilerun.cli.devices.utils.approval import AsyncHitlGate, cli_hitl_gate
+from mobilerun.cli.devices.utils.approval import cli_approval
 from mobilerun.cli.devices.utils.connection.default import device_target
 from mobilerun.cli.devices.utils.connection.device import connect_device, pick_device
 from mobilerun.cli.devices.utils.targets import classify_target
@@ -252,7 +252,6 @@ def run_replay(
     tcp: bool | None = None,
     base_url: str | None = None,
     extensions: Sequence[object] | None = None,
-    hitl_gate: AsyncHitlGate | None = None,
     **operator_options: object,
 ) -> None:
     """Replay pinned rows after getting consent for any selected paid SMS sends."""
@@ -287,18 +286,6 @@ def run_replay(
         )
 
     async def execute() -> ExecutionResult[Any]:
-        approve_setup = cli_hitl_gate(yes=yes)
-        setup_serial: str | None = None
-
-        async def gate(action: str, args: dict[str, Any]) -> bool:
-            if setup_serial is not None:
-                return (
-                    action == "local.ensure_portal_ready"
-                    and args.get("serial") == setup_serial
-                    and await approve_setup(action, args)
-                )
-            return hitl_gate is not None and await hitl_gate(action, args)
-
         async with open_client(base_url=base_url) as run, AsyncExitStack() as stack:
             if identifier:
                 selected_id, backend = identifier, None
@@ -315,20 +302,16 @@ def run_replay(
                 and settings.auto_setup
                 and settings.portal_mode != "disabled"
             ):
-                setup_serial = selected_id
-                try:
-                    await LocalSetup(hitl_gate=gate).ensure_portal_ready(
-                        selected_id, client_version=__version__
-                    )
-                finally:
-                    setup_serial = None
+                await cli_approval(yes=yes)("local.ensure_portal_ready", {})
+                await LocalSetup().ensure_portal_ready(
+                    selected_id, client_version=__version__
+                )
             device = await connect_device(
                 run,
                 selected_id,
                 "android" if android_adb else kind,
                 settings,
                 backend,
-                gate,
             )
             stack.push_async_callback(device.aclose)
             credentials = None

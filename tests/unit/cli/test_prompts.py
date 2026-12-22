@@ -46,7 +46,7 @@ def test_uninstall_interactive_app_picker(monkeypatch):
     driver = FakeDriver(apps=[{"package": "com.example", "label": "Example"}])
 
     async def get(collection, *args, **kwargs):
-        return fake_device(driver=driver, hitl_gate=collection._hitl_gate)
+        return fake_device(driver=driver)
 
     monkeypatch.setattr("mobilerun_core.LocalDevices.get", get)
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
@@ -259,17 +259,10 @@ def test_menu_set_default_prompts_address(monkeypatch: pytest.MonkeyPatch) -> No
         order.append(message)
         return "127.0.0.1:5555"
 
-    connect = AsyncMock()
-
-    def setup(*, hitl_gate):
-        async def connect_address(serial):
-            await hitl_gate("local.connect_android", {"serial": serial})
-            return SetupResult(True, serial, "connect_android")
-
-        connect.side_effect = connect_address
-        return SimpleNamespace(connect_android=connect)
-
-    monkeypatch.setattr("mobilerun.cli.devices.base.device.LocalSetup", setup)
+    connect = AsyncMock(
+        side_effect=lambda serial: SetupResult(True, serial, "connect_android")
+    )
+    monkeypatch.setattr("mobilerun_core.LocalSetup.connect_android", connect)
     monkeypatch.setattr(approval, "is_interactive", lambda: True)
     monkeypatch.setattr(
         approval,
@@ -520,13 +513,11 @@ def test_proxy_replacement_requires_opt_in(monkeypatch, tty):
     phone_id = "818c5ba1-e22a-4cc8-8408-aeef33d443cf"
 
     async def get(collection, *args, **kwargs):
-        hitl_gate = collection._hitl_gate
         phone = fake_device()
 
         async def set_proxy(value, *, replace=False):
             if not replace:
                 raise ProxyAlreadyConfigured("occupied")
-            await hitl_gate("device.set_proxy", {})
             writes.append(value)
 
         monkeypatch.setattr(phone, "set_proxy", AsyncMock(side_effect=set_proxy))
@@ -541,16 +532,16 @@ def test_proxy_replacement_requires_opt_in(monkeypatch, tty):
         return phone
 
     prompt = AsyncMock(side_effect=lambda message, *, default: default)
-    core_prompt = AsyncMock(return_value=False)
+    approval_prompt = AsyncMock(return_value=True)
     monkeypatch.setattr(proxy.menu, "is_interactive", lambda: tty)
     monkeypatch.setattr(approval, "is_interactive", lambda: tty)
     monkeypatch.setattr("mobilerun_core.domains.CloudDevices.get", get)
     monkeypatch.setattr(
         cloud_transport.LoginStore, "resolve_api_key", lambda self: "test"
     )
-    monkeypatch.setattr(approval, "confirm_prompt_async", core_prompt)
+    monkeypatch.setattr(approval, "confirm_prompt_async", approval_prompt)
     monkeypatch.setattr(proxy, "confirm_prompt_async", prompt)
-    result = CliRunner().invoke(proxy.proxy, ["bind", "new", phone_id])
+    result = CliRunner().invoke(proxy.proxy, ["bind", "new", phone_id, "--yes"])
     assert len(closed) == 1
     assert closed[0].set_proxy.await_args_list[0].args == (ConnectProxyRef("new"),)
     assert closed[0].set_proxy.await_args_list[0].kwargs == {"replace": False}
@@ -558,7 +549,7 @@ def test_proxy_replacement_requires_opt_in(monkeypatch, tty):
     closed[0].proxy_status.assert_not_awaited()
     assert writes == []
     assert prompt.await_count == int(tty)
-    core_prompt.assert_not_awaited()
+    approval_prompt.assert_not_awaited()
     assert result.exit_code == (0 if tty else 1), result.output
     assert ("Cancelled." if tty else "--force") in result.output
 

@@ -19,7 +19,9 @@ from mobilerun.cli.devices.utils import approval
 from mobilerun.cli.devices.utils.connection import discovery
 from mobilerun.config.user_config import MobileConfig
 from mobilerun.core.extensions import Extension
+from mobilerun.core.runs import ActionRecording
 from mobilerun.macro import MacroOperator
+from mobilerun.macro.builder import build_macro
 from mobilerun.macro.cli import macro
 from mobilerun.macro.utils import configure_macro_logging
 from mobilerun.models.results import ExecutionResult
@@ -29,44 +31,64 @@ from tests.support.macro import write_macro
 replay_module = importlib.import_module("mobilerun.macro.cli.replay")
 
 
-def test_replay_requests_portal_setup_before_connecting(monkeypatch, tmp_path):
+@pytest.mark.parametrize("mode", ["no-terminal", "refused", "confirmed", "yes"])
+def test_replay_requests_portal_setup_before_connecting(monkeypatch, tmp_path, mode):
+    monkeypatch.setenv("MOBILERUN_MACRO_DIRECTORY", str(tmp_path / "macros"))
+
+    async def record_element_tap():
+        async with fake_device() as phone:
+            state = await phone.observe()
+            async with ActionRecording(phone, runs_dir=tmp_path) as recording:
+                await phone.tap_element(state.elements[0])
+        return build_macro(recording.run_dir / "steps.jsonl", "element-tap")
+
+    path = asyncio.run(record_element_tap())
     events = []
+    driver = FakeDriver()
 
-    class Core:
-        def __init__(self, *, hitl_gate, **kwargs):
+    async def setup(serial, *, client_version):
+        events.append(("setup", serial))
 
-            self.gate = hitl_gate
+    async def connect(serial, **kwargs):
+        events.append(("connect", serial))
+        return fake_device(driver=driver)
 
-        async def ensure_portal_ready(self, serial, *, client_version):
-            await self.gate(
-                "local.ensure_portal_ready",
-                dict(
-                    serial=serial,
-                    client_version=client_version,
-                    package="com.mobilerun.portal",
-                    touches_accessibility=True,
-                ),
-            )
-            events.append(("setup", serial))
+    async def confirm(message, *, default):
+        assert events == []
+        return mode == "confirmed"
 
-        async def get(self, serial, **kwargs):
-            events.append(("connect", serial))
-            return fake_device()
-
+    monkeypatch.setattr(LocalSetup, "ensure_portal_ready", AsyncMock(side_effect=setup))
+    monkeypatch.setattr(LocalDevices, "get", AsyncMock(side_effect=connect))
     monkeypatch.setattr(
-        "mobilerun.cli.devices.utils.connection.device.LocalDevices", Core
+        approval, "is_interactive", lambda: mode in {"refused", "confirmed"}
     )
+    prompt = AsyncMock(side_effect=confirm)
+    monkeypatch.setattr(approval, "confirm_prompt_async", prompt)
 
-    monkeypatch.setattr(replay_module, "LocalSetup", Core)
-    monkeypatch.setattr(approval, "is_interactive", lambda: False)
-    args = ["replay", str(write_macro(tmp_path)), "serial"]
+    args = ["replay", str(path), "serial"]
+    if mode == "yes":
+        args.append("--yes")
     result = CliRunner().invoke(macro, args)
-    assert result.exit_code == 1
-    assert "pass --yes" in result.output
-    assert events == []
-    result = CliRunner().invoke(macro, [*args, "--yes"])
-    assert result.exit_code == 0, result.output
-    assert events == [("setup", "serial"), ("connect", "serial")]
+    if mode in {"refused", "confirmed"}:
+        prompt.assert_awaited_once_with(
+            "Approve local ensure portal ready?", default=False
+        )
+    else:
+        prompt.assert_not_awaited()
+    if mode in {"refused", "no-terminal"}:
+        reason = (
+            "not approved"
+            if mode == "refused"
+            else ("local ensure portal ready requires interactive approval; pass --yes")
+        )
+        assert result.exit_code == 1, (result.output, result.exception)
+        assert result.stderr == f"Error: {reason}\n"
+        assert events == []
+        assert driver.calls == []
+    else:
+        assert result.exit_code == 0, (result.output, result.exception)
+        assert events == [("setup", "serial"), ("connect", "serial")]
+        assert driver.calls == [("tap", (20, 30), {})]
 
 
 def test_macro_group_exposes_list_and_replay():
@@ -101,7 +123,9 @@ def fake_device_factory(monkeypatch):
         return fake_device(driver=driver)
 
     monkeypatch.setattr(LocalDevices, "get", create)
-    monkeypatch.setattr(LocalSetup, "ensure_portal_ready", AsyncMock())
+    config = MobileConfig()
+    config.device.auto_setup = False
+    monkeypatch.setattr(replay_module.ConfigLoader, "load", lambda *args: config)
     return driver, targets
 
 
@@ -357,6 +381,7 @@ def test_cli_replays_legacy_reference_with_core_credentials(
 ):
     driver, targets = fake_device_factory(monkeypatch)
     config = MobileConfig()
+    config.device.auto_setup = False
     if source == "file":
         path = tmp_path / "credentials.yaml"
         path.write_text("login: synthetic-fixture\n")
@@ -388,6 +413,7 @@ def test_cli_replays_legacy_reference_with_core_credentials(
 def replay_with_configured_login(monkeypatch, tmp_path):
     fake_device_factory(monkeypatch)
     config = MobileConfig()
+    config.device.auto_setup = False
     config.credentials = {"login": "synthetic-fixture"}
     monkeypatch.setattr(replay_module.ConfigLoader, "load", lambda *args: config)
 

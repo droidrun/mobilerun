@@ -13,7 +13,6 @@ from mobilerun_core import (
     ActionHookError,
     ActionHooksAlreadyInstalledError,
     Device,
-    HitlDenied,
     Secret,
     Socks5Proxy,
     UnsupportedOperation,
@@ -37,7 +36,6 @@ from mobilerun.core.runs import recording as recording_module
 from mobilerun.errors.tools import ToolInvocationError
 from mobilerun.macro import build_macro
 from mobilerun.macro.builder import load_macro
-from mobilerun.macro.errors import MacroError
 from mobilerun.macro.models import MacroStep
 from mobilerun.macro.player import MacroPlayer
 from mobilerun.models import SmsMessage
@@ -390,41 +388,25 @@ async def test_action_rows_use_core_arguments_and_record_outcomes(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("approved", [True, False], ids=["succeeded", "denied"])
 async def test_only_successful_element_taps_are_replayable(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, approved: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("MOBILERUN_MACRO_DIRECTORY", str(tmp_path / "macros"))
     driver = FakeDriver()
     driver.ui_tree["a11y_tree"][0]["text"] = "password-element-canary"
-    async with fake_device(driver=driver, hitl_gate=lambda *_: approved) as phone:
+    async with fake_device(driver=driver) as phone:
         observation = await phone.observe()
         assert observation.elements is not None
         (element,) = observation.elements
         assert element.text == "password-element-canary"
         async with ActionRecording(phone, runs_dir=tmp_path) as rec:
-            if approved:
-                await phone.tap_element(element)
-            else:
-                with pytest.raises(HitlDenied):
-                    await phone.tap_element(element)
+            await phone.tap_element(element)
 
     (row,) = rows(rec.run_dir)
     steps_path = rec.run_dir / "steps.jsonl"
     taps = [call for call in driver.calls if call[0] == "tap"]
     assert row["schema_version"] == 3
     assert row["result"] is None
-    if not approved:
-        assert row["action"] == "tap_element"
-        assert "element" not in row["args"]
-        assert "password-element-canary" not in steps_path.read_text()
-        assert not row.get("unserializable_args")
-        assert row["ok"] is False and row["error"] == "HitlDenied"
-        assert taps == []
-        with pytest.raises(MacroError, match="No replayable steps"):
-            build_macro(steps_path, "element-tap")
-        return
-
     assert taps == [("tap", (20, 30), {})]
     assert row["action"] == "tap"
     assert row["args"] == {"x": 20, "y": 30}

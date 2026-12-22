@@ -207,10 +207,7 @@ async def test_masked_password_remains_a_native_action_target():
     driver = FakeDriver()
     driver.ui_tree["a11y_tree"][0].update(text="private", isPassword=True)
 
-    async def approve(action, args):
-        return action == "device.tap_element"
-
-    async with fake_device(driver=driver, hitl_gate=approve) as phone:
+    async with fake_device(driver=driver) as phone:
         snapshot = await ScreenProvider(phone, mask=True).observe()
         await phone.tap_element(snapshot.element(1))
     assert any(call[0] == "tap" for call in driver.calls)

@@ -193,7 +193,7 @@ mobilerun proxy bind PROXY_ID DEVICE_ID --force --yes
 ```
 
 `bind` selects the cloud phone first, then asks for a proxy if you left out its
-ID. Core asks for approval even for the first bind (`--yes` in automation).
+ID. The CLI asks for approval even for the first bind (`--yes` in automation).
 If the phone already has an active proxy, also confirm replacement
 interactively or pass `--force`.
 `--yes` alone never authorizes replacement. Closing the CLI's borrowed connection

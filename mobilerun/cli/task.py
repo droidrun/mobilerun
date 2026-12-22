@@ -17,7 +17,6 @@ from mobilerun.cli.base.menu import MenuGroup, PromptingArgument, is_interactive
 from mobilerun.cli.base.run import coro
 from mobilerun.cli.base.safety import confirm_action_async, confirm_paid_action
 from mobilerun.cli.devices.base.selection import open_client
-from mobilerun.cli.devices.utils.approval import cli_hitl_gate
 from mobilerun.cli.devices.utils.connection.device import pick_device
 from mobilerun.clients.cloud.resources.tasks import TASK_STATUSES, Tasks
 from mobilerun.clients.cloud.transport import client as connection
@@ -143,9 +142,7 @@ async def run(
             )
         assert session is not None
         try:
-            device = await Devices(
-                client=session, hitl_gate=cli_hitl_gate(yes=yes)
-            ).get(device_id)
+            device = await Devices(client=session).get(device_id)
         except ResourceNotFound:
             raise click.ClickException(f"Device not found: {device_id}") from None
         stack.push_async_callback(device.aclose)

@@ -129,15 +129,6 @@ def counter_apk(real_smoke_apk: Path) -> Path:
     return real_smoke_apk
 
 
-def _approve_app_changes(verb: str, args: Mapping[str, object]) -> bool:
-    if verb == "device.install_app":
-        source = args.get("source")
-        return isinstance(source, Path) or (
-            isinstance(source, AppIdentity) and source.app_id == COUNTER
-        )
-    return verb == "device.uninstall_app" and args.get("app_id") == COUNTER
-
-
 async def _has_counter(device: Device) -> bool:
     return any(app.identity.app_id == COUNTER for app in await device.list_apps())
 
@@ -163,7 +154,7 @@ async def _exercise_counter(device: Device, source: Path | AppIdentity) -> None:
 @pytest.mark.smoke_device
 def test_local_counter_install(local_ready, counter_apk):
     async def run() -> None:
-        core = LocalDevices(hitl_gate=_approve_app_changes)
+        core = LocalDevices()
         async with await core.get(SERIAL, backend="local-android-adb") as device:
             await _exercise_counter(device, counter_apk)
 
@@ -176,7 +167,7 @@ def test_cloud_counter_install_and_uninstall(cloud_ready, cloud_run):
     async def run() -> None:
         async with cloud_run() as core:
             async with await CloudDevices(
-                client=core, hitl_gate=_approve_app_changes
+                client=core,
             ).get(CLOUD_ID) as device:
                 await _exercise_counter(device, AppIdentity(COUNTER))
 

@@ -5,7 +5,6 @@ from mobilerun_core import BackendKind, Device, DeviceInfo, Devices, LocalDevice
 from mobilerun_core.domains.cloud import CloudClient
 
 from mobilerun.cli.base.prompts import SelectChoice, select_prompt_async
-from mobilerun.cli.devices.utils.approval import AsyncHitlGate
 from mobilerun.cli.devices.utils.connection.discovery import discover_devices
 from mobilerun.cli.devices.utils.labels import display_label
 from mobilerun.cli.devices.utils.targets import classify_target
@@ -68,7 +67,6 @@ async def connect_device(
     kind: str | None,
     config: DeviceConfig,
     discovered: BackendKind | None,
-    gate: AsyncHitlGate,
 ) -> Device:
     """Connect using the selected backend and applicable device config."""
     target_kind = classify_target(identifier)
@@ -80,12 +78,10 @@ async def connect_device(
     backend = discovered
     if kind == "remote":
         if config.device_id and config.device_id != "auto":
-            return await LocalDevices(hitl_gate=gate).get(
+            return await LocalDevices().get(
                 config.device_id, backend="visual-remote", url=identifier
             )
-        return await LocalDevices(hitl_gate=gate).get(
-            identifier, backend="visual-remote"
-        )
+        return await LocalDevices().get(identifier, backend="visual-remote")
     if kind == "ios":
         backend = "local-ios-http"
     elif kind == "android" and backend is None:
@@ -98,13 +94,13 @@ async def connect_device(
         platform = "ios" if backend == "local-ios-http" else "android"
         # The public ID of a discovered Portal endpoint omits dial credentials.
         # Discovery reads core's configured URL; let core read the same URL back.
-        return await LocalDevices(hitl_gate=gate).get(
+        return await LocalDevices().get(
             backend=backend,
             id=None if discovered else identifier,
             token=config.resolve_auth_token(platform),
         )
     if backend == "local-android-adb":
-        return await LocalDevices(hitl_gate=gate).get(
+        return await LocalDevices().get(
             identifier,
             backend=backend,
             portal_mode=config.portal_mode,
@@ -116,4 +112,4 @@ async def connect_device(
         )
     if run is None:
         raise CloudAuthRequired("No cloud API key found.")
-    return await Devices(client=run, hitl_gate=gate).get(identifier)
+    return await Devices(client=run).get(identifier)

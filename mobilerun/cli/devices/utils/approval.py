@@ -1,26 +1,26 @@
-"""Core mutation approval for interactive and automated CLI commands."""
+"""Confirmation for interactive and automated CLI commands."""
 
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from mobilerun_core import HitlDenied
+import click
 
 from mobilerun.cli.base.menu import is_interactive
 from mobilerun.cli.base.prompts import confirm_prompt_async
 
-AsyncHitlGate = Callable[[str, dict[str, Any]], Awaitable[bool]]
+Approve = Callable[[str, dict[str, Any]], Awaitable[None]]
 
 
-def cli_hitl_gate(*, yes: bool = False) -> AsyncHitlGate:
-    """Ask before core mutations without printing arbitrary request arguments."""
+def cli_approval(*, yes: bool = False) -> Approve:
+    """Ask before changing a device without printing arbitrary request arguments."""
 
-    async def approve(action: str, args: dict[str, Any]) -> bool:
+    async def approve(action: str, args: dict[str, Any]) -> None:
         if yes:
-            return True
+            return
         label = action.replace(".", " ").replace("_", " ")
         if not is_interactive():
-            raise HitlDenied(
-                action, f"{label} requires interactive approval; pass --yes"
+            raise click.ClickException(
+                f"{label} requires interactive approval; pass --yes"
             )
         may_be_charged = action == "device.create_cloud" or (
             action == "device.resume" and args.get("may_be_charged") is True
@@ -38,7 +38,6 @@ def cli_hitl_gate(*, yes: bool = False) -> AsyncHitlGate:
             default=bool(billing)
             and action in {"device.create_cloud", "device.resume"},
         ):
-            raise HitlDenied(action, "not approved")
-        return True
+            raise click.ClickException("not approved")
 
     return approve

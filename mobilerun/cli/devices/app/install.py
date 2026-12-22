@@ -5,6 +5,7 @@ from mobilerun.cli.base import render
 from mobilerun.cli.base.safety import STORAGE_BILLING, confirm_paid_action
 from mobilerun.cli.devices.base.commands.source import SourceCommand
 from mobilerun.cli.devices.base.device import device_command
+from mobilerun.cli.devices.utils.approval import Approve
 from mobilerun.cli.devices.utils.labels import display_label
 from mobilerun.cli.devices.utils.prompts.source import (
     select_source_async,
@@ -26,6 +27,7 @@ async def install(
     reinstall: bool,
     grant: bool,
     device: Device,
+    approve: Approve,
 ) -> None:
     """Install an app on a device."""
     base_url = click.get_current_context().params.get("base_url")
@@ -51,6 +53,7 @@ async def install(
     else:
         raise click.UsageError("Provide a local APK path or --app-id.")
     click.echo(f"Installing on {label}…", err=True)
+    await approve("device.install_app", {})
     result = await device.install_app(
         source, reinstall=reinstall, grant_permissions=grant
     )

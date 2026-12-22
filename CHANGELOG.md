@@ -14,6 +14,12 @@
 - Operators and extensions expose `is_cloud` for hosted script eligibility.
   The 1.0 resource extensions remain local by default.
 
+### Changed
+
+- Core 3 removes `hitl_gate=`. The CLI keeps its device confirmations and
+  `--yes`. Refusals report the reason, such as `Error: not approved`, and
+  exit with status 1.
+
 ### Compatibility with 1.0
 
 - Keep existing vault, mailbox, number and proxy imports and subclasses.

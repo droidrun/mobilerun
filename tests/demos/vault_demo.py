@@ -21,7 +21,6 @@ from mobilerun_core.domains import (  # noqa: E402
 )
 
 from mobilerun.cli.base.vault_store import VaultStore  # noqa: E402
-from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
 from mobilerun.clients.cloud.transport.client import (  # noqa: E402
     cloud_client,
 )
@@ -39,9 +38,7 @@ async def main(serial: str | None = None) -> None:
         AsyncExitStack() as cleanup,
     ):
         serial = await LocalSetup().select_android(serial)
-        device = await cleanup.enter_async_context(
-            await LocalDevices(hitl_gate=cli_hitl_gate()).get(serial)
-        )
+        device = await cleanup.enter_async_context(await LocalDevices().get(serial))
         # Writes go through the CLI's vault store; typing goes through core.
         store = VaultStore()
 

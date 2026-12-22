@@ -6,7 +6,7 @@ from mobilerun_core.domains.cloud import CloudClient
 
 from mobilerun.cli.base import render
 from mobilerun.cli.devices.base.device import cloud_command
-from mobilerun.cli.devices.utils.approval import AsyncHitlGate
+from mobilerun.cli.devices.utils.approval import Approve
 from mobilerun.cli.devices.utils.labels import display_label
 
 
@@ -14,7 +14,7 @@ from mobilerun.cli.devices.utils.labels import display_label
 @click.option("--json", "as_json", is_flag=True)
 @cloud_command
 async def status(
-    client: CloudClient, device_id: str, approve: AsyncHitlGate, as_json: bool
+    client: CloudClient, device_id: str, approve: Approve, as_json: bool
 ) -> None:
     """Show whether a cloud phone is running or stopped."""
     async with await Devices(client=client).get(device_id) as phone:

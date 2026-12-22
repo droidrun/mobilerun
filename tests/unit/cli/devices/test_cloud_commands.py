@@ -390,7 +390,7 @@ def test_destructive_approval_stays_default_no_even_if_chargeable(monkeypatch, a
     monkeypatch.setattr(approval, "is_interactive", lambda: True)
     prompt = AsyncMock(return_value=True)
     monkeypatch.setattr(approval, "confirm_prompt_async", prompt)
-    asyncio.run(approval.cli_hitl_gate()(action, {"may_be_charged": True}))
+    asyncio.run(approval.cli_approval()(action, {"may_be_charged": True}))
     assert prompt.await_args.kwargs["default"] is False
 
 

@@ -1,7 +1,6 @@
 """Cross-group CLI contracts through a fake core connection owner."""
 
 import importlib
-from collections.abc import Awaitable, Callable
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -42,11 +41,10 @@ def core(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
             self,
             *,
             client=None,
-            hitl_gate: Callable[..., Awaitable[bool]],
             **kwargs: object,
         ) -> None:
             self.base_url = str(client.base_url).rstrip("/") if client else None
-            self.phone = fake_device(driver=driver, hitl_gate=hitl_gate)
+            self.phone = fake_device(driver=driver)
             self.local = local
             self.connect = AsyncMock(return_value=self.phone)
             owners.append(self)

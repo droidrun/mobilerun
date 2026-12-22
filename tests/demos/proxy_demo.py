@@ -15,16 +15,16 @@ if __package__ in (None, ""):
 
 from contextlib import AsyncExitStack  # noqa: E402
 
+import click
 from mobilerun_core import (  # noqa: E402
     ConnectProxyRef,
     Device,
     Devices,
-    HitlDenied,
     ProxyOperationError,
 )  # noqa: E402
 
+from mobilerun.cli.devices.utils.approval import cli_approval  # noqa: E402
 from mobilerun.cli.devices.base.selection import open_client  # noqa: E402
-from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
 from mobilerun.clients.cloud.resources.proxies import Proxies  # noqa: E402
 from mobilerun.core.proxy import (  # noqa: E402
     list_connect_proxies,
@@ -65,9 +65,7 @@ async def main(argv: list[str] | None = None) -> int:
             return 1
 
     async with open_client(cloud=True) as run, AsyncExitStack() as stack:
-        devices = Devices(
-            client=run, hitl_gate=cli_hitl_gate(yes=args.yes or bool(args.country))
-        )
+        devices = Devices(client=run)
         if args.name:
             phones = [d.info() async for d in devices.list()]
             matches = [item for item in phones if item.name == args.name]
@@ -85,7 +83,7 @@ async def main(argv: list[str] | None = None) -> int:
         args.name = args.name or "Selected phone"
         try:
             return await switch_proxy(phone, args)
-        except (HitlDenied, ProxyOperationError) as exc:
+        except (click.ClickException, ProxyOperationError) as exc:
             print(f"Proxy switch failed: {exc}", file=sys.stderr)
             return 1
 
@@ -119,6 +117,7 @@ async def switch_proxy(phone: Device, args: argparse.Namespace) -> int:
         None,
     )
     if chosen is not None:
+        await cli_approval(yes=args.yes or bool(args.country))("device.set_proxy", {})
         await phone.set_proxy(chosen.ref, replace=True)
         new_status = await phone.proxy_status()
         print(

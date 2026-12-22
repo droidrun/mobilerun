@@ -1,13 +1,14 @@
-"""Install and enable Android Portal using core's approval gate."""
+"""Install and enable Android Portal after confirmation."""
 
 import click
-from mobilerun_core import HitlDenied, LocalSetup
+from mobilerun_core import LocalSetup
 
 from mobilerun.cli.base import render
 from mobilerun.cli.base.errors import render_error
 from mobilerun.cli.base.menu import is_interactive
 from mobilerun.cli.base.prompts import SelectChoice, select_prompt_async
 from mobilerun.cli.devices.base.device import run_command
+from mobilerun.cli.devices.utils.approval import Approve
 from mobilerun.cli.devices.utils.connection.adb import adb_missing, adb_missing_message
 from mobilerun.cli.devices.utils.connection.discovery import discover_devices
 from mobilerun.cli.devices.utils.labels import display_label
@@ -33,6 +34,7 @@ from mobilerun.version import __version__
 @run_command
 async def setup(
     local: LocalSetup,
+    approve: Approve,
     serial: str | None,
     device_option: str | None,
     config: str | None,
@@ -92,6 +94,7 @@ async def setup(
             "(or run `adb connect IP:PORT`), then run `mobilerun device setup`. "
             "Cloud phones don't need setup."
         )
+    await approve("local.setup_portal", {})
     try:
         result = await local.setup_portal(
             serial,
@@ -100,8 +103,6 @@ async def setup(
             portal_version=portal_version,
             latest=latest,
         )
-    except HitlDenied as exc:
-        raise click.ClickException(exc.reason or "Portal setup denied.") from exc
     except Exception as exc:
         render_error(exc, debug=debug)
         raise click.exceptions.Exit(1) from exc

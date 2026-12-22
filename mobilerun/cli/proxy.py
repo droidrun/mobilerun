@@ -21,6 +21,7 @@ from mobilerun.cli.base.prompts import (
 from mobilerun.cli.base.run import coro
 from mobilerun.cli.base.safety import confirm_paid_action
 from mobilerun.cli.devices.base.device import device_command
+from mobilerun.cli.devices.utils.approval import Approve
 from mobilerun.cli.devices.utils.labels import display_label
 from mobilerun.cli.devices.utils.prompts.pickers import choose_value_async
 from mobilerun.clients.cloud.resources.proxies import Proxies
@@ -83,7 +84,7 @@ class _BindCommand(click.Command):
 )
 @device_command
 async def proxy_bind(
-    proxy_id: str | None, device: Device, force: bool, as_json: bool
+    proxy_id: str | None, device: Device, force: bool, as_json: bool, approve: Approve
 ) -> None:
     # Binding an existing ID never buys capacity.
     choices = []
@@ -104,6 +105,7 @@ async def proxy_bind(
     ref = ConnectProxyRef(proxy_id)
     device_id = display_label(device.id)
     click.echo(f"Binding proxy {proxy_id} to {device_id}…", err=True)
+    await approve("device.set_proxy", {})
     try:
         await device.set_proxy(ref, replace=force)
     except ProxyAlreadyConfigured:

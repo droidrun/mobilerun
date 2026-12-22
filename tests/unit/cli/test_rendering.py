@@ -380,7 +380,7 @@ def test_uninstall_failure_result_is_not_reported_as_success(
     )
 
     async def get(collection, *args, **kwargs):
-        return fake_device(driver=driver, hitl_gate=collection._hitl_gate)
+        return fake_device(driver=driver)
 
     monkeypatch.setattr(LocalDevices, "get", get)
     result = CliRunner().invoke(

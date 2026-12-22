@@ -28,7 +28,6 @@ from pydantic import BaseModel  # noqa: E402
 
 from mobilerun import Workspace  # noqa: E402
 from mobilerun.cli.base.vault_store import VaultStore  # noqa: E402
-from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
 from mobilerun.clients.cloud.transport.client import (
     cloud_client,
 )  # noqa: E402
@@ -306,16 +305,13 @@ async def offline() -> None:
 async def main(*, serial: str | None = None, cloud_device: str | None = None) -> None:
     async with AsyncExitStack() as stack:
         run = await stack.enter_async_context(cloud_client())
-        gate = cli_hitl_gate(yes=True)
-        local = LocalDevices(hitl_gate=gate)
-        setup = LocalSetup(hitl_gate=gate)
+        local = LocalDevices()
+        setup = LocalSetup()
         device = await stack.enter_async_context(
             await local.get(await setup.select_android(serial))
         )
         cloud = await stack.enter_async_context(
-            await Devices(client=run, hitl_gate=gate).get(
-                await choose_cloud(run, cloud_device)
-            )
+            await Devices(client=run).get(await choose_cloud(run, cloud_device))
         )
         local_operator = cloud_operator = None
         if AGENT:

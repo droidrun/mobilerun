@@ -25,15 +25,6 @@ from tests.support.smoke_phone import open_smoke_phone
 from tests.support.smoke_settings import CLOUD_ID, SERIAL
 
 
-async def _approve_owned_cloud_changes(
-    action: str, arguments: dict[str, object]
-) -> bool:
-    """Permit a disposable minute phone and replacement with borrowed proxy capacity."""
-    if action == "device.create_cloud":
-        return arguments.get("plan") == "minute" and arguments.get("keep") is False
-    return action == "device.set_proxy"
-
-
 async def _existing_proxy() -> ConnectProxyRef:
     async for product in list_connect_proxies():
         if product.status == "active":
@@ -84,7 +75,6 @@ def test_paid_minute_phone_released(real_env, record_property):
         async with cloud_client() as core:
             async with open_smoke_phone(
                 core,
-                hitl_gate=_approve_owned_cloud_changes,
                 proxy=proxy,
                 name=name,
                 ready_timeout=180,
@@ -274,7 +264,6 @@ def test_paid_number_attach_detach_and_release(real_env, record_property):
         async with cloud_client() as core:
             async with open_smoke_phone(
                 core,
-                hitl_gate=_approve_owned_cloud_changes,
                 proxy=initial_proxy,
                 name=name,
             ) as phone:
@@ -375,13 +364,10 @@ def test_proxy_list_included_json(real_env):
 
 @pytest.mark.smoke_device
 def test_local_proxy_cleared(local_ready):
-    async def approve_proxy(action: str, _arguments: dict[str, object]) -> bool:
-        return action in {"device.set_proxy", "device.clear_proxy"}
-
     async def run():
         proxy = HttpProxy("127.0.0.1", 8888)
         configured = ProxyStatus(True, "http", f"{proxy.host}:{proxy.port}")
-        core = LocalDevices(hitl_gate=approve_proxy)
+        core = LocalDevices()
         async with await core.get(
             SERIAL, backend="local-android-adb", portal_mode="disabled"
         ) as device:
@@ -412,7 +398,6 @@ def test_paid_create_with_proxy(real_env, record_property):
         async with cloud_client() as core:
             async with open_smoke_phone(
                 core,
-                hitl_gate=_approve_owned_cloud_changes,
                 proxy=proxy,
                 name=name,
             ) as device:
