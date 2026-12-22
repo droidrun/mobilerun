@@ -2,6 +2,10 @@
 
 Extensions provide reusable tools and context for operators.
 
+Use `is_resource(item)` from `mobilerun.core.extensions` to recognize
+extension instances, domain objects, bound domain methods, and proxy apply
+partials. The operator validates which methods and proxy grants can be selected.
+
 `is_cloud` indicates eligibility for hosted Mobilerun scripts. `cloud_native`
 indicates whether an extension can be passed to `CloudAgentOperator`. Both default
 to `False` and are independent.
@@ -9,6 +13,8 @@ to `False` and are independent.
 ## Resources
 
 Pass the domain objects or bound methods the agent may use to the operator.
+See [Local agent](../../../README.md#local-agent) for how the selection affects
+standard phone actions.
 Only async interface methods with JSON-scalar inputs required from the agent
 become tools. The operator supplies an injected device. Optional non-scalar
 parameters keep their defaults. A bound method grants only that operation.
@@ -21,7 +27,7 @@ from mobilerun.core.operator import Operator
 operator = Operator(extensions=[mailbox.wait_for_otp, phone.tap])
 operator.preflight(phone)
 actions = list(operator.bound_actions(
-    phone, native_names=None, tools_supplied=False, wait_duration=1.0
+    phone, native_names=None, wait_duration=1.0
 ))
 assert [action.name for action in actions] == ["tap"]  # On a phone supporting tap
 tools = {tool.name: tool for tool in operator.tools()}

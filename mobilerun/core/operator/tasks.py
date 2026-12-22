@@ -14,11 +14,11 @@ from .task import LocalTask
 class Tasks(CoreTasks):
     """Run a configured operator and retain its handles for this manager's lifetime."""
 
-    def __init__(self, *, device: Device, operator: Operator) -> None:
-        if isinstance(operator, type):
-            raise TypeError("operator must be an instance, for example AgentOperator()")
+    def __init__(self, *, device: Device, agent: Operator) -> None:
+        if isinstance(agent, type):
+            raise TypeError("agent must be an instance, for example MobilerunAgent()")
         self._device = device
-        self._operator = operator
+        self._agent = agent
         self._tasks: dict[str, Task] = {}
 
     async def run(
@@ -38,7 +38,7 @@ class Tasks(CoreTasks):
         ):
             raise TypeError("output_schema must be a Pydantic model class")
         started = LocalTask(
-            self._operator,
+            self._agent,
             self._device,
             task,
             output_schema,

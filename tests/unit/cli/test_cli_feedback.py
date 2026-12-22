@@ -15,6 +15,7 @@ from mobilerun_core import (
     CloudLifecycleError,
 )
 from mobilerun_core.errors import CloudRequestError
+from mobilerun_sdk import APIError, AsyncMobilerun
 
 from mobilerun.cli.app import LazyGroup
 from mobilerun.cli.base import menu
@@ -117,6 +118,30 @@ def test_raw_http_validation_uses_server_reason_even_in_debug(capsys):
     message = capsys.readouterr().err
     assert "Invalid country" in message
     assert "raw-private-error" not in message
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("debug", [False, True])
+async def test_sdk_validation_renders_only_mapped_reason(debug, capsys):
+    transport = httpx.MockTransport(
+        lambda _: httpx.Response(
+            422, json={"detail": "Invalid filter", "input": "raw-body-canary"}
+        )
+    )
+    async with AsyncMobilerun(
+        api_key="fixture",
+        base_url="https://sdk-fixture.invalid",
+        http_client=httpx.AsyncClient(transport=transport),
+    ) as sdk:
+        with pytest.raises(APIError) as caught:
+            await sdk.devices.retrieve("fixture")
+
+    assert "raw-body-canary" in str(caught.value)
+    render_error(ExceptionGroup("command failed", [caught.value]), debug=debug)
+    assert (
+        capsys.readouterr().err
+        == "Error: Cloud request failed (HTTP 422): Invalid filter\n"
+    )
 
 
 @pytest.mark.parametrize("wrapper", ["group", "cause", "context", "cycle"])

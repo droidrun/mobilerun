@@ -12,13 +12,10 @@ a tuple. Omission and `None` give `None`. An empty list or tuple gives `()`.
 The read-only `resources` tuple excludes `Extension` instances. Both properties
 borrow the original objects, including bound methods.
 `tools()` returns extension tools followed by non-device resource tools.
-After preflight, `bound_actions(device, native_names=..., tools_supplied=...,
-wait_duration=...)` binds the supported union of explicit native names and
-device selections in native order. Pass whether tools were supplied, even
-when empty. With native names and tools omitted, the default native actions
-are available when you omit `extensions` or pass only standalone extension
-instances. An explicit `extensions=[]` or any domain selection disables those
-defaults. See [resources](../extensions/README.md#resources).
+After preflight, `bound_actions(device, native_names=..., wait_duration=...)`
+binds the supported union of explicit native names and device selections
+in native order. With `native_names=None`, see [Local agent](../../../README.md#local-agent)
+for how the selection affects standard actions.
 
 Use `blocked_sends()` for the canonical tool names that require host
 authorization. Resource sends stay blocked when device or task grants
@@ -48,8 +45,13 @@ Omit `extensions` or pass `None` to use hosted defaults.
 
 The [local Tasks guide](../../../tests/demos/LOCAL_TASKS.md) runs the same task with a custom operator and an installed agent.
 
-Pass a configured operator to `Tasks`. For example, a third-party package
-can register the [TapOperator below](#build-your-own-operator) in its
+Start a task with `started = await agent.run(device=phone, task="tap")`, then
+call `await started.wait()`. The interface is `Operator`.
+Use `Tasks(device=phone, agent=agent)` to run multiple tasks and look up their
+handles by ID. Your own `Operator` subclass also goes in `agent=`.
+
+For example, a third-party package can register the
+[TapOperator below](#build-your-own-operator) in its
 `pyproject.toml` without installing `mobilerun-agents`.
 
 ```toml
@@ -64,8 +66,8 @@ Substituting an LLM operator may consume tokens.
 from mobilerun import Tasks
 from mobilerun.core.operator import load_operator
 
-operator = load_operator("tap")(extensions=[phone.tap])
-tasks = Tasks(device=phone, operator=operator)
+agent = load_operator("tap")(extensions=[phone.tap])
+tasks = Tasks(device=phone, agent=agent)
 started = await tasks.run(task="tap", execution_timeout=30)
 status = await started.wait()
 print(status.message)
@@ -152,7 +154,7 @@ Local implementations can use
 `operator.tools()` to compile [declared extension functions](../extensions/README.md)
 and `await operator.context()` to collect extension context in caller-provided
 order. Cloud submission does not compile tools. For local LLM execution, use
-`AgentOperator` from the separate `mobilerun-agents` package.
+`MobilerunAgent` from the separate `mobilerun-agents` package.
 
 ## Build your own operator
 
@@ -206,10 +208,8 @@ instance for each concurrent recorded run, or disable recording on all but one.
 Register a concrete `Operator` subclass under `mobilerun.operators`. Inherit
 the base constructor or accept `extensions=None` with no other required
 arguments, as in `TapOperator` above. Forward the value unchanged to
-`super().__init__(extensions=extensions)`. Omitting the argument preserves
-default native actions. An explicit `extensions=[]` grants no defaults.
-Avoid `tuple(extensions)` because `tuple(None)` raises `TypeError`, and
-avoid `extensions or ()` because it turns omission into an empty selection.
+`super().__init__(extensions=extensions)` to preserve the distinction in
+`selection`.
 
 The loader imports only the selected entry and checks whether its signature
 binds with `extensions=None`. It never constructs the operator or checks how

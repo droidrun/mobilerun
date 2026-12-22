@@ -8,14 +8,17 @@ from mobilerun_core import Device
 from mobilerun_core.domains import (
     Resource,
 )
-from mobilerun_core.testing import FakeCredential, FakeMailbox
+from mobilerun_core.testing import FakeCredential, FakeDevice, FakeDevices, FakeMailbox
+from mobilerun_sdk import AsyncConnectProxy
 
 from mobilerun.core.extensions import (
     Extension,
     ToolArgumentsError,
     ToolInvocationError,
+    is_resource,
 )
 from mobilerun.core.operator import Operator
+from mobilerun.core.proxy import apply_proxy
 from mobilerun.errors.operators import ExtensionBindError
 from mobilerun.models.context import ContextItem
 from tests.support.devices import fake_device
@@ -35,6 +38,52 @@ def resources():
 
 def tools_of(extension):
     return {tool.name: tool for tool in extension.tools()}
+
+
+class Foreign:
+    def method(self):
+        pass
+
+
+class ClosableMailbox(FakeMailbox):
+    async def aclose(self):
+        pass
+
+
+@pytest.mark.parametrize(
+    ("make_item", "expected"),
+    [
+        pytest.param(fake_device, True, id="device"),
+        pytest.param(lambda: fake_device().tap, True, id="device-action"),
+        pytest.param(lambda: fake_device().observe, True, id="device-observation"),
+        pytest.param(
+            lambda: FakeDevice.build().screenshot_bytes, True, id="device-screenshot"
+        ),
+        pytest.param(FakeMailbox, True, id="mailbox"),
+        pytest.param(lambda: FakeMailbox().wait_for_otp, True, id="mailbox-method"),
+        pytest.param(lambda: ClosableMailbox().aclose, True, id="mailbox-close"),
+        pytest.param(Extension, True, id="extension"),
+        pytest.param(lambda: Extension().context, True, id="extension-method"),
+        pytest.param(lambda: FakeDevices().get, True, id="collection-method"),
+        pytest.param(
+            lambda: apply_proxy(AsyncConnectProxy(None, "proxy")),
+            True,
+            id="apply-proxy",
+        ),
+        pytest.param(lambda: FakeMailbox, False, id="class"),
+        pytest.param(lambda: resources, False, id="function"),
+        pytest.param(lambda: Foreign().method, False, id="foreign-method"),
+        pytest.param(object, False, id="foreign-object"),
+    ],
+)
+def test_is_resource(make_item, expected):
+    assert is_resource(make_item()) is expected
+
+
+def test_operator_rejects_screenshot_as_an_extension():
+    phone = FakeDevice.build()
+    with pytest.raises(TypeError, match="Method is outside the native action set"):
+        Operator(extensions=[phone.screenshot_bytes])
 
 
 def test_two_mailboxes_and_three_credentials_give_exactly_three_tools():
@@ -216,23 +265,51 @@ async def test_bound_method_only_grants_one_operation():
         Operator(extensions=[FakeMailbox.wait_for_otp])
 
 
-def _actions(operator, phone, names=None, *, tools=False):
-    return list(
-        operator.bound_actions(
-            phone, native_names=names, tools_supplied=tools, wait_duration=0
+def _actions(operator, phone, names=None):
+    return list(operator.bound_actions(phone, native_names=names, wait_duration=0))
+
+
+STANDARD_ACTIONS = [
+    "tap",
+    "tap_element",
+    "swipe",
+    "type",
+    "key",
+    "wait",
+    "start_app",
+    "list_apps",
+]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("select", "expected"),
+    [
+        pytest.param(lambda phone: None, STANDARD_ACTIONS, id="omitted"),
+        pytest.param(lambda phone: [], STANDARD_ACTIONS, id="empty-list"),
+        pytest.param(lambda phone: (), STANDARD_ACTIONS, id="empty-tuple"),
+        pytest.param(lambda phone: [Extension()], STANDARD_ACTIONS, id="extension"),
+        pytest.param(lambda phone: [phone.tap], ["tap"], id="device-action"),
+        pytest.param(lambda phone: [FakeMailbox()], STANDARD_ACTIONS, id="mailbox"),
+        pytest.param(
+            lambda phone: [FakeCredential("com.example", "login", ["password"])],
+            STANDARD_ACTIONS,
+            id="credential",
+        ),
+        pytest.param(
+            lambda phone: [FakeMailbox(), phone.tap], ["tap"], id="mailbox-and-tap"
+        ),
+    ],
+)
+async def test_native_defaults_follow_domain_selection(select, expected, monkeypatch):
+    async with FakeDevice.build() as phone:
+        supports = phone.supports
+        monkeypatch.setattr(
+            phone, "supports", lambda name: name == "type_secret" or supports(name)
         )
-    )
-
-
-def test_omitted_and_empty_extensions_have_distinct_native_defaults():
-    from copy import copy
-
-    phone = fake_device()
-    assert "tap" in [action.name for action in _actions(Operator(), phone)]
-    empty = Operator(extensions=[])
-    assert not _actions(empty, phone)
-    assert not _actions(copy(empty), phone)
-    assert empty.resources == ()
+        operator = Operator(extensions=select(phone))
+        operator.preflight(phone)
+        assert [action.name for action in _actions(operator, phone)] == expected
 
 
 def test_mixed_extensions_keep_only_selected_grants_on_copy():
@@ -270,7 +347,6 @@ def test_device_selections_use_only_supported_native_actions():
         ([phone], [name for name in NATIVE_NAMES if phone.supports(name)]),
         ([phone.tap], ["tap"]),
         ([phone.tap, phone.tap], ["tap"]),
-        ([], []),
     ]:
         operator = Operator(extensions=resources)
         operator.preflight(phone)
@@ -289,14 +365,14 @@ def test_native_defaults_and_union_preserve_explicit_empty_choices():
         n for n in NATIVE_NAMES if phone.supports(n)
     ]
     assert not _actions(operator, phone, [])
-    assert not _actions(operator, phone, tools=True)
     mixed = Operator(extensions=[phone.tap, FakeMailbox().wait_for_otp])
     mixed.preflight(phone)
     assert list(tools_of(mixed)) == ["mailbox_wait_for_otp"]
     assert [a.name for a in _actions(mixed, phone, ["wait"])] == ["tap", "wait"]
-    assert [
-        a.name for a in _actions(mixed, phone, ["wait", "tap", "observe"], tools=True)
-    ] == ["tap", "wait"]
+    assert [a.name for a in _actions(mixed, phone, ["wait", "tap", "observe"])] == [
+        "tap",
+        "wait",
+    ]
     unsupported = fake_device(driver=FakeDriver(supported=()))
     selected = Operator(extensions=[unsupported.tap])
     selected.preflight(unsupported)
@@ -429,7 +505,9 @@ def test_a_hidden_parameter_without_a_default_is_refused():
 
 
 @pytest.mark.parametrize(
-    "invalid", [object(), lambda: None], ids=["object", "function"]
+    "invalid",
+    [object(), lambda: None, Extension().context, FakeDevices().get],
+    ids=["object", "function", "extension-method", "collection-method"],
 )
 def test_invalid_extension_explains_where_to_pass_functions(invalid):
     with pytest.raises(TypeError) as failure:
@@ -437,6 +515,7 @@ def test_invalid_extension_explains_where_to_pass_functions(invalid):
     assert str(failure.value) == (
         "extensions= takes devices, mailboxes and other domain objects, "
         "their methods, or Extension instances. Pass your own functions in tools=."
+        " Pass the extension itself, not one of its methods."
     )
 
 

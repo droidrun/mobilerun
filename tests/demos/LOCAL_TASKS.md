@@ -36,7 +36,7 @@ from tests.demos.local_tasks_demo import ForegroundOperator
 
 async def main():
     async with FakeDevice.build() as phone:
-        tasks = Tasks(device=phone, operator=ForegroundOperator(extensions=[]))
+        tasks = Tasks(device=phone, agent=ForegroundOperator())
         first = await tasks.run(task="Which app is open?")
         print((await first.wait()).message)
 
@@ -91,19 +91,20 @@ application already imports the add-on, you can pass the instance directly.
 Inside an async function with an open `phone`:
 
 ```python
-from mobilerun import Tasks
-from mobilerun_agents import AgentOperator
+from mobilerun_agents import MobilerunAgent
 from mobilerun_core.domains import wait_or_stop
 
-tasks = Tasks(device=phone, operator=AgentOperator(extensions=[]))
-started = await tasks.run(task="Which app is in the foreground?", max_steps=3)
+agent = MobilerunAgent()
+started = await agent.run(
+    device=phone, task="Which app is in the foreground?", max_steps=3
+)
 status = await wait_or_stop(started, timeout=60)
 print(status.status, status.message)
 ```
 
-`extensions=[]` disables the agent's default device actions. It can still observe
-the screen and finish. For a task that needs taps, select `extensions=[phone.tap]`
-on the operator. Always use the same open phone handle for the action and the task.
+The agent can use the phone's standard actions. To restrict device actions
+to taps, select `tools=[phone.tap]` on the agent. Always use the same open
+phone handle for the action and the task.
 
 ## Plug in your own loop
 
@@ -112,7 +113,8 @@ on the operator. Always use the same open phone handle for the action and the ta
    Honor the requested limits and return an `ExecutionResult` with the device ID,
    success flag, answer and step count. Keep the public `do` method inherited so
    the Framework checks device bindings.
-2. Pass an instance directly to `Tasks`. For a model-driven loop, expose only
+2. Call `agent.run(device=phone, task=goal)` on your instance or pass it to
+   `Tasks(device=phone, agent=agent)`. For a model-driven loop, expose only
    the [selected actions and tools](../../mobilerun/core/operator/README.md).
    A plugin runs Python with access to the device, so install only trusted code.
 3. For discovery by name, put the class in your own package, for example

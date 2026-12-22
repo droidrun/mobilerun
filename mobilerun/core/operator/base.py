@@ -7,6 +7,7 @@ from inspect import isfunction
 from typing import ClassVar, Self, TypeVar
 
 from mobilerun_core import Device
+from mobilerun_core.domains import Task
 from pydantic import BaseModel
 
 from mobilerun.core.extensions import (
@@ -57,7 +58,6 @@ class Operator(ABC):  # noqa: B024 - the base implementation deliberately raises
                 resources.append(item)
         self._extensions = tuple(classic)
         self._resources = tuple(resources)
-        self._default_native = extensions is None or (bool(classic) and not resources)
         self._selected_device: Device | None = None
         self._selected_actions: set[str] = set()
         self._device: Device | None = None
@@ -102,16 +102,13 @@ class Operator(ABC):  # noqa: B024 - the base implementation deliberately raises
         device: Device,
         *,
         native_names: Collection[str] | None,
-        tools_supplied: bool,
         wait_duration: float,
     ) -> Iterator[BoundAction]:
         """Bind supported native grants after preflight, in native action order."""
         if self._needs_device and self._bound_device() is not device:
             raise ExtensionBindError("Resources are bound to a different device")
         if native_names is None:
-            native_names = (
-                NATIVE_NAMES if self._default_native and not tools_supplied else ()
-            )
+            native_names = NATIVE_NAMES if not self._selected_actions else ()
         return bind_actions(
             device,
             self._selected_actions.union(native_names),
@@ -175,6 +172,25 @@ class Operator(ABC):  # noqa: B024 - the base implementation deliberately raises
         for extension in self.extensions:
             items.extend(await extension.context())
         return (*items, *self._context)
+
+    async def run(
+        self,
+        *,
+        device: Device,
+        task: str,
+        output_schema: type[BaseModel] | None = None,
+        max_steps: int | None = None,
+        execution_timeout: float | None = None,
+    ) -> Task:
+        """Start the task and return its handle. Call wait() on it for the result."""
+        from .tasks import Tasks
+
+        return await Tasks(device=device, agent=self).run(
+            task=task,
+            output_schema=output_schema,
+            max_steps=max_steps,
+            execution_timeout=execution_timeout,
+        )
 
     async def do(
         self,
@@ -243,6 +259,6 @@ class Operator(ABC):  # noqa: B024 - the base implementation deliberately raises
         """Implementation hook for subclasses; callers should use ``do``."""
         raise OperatorNotAvailable(
             f"No operator implementation for {type(device).__name__}. Choose a concrete operator, "
-            "e.g. AgentOperator() from the mobilerun-agents add-on "
-            "(from mobilerun_agents import AgentOperator)."
+            "e.g. MobilerunAgent() from the mobilerun-agents add-on "
+            "(from mobilerun_agents import MobilerunAgent)."
         )

@@ -3,10 +3,13 @@
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
+from mobilerun_sdk import AsyncMobilerun, NotFoundError, PermissionDeniedError
 
 from mobilerun.cli.base.vault_store import VaultStore
 from mobilerun.clients.cloud.resources.secrets import Vault
+from mobilerun.core.credentials import CloudCredentials
 
 
 @pytest.mark.anyio
@@ -33,11 +36,73 @@ async def test_account_package_list_does_not_relabel_foreign_rows():
 
 
 @pytest.mark.anyio
-async def test_legacy_cloud_uses_metadata_then_one_protected_read(monkeypatch):
-    import httpx
-    from mobilerun_sdk import AsyncMobilerun
+@pytest.mark.parametrize("save", [False, True])
+async def test_missing_vault_package(monkeypatch, save):
+    requests = []
 
-    from mobilerun.core.credentials import CloudCredentials
+    def respond(request):
+        requests.append((request.method, request.url.path))
+        if request.method == "GET":
+            return httpx.Response(404, json={"message": "Package missing"})
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "packageName": "example.app",
+                    "credentialName": "login",
+                    "fields": [],
+                },
+                "success": True,
+                "message": "ok",
+            },
+        )
+
+    async with AsyncMobilerun(
+        api_key="fixture",
+        base_url="https://sdk-fixture.invalid",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+    ) as sdk:
+        monkeypatch.setattr(
+            "mobilerun.core.credentials.legacy.cloud.cloud_client", lambda *_: sdk
+        )
+        vault = CloudCredentials()
+        if save:
+            await vault.save("example.app", "login", {"password": "fixture"})
+        else:
+            assert await vault.list("example.app") == []
+
+    assert requests == [("GET", "/credentials/packages/example.app")] + (
+        [
+            ("POST", "/credentials/packages"),
+            ("POST", "/credentials/packages/example.app"),
+        ]
+        if save
+        else []
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "package,status,error",
+    [(None, 404, NotFoundError), ("example.app", 403, PermissionDeniedError)],
+)
+async def test_other_vault_list_failures_propagate(monkeypatch, package, status, error):
+    transport = httpx.MockTransport(lambda _: httpx.Response(status, json={}))
+    async with AsyncMobilerun(
+        api_key="fixture",
+        base_url="https://sdk-fixture.invalid",
+        http_client=httpx.AsyncClient(transport=transport),
+    ) as sdk:
+        monkeypatch.setattr(
+            "mobilerun.core.credentials.legacy.cloud.cloud_client", lambda *_: sdk
+        )
+        vault = CloudCredentials()
+        with pytest.raises(error):
+            await vault._credential_metadata(package)
+
+
+@pytest.mark.anyio
+async def test_legacy_cloud_uses_metadata_then_one_protected_read(monkeypatch):
     from mobilerun.core.extensions import compile_tools
     from tests.support.devices import FakeDriver, fake_device
 
@@ -110,11 +175,6 @@ async def test_legacy_cloud_uses_metadata_then_one_protected_read(monkeypatch):
 
 @pytest.mark.anyio
 async def test_cloud_save_merges_fields_and_deletes_without_reading_values(monkeypatch):
-    import httpx
-    from mobilerun_sdk import AsyncMobilerun
-
-    from mobilerun.core.credentials import CloudCredentials
-
     requests = []
     row = {
         "id": "ae1f0a3b-8120-47a4-a019-85fb21de6994",

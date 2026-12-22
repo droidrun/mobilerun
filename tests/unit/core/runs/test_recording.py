@@ -37,6 +37,7 @@ from mobilerun.core.runs import recording as recording_module
 from mobilerun.errors.tools import ToolInvocationError
 from mobilerun.macro import build_macro
 from mobilerun.macro.builder import load_macro
+from mobilerun.macro.errors import MacroError
 from mobilerun.macro.models import MacroStep
 from mobilerun.macro.player import MacroPlayer
 from mobilerun.models import RunStep, SmsMessage
@@ -432,7 +433,7 @@ async def test_action_rows_use_core_arguments_and_record_outcomes(
 
 
 @pytest.mark.anyio
-async def test_only_successful_element_taps_are_replayable(
+async def test_successful_element_taps_are_replayable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("MOBILERUN_MACRO_DIRECTORY", str(tmp_path / "macros"))
@@ -460,6 +461,30 @@ async def test_only_successful_element_taps_are_replayable(
     async with fake_device(driver=replay_driver) as replay_phone:
         assert await MacroPlayer(replay_phone).replay_macro(load_macro(macro))
     assert replay_driver.calls == [("tap", (20, 30), {})]
+
+
+@pytest.mark.anyio
+async def test_failed_element_tap_leaves_no_element_text_in_steps(
+    tmp_path: Path,
+) -> None:
+    canary = "password-element-canary"
+    driver = FakeDriver(failures={"tap": ValueError("tap failed")})
+    driver.ui_tree["a11y_tree"][0]["text"] = canary
+    async with fake_device(driver=driver) as phone:
+        observation = await phone.observe()
+        (element,) = observation.elements
+        assert element.text == canary
+        async with ActionRecording(phone, runs_dir=tmp_path) as rec:
+            with pytest.raises(ValueError, match="tap failed"):
+                await phone.tap_element(element)
+
+    (row,) = rows(rec.run_dir)
+    assert row["action"] == "tap_element" and row["ok"] is False
+    assert "element" not in row["args"]
+    steps_path = rec.run_dir / "steps.jsonl"
+    assert canary not in steps_path.read_text()
+    with pytest.raises(MacroError, match="No replayable steps"):
+        build_macro(steps_path, "failed-element-tap")
 
 
 @pytest.mark.anyio

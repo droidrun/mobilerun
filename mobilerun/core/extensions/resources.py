@@ -20,14 +20,16 @@ from mobilerun_core.domains import (
     type_credential,
 )
 
-from mobilerun.core.extensions import Extension, tool
-from mobilerun.core.extensions.helpers.resource_interface import InterfaceMethod
 from mobilerun.core.phone_number.messages import bind_number, wait_for_code
 from mobilerun.core.phone_number.messages import messages as sms_messages
 from mobilerun.core.proxy.grants import apply
 from mobilerun.errors.operators import ExtensionBindError
 from mobilerun.models.context import ContextItem
 from mobilerun.utils.codes import wait_for_otp
+
+from .base import Extension
+from .functions import tool
+from .helpers.resource_interface import InterfaceMethod
 
 
 async def messages(mailbox: Any) -> list[dict[str, Any]]:
@@ -82,6 +84,7 @@ _EXTRA: dict[type, tuple[Callable[..., Any], ...]] = {
 _INVALID_EXTENSION = (
     "extensions= takes devices, mailboxes and other domain objects, "
     "their methods, or Extension instances. Pass your own functions in tools=."
+    " Pass the extension itself, not one of its methods."
 )
 
 
@@ -116,6 +119,27 @@ def _operation(
     return tool(name=name, description=method.description)(call)
 
 
+def is_resource(item: object) -> bool:
+    """Identify resource inputs that the operator must validate."""
+    if inspect.ismethod(item):
+        item = item.__self__
+    if isinstance(item, Extension):
+        return True
+    if isinstance(item, partial):
+        return item.func is apply
+    if isinstance(item, type) or inspect.isfunction(item):
+        return False
+    try:
+        interface_of(item)
+    except TypeError:
+        return any(
+            cls.__module__.partition(".")[0]
+            in {"mobilerun_core", "mobilerun_core_local", "mobilerun_sdk"}
+            for cls in type(item).__mro__
+        )
+    return True
+
+
 def _resource_tools(
     resources: Sequence[Any],
     device: Callable[[], Device],
@@ -141,7 +165,7 @@ def _resource_tools(
             supplied = supplied.args[0]
         bound = inspect.ismethod(supplied)
         item = supplied.__self__ if bound else supplied
-        if isinstance(item, type) or inspect.isfunction(item):
+        if isinstance(item, (type, Extension)) or inspect.isfunction(item):
             raise TypeError(_INVALID_EXTENSION)
         try:
             interface = interface_of(item)

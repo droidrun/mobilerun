@@ -2,13 +2,17 @@
 
 import json
 import logging
+from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock
 
 import click
+import httpx
 import pytest
 from click.testing import CliRunner
 from mobilerun_core import Device, DeviceInfo
+from mobilerun_core.domains import CloudDevices
+from mobilerun_sdk import AsyncMobilerun
 
 from mobilerun.cli.app import cli
 from mobilerun.cli.base.prompts import SelectChoice
@@ -16,6 +20,8 @@ from mobilerun.cli.devices import device
 from mobilerun.cli.devices import set_default as connect
 from mobilerun.cli.devices.base import device as device_base
 from mobilerun.cli.devices.utils import approval
+
+_CLOUD_LIST = CloudDevices.list
 
 
 @pytest.fixture
@@ -154,6 +160,38 @@ def test_list_debug_logs_exception(
     inventory.side_effect = TimeoutError("inventory broke")
     CliRunner().invoke(cli, ["--debug", "device", "list"])
     assert any("TimeoutError: inventory broke" in record for record in records)
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_cloud_list_shows_sdk_status_and_hint(inventory, monkeypatch, strict):
+    transport = httpx.MockTransport(
+        lambda _: httpx.Response(403, json={"private": "raw-body-canary"})
+    )
+
+    @asynccontextmanager
+    async def open_client(**kwargs):
+        async with AsyncMobilerun(
+            api_key="fixture",
+            base_url="https://sdk-fixture.invalid",
+            http_client=httpx.AsyncClient(transport=transport),
+        ) as sdk:
+            yield sdk
+
+    monkeypatch.setattr(
+        "mobilerun.cli.devices.utils.connection.discovery.open_client", open_client
+    )
+
+    monkeypatch.setattr(CloudDevices, "list", _CLOUD_LIST)
+    result = CliRunner().invoke(
+        cli, ["device", "list"] + (["--cloud"] if strict else [])
+    )
+
+    assert result.exit_code == int(strict), result.output
+    assert (
+        "Error listing cloud devices: Cloud request failed (HTTP 403)." in result.stderr
+    )
+    assert "check its permissions" in result.stderr
+    assert "raw-body-canary" not in result.output
 
 
 @pytest.mark.anyio

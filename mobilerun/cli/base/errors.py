@@ -22,6 +22,7 @@ from mobilerun_core import (
     StaleElement,
     UnsupportedOperation,
 )
+from mobilerun_core.domains.cloud import APIError
 from mobilerun_core.errors import CloudRequestError
 
 from mobilerun.cli.base import render
@@ -80,6 +81,8 @@ def safe_error_message(error: BaseException) -> str:
         return _line(error.message)
     if isinstance(error, DeviceDisconnectedError):
         return "Device disconnected. Reconnect before retrying."
+    if isinstance(error, APIError):
+        return _line(CloudErrorMapper.from_exception(error))
     if isinstance(
         error, (CloudLifecycleError, CloudRequestError, httpx.HTTPStatusError)
     ):
@@ -121,7 +124,7 @@ def render_error(error: BaseException, debug: bool = False) -> None:
         if id(current) in seen:
             continue
         seen.add(id(current))
-        if isinstance(current, httpx.HTTPStatusError):
+        if isinstance(current, (APIError, httpx.HTTPStatusError)):
             # Wrappers can copy the raw HTTP error into their own messages.
             click.echo(f"Error: {safe_error_message(current)}", err=True)
             return

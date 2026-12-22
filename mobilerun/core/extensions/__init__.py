@@ -14,8 +14,9 @@ from .helpers.compiler import compile_tools
 from .tool import Tool
 
 # isort: split
-# Last on purpose: the `tool` decorator shadows the `.tool` submodule attribute.
+# Bind the decorator after the `.tool` submodule and before resources uses it.
 from .functions import tool
+from .resources import is_resource
 
 __all__ = [
     "Extension",
@@ -30,6 +31,7 @@ __all__ = [
     "compile_tools",
     "function",
     "get_function_declaration",
+    "is_resource",
     "run_tool",
     "tool",
     "tool_dispatch_guard",
