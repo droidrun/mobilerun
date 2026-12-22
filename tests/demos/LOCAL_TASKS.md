@@ -132,10 +132,14 @@ with `--operator foreground`. The loader accepts classes constructible with
 
 | Call | What happens |
 | --- | --- |
-| `await started.wait(timeout=10)` | Returns success. A failed or cancelled run raises `WaitFailureError` with the status in `.response`. A `WaitTimeoutError` leaves the run active. |
+| `await started.wait(timeout=10)` | Returns success. A failed or cancelled run raises `WaitFailureError` with the status in `.response` and the message `Local task failed: <status.message>` or `Local task was cancelled`. A `WaitTimeoutError` leaves the run active. |
 | `await wait_or_stop(started, timeout=10)` | Returns any terminal status. If the wait times out or is cancelled, it asks the run to stop and re-raises. |
 | `await started.stop()` | Requests cancellation and waits for cleanup. |
 | `await tasks.run(task=goal, execution_timeout=30)` | Limits execution itself. Expiry produces a failed status with `failure_code="execution_timeout"`. |
+
+On failure, `status.message` holds the operator's unsuccessful answer, the
+text of a Framework `MobilerunError`, or the class name of any other exception.
+An execution deadline sets it to `Execution deadline expired`.
 
 Finish or stop runs before leaving the phone's context. For an operator that
 supports structured output, pass a Pydantic model class as `output_schema` and

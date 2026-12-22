@@ -339,6 +339,29 @@ async with Devices() as devices, await devices.get("DEVICE_ID") as phone:
 
 #### Local agent
 
+```python
+from mobilerun import Tasks
+from mobilerun_agents import AgentOperator, tool
+from mobilerun_core import LocalDevices
+
+
+@tool
+async def lookup_order(email: str) -> str:
+    """Find the newest order for an email address."""
+    return "A-17"
+
+
+async with await LocalDevices().get("emulator-5554") as phone:
+    agent = AgentOperator(tools=[lookup_order], extensions=[phone.tap, phone.type])
+    task = await Tasks(device=phone, operator=agent).run(task="Open the newest order")
+    result = await task.wait()
+    print(result.message)
+```
+
+`AgentOperator()` uses the phone's standard actions. Passing objects or tools
+limits the agent to the actions and tools you select. Pass a mailbox or a saved
+login in `extensions=` the same way. A configured model may consume LLM tokens.
+
 Try the [local Tasks guide](tests/demos/LOCAL_TASKS.md) to run a task offline, connect an Android phone, or plug in your own agent loop. The offline example needs no model, account or device.
 
 Local LLM agents live in the `mobilerun-agents` add-on (`pip install mobilerun-agents`). It provides `mobilerun agent run "goal"`, formerly `mobilerun run`. Support for state-of-the-art models such as Claude and GPT using the phone directly as an operator is coming next.
@@ -394,9 +417,9 @@ async with PhoneNumbers() as numbers:
 
 Omitting the plan uses the server default. Numbers attach only to cloud phones with telephony.
 
-Constructing `PhoneNumbers()` and reading an existing number with `numbers.get("NUMBER_ID")`
-do not buy or rent a number. `PhoneNumbers` inherits the SDK's `create()` method.
-Calling `await numbers.create(country="US")` explicitly provisions a new number and may incur charges.
+Use `numbers.get("NUMBER_ID")` to read an existing number.
+Core's `PhoneNumbers.create()` is disabled.
+Use `mobilerun number create` to provision a new number. Charges may apply.
 
 See [numbers](mobilerun/core/phone_number/README.md).
 
@@ -445,8 +468,8 @@ See [resource adapter](mobilerun/core/extensions/README.md#resources).
 > [!NOTE]
 > When payment is required, `mobilerun number create` opens checkout and waits (`--payment-timeout`).
 > The Framework mailbox adapter raises `PaymentRequired` by default when checkout is needed.
-> The Core `Mailboxes` example above reads an existing mailbox. Calling `await mailboxes.create()`
-> provisions a new mailbox and may incur charges.
+> Core's `Mailboxes.create()` is disabled. Use `mobilerun mailbox create`
+> to provision a new mailbox. Charges may apply.
 
 ### Proxies
 

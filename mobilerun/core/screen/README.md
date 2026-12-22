@@ -3,7 +3,7 @@
 `ScreenProvider` turns a core phone's native observation into a model prompt,
 optional resized screenshot, and observation-relative action targets. Keep one
 view per run. It leaves `device.state_provider` installed as-is; core still
-selects the provider, validates targets, and asks for approval. Reads never
+selects the provider and validates targets. Reads never
 perform Portal recovery.
 
 ```python
