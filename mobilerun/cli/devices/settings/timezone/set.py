@@ -14,6 +14,6 @@ from mobilerun.cli.devices.utils.prompts.pickers import require_text
 async def timezone_set(timezone: str | None, device: Device, approve: Approve) -> None:
     """Set the IANA timezone."""
     timezone = await require_text(timezone, "Timezone")
-    await approve("device.set_timezone", {})
+    await approve("device.set_timezone")
     await device.set_timezone(timezone)
     render.success(f"Timezone set to {timezone} on {display_label(device.id)}")

@@ -14,6 +14,6 @@ from mobilerun.cli.devices.utils.prompts.pickers import require_text
 async def language_set(locale: str | None, device: Device, approve: Approve) -> None:
     """Set a locale such as de-DE."""
     locale = await require_text(locale, "Locale")
-    await approve("device.set_locale", {})
+    await approve("device.set_locale")
     await device.set_locale(locale)
     render.success(f"Language set to {locale} on {display_label(device.id)}")

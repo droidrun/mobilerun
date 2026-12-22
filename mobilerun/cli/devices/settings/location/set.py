@@ -22,7 +22,7 @@ async def location_set(
         longitude = click.FLOAT.convert(
             await require_text(None, "Longitude"), None, None
         )
-    await approve("device.set_location", {})
+    await approve("device.set_location")
     await device.set_location(latitude, longitude)
     render.success(
         f"Location set to {latitude}, {longitude} on {display_label(device.id)}"

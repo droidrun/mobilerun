@@ -302,7 +302,7 @@ def run_replay(
                 and settings.auto_setup
                 and settings.portal_mode != "disabled"
             ):
-                await cli_approval(yes=yes)("local.ensure_portal_ready", {})
+                await cli_approval(yes=yes)("local.ensure_portal_ready")
                 await LocalSetup().ensure_portal_ready(
                     selected_id, client_version=__version__
                 )

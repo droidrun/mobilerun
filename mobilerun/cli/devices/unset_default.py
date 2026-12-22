@@ -37,7 +37,7 @@ async def disconnect(
     if target != default and address is None:
         raise click.ClickException(f"{label} is not a TCP device address.")
     if address is not None:
-        await approve("local.disconnect_android", {})
+        await approve("local.disconnect_android")
         try:
             result = await local.disconnect_android(address)
         except Exception as exc:

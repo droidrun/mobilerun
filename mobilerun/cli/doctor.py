@@ -108,7 +108,7 @@ async def run_doctor(
         *names: str, allow_changes: bool = False
     ) -> dict[str, DiagnosticResult]:
         if allow_changes:
-            await approve("local.diagnose_android", {})
+            await approve("local.diagnose_android")
         checks = await local.diagnose_android(
             device_serial,
             client_version=__version__,
@@ -170,7 +170,7 @@ async def run_doctor(
     installed = preflight["Portal Installed"]
     if installed.facts.get("installed") is False and fix:
         _print_result(device_result(installed, device_serial), debug)
-        await approve("local.setup_portal", {})
+        await approve("local.setup_portal")
         setup = await local.setup_portal(device_serial, client_version=__version__)
         if setup.success:
             render.success(
@@ -190,7 +190,7 @@ async def run_doctor(
         if fix and older:
             _print_result(version, debug)
             render.kv([("Action", "Updating portal")])
-            await approve("local.setup_portal", {})
+            await approve("local.setup_portal")
             setup = await local.setup_portal(
                 device_serial, client_version=__version__, uninstall=False
             )
@@ -208,7 +208,7 @@ async def run_doctor(
         if fix and accessibility.status is Status.FAIL:
             _print_result(accessibility, debug)
             render.kv([("Action", "Enabling accessibility service")])
-            await approve("local.enable_portal_accessibility", {})
+            await approve("local.enable_portal_accessibility")
             enabled = await local.enable_portal_accessibility(device_serial)
             if enabled:
                 accessibility = CheckResult(

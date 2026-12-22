@@ -1,20 +1,19 @@
 """Confirmation for interactive and automated CLI commands."""
 
 from collections.abc import Awaitable, Callable
-from typing import Any
 
 import click
 
 from mobilerun.cli.base.menu import is_interactive
 from mobilerun.cli.base.prompts import confirm_prompt_async
 
-Approve = Callable[[str, dict[str, Any]], Awaitable[None]]
+Approve = Callable[[str], Awaitable[None]]
 
 
 def cli_approval(*, yes: bool = False) -> Approve:
-    """Ask before changing a device without printing arbitrary request arguments."""
+    """Ask before changing a device."""
 
-    async def approve(action: str, args: dict[str, Any]) -> None:
+    async def approve(action: str) -> None:
         if yes:
             return
         label = action.replace(".", " ").replace("_", " ")
@@ -22,12 +21,9 @@ def cli_approval(*, yes: bool = False) -> Approve:
             raise click.ClickException(
                 f"{label} requires interactive approval; pass --yes"
             )
-        may_be_charged = action == "device.create_cloud" or (
-            action == "device.resume" and args.get("may_be_charged") is True
-        )
         billing = (
             "\nPhone time uses included credits first, then prepaid credits and permitted paid overage."
-            if may_be_charged
+            if action in {"device.create_cloud", "device.resume"}
             else ""
         )
         warning = (
@@ -35,8 +31,7 @@ def cli_approval(*, yes: bool = False) -> Approve:
         )
         if not await confirm_prompt_async(
             f"Approve {label}{warning}?{billing}",
-            default=bool(billing)
-            and action in {"device.create_cloud", "device.resume"},
+            default=bool(billing),
         ):
             raise click.ClickException("not approved")
 

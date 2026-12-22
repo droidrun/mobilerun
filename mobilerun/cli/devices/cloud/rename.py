@@ -28,7 +28,7 @@ async def rename(
     name = (await require_text(name, "Name")).strip()
     if not name:
         raise click.UsageError("NAME must not be empty.")
-    await approve("device.rename", {"device_id": device_id})
+    await approve("device.rename")
     await client.with_options(max_retries=0).devices.set_name(device_id, name=name)
     label = display_label(device_id)
     if as_json:

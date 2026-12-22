@@ -11,6 +11,6 @@ from mobilerun.cli.devices.utils.labels import display_label
 @cloud_command
 async def resume(client: CloudClient, device_id: str, approve: Approve) -> None:
     """Turn a stopped phone back on (included phone credits first; then prepaid credits and permitted overage)."""
-    await approve("device.resume", {"device_id": device_id, "may_be_charged": True})
+    await approve("device.resume")
     await client.with_options(max_retries=0).devices.resume(device_id)
     render.success(f"Resumed {display_label(device_id)}")

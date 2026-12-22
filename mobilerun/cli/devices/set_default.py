@@ -63,7 +63,7 @@ async def connect(
             raise click.ClickException(
                 f"Device {display_label(target)} is not available."
             )
-        await approve("local.connect_android", {})
+        await approve("local.connect_android")
         try:
             result = await local.connect_android(address)
         except Exception as exc:

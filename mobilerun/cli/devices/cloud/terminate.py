@@ -15,6 +15,6 @@ async def terminate(client: CloudClient, device_id: str, approve: Approve) -> No
     label = display_label(device_id)
     if is_interactive():
         render.warn(f"This permanently deletes {label} and its data.")
-    await approve("device.terminate", {"device_id": device_id})
+    await approve("device.terminate")
     await client.with_options(max_retries=0).devices.terminate(device_id)
     render.success(f"Terminated {label}")

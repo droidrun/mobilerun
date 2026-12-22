@@ -11,6 +11,6 @@ from mobilerun.cli.devices.utils.labels import display_label
 @cloud_command
 async def stop(client: CloudClient, device_id: str, approve: Approve) -> None:
     """Turn a phone off; keep the phone and its data."""
-    await approve("device.stop", {"device_id": device_id})
+    await approve("device.stop")
     await client.with_options(max_retries=0).devices.stop(device_id)
     render.success(f"Stopped {display_label(device_id)}")

@@ -26,7 +26,7 @@ def _command(handler: Handler, *, mode: Literal["device", "cloud", "run"]) -> Co
     @coro
     async def invoke(*, base_url: str | None, yes: bool, **kwargs: Any) -> None:
         parameters = signature(handler).parameters
-        if mode == "cloud" or "approve" in parameters:
+        if "approve" in parameters:
             kwargs["approve"] = cli_approval(yes=yes)
         if mode == "run":
             if "base_url" in parameters:
@@ -99,7 +99,7 @@ def device_command(handler: Handler) -> Command:
 
 
 def cloud_command(handler: Handler) -> Command:
-    """Inject a guarded SDK client, phone ID and command approval."""
+    """Inject a guarded SDK client and phone ID."""
     return _command(handler, mode="cloud")
 
 

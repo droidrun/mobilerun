@@ -53,7 +53,7 @@ async def install(
     else:
         raise click.UsageError("Provide a local APK path or --app-id.")
     click.echo(f"Installing on {label}…", err=True)
-    await approve("device.install_app", {})
+    await approve("device.install_app")
     result = await device.install_app(
         source, reinstall=reinstall, grant_permissions=grant
     )

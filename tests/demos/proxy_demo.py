@@ -23,8 +23,8 @@ from mobilerun_core import (  # noqa: E402
     ProxyOperationError,
 )  # noqa: E402
 
-from mobilerun.cli.devices.utils.approval import cli_approval  # noqa: E402
 from mobilerun.cli.devices.base.selection import open_client  # noqa: E402
+from mobilerun.cli.devices.utils.approval import cli_approval  # noqa: E402
 from mobilerun.clients.cloud.resources.proxies import Proxies  # noqa: E402
 from mobilerun.core.proxy import (  # noqa: E402
     list_connect_proxies,
@@ -117,7 +117,7 @@ async def switch_proxy(phone: Device, args: argparse.Namespace) -> int:
         None,
     )
     if chosen is not None:
-        await cli_approval(yes=args.yes or bool(args.country))("device.set_proxy", {})
+        await cli_approval(yes=args.yes or bool(args.country))("device.set_proxy")
         await phone.set_proxy(chosen.ref, replace=True)
         new_status = await phone.proxy_status()
         print(

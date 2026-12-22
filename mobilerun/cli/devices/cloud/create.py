@@ -94,7 +94,7 @@ async def _create_phone(
     approve: Approve,
 ) -> DeviceInfo:
     """Ask for approval, create one phone, keep it, and wait until it is ready."""
-    await approve("device.create_cloud", {})
+    await approve("device.create_cloud")
     # A paid write is never retried by the SDK; one key covers the whole command.
     request_key = str(uuid4())
     create = asyncio.create_task(

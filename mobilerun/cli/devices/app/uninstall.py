@@ -14,6 +14,6 @@ from mobilerun.cli.devices.utils.prompts.pickers import choose_app
 async def uninstall(package: str | None, device: Device, approve: Approve) -> None:
     """Uninstall an app by package name."""
     package = await choose_app(device, package)
-    await approve("device.uninstall_app", {})
+    await approve("device.uninstall_app")
     await device.uninstall_app(package)
     render.success(f"Uninstalled {package} from {display_label(device.id)}")

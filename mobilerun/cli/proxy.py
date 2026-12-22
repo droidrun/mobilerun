@@ -105,7 +105,7 @@ async def proxy_bind(
     ref = ConnectProxyRef(proxy_id)
     device_id = display_label(device.id)
     click.echo(f"Binding proxy {proxy_id} to {device_id}…", err=True)
-    await approve("device.set_proxy", {})
+    await approve("device.set_proxy")
     try:
         await device.set_proxy(ref, replace=force)
     except ProxyAlreadyConfigured:

@@ -14,6 +14,6 @@ from mobilerun.cli.devices.utils.prompts.pickers import require_text
 async def rm(remote: str | None, device: Device, approve: Approve) -> None:
     """Delete a file from a device."""
     remote = await require_text(remote, "remote")
-    await approve("device.delete_file", {})
+    await approve("device.delete_file")
     await device.delete_file(remote)
     render.success(f"Deleted {remote} from {display_label(device.id)}")

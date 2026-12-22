@@ -94,7 +94,7 @@ async def setup(
             "(or run `adb connect IP:PORT`), then run `mobilerun device setup`. "
             "Cloud phones don't need setup."
         )
-    await approve("local.setup_portal", {})
+    await approve("local.setup_portal")
     try:
         result = await local.setup_portal(
             serial,

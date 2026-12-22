@@ -11,6 +11,6 @@ from mobilerun.cli.devices.utils.labels import display_label
 @cloud_command
 async def reboot(client: CloudClient, device_id: str, approve: Approve) -> None:
     """Restart a running phone; use resume for a stopped phone."""
-    await approve("device.reboot", {"device_id": device_id})
+    await approve("device.reboot")
     await client.with_options(max_retries=0).devices.reboot(device_id)
     render.success(f"Rebooted {display_label(device_id)}")
