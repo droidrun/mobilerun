@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import inspect
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from functools import partial
-from typing import Any, Literal
+from types import MappingProxyType
+from typing import Annotated, Any, Literal, cast
 
 from mobilerun_core import ConnectProxyRef, Device
 from mobilerun_core.domains import (
@@ -19,6 +20,7 @@ from mobilerun_core.domains import (
     ref,
     type_credential,
 )
+from pydantic import ValidationInfo, ValidatorFunctionWrapHandler, WrapValidator
 
 from mobilerun.core.phone_number.messages import bind_number, wait_for_code
 from mobilerun.core.phone_number.messages import messages as sms_messages
@@ -52,7 +54,10 @@ async def messages(mailbox: Any) -> list[dict[str, Any]]:
 
 
 async def type_field(credential: Any, device: Device, field: str) -> None:
-    """Type one field into the focused input of ``device``."""
+    (
+        "Type one field of a saved credential into the focused input. "
+        "The field must belong to the chosen credential."
+    )
     await type_credential(device, credential, field)
 
 
@@ -88,11 +93,33 @@ _INVALID_EXTENSION = (
 )
 
 
+def _credential_field(fields_by_id: dict[str, tuple[str, ...]]) -> Any:
+    names = tuple(
+        dict.fromkeys(field for fields in fields_by_id.values() for field in fields)
+    )
+    annotation: Any = Literal[names] if names else str
+
+    def validate(
+        value: Any, handler: ValidatorFunctionWrapHandler, info: ValidationInfo
+    ) -> Any:
+        if "id" not in info.data:
+            # The id already failed validation. Keep it as the only error.
+            return value
+        field = handler(value)
+        if field not in fields_by_id[info.data["id"]]:
+            raise ValueError("Field does not belong to the credential")
+        return field
+
+    return Annotated[annotation, WrapValidator(validate)]
+
+
 def _operation(
     name: str,
     method: InterfaceMethod,
     group: dict[str | None, Callable[..., Any]],
     device: Callable[[], Device],
+    *,
+    annotations: Mapping[str, Any] = MappingProxyType({}),
 ) -> Callable[..., Any]:
     parameters = [inspect.Parameter("self", inspect.Parameter.POSITIONAL_ONLY)]
     if None not in group:
@@ -102,9 +129,13 @@ def _operation(
                 "id", inspect.Parameter.KEYWORD_ONLY, annotation=identifier
             )
         )
-    parameters.extend(
-        p.replace(kind=inspect.Parameter.KEYWORD_ONLY) for p in method.exposed
-    )
+    for parameter in method.exposed:
+        parameters.append(
+            parameter.replace(
+                kind=inspect.Parameter.KEYWORD_ONLY,
+                annotation=annotations.get(parameter.name, parameter.annotation),
+            )
+        )
 
     async def call(self: Extension, /, **arguments: Any) -> Any:
         operation = group[arguments.pop("id", None)]
@@ -272,6 +303,21 @@ def _resource_tools(
     namespace._short_tool_names = True
     namespace._credential_refs = tuple(credentials)
     namespace._resource_device = device
+    fields_by_id = {
+        cast(str, identifier): fields for identifier, _, _, fields in credentials
+    }
     for name, group in groups.items():
-        setattr(namespace, name, _operation(name, methods[name], group, device))
+        annotations = {}
+        if name == f"credential_{type_field.__name__}":
+            annotations["field"] = _credential_field(
+                {
+                    identifier: fields
+                    for identifier, fields in fields_by_id.items()
+                    if identifier in group
+                }
+            )
+        operation = _operation(
+            name, methods[name], group, device, annotations=annotations
+        )
+        setattr(namespace, name, operation)
     return namespace, tuple(context.values()), any(m.injected for m in methods.values())

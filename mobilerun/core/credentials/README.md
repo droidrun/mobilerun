@@ -68,7 +68,8 @@ and focused input before typing. Cloud credentials use the owner UUID from
 
 Core credentials become one tool, `credential_type_field(id, field)`, through
 `Operator(extensions=...)`. Select a cloud credential by owner UUID or a file
-credential by package/name. Typing returns no value.
+credential by package/name. Pass a known field name from the selected credential.
+Typing returns no value.
 
 Local tools keep the selected handles. Core's `type_credential` reads the
 selected field at dispatch and checks the foreground app and focused input.

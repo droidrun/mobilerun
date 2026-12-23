@@ -42,7 +42,8 @@ names such as `tap`. There are no generic `device_*` resource tools.
 
 A mailbox grants `mailbox_wait_for_otp` (optional sender, 120 seconds by
 default, returns the code string) and `mailbox_messages` (metadata only).
-A credential grants `credential_type_field`. Run operator preflight on the
+A credential grants `credential_type_field`. The chosen credential's known
+field names limit what you can pass as `field`. Run operator preflight on the
 target device before directly invoking this tool. It checks foreground and
 focus through core and never returns a value. Context contains only public
 metadata such as field names. Record mailbox waits as
