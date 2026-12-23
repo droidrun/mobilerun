@@ -6,7 +6,7 @@ import inspect
 from collections.abc import Callable, Mapping, Sequence
 from functools import partial
 from types import MappingProxyType
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 
 from mobilerun_core import ConnectProxyRef, Device
 from mobilerun_core.domains import (
@@ -304,7 +304,9 @@ def _resource_tools(
     namespace._short_tool_names = True
     namespace._credential_refs = tuple(credentials)
     namespace._resource_device = device
-    fields_by_id = {identifier: fields for identifier, _, _, fields in credentials}
+    fields_by_id = {
+        cast(str, identifier): fields for identifier, _, _, fields in credentials
+    }
     for name, group in groups.items():
         annotations = {}
         if name == f"credential_{type_field.__name__}":
