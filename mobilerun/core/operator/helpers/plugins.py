@@ -1,13 +1,26 @@
 """Discover and validate installed operator classes without instantiating them."""
 
+from collections.abc import Callable, Sequence
 from importlib.metadata import EntryPoint
 from inspect import isabstract, signature
+from typing import TypeVar
 
 from mobilerun.addons.plugins import discover, distribution_name, load_entry
 from mobilerun.addons.settings import OPERATOR_ENTRY_POINT_GROUP
 from mobilerun.core.operator.base import Operator
 from mobilerun.errors import PluginAPIVersionError
 from mobilerun.errors.operator_plugins import OperatorPluginError
+
+T = TypeVar("T", bound=Operator)
+
+
+def create_operator(
+    operator: Callable[..., T], tools: Sequence[object] | None, **options: object
+) -> T:
+    """Build an operator using the selection keyword its constructor expects."""
+    if "tools" in signature(operator).parameters:
+        return operator(tools=tools, **options)
+    return operator(extensions=tools, **options)
 
 
 def load_operator(name: str) -> type[Operator]:
@@ -39,10 +52,15 @@ def load_operator_entry(entry: EntryPoint) -> type[Operator]:
         or isabstract(operator)
     ):
         raise OperatorPluginError(f"{label} must export a concrete Operator subclass.")
+    message = f"{label} must be constructible with tools= or extensions= alone."
     try:
-        signature(operator).bind(extensions=None)
+        constructor = signature(operator)
     except (TypeError, ValueError):
-        raise OperatorPluginError(
-            f"{label} must be constructible with extensions= alone."
-        ) from None
-    return operator
+        raise OperatorPluginError(message) from None
+    for keyword in ("tools", "extensions"):
+        try:
+            constructor.bind(**{keyword: None})
+        except TypeError:
+            continue
+        return operator
+    raise OperatorPluginError(message)

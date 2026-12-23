@@ -39,7 +39,7 @@ def test_cloud_rejects_local_secrets(cloud_ready, cloud_run):
             async with await CloudDevices(client=run).get(CLOUD_ID) as device:
                 vault = DictCredentials({"test": "not-a-real-secret"})
                 operator = CloudAgentOperator(
-                    client=sdk, extensions=[await vault.get("/test")]
+                    client=sdk, tools=[await vault.get("/test")]
                 )
                 with pytest.raises(OperatorNotSupported, match="non-cloud-native"):
                     await operator.do(device, "This must never be submitted")

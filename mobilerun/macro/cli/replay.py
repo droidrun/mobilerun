@@ -25,6 +25,7 @@ from mobilerun.config.loader import ConfigLoader
 from mobilerun.config.settings import get_settings
 from mobilerun.core.credentials.store import LocalCredentialStore
 from mobilerun.core.extensions import Extension
+from mobilerun.core.operator import create_operator
 from mobilerun.macro import MacroOperator, MacroStep, load_macro, resolve_macro_path
 from mobilerun.macro.builder import _replay_snapshot
 from mobilerun.macro.replay_actions import validate_action
@@ -332,12 +333,13 @@ def run_replay(
             if credentials is not None:
                 configured_logins = [c async for c in credentials.list()]
                 selections = [*(extensions or ()), *configured_logins]
-            operator = operator_type(
+            operator = create_operator(
+                operator_type,
+                selections,
                 start_from_step=start_from - 1,
                 delay_between_actions=delay,
                 state_timeout=state_timeout,
                 state_threshold=state_threshold,
-                extensions=selections,
                 **operator_options,
             )
             return await operator.do(device, str(resolved), max_steps=max_steps)

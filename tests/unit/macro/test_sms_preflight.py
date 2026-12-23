@@ -67,8 +67,8 @@ def replay_sms(tmp_path, monkeypatch, request):
     async def open_fake(run, target, **kwargs):
         return fake_device(driver=driver)
 
-    def cli_operator(**kwargs):
-        return MacroOperator(**(kwargs | {"extensions": [outbox]}))
+    def cli_operator(*, tools=None, **kwargs):
+        return MacroOperator(tools=[outbox], **kwargs)
 
     monkeypatch.setattr(CloudDevices, "get", open_fake)
     monkeypatch.setattr(

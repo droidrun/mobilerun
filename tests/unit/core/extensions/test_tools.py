@@ -60,7 +60,7 @@ def test_decorated_method_exposes_schemas_and_invokes_with_typed_arguments():
         async def hidden(self) -> None:
             raise AssertionError("not a tool")
 
-    (tool,) = Operator(extensions=[Mail(name="mail")]).tools()
+    (tool,) = Operator(tools=[Mail(name="mail")]).tools()
     assert isinstance(tool, extensions.Tool)
     assert tool.name == "mail.summarize"
     assert (
@@ -118,7 +118,7 @@ def test_input_rejected_before_call(arguments):
         async def set_count(self, count: int) -> None:
             pytest.fail("invalid arguments reached the body")
 
-    (tool,) = Operator(extensions=[Counter()]).tools()
+    (tool,) = Operator(tools=[Counter()]).tools()
     with pytest.raises(extensions.ToolArgumentsError, match="extension.set_count"):
         asyncio.run(tool.invoke(arguments))
 
@@ -140,7 +140,7 @@ def test_wrong_output_is_a_safe_invocation_error():
         async def count(self) -> int:
             return "wrong output canary"
 
-    (tool,) = Operator(extensions=[Bad()]).tools()
+    (tool,) = Operator(tools=[Bad()]).tools()
     with pytest.raises(extensions.ToolInvocationError) as captured:
         asyncio.run(tool.invoke({}))
     assert "wrong output canary" not in repr(captured.value)
@@ -260,7 +260,7 @@ def test_atomic_tools_replace_parent_in_order_and_keep_canonical_identity(
 
         vault = Vault(name="vault")
         other = Vault(name="other")
-        tools = Operator(extensions=[vault, other]).tools()
+        tools = Operator(tools=[vault, other]).tools()
         assert [tool.name for tool in tools] == [
             "vault.start",
             "vault.github",
@@ -377,7 +377,7 @@ def test_guard_sees_value_free_alias_and_nested_canonical_call():
         async def secret(self, name: str) -> None:
             calls.append(name)
 
-    (tool,) = Operator(extensions=[Vault(name="vault")]).tools()
+    (tool,) = Operator(tools=[Vault(name="vault")]).tools()
     with extensions.tool_dispatch_guard(guarded.append):
         asyncio.run(tool.invoke({}))
     assert [(info.name, info.canonical_name) for info in guarded] == [
@@ -419,7 +419,7 @@ def test_atomic_alias_with_same_name_as_replaced_parent_is_still_guarded():
     def deny(info):
         raise PermissionError(info.name)
 
-    (tool,) = Operator(extensions=[Vault()]).tools()
+    (tool,) = Operator(tools=[Vault()]).tools()
     with (
         extensions.tool_dispatch_guard(deny),
         pytest.raises(PermissionError, match="extension.pick"),
@@ -449,7 +449,7 @@ def test_attribute_override_must_opt_in_and_discovery_does_not_run_properties():
         async def last(self) -> None:
             pass
 
-    assert [tool.name for tool in Operator(extensions=[Child()]).tools()] == [
+    assert [tool.name for tool in Operator(tools=[Child()]).tools()] == [
         "extension.inherited",
         "extension.last",
     ]
@@ -498,7 +498,7 @@ def test_invalid_atomic_expansion_names_the_owner(factory):
     with pytest.raises(
         extensions.ToolCompilationError, match="vault.type_secret"
     ) as captured:
-        Operator(extensions=[Vault(name="vault")]).tools()
+        Operator(tools=[Vault(name="vault")]).tools()
     assert "do not show factory exception" not in repr(captured.value)
     assert captured.value.__context__ is None
 
@@ -517,7 +517,7 @@ def test_duplicate_tool_names_report_both_owners():
     with pytest.raises(
         extensions.ToolCompilationError, match=r"mail.same.*First.one.*Second.two"
     ):
-        Operator(extensions=[First(name="mail"), Second(name="mail")]).tools()
+        Operator(tools=[First(name="mail"), Second(name="mail")]).tools()
 
 
 @pytest.mark.parametrize("expand_atomics", [True, False])
@@ -559,7 +559,7 @@ def test_duplicate_visible_alias_names_still_report_both_owners():
     with pytest.raises(
         extensions.ToolCompilationError, match=r"vault.alias.*Vault.one.*Vault.two"
     ):
-        Operator(extensions=[Vault(name="vault")]).tools()
+        Operator(tools=[Vault(name="vault")]).tools()
 
 
 def test_tool_is_exported_next_to_the_tool_descriptor_class():

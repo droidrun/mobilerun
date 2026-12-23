@@ -22,7 +22,7 @@ async def test_sdk_proxy_and_number_grants(monkeypatch):
     )
     number = AsyncPhoneNumber(None, "line")
     phone = fake_device()
-    operator = Operator(extensions=[proxy, apply_proxy(proxy), number, phone.tap])
+    operator = Operator(tools=[proxy, apply_proxy(proxy), number, phone.tap])
     tools = {t.name: t for t in operator.tools()}
     assert set(tools) == {
         "proxy_apply",
@@ -70,7 +70,7 @@ def test_sdk_mutations_are_not_grants():
     proxy = AsyncConnectProxy(None, "existing")
     for method in (number.update, number.messages.delete, proxy.update, proxy.refresh):
         with pytest.raises(TypeError):
-            Operator(extensions=[method])
+            Operator(tools=[method])
 
 
 @pytest.mark.anyio
@@ -101,7 +101,7 @@ async def test_proxy_replay_rejects_foreign_device_and_does_not_refresh(monkeypa
         http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
     ) as client:
         proxy = await AsyncConnectProxyManager(client).get("p1")
-        operator = Operator(extensions=[proxy, apply_proxy(proxy)])
+        operator = Operator(tools=[proxy, apply_proxy(proxy)])
         phone = fake_device()
         monkeypatch.setattr(phone, "supports", lambda name: name == "set_proxy")
         monkeypatch.setattr(phone, "proxy_types", (ConnectProxyRef,))
@@ -131,7 +131,7 @@ async def test_proxy_replay_rejects_foreign_device_and_does_not_refresh(monkeypa
 def test_default_proxy_is_read_only_without_device_requirements():
     proxy = AsyncConnectProxy(None, "existing")
     phone = fake_device()
-    operator = Operator(extensions=[proxy])
+    operator = Operator(tools=[proxy])
     operator.preflight(phone)
     (tool,) = operator.tools()
     assert tool.canonical_name == "extensions.proxy_status"
@@ -146,12 +146,12 @@ async def test_apply_only_and_mixed_grants_do_not_share_ids(monkeypatch):
     write = AsyncConnectProxy(None, "write", {"status": "active"})
     grant = apply_proxy(write)
     assert type(grant) is partial
-    only = Operator(extensions=[grant])
+    only = Operator(tools=[grant])
     (tool,) = only.tools()
     assert tool.canonical_name == "extensions.proxy_apply"
     assert "active" not in repr(await only.context())
 
-    original = Operator(extensions=[grant, read])
+    original = Operator(tools=[grant, read])
     first, second = fake_device(), fake_device()
     for phone in (first, second):
         monkeypatch.setattr(phone, "proxy_types", (ConnectProxyRef,))
@@ -195,7 +195,7 @@ def test_only_exact_proxy_apply_selection_is_accepted():
         partial(operation, ConnectProxyRef("existing")),
     ):
         with pytest.raises(TypeError):
-            Operator(extensions=[invalid])
+            Operator(tools=[invalid])
 
 
 @pytest.mark.anyio
@@ -215,7 +215,7 @@ async def test_mixed_read_grants_keep_original_ids_on_invoke_and_copy(wrapped, c
         from mobilerun_functions._internal.common import LoopOwner
 
         reads = [bind(item, LoopOwner()) for item in reads]
-    operator = Operator(extensions=[*reads, apply_proxy(write)])
+    operator = Operator(tools=[*reads, apply_proxy(write)])
     tools = {t.name: t for t in copy(operator).tools()}
     assert await tools["proxy_status"].invoke({"id": "read"}) is None
     if change == "copy_number":

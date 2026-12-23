@@ -74,13 +74,13 @@ def cloud_phone() -> Device:
     "factory",
     [
         pytest.param(
-            lambda: {"extensions": [FakeMailbox().wait_for_otp]}, id="bound-method"
+            lambda: {"tools": [FakeMailbox().wait_for_otp]}, id="bound-method"
         ),
         pytest.param(
-            lambda: {"extensions": [apply_proxy(AsyncConnectProxy(None, "proxy"))]},
+            lambda: {"tools": [apply_proxy(AsyncConnectProxy(None, "proxy"))]},
             id="apply-proxy",
         ),
-        pytest.param(lambda: {"extensions": [Extension(name="custom")]}, id="custom"),
+        pytest.param(lambda: {"tools": [Extension(name="custom")]}, id="custom"),
     ],
 )
 def test_cloud_task_rejects_non_native_extensions(factory, cloud_phone, monkeypatch):
@@ -97,7 +97,7 @@ def test_cloud_task_rejects_non_native_extensions(factory, cloud_phone, monkeypa
 def test_default_cloud_task_contract_and_reference_only_models():
     assert Extension.cloud_native is False
     login = FakeCredential("app", "login", ["password"])
-    (namespace,) = CloudAgentOperator(extensions=[login]).extensions
+    (namespace,) = CloudAgentOperator(tools=[login]).extensions
     assert namespace.name == "extensions"
     assert asyncio.run(namespace.cloud_task_resources()) == ()
     assert asyncio.run(Extension().cloud_task_inputs()) == CloudTaskInputs()
@@ -164,7 +164,7 @@ def test_cloud_operator_merges_only_opted_in_extensions(monkeypatch, cloud_phone
     client = cast(AsyncMobilerun, SimpleNamespace(tasks=service))
     operator = CloudAgentOperator(
         client=client,
-        extensions=[Contribution(name="first"), Contribution(name="second")],
+        tools=[Contribution(name="first"), Contribution(name="second")],
     )
     asyncio.run(operator.do(cloud_phone, "sign in"))
     assert service.closed
@@ -184,7 +184,7 @@ def test_tool_errors_stay_wrapped_without_backend_details():
     async def scenario():
         extension = Failing()
         operator = CloudAgentOperator(
-            client=cast(AsyncMobilerun, SimpleNamespace()), extensions=[extension]
+            client=cast(AsyncMobilerun, SimpleNamespace()), tools=[extension]
         )
         (compiled,) = operator.tools()
         for call in (extension.fail, lambda: compiled.invoke({})):
@@ -678,7 +678,7 @@ def test_local_credentials_rejected_before_any_api(monkeypatch, cloud_phone):
     monkeypatch.setattr(TaskResource, "run", execute)
     operator = CloudAgentOperator(
         client=cast(AsyncMobilerun, SimpleNamespace()),
-        extensions=[asyncio.run(DictCredentials({"secret": "value"}).get("/secret"))],
+        tools=[asyncio.run(DictCredentials({"secret": "value"}).get("/secret"))],
     )
     with pytest.raises(OperatorNotSupported, match="non-cloud-native resources"):
         asyncio.run(operator.do(cloud_phone, "go"))
@@ -754,9 +754,9 @@ def test_real_sdk_stream_and_wire_credentials(cloud_device):
             base_url="https://sdk.test/v1",
             http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
         ) as client:
-            result = await CloudAgentOperator(
-                client=client, extensions=[References()]
-            ).do(cloud_device, "go", output=Output)
+            result = await CloudAgentOperator(client=client, tools=[References()]).do(
+                cloud_device, "go", output=Output
+            )
             assert result.output is not None
             assert result.success and result.output.ok
 
@@ -787,7 +787,7 @@ async def test_empty_selection_fails_before_io(cloud_device, extensions, method)
         api_key="offline",
         http_client=httpx.AsyncClient(transport=httpx.MockTransport(reject)),
     ) as client:
-        operator = CloudAgentOperator(client=client, extensions=extensions)
+        operator = CloudAgentOperator(client=client, tools=extensions)
         for candidate in (operator, copy(operator)):
             with pytest.raises(OperatorNotSupported, match="empty selection"):
                 if method == "preflight":
@@ -874,7 +874,7 @@ async def test_selected_resources_rejected_before_io(cloud_device, source):
         api_key="offline",
         http_client=httpx.AsyncClient(transport=httpx.MockTransport(reject)),
     ) as client:
-        operator = CloudAgentOperator(client=client, extensions=selections[source])
+        operator = CloudAgentOperator(client=client, tools=selections[source])
         with pytest.raises(OperatorNotSupported, match="selected resources") as error:
             await operator.do(cloud_device, "go")
     assert CREDENTIAL_ID not in str(error.value)
@@ -914,7 +914,7 @@ async def test_extension_cannot_turn_local_grants_into_references(
 
     execute = AsyncMock()
     monkeypatch.setattr(TaskResource, "run", execute)
-    operator = CloudAgentOperator(extensions=[Selected()])
+    operator = CloudAgentOperator(tools=[Selected()])
     with pytest.raises(OperatorNotSupported):
         await operator.do(cloud_device, "go")
     execute.assert_not_awaited()

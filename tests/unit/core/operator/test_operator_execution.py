@@ -4,9 +4,13 @@ import ast
 import asyncio
 from collections.abc import Sequence
 from contextlib import asynccontextmanager
+from copy import copy
 from dataclasses import replace
+from functools import partial
+from pathlib import Path
 from types import SimpleNamespace
 from typing import TypeVar, cast
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -37,6 +41,7 @@ from mobilerun.errors import (
     OperatorNotSupported,
 )
 from mobilerun.errors.operators import ExtensionBindError
+from mobilerun.macro import MacroOperator
 from mobilerun.models.cloud_task import CloudCredentialReference, CloudTaskInputs
 from mobilerun.models.results import (
     ExecutionResult,
@@ -45,6 +50,71 @@ from mobilerun.models.results import (
 )
 from tests.support.devices import FakeDriver, fake_device
 from tests.support.paths import REPO_ROOT
+
+
+@pytest.fixture(params=[Operator, CloudAgentOperator, MacroOperator])
+def build_operator(request):
+    if request.param is CloudAgentOperator:
+        return partial(CloudAgentOperator, client=Mock())
+    return request.param
+
+
+def test_legacy_operator_selection_warns_at_construction(build_operator):
+    class Inbox(Extension):
+        @tool
+        async def read(self) -> str:
+            """Read the inbox."""
+            return "message"
+
+    item = Inbox(name="inbox")
+    with pytest.warns(
+        DeprecationWarning,
+        match=(
+            r"^extensions= is deprecated and will be removed in the next major version; "
+            r"pass the same items in tools=\.$"
+        ),
+    ) as caught:
+        legacy = build_operator(extensions=[item])
+    assert len(caught) == 1
+    assert Path(caught[0].filename) == Path(__file__)
+    current = build_operator(tools=[item])
+    assert legacy.selection == current.selection == (item,)
+    assert [tool.name for tool in legacy.tools()] == ["inbox.read"]
+    assert [tool.name for tool in current.tools()] == ["inbox.read"]
+
+
+def test_operator_combines_legacy_and_current_selections_in_order(build_operator):
+    first = Extension(name="first")
+    second = Extension(name="second")
+    with pytest.warns(DeprecationWarning, match="extensions= is deprecated"):
+        operator = build_operator(tools=[second], extensions=[first])
+    assert operator.selection == (first, second)
+
+
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        ({}, None),
+        ({"extensions": None, "tools": None}, None),
+        ({"extensions": []}, ()),
+        ({"extensions": ()}, ()),
+        ({"tools": []}, ()),
+        ({"tools": ()}, ()),
+    ],
+)
+@pytest.mark.filterwarnings("error:extensions= is deprecated:DeprecationWarning")
+def test_operator_preserves_missing_and_empty_selections(
+    build_operator, options, expected
+):
+    assert build_operator(**options).selection == expected
+
+
+@pytest.mark.filterwarnings("error:extensions= is deprecated:DeprecationWarning")
+def test_copy_with_device_selection_does_not_warn():
+    phone = fake_device()
+    operator = Operator(tools=[phone.tap])
+    clone = copy(operator)
+    assert clone.selection == (phone.tap,)
 
 
 def test_core_has_no_agent_imports():
@@ -285,9 +355,9 @@ class InputOperator(Operator):
         self,
         task: ExecutionResult[ExpectationVerdict],
         *,
-        extensions: Sequence[Extension] = (),
+        tools: Sequence[Extension] = (),
     ) -> None:
-        super().__init__(extensions=extensions)
+        super().__init__(tools=tools)
         self.task = task
         self.checked: list[Device] = []
         self.executed: list[tuple[Device, str, object, int | None, float | None]] = []
@@ -335,7 +405,7 @@ async def test_do_rejects_vault_bound_to_a_different_handle() -> None:
     ):
         assert first.device_id == second.device_id
         vault = DictCredentials({"login": "synthetic-password"})
-        operator = SecretOperator(extensions=[await vault.get("/login")])
+        operator = SecretOperator(tools=[await vault.get("/login")])
         operator.preflight(first)
         with pytest.raises(ExtensionBindError, match="different device"):
             await operator.do(second, "enter credential")
@@ -349,7 +419,7 @@ async def test_do_rejects_missing_verb_before_check_or_execution() -> None:
         requires = frozenset({"get_clipboard"})
 
     task = ExecutionResult[ExpectationVerdict](success=True, device="Device")
-    operator = InputOperator(task, extensions=[ClipboardExtension()])
+    operator = InputOperator(task, tools=[ClipboardExtension()])
     async with fake_device() as phone:
         with pytest.raises(ExtensionBindError, match="get_clipboard"):
             await operator.do(phone, "read clipboard")
@@ -363,17 +433,17 @@ async def test_preflight_rejects_closed_extension() -> None:
     await extension.close()
     async with fake_device() as phone:
         with pytest.raises(ExtensionClosed):
-            Operator(extensions=[extension]).preflight(phone)
+            Operator(tools=[extension]).preflight(phone)
 
 
 def test_unbound_vault_preflight_does_not_require_typing() -> None:
     phone = fake_device(driver=FakeDriver(supported=()))
     assert not phone.supports("type_secret")
     vault = DictCredentials({"login": "synthetic-password"})
-    operator = Operator(extensions=[])
+    operator = Operator(tools=[])
     operator.preflight(phone)
     assert not operator.tools() and not hasattr(vault, "device")
-    selected = Operator(extensions=[asyncio.run(vault.get("/login"))])
+    selected = Operator(tools=[asyncio.run(vault.get("/login"))])
     with pytest.raises(ExtensionBindError, match="type_secret"):
         selected.preflight(phone)
 
@@ -501,7 +571,7 @@ async def test_cloud_do_rejects_pairing_from_cloud_native_override(
 
     extension = BoundExtension("bound", ())
     client = cast(AsyncMobilerun, SimpleNamespace(tasks=Tasks()))
-    operator = CloudAgentOperator(client=client, extensions=[extension])
+    operator = CloudAgentOperator(client=client, tools=[extension])
 
     with pytest.raises(ExtensionBindError, match="bound to another handle"):
         await operator.do(cloud_phone, "noop")
@@ -522,7 +592,7 @@ async def test_cloud_vault_preflight_ignores_only_native_verbs(
     vault.cloud_native = True
     operator = CloudAgentOperator(
         client=cast(AsyncMobilerun, object()),
-        extensions=[vault, FakeCredential("app", "work", ["password"])],
+        tools=[vault, FakeCredential("app", "work", ["password"])],
     )
     if target is not None:
         operator._bind_resources(target)
@@ -574,7 +644,7 @@ async def test_cloud_do_submits_reference_inputs_without_deprecation(
     )
     operator = CloudAgentOperator(
         client=client,
-        extensions=[first, second],
+        tools=[first, second],
         on_task_started=started.append,
     )
     result = await operator.do(
@@ -637,7 +707,7 @@ async def test_cloud_do_rejects_mixed_resource_sources_before_submission(
 
     operator = CloudAgentOperator(
         client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
-        extensions=[work, Selected(), mailbox],
+        tools=[work, Selected(), mailbox],
     )
     with pytest.raises(OperatorNotSupported, match="selected resources"):
         await operator.do(cloud_phone, "instruction", timeout=1)
@@ -689,7 +759,7 @@ async def test_cloud_do_rejects_all_thirty_three_selected_rows_before_submission
     tasks = RecordingTasks()
     operator = CloudAgentOperator(
         client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
-        extensions=selected,
+        tools=selected,
     )
     (tool,) = operator.tools()
     assert tool.name == "credential_type_field"
@@ -712,7 +782,7 @@ async def test_cloud_do_rejects_local_credentials_before_any_request(
 
     operator = CloudAgentOperator(
         client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
-        extensions=[local],
+        tools=[local],
     )
     with pytest.raises(OperatorNotSupported, match="non-cloud-native"):
         await operator.do(cloud_phone, "instruction", timeout=1)
@@ -736,7 +806,7 @@ async def test_cloud_do_resolves_refs_before_any_request_for_forced_local(
     extension.cloud_native = True
     operator = CloudAgentOperator(
         client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
-        extensions=[extension],
+        tools=[extension],
     )
     with pytest.raises(NotCloudResolvable) as caught:
         await operator.do(cloud_phone, "instruction", timeout=1)
@@ -754,7 +824,7 @@ async def test_cloud_do_without_resources_sends_neither_ids_nor_references(
     tasks = RecordingTasks()
     operator = CloudAgentOperator(
         client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
-        extensions=[Plain(name="plain")],
+        tools=[Plain(name="plain")],
     )
     await operator.do(cloud_phone, "instruction", timeout=1)
     assert tasks.submissions == [{"device_id": "cloud-phone", "task": "instruction"}]
@@ -768,11 +838,9 @@ async def test_cloud_rejects_local_target_or_extensions_before_reading_inputs(
     client = cast(AsyncMobilerun, object())
     async with fake_device() as phone:
         with pytest.raises(OperatorNotSupported, match="is not a cloud device"):
-            await CloudAgentOperator(client=client, extensions=[native]).do(
-                phone, "noop"
-            )
+            await CloudAgentOperator(client=client, tools=[native]).do(phone, "noop")
     with pytest.raises(OperatorNotSupported, match="local_only"):
         await CloudAgentOperator(
-            client=client, extensions=[native, Extension(name="local_only")]
+            client=client, tools=[native, Extension(name="local_only")]
         ).do(cloud_phone, "noop")
     assert native.reads == 0

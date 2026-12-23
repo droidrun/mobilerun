@@ -646,7 +646,7 @@ async def test_sdk_inbound_pager_and_code_tools(caplog, polling_clock, wrapped):
             from mobilerun_functions._internal.common import LoopOwner
 
             selected = bind(number, LoopOwner(loop))
-        operator = Operator(extensions=[selected, AsyncPhoneNumber(client, "other")])
+        operator = Operator(tools=[selected, AsyncPhoneNumber(client, "other")])
         tools = {t.name: t for t in operator.tools()}
         assert set(tools) == {"phone_number_messages", "phone_number_wait_for_code"}
         assert not calls
@@ -683,7 +683,7 @@ async def test_sdk_inbound_pager_and_code_tools(caplog, polling_clock, wrapped):
 def test_mixed_grant_denies_host_sms_before_dispatch(sdk):
     from tests.support.devices import fake_device
 
-    operator = Operator(extensions=[AsyncPhoneNumber(sdk, "number"), fake_device().tap])
+    operator = Operator(tools=[AsyncPhoneNumber(sdk, "number"), fake_device().tap])
 
     def guard(call):
         if call.canonical_name in operator.blocked_sends():

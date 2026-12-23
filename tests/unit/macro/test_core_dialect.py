@@ -100,7 +100,7 @@ async def test_recorded_secret_reference_resolves_without_persisting_value(
     driver = FakeDriver()
     async with fake_device() as phone:
         operator = Operator(
-            extensions=[await DictCredentials({"login": canary}).get("/login")]
+            tools=[await DictCredentials({"login": canary}).get("/login")]
         )
         operator.preflight(phone)
         async with ActionRecording(
@@ -114,7 +114,7 @@ async def test_recorded_secret_reference_resolves_without_persisting_value(
     steps = load_macro(macro)
     async with fake_device(driver=driver) as phone:
         operator = Operator(
-            extensions=[await DictCredentials({"login": canary}).get("/login")]
+            tools=[await DictCredentials({"login": canary}).get("/login")]
         )
         operator.preflight(phone)
         with pytest.raises(MacroMissingExtension):
@@ -193,7 +193,7 @@ async def test_resource_credential_records_and_replays_with_guard(
             ],
         }
     )
-    operator = Operator(extensions=[item])
+    operator = Operator(tools=[item])
     seen = []
     args = {"id": "app/work", "field": "password"}
     async with fake_device(driver=driver) as phone:
@@ -238,11 +238,11 @@ async def test_mailbox_selection_records_and_replays_old_and_new_steps(
         args={"name": "extensions.mailbox_wait_for_otp", "arguments": {"id": "box"}},
     )
     box = FakeMailbox(id="box", codes=["123456"] * 3)
-    selected = Operator(extensions=[box.wait_for_otp])
+    selected = Operator(tools=[box.wait_for_otp])
     (operation,) = selected.tools()
     assert operation.name == "mailbox_wait_for_otp"
     assert operation.canonical_name == "extensions.mailbox_wait_for_otp"
-    assert [t.name for t in Operator(extensions=[box]).tools()] == [
+    assert [t.name for t in Operator(tools=[box]).tools()] == [
         operation.name,
         "mailbox_messages",
     ]

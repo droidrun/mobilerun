@@ -16,7 +16,7 @@ CANARY = "protected-input-canary"
 
 
 async def _operator(vault, device=None):
-    operator = Operator(extensions=[credential async for credential in vault.list()])
+    operator = Operator(tools=[credential async for credential in vault.list()])
     if device is not None:
         operator.preflight(device)
     return operator
@@ -132,7 +132,7 @@ async def test_type_secret_requires_explicit_device():
 @pytest.mark.anyio
 async def test_compile_only_selected_credential_without_exposing_values():
     vault = DictCredentials({"gmail": "private-canary", "github": "another-canary"})
-    operator = Operator(extensions=[await vault.get("/github")])
+    operator = Operator(tools=[await vault.get("/github")])
     (operation,) = operator.tools()
     assert operation.name == "credential_type_field"
     assert operation.input_schema["properties"]["id"]["const"] == "/github"

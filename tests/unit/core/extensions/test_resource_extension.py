@@ -84,11 +84,11 @@ def test_is_resource(make_item, expected):
 def test_operator_rejects_screenshot_as_an_extension():
     phone = FakeDevice.build()
     with pytest.raises(TypeError, match="Method is outside the native action set"):
-        Operator(extensions=[phone.screenshot_bytes])
+        Operator(tools=[phone.screenshot_bytes])
 
 
 def test_two_mailboxes_and_three_credentials_give_exactly_three_tools():
-    tools = tools_of(Operator(extensions=resources()))
+    tools = tools_of(Operator(tools=resources()))
     assert {name: tool.input_schema for name, tool in tools.items()} == {
         "mailbox_wait_for_otp": {
             "additionalProperties": False,
@@ -137,7 +137,7 @@ def test_two_mailboxes_and_three_credentials_give_exactly_three_tools():
 
 def test_credential_with_one_field_uses_const():
     credential = FakeCredential("app", "work", ["password"])
-    (tool,) = Operator(extensions=[credential]).tools()
+    (tool,) = Operator(tools=[credential]).tools()
     assert tool.input_schema["properties"]["field"] == {
         "const": "password",
         "title": "Field",
@@ -147,7 +147,7 @@ def test_credential_with_one_field_uses_const():
 
 def test_credential_without_fields_compiles_with_a_string_schema():
     credential = FakeCredential("app", "work", [], id="empty")
-    (tool,) = Operator(extensions=[credential]).tools()
+    (tool,) = Operator(tools=[credential]).tools()
     assert tool.input_schema["properties"]["field"] == {
         "title": "Field",
         "type": "string",
@@ -159,7 +159,7 @@ def test_credential_without_fields_compiles_with_a_string_schema():
 @pytest.mark.anyio
 async def test_credential_field_must_belong_to_chosen_credential():
     items = resources()
-    operator = Operator(extensions=items)
+    operator = Operator(tools=items)
     operator.preflight(fake_device())
     tool = tools_of(operator)["credential_type_field"]
     with pytest.raises(ToolArgumentsError):
@@ -169,7 +169,7 @@ async def test_credential_field_must_belong_to_chosen_credential():
 
 
 def test_invalid_credential_id_is_the_only_argument_model_error():
-    tool = tools_of(Operator(extensions=resources()))["credential_type_field"]
+    tool = tools_of(Operator(tools=resources()))["credential_type_field"]
     with pytest.raises(ValidationError) as caught:
         tool._arguments.model_validate({"id": "cred-9", "field": "unknown"})
     assert [error["loc"] for error in caught.value.errors()] == [("id",)]
@@ -200,7 +200,7 @@ async def test_type_field_goes_to_exactly_that_credential_with_the_agent_device(
         )
     )
     items = resources()
-    operator = Operator(extensions=items)
+    operator = Operator(tools=items)
     operator.preflight(device)
     tool = tools_of(operator)["credential_type_field"]
     assert await tool.invoke({"id": "cred-2", "field": "password"}) is None
@@ -217,7 +217,7 @@ async def test_a_mailbox_call_returns_the_code_of_the_chosen_mailbox():
         FakeMailbox(id="mail-1", codes=["111111"]),
         FakeMailbox("b@example.test", ["222222"], id="mail-2"),
     ]
-    tool = tools_of(Operator(extensions=items))["mailbox_wait_for_otp"]
+    tool = tools_of(Operator(tools=items))["mailbox_wait_for_otp"]
     assert await tool.invoke({"id": "mail-2", "sender": "Example"}) == "222222"
     assert items[1].waits[0]["sender"] == "Example"
     assert not items[0].waits
@@ -239,7 +239,7 @@ async def test_messages_only_expose_selected_mailbox_metadata():
     )
     box = FakeMailbox(messages=[row])
     other = FakeMailbox(id="other")
-    tool = tools_of(Operator(extensions=[box, other.wait_for_otp]))["mailbox_messages"]
+    tool = tools_of(Operator(tools=[box, other.wait_for_otp]))["mailbox_messages"]
     assert await tool.invoke({"id": box.id}) == [
         {
             "id": "msg",
@@ -258,7 +258,7 @@ async def test_messages_only_expose_selected_mailbox_metadata():
 @pytest.mark.anyio
 async def test_unknown_id_is_a_tool_error_and_nothing_is_called():
     items = resources()
-    extension = Operator(extensions=items)
+    extension = Operator(tools=items)
     tool = tools_of(extension)["credential_type_field"]
     with pytest.raises(ToolArgumentsError):
         await tool.invoke({"id": "cred-9", "field": "password"})
@@ -267,7 +267,7 @@ async def test_unknown_id_is_a_tool_error_and_nothing_is_called():
 
 @pytest.mark.anyio
 async def test_context_has_metadata_and_no_values():
-    context = await Operator(extensions=resources()[1:4]).context()
+    context = await Operator(tools=resources()[1:4]).context()
     assert context == (
         ContextItem(
             "extensions", "mailbox", {"id": "mail-2", "address": "b@example.test"}
@@ -298,7 +298,7 @@ async def test_context_has_metadata_and_no_values():
 @pytest.mark.anyio
 async def test_bound_method_only_grants_one_operation():
     box = FakeMailbox(codes=["123456"])
-    tools = tools_of(Operator(extensions=[box.wait_for_otp]))
+    tools = tools_of(Operator(tools=[box.wait_for_otp]))
     assert list(tools) == ["mailbox_wait_for_otp"]
     (compiled,) = tools.values()
     model = type(compiled.validate_arguments({"id": box.id}))
@@ -308,7 +308,7 @@ async def test_bound_method_only_grants_one_operation():
 
     assert box.waits == [{"sender": omit, "after": omit, "timeout": 120}]
     with pytest.raises(TypeError):
-        Operator(extensions=[FakeMailbox.wait_for_otp])
+        Operator(tools=[FakeMailbox.wait_for_otp])
 
 
 def _actions(operator, phone, names=None):
@@ -353,7 +353,7 @@ async def test_native_defaults_follow_domain_selection(select, expected, monkeyp
         monkeypatch.setattr(
             phone, "supports", lambda name: name == "type_secret" or supports(name)
         )
-        operator = Operator(extensions=select(phone))
+        operator = Operator(tools=select(phone))
         operator.preflight(phone)
         assert [action.name for action in _actions(operator, phone)] == expected
 
@@ -363,7 +363,7 @@ def test_mixed_extensions_keep_only_selected_grants_on_copy():
 
     phone = fake_device()
     custom = Extension(name="ordinary")
-    original = Operator(extensions=[custom, FakeMailbox().wait_for_otp, phone.tap])
+    original = Operator(tools=[custom, FakeMailbox().wait_for_otp, phone.tap])
     clone = copy(original)
     clone.preflight(phone)
     assert clone.extensions[0] is custom
@@ -394,7 +394,7 @@ def test_device_selections_use_only_supported_native_actions():
         ([phone.tap], ["tap"]),
         ([phone.tap, phone.tap], ["tap"]),
     ]:
-        operator = Operator(extensions=resources)
+        operator = Operator(tools=resources)
         operator.preflight(phone)
         assert not operator.tools()
         assert [action.name for action in _actions(operator, phone)] == expected
@@ -405,13 +405,13 @@ def test_native_defaults_and_union_preserve_explicit_empty_choices():
     from tests.support.devices import FakeDriver
 
     phone = fake_device()
-    operator = Operator(extensions=[Extension(name="ordinary")])
+    operator = Operator(tools=[Extension(name="ordinary")])
     operator.preflight(phone)
     assert [a.name for a in _actions(operator, phone)] == [
         n for n in NATIVE_NAMES if phone.supports(n)
     ]
     assert not _actions(operator, phone, [])
-    mixed = Operator(extensions=[phone.tap, FakeMailbox().wait_for_otp])
+    mixed = Operator(tools=[phone.tap, FakeMailbox().wait_for_otp])
     mixed.preflight(phone)
     assert list(tools_of(mixed)) == ["mailbox_wait_for_otp"]
     assert [a.name for a in _actions(mixed, phone, ["wait"])] == ["tap", "wait"]
@@ -420,7 +420,7 @@ def test_native_defaults_and_union_preserve_explicit_empty_choices():
         "wait",
     ]
     unsupported = fake_device(driver=FakeDriver(supported=()))
-    selected = Operator(extensions=[unsupported.tap])
+    selected = Operator(tools=[unsupported.tap])
     selected.preflight(unsupported)
     assert not _actions(selected, unsupported)
 
@@ -434,8 +434,8 @@ async def test_selected_link_still_checks_url_and_exact_handle():
     async with fake_device(driver=driver) as phone, fake_device() as other:
         assert phone.id == other.id
         with pytest.raises(ExtensionBindError):
-            Operator(extensions=[phone.tap, other.wait])
-        operator = Operator(extensions=[phone.open_deep_link])
+            Operator(tools=[phone.tap, other.wait])
+        operator = Operator(tools=[phone.open_deep_link])
         with pytest.raises(ExtensionBindError):
             _actions(operator, phone)
         with pytest.raises(ExtensionBindError):
@@ -466,7 +466,7 @@ async def test_selected_link_still_checks_url_and_exact_handle():
 )
 def test_unsafe_bound_device_operation_is_refused(operation):
     with pytest.raises(TypeError):
-        Operator(extensions=[getattr(fake_device(), operation)])
+        Operator(tools=[getattr(fake_device(), operation)])
 
 
 class Greeter(Resource, Protocol):
@@ -513,7 +513,7 @@ class Polite(Greeter):
 @pytest.mark.anyio
 async def test_a_new_interface_becomes_tools_and_context_without_framework_edits():
     greeter = Polite("g-1")
-    extension = Operator(extensions=[greeter])
+    extension = Operator(tools=[greeter])
     tool = tools_of(extension)["greeter_greet"]
     assert tool.description == "Greet someone."
     assert tool.input_schema == {
@@ -547,7 +547,7 @@ def test_a_hidden_parameter_without_a_default_is_refused():
         id = "n-1"
 
     with pytest.raises(TypeError, match="parameter 'when'"):
-        Operator(extensions=[Impl()])
+        Operator(tools=[Impl()])
 
 
 @pytest.mark.parametrize(
@@ -557,10 +557,11 @@ def test_a_hidden_parameter_without_a_default_is_refused():
 )
 def test_invalid_extension_explains_where_to_pass_functions(invalid):
     with pytest.raises(TypeError) as failure:
-        Operator(extensions=[invalid])
+        Operator(tools=[invalid])
     assert str(failure.value) == (
-        "extensions= takes devices, mailboxes and other domain objects, "
-        "their methods, or Extension instances. Pass your own functions in tools=."
+        "tools= takes devices, mailboxes and other domain objects, "
+        "their methods, or Extension instances. "
+        "Use MobilerunAgent from mobilerun-agents to pass your own functions."
         " Pass the extension itself, not one of its methods."
     )
 
@@ -571,7 +572,7 @@ async def test_a_caller_override_is_called_and_the_schema_stays_the_interface():
         async def greet(self, name, **options):
             return "custom " + name
 
-    tool = tools_of(Operator(extensions=[Mine("g")]))["greeter_greet"]
+    tool = tools_of(Operator(tools=[Mine("g")]))["greeter_greet"]
     assert await tool.invoke({"id": "g", "name": "Ada"}) == "custom Ada"
     assert set(tool.input_schema["properties"]) == {"id", "name", "shout"}
 
@@ -579,7 +580,7 @@ async def test_a_caller_override_is_called_and_the_schema_stays_the_interface():
 @pytest.mark.anyio
 async def test_a_typing_extension_stays_on_its_first_device():
     first, second = fake_device(), fake_device()
-    extension = Operator(extensions=resources()[2:])
+    extension = Operator(tools=resources()[2:])
     extension.preflight(first)
     extension.preflight(first)
     assert extension._bound_device() is first
@@ -589,7 +590,7 @@ async def test_a_typing_extension_stays_on_its_first_device():
 
 def test_an_operator_receives_tools_directly():
     custom = Extension(name="custom")
-    operator = Operator(extensions=[custom, *resources()])
+    operator = Operator(tools=[custom, *resources()])
     assert operator.extensions[0] is custom
     assert [e.name for e in operator.extensions] == ["custom", "extensions"]
     assert [tool.name for tool in operator.tools()] == [
@@ -602,7 +603,7 @@ def test_an_operator_receives_tools_directly():
 def test_two_resources_of_one_kind_with_the_same_id_are_refused():
     twins = [FakeMailbox(id="mail-1"), FakeMailbox("b@example.test", id="mail-1")]
     with pytest.raises(ValueError, match="Duplicate mailbox id 'mail-1'"):
-        Operator(extensions=twins)
+        Operator(tools=twins)
 
 
 @pytest.mark.anyio
@@ -639,7 +640,7 @@ async def test_a_core_file_credential_types_locally_and_is_refused_by_a_cloud_ta
         }
     )
     async with fake_device(driver=driver) as device:
-        extension = Operator(extensions=[credential])
+        extension = Operator(tools=[credential])
         extension.preflight(device)
         tool = tools_of(extension)["credential_type_field"]
         assert await tool.invoke({"id": "app/work", "field": "password"}) is None
@@ -655,7 +656,7 @@ async def test_a_core_file_credential_types_locally_and_is_refused_by_a_cloud_ta
     )
     operator = CloudAgentOperator(
         client=cast(AsyncMobilerun, SimpleNamespace(tasks=tasks)),
-        extensions=[credential],
+        tools=[credential],
     )
     with pytest.raises(OperatorNotSupported, match="non-cloud-native"):
         await operator.do(cast(Device, phone), "go")
@@ -678,7 +679,7 @@ async def test_credential_denial_never_types(package, field, error, code):
         ui_tree={"phone_state": {"packageName": package}, "a11y_tree": []}
     )
     async with fake_device(driver=driver) as phone:
-        operator = Operator(extensions=[credential])
+        operator = Operator(tools=[credential])
         operator.preflight(phone)
         with pytest.raises(error) as caught:
             await tools_of(operator)["credential_type_field"].invoke(
@@ -711,7 +712,7 @@ async def test_task_collection_runs_only_the_declared_operation(bound, monkeypat
         http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
     ) as client:
         tasks = AsyncTaskManager(client)
-        operator = Operator(extensions=[tasks.run if bound else tasks])
+        operator = Operator(tools=[tasks.run if bound else tasks])
         assert await operator.context() == ()
         tools = tools_of(operator)
         assert list(tools) == ["tasks_run"]
@@ -746,9 +747,9 @@ def test_task_collection_rejects_ambiguous_dispatch_and_non_interface_methods():
 
     tasks = FakeTasks()
     with pytest.raises(TypeError, match="outside the domain interface"):
-        Operator(extensions=[tasks.get])
+        Operator(tools=[tasks.get])
     with pytest.raises(ValueError, match="Duplicate tasks"):
-        Operator(extensions=[tasks, FakeTasks().run])
+        Operator(tools=[tasks, FakeTasks().run])
 
 
 def test_close_is_never_an_agent_operation():
@@ -760,14 +761,14 @@ def test_close_is_never_an_agent_operation():
             pytest.fail("caller owns the handle")
 
     item = Borrowed()
-    assert not Operator(extensions=[item]).tools()
+    assert not Operator(tools=[item]).tools()
     with pytest.raises(TypeError):
-        Operator(extensions=[item.close])
+        Operator(tools=[item.close])
 
 
 def test_extensions_namespace_cannot_shadow_caller_extension():
     with pytest.raises(ValueError, match="Duplicate extensions"):
-        Operator(extensions=[Extension(name="extensions"), *resources()])
+        Operator(tools=[Extension(name="extensions"), *resources()])
 
 
 def test_classic_extension_keeps_its_custom_namespace():
@@ -779,7 +780,7 @@ def test_classic_extension_keeps_its_custom_namespace():
             return "pong"
 
     custom = Custom(name="resources")
-    operator = Operator(extensions=[custom])
+    operator = Operator(tools=[custom])
     assert operator.extensions == (custom,)
     (operation,) = operator.tools()
     assert operation.name == operation.canonical_name == "resources.ping"
@@ -792,8 +793,8 @@ async def test_functions_bound_mailbox_preserves_exact_tool_selection():
     from mobilerun_functions._internal.common import LoopOwner
 
     box = bind(FakeMailbox(id="bound", codes=["123456"]), LoopOwner())
-    whole = Operator(extensions=[box]).tools()
-    selected = Operator(extensions=[box.wait_for_otp]).tools()
+    whole = Operator(tools=[box]).tools()
+    selected = Operator(tools=[box.wait_for_otp]).tools()
     otp = ("mailbox_wait_for_otp", "extensions.mailbox_wait_for_otp")
     assert [(t.name, t.canonical_name) for t in whole] == [
         otp,
@@ -822,12 +823,12 @@ async def test_tasks_refuse_local_handles_and_copies_bind_independently(monkeypa
     from mobilerun_core.testing import FakeTasks
 
     tasks = FakeTasks()
-    local = Operator(extensions=[tasks])
+    local = Operator(tools=[tasks])
     local.preflight(fake_device())
     with pytest.raises(ToolInvocationError) as caught:
         await local.tools()[0].invoke({"task": "go"})
     assert caught.value.code == "NotCloudResolvable"
-    original = Operator(extensions=[tasks.run])
+    original = Operator(tools=[tasks.run])
     original.preflight(_cloud_phone(monkeypatch, "first"))
     cloned = copy(original)
     with pytest.raises(ToolInvocationError) as unbound:
@@ -852,7 +853,7 @@ async def test_task_replay_requires_preflight_on_the_same_handle(monkeypatch):
     tasks = FakeTasks()
     phone = _cloud_phone(monkeypatch, "same")
     other = _cloud_phone(monkeypatch, "same")
-    operator = Operator(extensions=[tasks])
+    operator = Operator(tools=[tasks])
 
     def step(**kwargs):
         return MacroStep(
@@ -887,7 +888,7 @@ def test_cloud_operator_rejects_local_action_and_nested_task_grants(monkeypatch)
     phone = _cloud_phone(monkeypatch, "phone")
     for resource in (phone, phone.tap, FakeTasks(), FakeTasks().run):
         with pytest.raises(OperatorNotSupported, match="non-cloud-native"):
-            CloudAgentOperator(extensions=[resource]).preflight(phone)
+            CloudAgentOperator(tools=[resource]).preflight(phone)
 
 
 def test_resource_sends_stay_blocked_with_device_and_task_grants():
@@ -906,7 +907,7 @@ def test_resource_sends_stay_blocked_with_device_and_task_grants():
 
     phone = fake_device()
     for extra in ([], [phone.tap], [FakeTasks()]):
-        operator = Operator(extensions=[LocalNumber(), *extra])
+        operator = Operator(tools=[LocalNumber(), *extra])
         operator.preflight(phone)
         send = tools_of(operator)["phone_number_send"]
         assert send.canonical_name == "extensions.phone_number_send"
@@ -931,7 +932,7 @@ def test_blocked_sends_include_inherited_aliases():
         cloud_native = True
 
     operator = Operator(
-        extensions=[
+        tools=[
             Sender(name="local"),
             Hosted(name="hosted"),
         ]

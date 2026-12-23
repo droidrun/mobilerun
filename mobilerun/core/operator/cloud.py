@@ -31,6 +31,7 @@ from mobilerun.models.results import (
 )
 
 from .base import Operator
+from .helpers.selection import select_tools
 
 T = TypeVar("T", bound=BaseModel)
 logger = logging.getLogger(__name__)
@@ -47,11 +48,12 @@ class CloudAgentOperator(Operator):
         client: CloudClient | None = None,
         api_key: str | None = None,
         base_url: str | None = None,
+        tools: Sequence[object] | None = None,
         extensions: Sequence[object] | None = None,
         on_task_started: Callable[[str], None] | None = None,
         on_task_warning: Callable[[str], None] | None = None,
     ) -> None:
-        super().__init__(extensions=extensions)
+        super().__init__(tools=select_tools(tools, extensions, stacklevel=3))
         self._on_task_started = on_task_started
         self._on_task_warning = on_task_warning
         self._tasks = Tasks(client=client, api_key=api_key, base_url=base_url)
@@ -72,7 +74,7 @@ class CloudAgentOperator(Operator):
         if self.selection == ():
             raise OperatorNotSupported(
                 "Cloud tasks cannot use an empty selection. "
-                "Omit extensions to use the default actions."
+                "Omit tools to use the default actions."
             )
         local = [
             extension.name

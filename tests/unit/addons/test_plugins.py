@@ -519,7 +519,7 @@ def test_fake_addon_operator_and_macro_handoff(monkeypatch, tmp_path, make_entry
 
     monkeypatch.setattr(plugins.metadata, "entry_points", entries)
     extension = Extension()
-    assert load_operator("inventory")(extensions=[extension]).extensions == (extension,)
+    assert load_operator("inventory")(tools=[extension]).extensions == (extension,)
     assert groups_read == ["mobilerun.operators"]
     groups_read.clear()
     path = write_macro(tmp_path)
