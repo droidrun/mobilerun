@@ -466,8 +466,8 @@ from mobilerun.core.operator import Operator
 async with Mailboxes() as mailboxes:
     mailbox = await mailboxes.get("MAILBOX_ID")
     code = (await mailbox.wait_for_otp(sender="Example")).code
-    agent = Operator(extensions=[mailbox])  # mailbox_wait_for_otp and mailbox_messages
-    limited = Operator(extensions=[mailbox.wait_for_otp])  # mailbox_wait_for_otp only
+    agent = Operator(tools=[mailbox])  # mailbox_wait_for_otp and mailbox_messages
+    limited = Operator(tools=[mailbox.wait_for_otp])  # mailbox_wait_for_otp only
 ```
 
 | Option | CLI | What it does |
@@ -571,7 +571,7 @@ from mobilerun.core.operator.cloud import CloudAgentOperator
 # Hosted tasks can incur charges.
 vault = CloudCredentials()
 try:
-    agent = CloudAgentOperator(extensions=[vault])
+    agent = CloudAgentOperator(tools=[vault])
     await agent.do(phone, "Sign in to the Shop app")
 finally:
     await vault.close()
@@ -584,7 +584,7 @@ that handle on a local operator. Passing a whole vault grants broader access.
 
 | Source | Class / CLI | Works with | When to pick |
 | --- | --- | --- | --- |
-| Cloud vault | `extensions=[vault]` / `credentials save` | Hosted tasks | Vault references. |
+| Cloud vault | `tools=[vault]` / `credentials save` | Hosted tasks | Vault references. |
 | Private local file | `FileCredentials` / `credentials save --local` | Local typing via Android Portal | Credentials stored in a private file. |
 | Environment variables | `EnvCredentials` / `MOBILERUN_SECRET_` variables | Local typing via Android Portal | Credentials supplied by the environment. |
 

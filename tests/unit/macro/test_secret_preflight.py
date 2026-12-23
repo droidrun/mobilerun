@@ -28,7 +28,7 @@ def anyio_backend():
 
 async def _operator(device, entries):
     vault = DictCredentials(entries)
-    operator = Operator(extensions=[item async for item in vault.list()])
+    operator = Operator(tools=[item async for item in vault.list()])
     if device is not None:
         operator.preflight(device)
     return operator
@@ -451,7 +451,7 @@ async def test_custom_credential_namespace_is_explicit_and_preserved(tmp_path):
     driver = FakeDriver()
     async with fake_device(driver=driver) as phone:
         operator = MacroOperator(
-            path, extensions=[login], legacy_credential_namespace="bank"
+            path, tools=[login], legacy_credential_namespace="bank"
         )
         async with ActionRecording(
             phone, runs_dir=tmp_path, extensions=operator.extensions

@@ -1,6 +1,6 @@
 # Phone numbers
 
-Use `PhoneNumbers` to open an existing `PhoneNumber` for `extensions=`. Keep the
+Use `PhoneNumbers` to open an existing `PhoneNumber` for `tools=`. Keep the
 collection open while using the number. Reading SMS requires no device attachment.
 
 ```python
@@ -10,7 +10,7 @@ from mobilerun.core.phone_number import wait_for_code
 
 async with PhoneNumbers() as numbers:
     number = await numbers.get("NUMBER_ID")
-    operator = Operator(extensions=[number])
+    operator = Operator(tools=[number])
     code = await wait_for_code(number, sender="Example", timeout=60)
 ```
 

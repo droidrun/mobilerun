@@ -64,9 +64,9 @@ PLUGIN_API_VERSION = 1
   Its name appears in root help. The implementation is imported when invoked,
   not when help is listed.
 - `mobilerun.operators`: each value resolves to a concrete `Operator` subclass
-  constructible with `extensions=` alone. Accept and forward that argument to
-  `Operator.__init__` (or inherit its constructor). Register a class, not a
-  factory or an instance. See [operator plugins](../core/operator/README.md#installed-operators).
+  constructible with `tools=` alone. Accept and forward that argument to
+  `Operator.__init__`, or inherit its constructor. Existing plugins with
+  `extensions=` keep working. See [operator plugins](../core/operator/README.md#installed-operators).
 - `mobilerun.macro_handoff`: `agent_macro` resolves to a **plain callable**, not a
   Click-decorated callback. The base invokes it with keyword arguments
   `provider: str | None`, `model: str | None`, `path: str` (the pinned JSONL

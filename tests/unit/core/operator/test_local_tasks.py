@@ -138,7 +138,7 @@ async def test_stop_before_start_and_manager_scope():
 async def test_grant_from_different_handle_fails_even_with_same_device_id():
     async with FakeDevice.build() as phone, FakeDevice.build() as other:
         assert other.id == phone.id
-        foreign = Tasks(device=other, agent=Operator(extensions=[phone.tap]))
+        foreign = Tasks(device=other, agent=Operator(tools=[phone.tap]))
         wrong = await foreign.run(task="test", device_id=phone.id)
         status = await wait_or_stop(wrong)
         assert status.status == "failed" and status.terminal

@@ -119,9 +119,7 @@ async def test_vault_typing_records_only_outer_tool_reference(tmp_path, mode):
     canary = "vault-recording-canary"
     driver = FakeDriver()
     phone = fake_device(driver=driver)
-    operator = Operator(
-        extensions=[await DictCredentials({"login": canary}).get("/login")]
-    )
+    operator = Operator(tools=[await DictCredentials({"login": canary}).get("/login")])
     operator.preflight(phone)
     (operation,) = operator.tools()
     reference = {

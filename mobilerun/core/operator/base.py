@@ -18,6 +18,7 @@ from mobilerun.core.extensions import (
 )
 from mobilerun.core.extensions.resources import _resource_tools
 from mobilerun.core.operator.bindings import NATIVE_NAMES, BoundAction, bind_actions
+from mobilerun.core.operator.helpers.selection import select_tools
 from mobilerun.errors import (
     ExpectationFailed,
     ExpectationInconclusive,
@@ -36,7 +37,7 @@ T = TypeVar("T", bound=BaseModel)
 
 
 class Operator(ABC):  # noqa: B024 - the base implementation deliberately raises
-    """Execute tasks on a caller-supplied device with borrowed extensions.
+    """Execute tasks on a caller-supplied device with borrowed tools.
 
     ``is_cloud`` indicates eligibility for hosted Mobilerun scripts.
     """
@@ -46,9 +47,10 @@ class Operator(ABC):  # noqa: B024 - the base implementation deliberately raises
     def __init__(
         self,
         *,
+        tools: Sequence[object] | None = None,
         extensions: Sequence[object] | None = None,
     ) -> None:
-        self._selection = tuple(extensions) if extensions is not None else None
+        self._selection = select_tools(tools, extensions, stacklevel=3)
         classic: list[Extension] = []
         resources: list[object] = []
         for item in self._selection or ():
@@ -78,7 +80,7 @@ class Operator(ABC):  # noqa: B024 - the base implementation deliberately raises
         clone = object.__new__(type(self))
         clone.__dict__.update(self.__dict__)
         if self._needs_device:
-            Operator.__init__(clone, extensions=self._selection)
+            Operator.__init__(clone, tools=self._selection)
             # Rebuilding closures must not retarget a grant if a borrowed SDK handle changed.
             if (
                 clone._recording_extensions[-1]._grant_ids

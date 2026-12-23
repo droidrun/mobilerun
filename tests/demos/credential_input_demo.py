@@ -37,7 +37,7 @@ async def replay(device: Device) -> None:
     )
     print("Stored demo login in DictCredentials (in memory).")
     credentials = [item async for item in vault.list()]
-    operator = Operator(extensions=credentials)
+    operator = Operator(tools=credentials)
     operator.preflight(device)
     steps = load_macro(MACRO_PATH)
     print("Loaded prerecorded Amazon credential macro.")

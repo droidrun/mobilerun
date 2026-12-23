@@ -24,7 +24,7 @@ are available, even when passed as bound methods.
 ```python
 from mobilerun.core.operator import Operator
 
-operator = Operator(extensions=[mailbox.wait_for_otp, phone.tap])
+operator = Operator(tools=[mailbox.wait_for_otp, phone.tap])
 operator.preflight(phone)
 actions = list(operator.bound_actions(
     phone, native_names=None, wait_duration=1.0
@@ -83,7 +83,7 @@ tools use the separate `extensions.*` namespace.
 ## Cloud connections
 
 Pass SDK [numbers](../phone_number/README.md) and [Connect proxies](../proxy/README.md)
-through `extensions=` on local operators. A number grants `phone_number_messages`
+through `tools=` on local operators. A number grants `phone_number_messages`
 and `phone_number_wait_for_code`. Sending stays blocked in mixed selections.
 A proxy grants only cached account `proxy_status`. Import `apply_proxy` from
 `mobilerun.core.proxy` and select `apply_proxy(proxy)` to grant only
@@ -104,7 +104,7 @@ from mobilerun.core.operator import Operator
 
 async with CloudClient() as client, Credentials(client=client) as credentials:
     login = await credentials.get(credential_id)
-    operator = Operator(extensions=[login])
+    operator = Operator(tools=[login])
     operator.preflight(phone)
     # Use the local operator while the client is open.
 ```
@@ -138,12 +138,12 @@ async def record_and_replay(phone):
         print(await labels.lookup("inbox"))
         rec.finish("succeeded")
     path = build_macro(rec.run_dir / "steps.jsonl", "labels-example")
-    return await MacroOperator(extensions=[labels]).do(phone, str(path))
+    return await MacroOperator(tools=[labels]).do(phone, str(path))
 ```
 
 This prints `INBOX`, records the call, and replays it by canonical tool name.
 `build_macro` publishes a new version in the configured macro directory.
-Pass the same extension to an operator with `extensions=[labels]`; use
+Pass the same extension to an operator with `tools=[labels]`; use
 `MacroPlayer(phone, extensions=[labels])` for direct replay. Recorders cover
 extension calls in the current task and its children. Pass `extensions=` to
 record only those instances. Supply credentials for screen masking with
@@ -182,7 +182,7 @@ class Labels(Extension):
         return name.upper()
 
 labels = Labels(name="labels")
-(inbox,) = Operator(extensions=[labels]).tools()
+(inbox,) = Operator(tools=[labels]).tools()
 assert inbox.name == "labels.inbox"
 assert await inbox.invoke({}) == "INBOX"
 assert await labels.lookup("archive") == "ARCHIVE"

@@ -240,7 +240,7 @@ async def test_recording_masks_tree_and_screenshot(tmp_path, monkeypatch):
     driver.ui_tree["a11y_tree"][0]["text"] = "secret-value"
     async with fake_device(driver=driver) as phone:
         vault = DictCredentials({"login": "secret-value"})
-        operator = Operator(extensions=[await vault.get("/login")])
+        operator = Operator(tools=[await vault.get("/login")])
         operator.preflight(phone)
         async with ScreenRecording(
             phone,

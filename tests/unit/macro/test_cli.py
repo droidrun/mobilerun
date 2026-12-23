@@ -418,7 +418,12 @@ def replay_with_configured_login(monkeypatch, tmp_path):
     monkeypatch.setattr(replay_module.ConfigLoader, "load", lambda *args: config)
 
     def replay(extensions):
-        operator = Mock(wraps=MacroOperator)
+        selection = Mock()
+
+        def operator(*, tools=None, **options):
+            selection(tools)
+            return MacroOperator(tools=tools, **options)
+
         replay_module.run_replay(
             operator,
             path=str(write_macro(tmp_path)),
@@ -433,7 +438,7 @@ def replay_with_configured_login(monkeypatch, tmp_path):
             config_path=None,
             extensions=extensions,
         )
-        return operator.call_args.kwargs["extensions"]
+        return selection.call_args.args[0]
 
     return replay
 

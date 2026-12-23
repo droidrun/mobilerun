@@ -5,7 +5,8 @@
 `is_cloud` indicates whether an operator or extension is eligible for hosted
 Mobilerun scripts; it defaults to `False`. Extension `cloud_native` instead
 indicates whether it can be passed to `CloudAgentOperator`. Pass standalone
-extensions, domain objects and individual bound methods together in `extensions=[...]`.
+extensions, domain objects and individual bound methods together in `tools=[...]`.
+Non-empty `extensions=` selections raise a deprecation warning.
 
 The read-only `selection` property preserves the original objects and order in
 a tuple. Omission and `None` give `None`. An empty list or tuple gives `()`.
@@ -25,7 +26,7 @@ A shallow copy of an operator with device-bound tools needs its own preflight.
 Explicit device selections still require the original handle. The hosted cloud
 operator rejects device grants and nested task managers. It also raises
 `OperatorNotSupported` before submission for an explicit empty selection.
-Omit `extensions` or pass `None` to use hosted defaults.
+Omit `tools` or pass `None` to use hosted defaults.
 
 **What belongs here / what doesn't:** Put the operator interface here, not concrete agent implementations.
 
@@ -39,7 +40,8 @@ Omit `extensions` or pass `None` to use hosted defaults.
 | `task.py` | Local execution, wait and cancellation. |
 | `cloud.py` | Server-side task operator. |
 | `bindings.py` | Native action grants, run facts and observations. |
-| `helpers/plugins.py` | Lazy loader for installed operator classes. |
+| `helpers/plugins.py` | Load installed operator classes and construct operators. |
+| `helpers/selection.py` | Combine current and legacy tool selections. |
 
 ## Start a local task
 
@@ -64,9 +66,9 @@ Substituting an LLM operator may consume tokens.
 
 ```python
 from mobilerun import Tasks
-from mobilerun.core.operator import load_operator
+from mobilerun.core.operator import create_operator, load_operator
 
-agent = load_operator("tap")(extensions=[phone.tap])
+agent = create_operator(load_operator("tap"), [phone.tap])
 tasks = Tasks(device=phone, agent=agent)
 started = await tasks.run(task="tap", execution_timeout=30)
 status = await started.wait()
@@ -110,7 +112,7 @@ from mobilerun.core.operator.cloud import CloudAgentOperator
 
 # Given a cloud phone, an open SDK client and a framework CloudCredentials vault:
 # Cloud tasks may incur pay-as-you-go charges.
-operator = CloudAgentOperator(client=client, extensions=[vault])
+operator = CloudAgentOperator(client=client, tools=[vault])
 result = await operator.do(phone, "Open the inventory screen", max_steps=10)
 verdict = await operator.expect(phone, "Inventory is visible", timeout=30)
 ```
@@ -176,8 +178,8 @@ from mobilerun.models.results import ExecutionResult
 PLUGIN_API_VERSION = 1
 
 class TapOperator(Operator):
-    def __init__(self, *, extensions=None):
-        super().__init__(extensions=extensions)
+    def __init__(self, *, tools=None):
+        super().__init__(tools=tools)
 
     async def _execute(self, device, instruction, *, output=None, max_steps=None, timeout=None):
         screen = ScreenProvider(
@@ -188,7 +190,7 @@ class TapOperator(Operator):
         return ExecutionResult(success=True, answer=instruction, device=type(device).__name__)
 ```
 
-Call `await TapOperator(extensions=[extension]).do(phone, "tap")` with a
+Call `await TapOperator(tools=[extension]).do(phone, "tap")` with a
 caller-owned device. Compile `self.tools()` and collect `await self.context()`
 to supply extension tools and context to an agent. This example ignores
 `output`, `max_steps`, and `timeout`; a real agent must honor supported options.
@@ -206,20 +208,21 @@ instance for each concurrent recorded run, or disable recording on all but one.
 ## Installed operators
 
 Register a concrete `Operator` subclass under `mobilerun.operators`. Inherit
-the base constructor or accept `extensions=None` with no other required
-arguments, as in `TapOperator` above. Forward the value unchanged to
-`super().__init__(extensions=extensions)` to preserve the distinction in
-`selection`.
+the base constructor or name the parameter `tools` with no other required
+arguments, as in `TapOperator` above. Forward the value unchanged with
+`super().__init__(tools=tools)` to preserve the distinction between an omitted
+and an empty selection. Existing plugins that accept `extensions=` keep working.
 
 The loader imports only the selected entry and checks whether its signature
-binds with `extensions=None`. It never constructs the operator or checks how
-the constructor handles the value. The caller creates the instance:
+binds with `tools=None` or `extensions=None`.
+A plugin whose constructor names `tools` receives the whole selection in `tools=` when that call binds.
+Use `create_operator` to pass the selection under the keyword the plugin expects:
 
 ```python
-from mobilerun.core.operator import load_operator
+from mobilerun.core.operator import create_operator, load_operator
 
 operator_type = load_operator("inventory")
-operator = operator_type(extensions=[credential, mailbox])
+operator = create_operator(operator_type, [credential, mailbox])
 ```
 
 Unknown names, invalid entries, and failed imports raise `OperatorPluginError`

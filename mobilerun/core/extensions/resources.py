@@ -87,8 +87,9 @@ _EXTRA: dict[type, tuple[Callable[..., Any], ...]] = {
     PhoneNumber: (sms_messages, wait_for_code),
 }
 _INVALID_EXTENSION = (
-    "extensions= takes devices, mailboxes and other domain objects, "
-    "their methods, or Extension instances. Pass your own functions in tools=."
+    "tools= takes devices, mailboxes and other domain objects, "
+    "their methods, or Extension instances. "
+    "Use MobilerunAgent from mobilerun-agents to pass your own functions."
     " Pass the extension itself, not one of its methods."
 )
 

@@ -19,6 +19,8 @@
 
 ### Changed
 
+- Pass operator selections in `tools=`. The old `extensions=` parameter warns when non-empty.
+  A plugin whose constructor names `tools` receives the whole selection in `tools=` when that call binds.
 - `credential_type_field` lists known field names and rejects fields missing from the selected credential.
 - Map Core cloud collection SDK errors to CLI status hints and preserve missing
   device and vault package handling.
@@ -44,8 +46,8 @@
   Class names may change with Core 3. Use `device.id` to read the identifier.
 - Cloud tasks still accept package and name references in `credentials` through the
   `cloud_task_inputs()` hook. SDK 6.8.0 lacks generic task `extensions` support.
-  `CloudAgentOperator` rejects `extensions=[]` and `extensions=()` before submission.
-  Omit `extensions` or pass `None` for hosted defaults.
+  `CloudAgentOperator` rejects `tools=[]` and `tools=()` before submission.
+  Omit `tools` or pass `None` for hosted defaults.
   Selected handles fail before submission. Use them with local operators.
 - Device discovery and attachment use Core 3 collections. Cloud lifecycle commands use Core’s cloud client.
   Workspace inspects APKs with Core before uploading.
