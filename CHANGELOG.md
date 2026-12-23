@@ -20,6 +20,7 @@
 ### Changed
 
 - Pass operator selections in `tools=`. The old `extensions=` parameter warns when non-empty.
+  A plugin whose constructor names `tools` receives the whole selection in `tools=` when that call binds.
 - `credential_type_field` lists known field names and rejects fields missing from the selected credential.
 - Map Core cloud collection SDK errors to CLI status hints and preserve missing
   device and vault package handling.

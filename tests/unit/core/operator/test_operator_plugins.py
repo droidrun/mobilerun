@@ -7,6 +7,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from mobilerun.core.extensions import Extension
 from mobilerun.core.operator import Operator, create_operator, load_operator
 from mobilerun.errors import PluginAPIVersionError
 from mobilerun.errors.operator_plugins import OperatorPluginError
@@ -114,6 +115,17 @@ def test_create_operator_passes_extensions_to_options_constructor():
     item = object()
     operator = create_operator(OptionsOperator, [item], start_from_step=3)
     assert operator.options == {"extensions": [item], "start_from_step": 3}
+
+
+def test_plugin_with_required_extensions_and_optional_tools_keeps_selection(entry):
+    class Plugin(Operator):
+        def __init__(self, *, extensions, tools=()):
+            super().__init__(tools=extensions)
+
+    entry[1].return_value = Plugin
+    item = Extension(name="inventory")
+    operator = create_operator(load_operator("inventory"), [item])
+    assert operator.selection == (item,)
 
 
 def test_broken_operator_preserves_import_error(entry):

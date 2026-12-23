@@ -14,13 +14,37 @@ from mobilerun.errors.operator_plugins import OperatorPluginError
 T = TypeVar("T", bound=Operator)
 
 
+def _selection_keyword(
+    operator: Callable[..., Operator], **options: object
+) -> str | None:
+    try:
+        constructor = signature(operator)
+    except (TypeError, ValueError):
+        return None
+    keywords = (
+        ("tools", "extensions")
+        if "tools" in constructor.parameters
+        else ("extensions",)
+    )
+    for keyword in keywords:
+        try:
+            constructor.bind(**{keyword: None}, **options)
+        except TypeError:
+            continue
+        return keyword
+    return None
+
+
 def create_operator(
     operator: Callable[..., T], tools: Sequence[object] | None, **options: object
 ) -> T:
     """Build an operator using the selection keyword its constructor expects."""
-    if "tools" in signature(operator).parameters:
-        return operator(tools=tools, **options)
-    return operator(extensions=tools, **options)
+    keyword = _selection_keyword(operator, **options)
+    if keyword is None:
+        raise TypeError(
+            "Operator cannot be constructed with tools= or extensions= and the supplied options."
+        )
+    return operator(**{keyword: tools}, **options)
 
 
 def load_operator(name: str) -> type[Operator]:
@@ -52,15 +76,8 @@ def load_operator_entry(entry: EntryPoint) -> type[Operator]:
         or isabstract(operator)
     ):
         raise OperatorPluginError(f"{label} must export a concrete Operator subclass.")
-    message = f"{label} must be constructible with tools= or extensions= alone."
-    try:
-        constructor = signature(operator)
-    except (TypeError, ValueError):
-        raise OperatorPluginError(message) from None
-    for keyword in ("tools", "extensions"):
-        try:
-            constructor.bind(**{keyword: None})
-        except TypeError:
-            continue
-        return operator
-    raise OperatorPluginError(message)
+    if _selection_keyword(operator) is None:
+        raise OperatorPluginError(
+            f"{label} must be constructible with tools= or extensions= alone."
+        )
+    return operator

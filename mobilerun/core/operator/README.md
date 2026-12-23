@@ -214,8 +214,9 @@ arguments, as in `TapOperator` above. Forward the value unchanged with
 and an empty selection. Existing plugins that accept `extensions=` keep working.
 
 The loader imports only the selected entry and checks whether its signature
-binds with `tools=None` or `extensions=None`. Use `create_operator` to pass the
-selection under the keyword the plugin expects:
+binds with `tools=None` or `extensions=None`.
+A plugin whose constructor names `tools` receives the whole selection in `tools=` when that call binds.
+Use `create_operator` to pass the selection under the keyword the plugin expects:
 
 ```python
 from mobilerun.core.operator import create_operator, load_operator
