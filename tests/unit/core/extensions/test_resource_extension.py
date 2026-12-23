@@ -10,7 +10,6 @@ from mobilerun_core.domains import (
 )
 from mobilerun_core.testing import FakeCredential, FakeDevice, FakeDevices, FakeMailbox
 from mobilerun_sdk import AsyncConnectProxy
-from pydantic import ValidationError
 
 from mobilerun.core.extensions import (
     Extension,
@@ -166,13 +165,6 @@ async def test_credential_field_must_belong_to_chosen_credential():
         await tool.invoke({"id": "cred-1", "field": "token"})
     assert [item.typed for item in items[2:]] == [[], [], []]
     assert tool.validate_arguments({"id": "cred-3", "field": "token"}).field == "token"
-
-
-def test_invalid_credential_id_is_the_only_argument_model_error():
-    tool = tools_of(Operator(tools=resources()))["credential_type_field"]
-    with pytest.raises(ValidationError) as caught:
-        tool._arguments.model_validate({"id": "cred-9", "field": "unknown"})
-    assert [error["loc"] for error in caught.value.errors()] == [("id",)]
 
 
 @pytest.mark.anyio

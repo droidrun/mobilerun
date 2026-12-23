@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import inspect
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from functools import partial
+from types import MappingProxyType
 from typing import Annotated, Any, Literal
 
 from mobilerun_core import ConnectProxyRef, Device
@@ -103,11 +104,10 @@ def _credential_field(fields_by_id: dict[str, tuple[str, ...]]) -> Any:
         value: Any, handler: ValidatorFunctionWrapHandler, info: ValidationInfo
     ) -> Any:
         if "id" not in info.data:
+            # The id already failed validation. Keep it as the only error.
             return value
         field = handler(value)
-        identifier = info.data["id"]
-        fields = fields_by_id[identifier]
-        if field not in fields:
+        if field not in fields_by_id[info.data["id"]]:
             raise ValueError("Field does not belong to the credential")
         return field
 
@@ -120,7 +120,7 @@ def _operation(
     group: dict[str | None, Callable[..., Any]],
     device: Callable[[], Device],
     *,
-    credential_fields: dict[str, tuple[str, ...]] | None = None,
+    annotations: Mapping[str, Any] = MappingProxyType({}),
 ) -> Callable[..., Any]:
     parameters = [inspect.Parameter("self", inspect.Parameter.POSITIONAL_ONLY)]
     if None not in group:
@@ -131,11 +131,12 @@ def _operation(
             )
         )
     for parameter in method.exposed:
-        if credential_fields is not None and parameter.name == "field":
-            parameter = parameter.replace(
-                annotation=_credential_field(credential_fields)
+        parameters.append(
+            parameter.replace(
+                kind=inspect.Parameter.KEYWORD_ONLY,
+                annotation=annotations.get(parameter.name, parameter.annotation),
             )
-        parameters.append(parameter.replace(kind=inspect.Parameter.KEYWORD_ONLY))
+        )
 
     async def call(self: Extension, /, **arguments: Any) -> Any:
         operation = group[arguments.pop("id", None)]
@@ -303,16 +304,19 @@ def _resource_tools(
     namespace._short_tool_names = True
     namespace._credential_refs = tuple(credentials)
     namespace._resource_device = device
+    fields_by_id = {identifier: fields for identifier, _, _, fields in credentials}
     for name, group in groups.items():
-        credential_fields = None
-        if name == "credential_type_field":
-            credential_fields = {
-                identifier: fields
-                for identifier, _, _, fields in namespace._credential_refs
-                if identifier in group
-            }
+        annotations = {}
+        if name == f"credential_{type_field.__name__}":
+            annotations["field"] = _credential_field(
+                {
+                    identifier: fields
+                    for identifier, fields in fields_by_id.items()
+                    if identifier in group
+                }
+            )
         operation = _operation(
-            name, methods[name], group, device, credential_fields=credential_fields
+            name, methods[name], group, device, annotations=annotations
         )
         setattr(namespace, name, operation)
     return namespace, tuple(context.values()), any(m.injected for m in methods.values())
