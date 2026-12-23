@@ -78,7 +78,7 @@ async def main() -> None:
             raise RuntimeError(
                 "Chrome address bar not found at the recorded position; dismiss dialogs or update the macro tap."
             )
-        operator = Operator(extensions=[entry])
+        operator = Operator(tools=[entry])
         operator.preflight(device)
         tools = {tool.name: tool for tool in operator.tools()}
         await device.tap(*URL_BAR)

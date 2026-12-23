@@ -48,7 +48,7 @@ from mobilerun.core.runs import ScreenRecording
 
 # MOBILERUN_SECRET_login supplies a password. Focus an editable field first.
 credential = await EnvCredentials().get("/login")
-operator = Operator(extensions=[credential])
+operator = Operator(tools=[credential])
 operator.preflight(phone)
 (operation,) = operator.tools()
 async with ScreenRecording(
@@ -67,7 +67,7 @@ and focused input before typing. Cloud credentials use the owner UUID from
 `ref(credential).id`.
 
 Core credentials become one tool, `credential_type_field(id, field)`, through
-`Operator(extensions=...)`. Select a cloud credential by owner UUID or a file
+`Operator(tools=...)`. Select a cloud credential by owner UUID or a file
 credential by package/name. Pass a known field name from the selected credential.
 Typing returns no value.
 
@@ -90,7 +90,7 @@ from mobilerun.core.operator.cloud import CloudAgentOperator
 # Uses the configured account. Running a hosted task can incur charges.
 vault = CloudCredentials()
 try:
-    agent = CloudAgentOperator(extensions=[vault])
+    agent = CloudAgentOperator(tools=[vault])
     # Run the task here while the vault is open.
 finally:
     await vault.close()
@@ -130,7 +130,7 @@ Anything your code reads from the screen yourself — screenshots, UI trees, ele
   from mobilerun.core.screen import ScreenProvider
 
   credential = await DictCredentials(mapping).get("com.example.shop/login")
-  operator = Operator(extensions=[credential])
+  operator = Operator(tools=[credential])
   operator.preflight(phone)
   screen = ScreenProvider(phone, resources=[credential], mask=True)
   ```

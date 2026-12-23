@@ -1,6 +1,6 @@
 # Connect proxies
 
-Use `Proxies` to open an existing `Proxy` for `extensions=`.
+Use `Proxies` to open an existing `Proxy` for `tools=`.
 Saved proxy configurations and a device's current routing are separate.
 
 ```python
@@ -10,15 +10,15 @@ from mobilerun.core.proxy import apply_proxy
 
 async with Proxies() as proxies:
     proxy = await proxies.get("PROXY_ID")
-    operator = Operator(extensions=[proxy, apply_proxy(proxy)])
+    operator = Operator(tools=[proxy, apply_proxy(proxy)])
     operator.preflight(phone)
     tools = {t.name: t for t in operator.tools()}
     state = await tools["proxy_status"].invoke({"id": proxy.id})
     await tools["proxy_apply"].invoke({"id": proxy.id})
 ```
 
-Use `extensions=[proxy]` for cached account status alone. This requires no
-device proxy support. Use `extensions=[apply_proxy(proxy)]` to grant only
+Use `tools=[proxy]` for cached account status alone. This requires no
+device proxy support. Use `tools=[apply_proxy(proxy)]` to grant only
 `proxy_apply`. The example selects both. In a mixed selection such as
 `[first, apply_proxy(second)]`, only the second ID can change routing.
 

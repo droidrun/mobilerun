@@ -43,7 +43,7 @@ With neither, the default cloud login applies. Borrowed clients stay open.
 Closing an existing mailbox handle does not release that mailbox. For raw SDK
 responses without handle ownership, use the [bound Mailboxes adapter](../../clients/cloud/README.md).
 
-Pass `extensions=[mailbox]` to a local operator to use the same tools. The
+Pass `tools=[mailbox]` to a local operator to use the same tools. The
 caller owns the mailbox and must close it. A closed handle cannot be reopened or
 used for backend operations. Treat return values as live results; don't print or store
 verification codes. Cloud task inputs are unchanged.

@@ -8,8 +8,8 @@ This package holds framework service contracts and account resources, not device
 | --- | --- | --- |
 | Operators | `Operator`; call `operator.do(device, instruction)` or `operator.expect(device, condition)` | [operator/](operator/) |
 | Extensions | `Extension`, `@tool(name=…, description=…, to_atomic=…)` | [extensions/](extensions/) |
-| Credentials | Core credentials as `extensions=`; local `EnvCredentials`, `FileCredentials`, `DictCredentials` | [credentials/](credentials/) |
-| Resources | Caller-selected mailboxes, credentials, phone numbers and Connect proxies as `extensions=` | [extensions/](extensions/README.md#resources) |
+| Credentials | Core credentials as `tools=`; local `EnvCredentials`, `FileCredentials`, `DictCredentials` | [credentials/](credentials/) |
+| Resources | Caller-selected mailboxes, credentials, phone numbers and Connect proxies as `tools=` | [extensions/](extensions/README.md#resources) |
 | Phone numbers | Core `PhoneNumber` and `PhoneNumbers`, inbound SMS and verification codes | [phone_number/](phone_number/) |
 | Proxy products | Core `Proxy` and `Proxies`, account status and device application | [proxy/](proxy/) |
 | Prompt screens | `ScreenProvider(device).observe()`; formats native UI and maps model coordinates | [screen/](screen/) |
@@ -20,7 +20,7 @@ This package holds framework service contracts and account resources, not device
 Use `Workspace.delete_app()` to delete a library entry and `device.uninstall_app()` to remove the app from one phone. Give `Workspace.push_file(file, device, device_path)` a full destination filename, not just a directory.
 
 `Operator.do(device, instruction, ...)` runs a task. For local operators, pass individual
-Core credentials via `extensions=` to expose `credential_type_field`.
+Core credentials via `tools=` to expose `credential_type_field`.
 `mobilerun.models.CredentialMetadata` includes optional provider provenance (`source`).
 
 ## Extension classes and Core handles
@@ -48,7 +48,7 @@ class Fixture(Extension):
     async def label(self) -> str:
         return "signup"
 
-tools = Operator(extensions=[Fixture(name="fixture")]).tools()
+tools = Operator(tools=[Fixture(name="fixture")]).tools()
 ```
 
 The base `Operator` can compile tools but does not execute tasks. Use `CloudAgentOperator` for hosted tasks, `MacroOperator` for deterministic replay, or the separate `mobilerun-agents` add-on for local LLM execution. Hosted tasks can cost credits; local LLM calls can cost tokens.

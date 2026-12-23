@@ -55,7 +55,7 @@ failure, catch core's `ActionHookError` and finalize with `rec.finish("failed")`
 ```python
 from mobilerun.core.operator import Operator
 
-operator = Operator(extensions=[credential])
+operator = Operator(tools=[credential])
 operator.preflight(phone)
 (operation,) = operator.tools()
 async with ActionRecording(phone) as rec:

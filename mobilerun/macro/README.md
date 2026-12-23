@@ -57,8 +57,8 @@ supplied. With a handler, the error is raised by the playback callable for the
 step that needs the extension so the handler can decide how to proceed.
 Only `tap`, `swipe`, `drag`, `type`,
 `key`, `start_app`, `stop_app`, and `wait` are executable native verbs. Tools
-are resolved by canonical name from `MacroOperator(extensions=[...])`.
-For credentials use `MacroOperator(extensions=[credential])` or preflight the
+are resolved by canonical name from `MacroOperator(tools=[...])`.
+For credentials use `MacroOperator(tools=[credential])` or preflight the
 operator on the replay device and pass `extensions=operator.extensions` and
 `resources=[credential]` to MacroPlayer. Only selected credentials can
 resolve old `vault.type_secret` and current `extensions.credential_type_field`
@@ -74,7 +74,7 @@ explicitly on `MacroOperator` or `MacroPlayer`.
 
 ```python
 operator = MacroOperator(
-    macro_file=path, extensions=[credential], legacy_credential_namespace="bank"
+    macro_file=path, tools=[credential], legacy_credential_namespace="bank"
 )
 await operator.do(phone, "Replay login")
 ```
