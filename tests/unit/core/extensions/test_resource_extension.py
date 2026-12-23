@@ -10,6 +10,7 @@ from mobilerun_core.domains import (
 )
 from mobilerun_core.testing import FakeCredential, FakeDevice, FakeDevices, FakeMailbox
 from mobilerun_sdk import AsyncConnectProxy
+from pydantic import ValidationError
 
 from mobilerun.core.extensions import (
     Extension,
@@ -117,7 +118,11 @@ def test_two_mailboxes_and_three_credentials_give_exactly_three_tools():
                     "title": "Id",
                     "type": "string",
                 },
-                "field": {"title": "Field", "type": "string"},
+                "field": {
+                    "enum": ["user", "password", "token"],
+                    "title": "Field",
+                    "type": "string",
+                },
             },
             "required": ["id", "field"],
             "title": "credential_type_field",
@@ -125,8 +130,48 @@ def test_two_mailboxes_and_three_credentials_give_exactly_three_tools():
         },
     }
     assert tools["credential_type_field"].description == (
-        "Type one field into the focused input of ``device``."
+        "Type one field of a saved credential into the focused input."
     )
+
+
+def test_credential_with_one_field_uses_const():
+    credential = FakeCredential("app", "work", ["password"])
+    (tool,) = Operator(extensions=[credential]).tools()
+    assert tool.input_schema["properties"]["field"] == {
+        "const": "password",
+        "title": "Field",
+        "type": "string",
+    }
+
+
+def test_credential_without_fields_compiles_with_a_string_schema():
+    credential = FakeCredential("app", "work", [], id="empty")
+    (tool,) = Operator(extensions=[credential]).tools()
+    assert tool.input_schema["properties"]["field"] == {
+        "title": "Field",
+        "type": "string",
+    }
+    with pytest.raises(ToolArgumentsError):
+        tool.validate_arguments({"id": "empty", "field": "password"})
+
+
+@pytest.mark.anyio
+async def test_credential_field_must_belong_to_chosen_credential():
+    items = resources()
+    operator = Operator(extensions=items)
+    operator.preflight(fake_device())
+    tool = tools_of(operator)["credential_type_field"]
+    with pytest.raises(ToolArgumentsError):
+        await tool.invoke({"id": "cred-1", "field": "token"})
+    assert [item.typed for item in items[2:]] == [[], [], []]
+    assert tool.validate_arguments({"id": "cred-3", "field": "token"}).field == "token"
+
+
+def test_invalid_credential_id_is_the_only_argument_model_error():
+    tool = tools_of(Operator(extensions=resources()))["credential_type_field"]
+    with pytest.raises(ValidationError) as caught:
+        tool._arguments.model_validate({"id": "cred-9", "field": "unknown"})
+    assert [error["loc"] for error in caught.value.errors()] == [("id",)]
 
 
 @pytest.mark.anyio
@@ -618,14 +663,13 @@ async def test_a_core_file_credential_types_locally_and_is_refused_by_a_cloud_ta
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    ("package", "field", "code"),
+    ("package", "field", "error", "code"),
     [
-        ("other", "password", "SecretInputRejected"),
-        ("app", "absent", "CredentialFieldMissing"),
+        ("other", "password", ToolInvocationError, "SecretInputRejected"),
+        ("app", "absent", ToolArgumentsError, None),
     ],
 )
-async def test_credential_denial_never_types(package, field, code):
-    from mobilerun.errors.tools import ToolInvocationError
+async def test_credential_denial_never_types(package, field, error, code):
     from tests.support.devices import FakeDriver
 
     credential = FakeCredential("app", "work", ["password"], id="cred")
@@ -635,11 +679,11 @@ async def test_credential_denial_never_types(package, field, code):
     async with fake_device(driver=driver) as phone:
         operator = Operator(extensions=[credential])
         operator.preflight(phone)
-        with pytest.raises(ToolInvocationError) as caught:
+        with pytest.raises(error) as caught:
             await tools_of(operator)["credential_type_field"].invoke(
                 {"id": "cred", "field": field}
             )
-    assert caught.value.code == code
+    assert getattr(caught.value, "code", None) == code
     assert caught.value.__context__ is None
     assert not credential.typed
     assert all(name != "input_text" for name, *_ in driver.calls)

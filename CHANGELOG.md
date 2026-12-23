@@ -19,6 +19,7 @@
 
 ### Changed
 
+- `credential_type_field` lists known field names and rejects fields missing from the selected credential.
 - Map Core cloud collection SDK errors to CLI status hints and preserve missing
   device and vault package handling.
 - Local tasks explain failures and cancellation in SDK wait errors and flag common setup mistakes.
