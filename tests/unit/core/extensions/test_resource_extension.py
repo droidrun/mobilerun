@@ -130,7 +130,8 @@ def test_two_mailboxes_and_three_credentials_give_exactly_three_tools():
         },
     }
     assert tools["credential_type_field"].description == (
-        "Type one field of a saved credential into the focused input."
+        "Type one field of a saved credential into the focused input. "
+        "The field must belong to the chosen credential."
     )
 
 

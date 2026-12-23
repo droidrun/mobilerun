@@ -53,7 +53,10 @@ async def messages(mailbox: Any) -> list[dict[str, Any]]:
 
 
 async def type_field(credential: Any, device: Device, field: str) -> None:
-    """Type one field of a saved credential into the focused input."""
+    (
+        "Type one field of a saved credential into the focused input. "
+        "The field must belong to the chosen credential."
+    )
     await type_credential(device, credential, field)
 
 
@@ -104,7 +107,7 @@ def _credential_field(fields_by_id: dict[str, tuple[str, ...]]) -> Any:
         identifier = info.data["id"]
         fields = fields_by_id[identifier]
         if field not in fields:
-            raise ValueError(f"Credential {identifier!r} has fields {list(fields)!r}")
+            raise ValueError("Field does not belong to the credential")
         return field
 
     return Annotated[annotation, WrapValidator(validate)]
