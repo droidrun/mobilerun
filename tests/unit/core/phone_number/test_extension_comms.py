@@ -115,21 +115,7 @@ def sdk():
         otp=AsyncMock(return_value=NS(data=None)),
         messages=NS(list=AsyncMock(return_value=NS(items=[], next_cursor=None))),
     )
-    binding = NS(
-        retrieve=AsyncMock(return_value=NS(binding=None)),
-        bind=AsyncMock(),
-        unbind=AsyncMock(),
-    )
-    return NS(
-        numbers=numbers,
-        mailboxes=mailboxes,
-        devices=NS(
-            number=binding,
-            retrieve_capabilities=AsyncMock(
-                return_value=NS(capabilities=NS(telephony=True, proxy=True))
-            ),
-        ),
-    )
+    return NS(numbers=numbers, mailboxes=mailboxes)
 
 
 @pytest.mark.parametrize("resource", [PhoneNumber, Mailbox])

@@ -431,7 +431,7 @@ async with PhoneNumbers() as numbers:
 | Rent | `number create --plan rent` | Always rents. |
 | Existing ID | `number status NUMBER_ID` | Checks a number you already have. |
 
-Omitting the plan uses the server default. Numbers attach only to cloud phones with telephony.
+Omitting the plan uses the server default.
 
 Use `numbers.get("NUMBER_ID")` to read an existing number.
 Core's `PhoneNumbers.create()` is disabled.
@@ -696,7 +696,7 @@ async with PhoneNumbers() as numbers:
     await agent.do(phone, f"Enter the code {code}")
 ```
 
-Numbers use included capacity first or require paid checkout; tasks use included AI credits, then prepaid credits and permitted paid overage; attaching is not needed to read the SMS code.
+Numbers use included capacity first or require paid checkout; tasks use included AI credits, then prepaid credits and permitted paid overage.
 
 ### What agents do with a prompt
 

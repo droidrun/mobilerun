@@ -1,7 +1,7 @@
 # Phone numbers
 
 Use `PhoneNumbers` to open an existing `PhoneNumber` for `tools=`. Keep the
-collection open while using the number. Reading SMS requires no device attachment.
+collection open while using the number.
 
 ```python
 from mobilerun_core import PhoneNumbers
@@ -22,12 +22,9 @@ to case. Keep message bodies and codes out of logs. Sending stays blocked
 when other resources are also selected. Cloud tasks forward whole number
 references to the server, which currently rejects them with HTTP 422.
 
-Use `mobilerun number status`, `bind`, `unbind` and `release` for explicit
-account operations. Creating a number and sending SMS can incur charges.
-Only release numbers you own. Import `telephony` from
-`mobilerun.core.phone_number`. Calling `await telephony.attach(number.id, phone)`
-returns true when it creates a link. In that case call
-`await telephony.detach(number.id, device_id=phone.id)` in a finally block.
+Use `mobilerun number status` and `mobilerun number release` for account
+operations. Creating a number and sending SMS can incur charges.
+Only release numbers you own.
 
 ## 1.x number extensions
 
@@ -37,15 +34,13 @@ Creating a number may incur charges. This waits for an SMS sent to the new numbe
 from mobilerun.core.phone_number import CloudPhoneNumber
 
 async with CloudPhoneNumber(country="US") as number:
-    await number.attach(phone)
     code = await number.wait_for_code(timeout=60)
 ```
 
 Pass a number ID to borrow an existing number. Supply either an open SDK
 `client=` or connection settings (`api_key=`, `base_url=`). With neither,
-the default cloud login applies. Closing removes links made by this extension
-and releases newly created numbers unless `keep=True`. A pre-existing link
-stays attached. Use `await number.wait_ready()` for activation and
+the default cloud login applies. Closing releases newly created numbers unless
+`keep=True`. Use `await number.wait_ready()` for activation and
 `await error.wait_until_paid()` to resume a `PaymentRequired` checkout.
 
 Subclass `mobilerun.core.phone_number.PhoneNumber` to implement a provider.
@@ -58,7 +53,7 @@ dispatch guard. Sending may incur charges.
 | `messages.py` | Read inbound SDK pages and poll for a code |
 | `legacy/base.py` | Abstract number extension |
 | `legacy/cloud.py` | Number lifetime and read tools |
-| `telephony.py` | Wait for activation, send SMS, attach and detach numbers |
-| `cloud.py` | Compatibility exports for both extension classes and the four host actions |
+| `telephony.py` | Wait for activation and send SMS |
+| `cloud.py` | Compatibility exports for both extension classes and the host actions |
 
 See [resource selection](../extensions/README.md#resources).

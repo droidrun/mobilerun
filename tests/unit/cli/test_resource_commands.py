@@ -1,10 +1,9 @@
 """CLI contracts for mailbox, phone number and proxy resources."""
 
 import asyncio
-import json
 from contextlib import nullcontext
 from types import SimpleNamespace as NS
-from unittest.mock import ANY, AsyncMock, Mock
+from unittest.mock import ANY, AsyncMock
 
 import click
 import pytest
@@ -15,7 +14,6 @@ import mobilerun.cli.phone_number as number_commands
 from mobilerun.cli.app import cli
 from mobilerun.errors.cloud import PurchaseInProgress
 from mobilerun.models.checkout import Checkout
-from tests.support.cloud import REQUEST_DEFAULTS
 
 
 @pytest.fixture
@@ -180,103 +178,10 @@ def test_included_creation_prompts_about_included_capacity(
         buy.assert_awaited_once_with("included_only", 600)
 
 
-@pytest.fixture
-def cloud(monkeypatch):
-    from mobilerun_core.domains import CloudDevices
-
-    def no_device(*args, **kwargs):
-        pytest.fail("binding commands must not open or manage a phone")
-
-    monkeypatch.setattr(CloudDevices, "get", no_device)
-
-    client = AsyncMock()
-    client.__aenter__.return_value = client
-    owner = Mock(return_value=client)
-    monkeypatch.setattr(number_commands, "cloud_client", owner)
-    capabilities = AsyncMock(return_value=NS(capabilities=NS(telephony=True)))
-    bind = AsyncMock(return_value=NS(binding=None))
-    current = AsyncMock(return_value=NS(binding=None))
-    unbind = AsyncMock()
-    retrieve = AsyncMock(return_value=NS(data=NS(device_binding=NS(device_id="dev-1"))))
-    client.devices.retrieve_capabilities = capabilities
-    client.devices.number = NS(bind=bind, retrieve=current, unbind=unbind)
-    client.numbers = NS(retrieve=retrieve)
-    return NS(
-        client=client,
-        owner=owner,
-        capabilities=capabilities,
-        bind=bind,
-        current=current,
-        unbind=unbind,
-        retrieve=retrieve,
-    )
-
-
-def test_bind_passes_ids_and_outputs_json(cloud):
-    result = CliRunner().invoke(cli, ["number", "bind", "num-1", "dev-1", "--json"])
-    assert result.exit_code == 0, result.output
-    assert json.loads(result.output) == {
-        "id": "num-1",
-        "status": "bound",
-        "number_id": "num-1",
-        "device_id": "dev-1",
-    }
-    cloud.owner.assert_called_once_with()
-    cloud.capabilities.assert_awaited_once_with("dev-1")
-    cloud.bind.assert_awaited_once_with("dev-1", number_id="num-1")
-    cloud.unbind.assert_not_awaited()
-
-
-def test_unsupported_device_fails_cleanly(cloud):
-    cloud.capabilities.return_value.capabilities.telephony = False
-    result = CliRunner().invoke(cli, ["number", "bind", "num-1", "dev-1"])
-    assert result.exit_code == 1
-    assert "does not support cloud telephony" in result.output
-    assert "Traceback" not in result.output
-    cloud.bind.assert_not_awaited()
-
-
-def test_bind_rejects_existing_device_binding(cloud):
-    cloud.current.return_value.binding = NS(number_id="other")
-    result = CliRunner().invoke(cli, ["number", "bind", "num-1", "dev-1"])
-    assert result.exit_code == 1
-    assert "already has" in result.output
-    cloud.bind.assert_not_awaited()
-
-
-def test_unbind_resolves_number_and_outputs_json(cloud):
-    cloud.current.return_value.binding = NS(number_id="num-1")
-    result = CliRunner().invoke(
-        cli,
-        ["number", "unbind", "num-1", "--json", "--yes"],
-    )
-    assert result.exit_code == 0, result.output
-    assert json.loads(result.output) == [{"id": "num-1", "status": "unbound"}]
-    cloud.retrieve.assert_awaited_once_with("num-1", **REQUEST_DEFAULTS)
-    cloud.owner.assert_called_once_with()
-    cloud.unbind.assert_awaited_once_with("dev-1")
-    cloud.current.assert_awaited_once_with("dev-1")
-
-
-def test_unbind_unbound_number_reports_error(cloud):
-    cloud.retrieve.return_value.data.device_binding = None
-    result = CliRunner().invoke(cli, ["number", "unbind", "num-1", "--yes"])
-    assert result.exit_code == 1
-    assert "not bound" in result.output
-    cloud.unbind.assert_not_awaited()
-
-
-def test_unbind_does_not_remove_another_numbers_link(cloud):
-    cloud.current.return_value.binding = NS(number_id="other")
-    result = CliRunner().invoke(cli, ["number", "unbind", "num-1", "--yes"])
-    assert result.exit_code == 1
-    cloud.unbind.assert_not_awaited()
-
-
-def test_commands_are_in_number_menu():
+def test_binding_commands_are_absent_from_number_menu():
     with click.Context(number_commands.number) as ctx:
         names = {choice.value for choice in number_commands.number.menu_choices(ctx)}
-    assert {"bind", "unbind"} <= names
+    assert {"bind", "unbind"}.isdisjoint(names)
 
 
 def test_proxy_list_paginates_and_status_omits_password(monkeypatch):

@@ -85,7 +85,6 @@ _CLOUD_OPERATION_LABELS = {
 # Only fixed application labels can appear in diagnostics.
 _OPERATION_LABELS = frozenset(
     {
-        "Bind phone number",
         "Cloud phone request",
         "Connect phone proxy",
         "Contact authentication service",
@@ -101,15 +100,12 @@ _OPERATION_LABELS = frozenset(
         "Reset cloud phone",
         "Resume cloud phone",
         "Retrieve cloud phone",
-        "Retrieve cloud phone capabilities",
         "Retrieve cloud phone location",
         "Retrieve cloud phone language",
         "Retrieve cloud phone timezone",
-        "Retrieve phone number binding",
         "Retrieve phone proxy status",
         "Stop cloud phone",
         "Terminate cloud phone",
-        "Unbind phone number",
         "Uninstall phone app",
         "Upload cloud app",
         "Upload device file",

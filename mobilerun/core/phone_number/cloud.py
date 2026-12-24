@@ -2,6 +2,6 @@
 
 from .legacy.base import PhoneNumber
 from .legacy.cloud import CloudPhoneNumber
-from .telephony import attach, detach, send, wait_ready
+from .telephony import send, wait_ready
 
-__all__ = ["PhoneNumber", "CloudPhoneNumber", "attach", "detach", "send", "wait_ready"]
+__all__ = ["PhoneNumber", "CloudPhoneNumber", "send", "wait_ready"]

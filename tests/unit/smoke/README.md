@@ -53,16 +53,15 @@ its UI to Home, and close the connection without terminating it.
   resources. Mailbox message reads need no phone. Cloud vault CRUD manages a
   uniquely named test credential and deletes it in `finally`. The shared
   `ai.mobilerun.smoke.test` vault package is retained (created if missing).
-- The minute-phone, phone-number attachment, and create-with-proxy cases
+- The minute-phone, number readiness with proxy switch, and create-with-proxy cases
   create disposable minute phones. They pass a borrowed Connect proxy value to
   the SDK. The fixture terminates the created ID even if readiness fails. No case purchases or
   releases a Connect proxy. The optional German-proxy switch requires a
   different active residential proxy; the dedicated create-with-proxy case
   skips when no active German residential proxy is available.
-- Number rental (and SMS when enabled) and mailbox rental are paid. A freshly
-  rented number is explicitly attached and detached on the disposable phone;
-  the number is closed before the phone. Rented mailboxes are closed without
-  using a phone. Provider cancellation can take effect at period end.
+- Number rental (and SMS when enabled) and mailbox rental are paid. The number
+  readiness case releases the rented number after polling for activation.
+  Provider cancellation can take effect at period end.
 - The local proxy case skips an already configured emulator and clears only
   its own test setting. Local vault tests type a test value on the borrowed
   emulator; only a named reference goes into the recording/macro.

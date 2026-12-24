@@ -1,7 +1,6 @@
 """Resource release, batch cleanup and workspace mutations through Click."""
 
 import json
-from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
@@ -126,7 +125,6 @@ def test_picker_output_does_not_contaminate_json(monkeypatch):
     [
         ("proxy", "release"),
         ("number", "release"),
-        ("number", "unbind"),
         ("mailbox", "release"),
         ("workspace", "files", "rm"),
         ("workspace", "files", "remove"),
@@ -142,7 +140,7 @@ def test_batch_commands_process_in_order_with_safe_json(monkeypatch, command):
 
     async def process(item_id, **kwargs):
         calls.append((item_id, kwargs))
-        if item_id in ("one", "device-one"):
+        if item_id == "one":
             raise RuntimeError("private server detail")
         return NS(data=NS(state="released", status="released"))
 
@@ -152,33 +150,7 @@ def test_batch_commands_process_in_order_with_safe_json(monkeypatch, command):
     elif command == ("mailbox", "release"):
         monkeypatch.setattr(mailbox.Mailboxes, "delete", operation)
     elif command == ("number", "release"):
-
         monkeypatch.setattr(number.Numbers, "delete", operation)
-    elif command == ("number", "unbind"):
-        client = NS(
-            numbers=NS(
-                retrieve=AsyncMock(
-                    side_effect=lambda item_id, **kwargs: NS(
-                        data=NS(device_binding=NS(device_id=f"device-{item_id}"))
-                    )
-                )
-            ),
-            devices=NS(
-                number=NS(
-                    retrieve=AsyncMock(
-                        side_effect=lambda device_id: NS(
-                            binding=NS(number_id=device_id.removeprefix("device-"))
-                        )
-                    ),
-                    unbind=operation,
-                )
-            ),
-        )
-
-        def open_client():
-            return nullcontext(client)
-
-        monkeypatch.setattr(number, "cloud_client", open_client)
     else:
         monkeypatch.setattr(
             workspace.Workspace,
@@ -188,11 +160,7 @@ def test_batch_commands_process_in_order_with_safe_json(monkeypatch, command):
     args = [*command, "one", "two", "--yes", "--json"]
     result = CliRunner().invoke(cli, args)
     assert result.exit_code == 1, result.output
-    status = (
-        "unbound"
-        if command == ("number", "unbind")
-        else ("deleted" if command[0] == "workspace" else "released")
-    )
+    status = "deleted" if command[0] == "workspace" else "released"
     assert json.loads(result.stdout) == [
         {
             "id": "one",
@@ -201,12 +169,7 @@ def test_batch_commands_process_in_order_with_safe_json(monkeypatch, command):
         },
         {"id": "two", "status": status},
     ]
-    expected_ids = (
-        ["device-one", "device-two"]
-        if command == ("number", "unbind")
-        else ["one", "two"]
-    )
-    assert [item for item, _ in calls] == expected_ids
+    assert [item for item, _ in calls] == ["one", "two"]
     for _, kwargs in calls:
         assert kwargs == {}
 

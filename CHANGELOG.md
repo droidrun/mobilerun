@@ -36,6 +36,12 @@
   `--yes`. Refusals report the reason, such as `Error: not approved`, and
   exit with status 1.
 
+### Removed
+
+- Removed the `mobilerun number bind` and `mobilerun number unbind` commands,
+  `telephony.attach` and `telephony.detach` host actions, and the
+  `CloudPhoneNumber.attach`, `attach_to_cloud_phone` and `detach` methods.
+
 ### Compatibility with 1.0
 
 - Keep existing vault, mailbox, number and proxy imports and subclasses.

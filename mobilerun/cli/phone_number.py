@@ -13,11 +13,7 @@ from rich.text import Text
 
 from mobilerun.cli.base import render
 from mobilerun.cli.base.checkout import complete_checkout
-from mobilerun.cli.base.choices import (
-    cloud_devices,
-    country_label,
-    numbers,
-)
+from mobilerun.cli.base.choices import country_label, numbers
 from mobilerun.cli.base.cleanup import cleanup
 from mobilerun.cli.base.menu import MenuGroup, PromptingArgument, is_interactive
 from mobilerun.cli.base.prompts import (
@@ -41,10 +37,9 @@ from mobilerun.core.phone_number.messages import wait_for_code
 from mobilerun.errors import (
     CloudAuthenticationError,
     CloudPermissionDenied,
-    ExtensionNotSupported,
 )
 from mobilerun.errors.base import MobilerunError
-from mobilerun.errors.cloud import NumberAttachmentConflict, PurchaseInProgress
+from mobilerun.errors.cloud import PurchaseInProgress
 from mobilerun.models.checkout import AWAITING_PAYMENT, PaymentSnapshot
 from mobilerun.utils.checkout import presentation
 from mobilerun.utils.cloud.errors import resource_recovery
@@ -403,65 +398,6 @@ async def number_release(number_id: tuple[str, ...], yes: bool, as_json: bool) -
         yes=yes,
         as_json=as_json,
         operation=release,
-    )
-
-
-@number.command("bind", help="Bind NUMBER to cloud phone DEVICE.")
-@click.argument("number_id", cls=PromptingArgument, choices=numbers, metavar="NUMBER")
-@click.argument(
-    "device_id", cls=PromptingArgument, choices=cloud_devices, metavar="DEVICE"
-)
-@click.option("--json", "as_json", is_flag=True, help="Output JSON.")
-@coro
-async def number_bind(number_id: str, device_id: str, as_json: bool) -> None:
-    async with cloud_client() as client:
-        try:
-            await telephony.attach(number_id, device_id, client=client)
-        except (ExtensionNotSupported, NumberAttachmentConflict) as exc:
-            raise click.ClickException(str(exc)) from None
-    if as_json:
-        click.echo(
-            json.dumps(
-                {
-                    "id": number_id,
-                    "status": "bound",
-                    "number_id": number_id,
-                    "device_id": device_id,
-                }
-            )
-        )
-    else:
-        render.success(f"Bound number {number_id} to device {device_id}")
-
-
-@number.command("unbind", help="Unbind numbers from their cloud phones.")
-@click.argument(
-    "number_id",
-    cls=PromptingArgument,
-    choices=numbers,
-    metavar="NUMBER...",
-    nargs=-1,
-    required=True,
-)
-@click.option("--json", "as_json", is_flag=True, help="Output JSON.")
-@click.option("--yes", "-y", is_flag=True, help="Confirm without prompting.")
-@coro
-async def number_unbind(number_id: tuple[str, ...], as_json: bool, yes: bool) -> None:
-    async def detach(item_id: str) -> str:
-        async with cloud_client() as client:
-            if not await telephony.detach(item_id, client=client):
-                raise click.ClickException(
-                    f"Number {item_id} is not bound to a device."
-                )
-        return "unbound"
-
-    await cleanup(
-        number_id,
-        action="Unbind",
-        noun="number",
-        yes=yes,
-        as_json=as_json,
-        operation=detach,
     )
 
 

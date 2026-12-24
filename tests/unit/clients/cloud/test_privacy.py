@@ -96,7 +96,7 @@ def test_borrowed_client_is_guarded_without_being_closed(caplog):
 
     async def run():
         async with cloud_connection.use_cloud_client(sdk, None, None) as borrowed:
-            await borrowed.devices.number.retrieve(
+            await borrowed.numbers.retrieve(
                 "id", extra_headers={"Authorization": "Bearer borrowed-canary"}
             )
         assert not sdk.is_closed()
@@ -135,10 +135,10 @@ def test_factory_client_hides_explicit_authorization_for_all_resources(
                 )
                 await sdk.webhooks.list()
             else:
-                await sdk.devices.number.retrieve(
+                await sdk.numbers.retrieve(
                     "id", extra_headers={"Authorization": "Bearer explicit-canary"}
                 )
-                await sdk.devices.number.retrieve("id")
+                await sdk.numbers.retrieve("id")
 
     asyncio.run(run())
     assert seen == ["Bearer explicit-canary", "Bearer default-key-canary"]
