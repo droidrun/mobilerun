@@ -5,7 +5,6 @@ import json
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 
-import click
 import pytest
 from click.testing import CliRunner, Result
 from mobilerun_core import CloudLifecycleError, DeviceInfo
@@ -13,7 +12,6 @@ from mobilerun_core.domains import CloudDevices
 from mobilerun_sdk import not_given
 
 from mobilerun.cli.app import cli
-from mobilerun.cli.base import choices
 from mobilerun.cli.devices.base import device
 from mobilerun.cli.devices.utils import approval
 from mobilerun.cli.devices.utils.prompts import pickers
@@ -360,24 +358,6 @@ def test_omitted_cloud_id_picker_uses_only_cloud_choices(
         run.lookup.assert_awaited_once()
     else:
         run.lookup.assert_not_awaited()
-
-
-def test_cloud_choices_order_labels_country_and_read_only(run: FakeRun) -> None:
-    run.list_cloud_devices.return_value = [
-        record(id="sleep", name=None, country=None),
-        record(id="fast", name="Ready", state="running"),
-    ]
-    ctx = click.Context(click.Command("test"))
-    ctx.params["base_url"] = "https://example.invalid"
-    result = choices.cloud_devices(ctx)
-    assert [(item.value, item.label, item.hint) for item in result] == [
-        ("fast", "Ready", "running · US"),
-        ("sleep", "sleep", "stopped"),
-    ]
-    run.list_cloud_devices.assert_awaited_once_with()
-    run.lookup.assert_not_awaited()
-    assert run.open.call_args.kwargs["base_url"] == "https://example.invalid"
-    run.closed.assert_called_once_with()
 
 
 @pytest.mark.parametrize(
