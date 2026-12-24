@@ -270,6 +270,7 @@ def test_readiness_failure_after_rent_releases_by_id(phone_setup, capsys):
     number.wait_ready.side_effect = RuntimeError("read")
     with pytest.raises(RuntimeError, match="read"):
         asyncio.run(phone_demo.main(phone_args()))
+    number.wait_for_code.assert_not_awaited()
     number.release.assert_awaited_once_with("number-1")
     assert "Released number number-1." in capsys.readouterr().out
 
@@ -323,14 +324,6 @@ def test_keep_does_not_release_phone(phone_setup, capsys):
     create.assert_awaited_once_with(country="DE", checkout="print")
     number.release.assert_not_awaited()
     assert "Kept number" in capsys.readouterr().out
-
-
-def test_readiness_failure_releases_number(phone_setup):
-    number, _ = phone_setup
-    number.wait_ready.side_effect = TimeoutError
-    with pytest.raises(TimeoutError):
-        asyncio.run(phone_demo.main(phone_args()))
-    number.wait_for_code.assert_not_awaited()
 
 
 @pytest.mark.parametrize("number_plan", ["auto", "included", "rent"])

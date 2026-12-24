@@ -178,10 +178,20 @@ def test_included_creation_prompts_about_included_capacity(
         buy.assert_awaited_once_with("included_only", 600)
 
 
-def test_binding_commands_are_absent_from_number_menu():
+def test_number_menu_lists_supported_commands():
     with click.Context(number_commands.number) as ctx:
         names = {choice.value for choice in number_commands.number.menu_choices(ctx)}
-    assert {"bind", "unbind"}.isdisjoint(names)
+    assert names == {
+        "code",
+        "countries",
+        "create",
+        "included",
+        "list",
+        "messages",
+        "release",
+        "send",
+        "status",
+    }
 
 
 def test_proxy_list_paginates_and_status_omits_password(monkeypatch):

@@ -41,10 +41,14 @@
 - Removed the `mobilerun number bind` and `mobilerun number unbind` commands,
   `telephony.attach` and `telephony.detach` host actions, and the
   `CloudPhoneNumber.attach`, `attach_to_cloud_phone` and `detach` methods.
+  Also removed the `attach` and `detach` exports from
+  `mobilerun.core.phone_number.cloud` and
+  `mobilerun.errors.cloud.NumberAttachmentConflict`.
 
 ### Compatibility with 1.0
 
-- Keep existing vault, mailbox, number and proxy imports and subclasses.
+- Keep existing vault, mailbox, number and proxy imports and subclasses,
+  except for the number binding names listed under Removed.
   The three cloud proxy classes remain available at the package root.
   A supplied SDK client takes precedence over `api_key` and `base_url`. Combining them
   emits a `DeprecationWarning` even for empty strings. The caller still owns the client.
