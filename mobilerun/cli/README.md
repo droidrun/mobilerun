@@ -37,7 +37,7 @@ mobilerun
 ├── macro: list, replay
 ├── mailbox: code, create, included, list, messages, release, status
 ├── mcp: install, uninstall, list
-├── number: bind, code, countries, create, included, list, messages, release, send, status, unbind
+├── number: code, countries, create, included, list, messages, release, send, status
 ├── plugins: list
 ├── proxy: bind, countries, create, included, list, release, status
 ├── skills: install, list, show, uninstall
@@ -147,8 +147,6 @@ Renting a phone number costs money. Sending SMS can also incur charges.
 mobilerun number included --json
 mobilerun number included --country US --json
 mobilerun number create --country US --plan rent
-mobilerun number bind NUMBER_ID DEVICE_ID
-mobilerun number unbind NUMBER_ID
 ```
 
 Plans: `included` uses included capacity first, then paid checkout; `included_only`
@@ -168,9 +166,8 @@ prompting; it is required in non-interactive shells. `number code NUMBER` waits
 for a verification code. Create, status, release, messages and countries support
 `--json`.
 
-`number release ID...` and `number unbind ID...` accept multiple IDs, confirm once, and return arrays of per-ID results with `--json`. Use `--yes` in automation.
-`number bind` and `number unbind` change the server attachment without opening a
-phone UI connection. `number bind` won't displace a different number.
+`number release ID...` accepts multiple IDs, confirms once, and returns an array
+of per-ID results with `--json`. Use `--yes` in automation.
 
 ## Plugins
 

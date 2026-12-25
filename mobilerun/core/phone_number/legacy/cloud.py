@@ -10,11 +10,8 @@ from datetime import datetime
 from types import TracebackType
 from typing import Any, Self
 
-from mobilerun_core import Device
-
 from mobilerun.clients.cloud.billing.checkout import PaymentFlow
 from mobilerun.clients.cloud.resources.numbers import NumberRetrieveResponse, Numbers
-from mobilerun.clients.cloud.transport.client import AsyncMobilerun, use_cloud_client
 from mobilerun.core.extensions import tool
 from mobilerun.core.phone_number import telephony
 from mobilerun.core.phone_number.legacy.base import PhoneNumber
@@ -38,7 +35,7 @@ from mobilerun.utils.tools.dispatch import authorize_tool
 
 
 class CloudPhoneNumber(PhoneNumber):
-    """Manage a cloud number and only the phone link created by this extension."""
+    """Manage the lifetime and SMS of a cloud number."""
 
     def __init__(
         self,
@@ -60,9 +57,6 @@ class CloudPhoneNumber(PhoneNumber):
             raise ValueError("Resource id must not be empty")
         self._id = number_id
         self._billing_preference = billing_preference
-        self._sdk: AsyncMobilerun | None = connection.get("client")
-        self._api_key: str | None = connection.get("api_key")
-        self._base_url: str | None = connection.get("base_url")
         self._params: dict[str, Any] = {
             key: value
             for key, value in {
@@ -80,7 +74,6 @@ class CloudPhoneNumber(PhoneNumber):
         self.resumed_existing = False
         self._phone_number: str | None = None
         self._device_id: str | None = None
-        self._attached_device_id: str | None = None
         self._resource_closed = False
         self._lock = asyncio.Lock()
 
@@ -283,55 +276,15 @@ class CloudPhoneNumber(PhoneNumber):
         if self._resource_closed:
             raise ExtensionClosed("Phone number is closed")
 
-    async def attach(self, device: Device, *, replace: bool = False) -> None:
-        """Attach to a cloud device using its public identity."""
-        await self.attach_to_cloud_phone(
-            telephony.cloud_device_id(device), replace=replace
-        )
-
-    async def attach_to_cloud_phone(
-        self, device_id: str, *, replace: bool = False
-    ) -> None:
-        """Attach by cloud ID without opening a device transport."""
-        async with self._lock:
-            self._ensure_open()
-            created, phone_number = await telephony.attach_number(
-                self.id, device_id, replace, self._sdk, self._api_key, self._base_url
-            )
-            self._device_id = device_id
-            if created:
-                self._attached_device_id = device_id
-            if phone_number is not None:
-                self._phone_number = phone_number
-
-    async def detach(self) -> bool:
-        """Detach this number if it is still attached."""
-        async with self._lock:
-            self._ensure_open()
-            return await self._detach()
-
-    async def _detach(self) -> bool:
-        async with use_cloud_client(self._sdk, self._api_key, self._base_url) as client:
-            return await telephony.detach_number(
-                self.id, self._attached_device_id, client, self._forget_link
-            )
-
-    def _forget_link(self) -> None:
-        self._attached_device_id = self._device_id = None
-
     async def release(self) -> Any:
         async with self._lock:
             self._ensure_open()
-            if self._attached_device_id is not None:
-                await self._detach()
             result = await self._numbers.delete(self.id)
             self._owned = False
             return result
 
     async def on_close(self) -> None:
         async with self._lock:
-            if self._attached_device_id is not None:
-                await self._detach()
             if self._owned and not self._keep:
                 await self._numbers.delete(self.id)
                 self._owned = False

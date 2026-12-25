@@ -4,7 +4,7 @@ import asyncio
 import traceback
 from datetime import datetime, timezone
 from types import SimpleNamespace as NS
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, call, patch
 
 import httpx
 import pytest
@@ -115,21 +115,7 @@ def sdk():
         otp=AsyncMock(return_value=NS(data=None)),
         messages=NS(list=AsyncMock(return_value=NS(items=[], next_cursor=None))),
     )
-    binding = NS(
-        retrieve=AsyncMock(return_value=NS(binding=None)),
-        bind=AsyncMock(),
-        unbind=AsyncMock(),
-    )
-    return NS(
-        numbers=numbers,
-        mailboxes=mailboxes,
-        devices=NS(
-            number=binding,
-            retrieve_capabilities=AsyncMock(
-                return_value=NS(capabilities=NS(telephony=True, proxy=True))
-            ),
-        ),
-    )
+    return NS(numbers=numbers, mailboxes=mailboxes)
 
 
 @pytest.mark.parametrize("resource", [PhoneNumber, Mailbox])
@@ -177,6 +163,22 @@ def test_resource_requires_id_get_verifies_and_list_is_full(sdk, resource):
     adapter.delete.assert_awaited_once_with(
         "existing", idempotency_key=None, **REQUEST_DEFAULTS
     )
+
+
+def test_device_id_comes_from_number_binding(sdk):
+    sdk.numbers.retrieve.return_value.data.device_binding = NS(device_id="dev-1")
+    sdk.numbers.list.return_value.items[0].device_binding = NS(device_id="dev-2")
+
+    async def exercise():
+        number = await PhoneNumber("existing-number", client=sdk)
+        assert number.device_id == "dev-1"
+        await number.close()
+        assert number.device_id is None
+
+        (listed,) = await PhoneNumber.list(client=sdk)
+        assert listed.device_id == "dev-2"
+
+    asyncio.run(exercise())
 
 
 def sms_item(**fields):
@@ -602,7 +604,11 @@ def test_context_ownership_and_idempotent_close(resource, existing, keep):
 
     asyncio.run(exercise())
     assert adapter.create.await_count == (0 if existing else 1)
-    assert adapter.delete.await_count == (1 if not existing and not keep else 0)
+    assert adapter.delete.await_args_list == (
+        [call("new", idempotency_key=None, **REQUEST_DEFAULTS)]
+        if not existing and not keep
+        else []
+    )
 
 
 @pytest.mark.parametrize("resource", [PhoneNumber, Mailbox])

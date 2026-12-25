@@ -1108,7 +1108,7 @@ def test_legacy_boundary_allows_only_matching_reexports():
     assert list(_legacy_violations(path, "from .legacy.env import EnvCredentials"))
 
 
-@pytest.mark.parametrize("name", ["attach", "detach", "send", "wait_ready"])
+@pytest.mark.parametrize("name", ["send", "wait_ready"])
 def test_phone_cloud_reexports_telephony_functions(name):
     from mobilerun.core.phone_number import cloud, telephony
 

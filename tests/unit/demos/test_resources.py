@@ -10,7 +10,6 @@ import pytest
 from mobilerun_core import ConnectProxyRef, ProxyOperationError, ProxyStatus
 
 from tests.demos import mailbox_demo, phone_demo, proxy_demo
-from tests.support.devices import FakeDriver, fake_device
 
 
 @pytest.fixture
@@ -183,7 +182,6 @@ def phone_args(**kwargs):
         yes=kwargs.get("yes", True),
         country=kwargs.get("country", None),
         keep=kwargs.get("keep", False),
-        bind=kwargs.get("bind", False),
         number_id=kwargs.get("number_id"),
         timeout=30,
     )
@@ -196,8 +194,6 @@ def phone_setup(monkeypatch):
         phone_number="+15555550100",
         wait_ready=AsyncMock(),
         wait_for_code=AsyncMock(return_value="123456"),
-        attach=AsyncMock(return_value=True),
-        detach=AsyncMock(),
         release=AsyncMock(),
     )
     from contextlib import nullcontext
@@ -205,8 +201,7 @@ def phone_setup(monkeypatch):
     monkeypatch.setattr(phone_demo, "cloud_client", lambda: nullcontext(object()))
     number.wait_ready.return_value = SimpleNamespace(data=number)
     monkeypatch.setattr(phone_demo, "wait_for_code", number.wait_for_code)
-    for name in ("wait_ready", "attach", "detach"):
-        monkeypatch.setattr(phone_demo.cloud, name, getattr(number, name))
+    monkeypatch.setattr(phone_demo.cloud, "wait_ready", number.wait_ready)
     create = AsyncMock(
         return_value=SimpleNamespace(data=SimpleNamespace(number_id="number-1"))
     )
@@ -270,16 +265,17 @@ def test_happy_path(phone_setup, capsys):
     assert "Send an SMS with a code to +15555550100" in capsys.readouterr().out
 
 
-def test_bind_failure_after_rent_releases_by_id(phone_setup, capsys):
+def test_readiness_failure_after_rent_releases_by_id(phone_setup, capsys):
     number, _ = phone_setup
     number.wait_ready.side_effect = RuntimeError("read")
     with pytest.raises(RuntimeError, match="read"):
         asyncio.run(phone_demo.main(phone_args()))
+    number.wait_for_code.assert_not_awaited()
     number.release.assert_awaited_once_with("number-1")
     assert "Released number number-1." in capsys.readouterr().out
 
 
-def test_bind_failure_with_keep_names_the_retained_id(phone_setup, capsys):
+def test_readiness_failure_with_keep_names_the_retained_id(phone_setup, capsys):
     number, _ = phone_setup
     number.wait_ready.side_effect = RuntimeError("read")
     with pytest.raises(RuntimeError, match="read"):
@@ -330,90 +326,6 @@ def test_keep_does_not_release_phone(phone_setup, capsys):
     assert "Kept number" in capsys.readouterr().out
 
 
-@pytest.fixture
-def phone_device(monkeypatch):
-    driver = FakeDriver(device_id="phone")
-    phone = fake_device(driver=driver)
-    from unittest.mock import Mock
-
-    run = SimpleNamespace(create=Mock(return_value=phone))
-    monkeypatch.setattr(phone_demo, "open_smoke_phone", run.create)
-    closed = AsyncMock(wraps=phone.aclose)
-    monkeypatch.setattr(phone, "aclose", closed)
-
-    @asynccontextmanager
-    async def open_client(**kwargs):
-        assert kwargs["cloud"] is True
-        yield run
-
-    monkeypatch.setattr(phone_demo, "open_client", open_client, raising=False)
-    monkeypatch.setattr(
-        phone_demo,
-        "select_phone_proxy",
-        AsyncMock(return_value=ConnectProxyRef("existing-proxy")),
-        raising=False,
-    )
-    return phone, closed, run
-
-
-@pytest.mark.parametrize("timeout", [False, True])
-def test_detaches_before_phone_closes(phone_setup, phone_device, timeout):
-    number, _ = phone_setup
-    phone, closed, run = phone_device
-
-    async def detach(*args, **kwargs):
-        closed.assert_not_awaited()
-
-    number.detach.side_effect = detach
-    if timeout:
-        number.wait_for_code.side_effect = TimeoutError
-        with pytest.raises(TimeoutError):
-            asyncio.run(phone_demo.main(phone_args(bind=True)))
-    else:
-        asyncio.run(phone_demo.main(phone_args(bind=True)))
-    run.create.assert_called_once()
-    assert run.create.call_args.kwargs["name"] == "phone-demo"
-    assert run.create.call_args.kwargs["proxy"] == ConnectProxyRef("existing-proxy")
-    assert number.attach.await_args.args == ("number-1", phone)
-    number.detach.assert_awaited_once()
-    closed.assert_awaited_once()
-
-
-def test_existing_link_stays_attached(phone_setup, phone_device):
-    number, _ = phone_setup
-    number.attach.return_value = False
-    asyncio.run(phone_demo.main(phone_args(bind=True, number_id="number-1")))
-    number.detach.assert_not_awaited()
-    number.release.assert_not_awaited()
-
-
-def test_attachment_conflict_never_detaches_borrowed_link(phone_setup, phone_device):
-    from mobilerun.errors.cloud import NumberAttachmentConflict
-
-    number, _ = phone_setup
-    number.attach.side_effect = NumberAttachmentConflict(operation="Attach", status=409)
-    with pytest.raises(NumberAttachmentConflict):
-        asyncio.run(phone_demo.main(phone_args(bind=True, number_id="number-1")))
-    number.detach.assert_not_awaited()
-
-
-def test_readiness_failure_releases_number(phone_setup):
-    number, _ = phone_setup
-    number.wait_ready.side_effect = TimeoutError
-    with pytest.raises(TimeoutError):
-        asyncio.run(phone_demo.main(phone_args()))
-    number.wait_for_code.assert_not_awaited()
-
-
-def test_attachment_refuses_unterminable_phone(phone_setup):
-    _, create = phone_setup
-    options = phone_args(bind=True)
-    options.plan = "subscription"
-    with pytest.raises(ValueError, match="temporary.*minute"):
-        asyncio.run(phone_demo.main(options))
-    create.assert_not_called()
-
-
 @pytest.mark.parametrize("number_plan", ["auto", "included", "rent"])
 def test_number_plan_cli_reaches_the_purchase(
     phone_setup, monkeypatch, capsys, number_plan
@@ -428,12 +340,6 @@ def test_number_plan_cli_reaches_the_purchase(
         None if number_plan == "auto" else number_plan
     )
     assert f"Number plan: {number_plan}" in capsys.readouterr().out
-
-
-@pytest.mark.parametrize("flag", ["--phone-plan", "--plan"])
-def test_phone_plan_cli_alias(monkeypatch, flag):
-    monkeypatch.setattr("sys.argv", ["phone_demo", "--bind", flag, "minute"])
-    assert phone_demo.parse_args().phone_plan == "minute"
 
 
 @pytest.fixture

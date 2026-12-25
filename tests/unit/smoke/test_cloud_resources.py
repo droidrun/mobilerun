@@ -250,7 +250,7 @@ def test_number_included_all_countries(real_env):
 
 
 @pytest.mark.smoke_cloud
-def test_paid_number_attach_detach_and_release(real_env, record_property):
+def test_paid_number_readiness_and_release_with_proxy_switch(real_env, record_property):
     async def exercise():
         countries = await numbers.Numbers().countries()
         country = next(
@@ -274,26 +274,12 @@ def test_paid_number_attach_detach_and_release(real_env, record_property):
                 created = await numbers.Numbers().create(country=country, label=label)
                 number_id = created.data.number_id
                 started = time.monotonic()
-                linked = False
                 try:
                     record_property("created_number", number_id)
                     await cloud.wait_ready(number_id)
                     record_property("number_ready_seconds", time.monotonic() - started)
-                    linked = await cloud.attach(number_id, phone)
-                    assert linked
-                    async with cloud_client() as client:
-                        remote = await client.devices.number.retrieve(phone_id)
-                        assert remote.binding and remote.binding.number_id == number_id
-                        assert await cloud.detach(number_id, device_id=phone_id)
-                        linked = False
-                        remote = await client.devices.number.retrieve(phone_id)
-                        assert remote.binding is None
                 finally:
-                    try:
-                        if linked:
-                            await cloud.detach(number_id, device_id=phone_id)
-                    finally:
-                        await numbers.Numbers().delete(number_id)
+                    await numbers.Numbers().delete(number_id)
                 await _verify_released_number(number_id)
                 record_property("released_number", number_id)
 
