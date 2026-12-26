@@ -9,7 +9,10 @@ from mobilerun.config.settings import get_settings
 
 @click.command()
 def logout() -> None:
-    """Remove the saved Mobilerun cloud login."""
+    """Remove the saved login from this machine only.
+
+    An API key stays valid until it expires or you revoke it in the dashboard.
+    """
     if LoginStore.from_settings().clear():
         render.success("Logged out.")
     else:
