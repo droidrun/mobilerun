@@ -22,7 +22,7 @@ mobilerun device cloud create --proxy PROXY_ID --name "My phone" --yes
 ```text
 mobilerun
 ├── account: login, logout, status
-├── agent: llm (configure, login), replay, run, task (status, stop, trajectory)
+├── agent: run, configure (add-on), profiles (add-on), providers (add-on)
 ├── completion
 ├── credentials: manage cloud vault or local credentials for agents and macros
 ├── device
@@ -46,7 +46,7 @@ mobilerun
 └── workspace: current, apps (list, remove, upload), files (download, list, rm, upload)
 ```
 
-`agent llm login` also offers provider subcommands: `anthropic`, `gemini`, `openai`, and `xai`.
+`agent run` selects the installed operator named `agent` by default. See the [operator plugin example](../addons/README.md#add-options-to-an-installed-operator) for custom flags and the [macro guide](../macro/README.md#agent-assisted-replay) for agent-assisted replay.
 
 Cloud resources and agent runs can incur charges. Device commands select an explicit
 device first, then a saved default or a discovered device; see [device commands](devices/README.md).

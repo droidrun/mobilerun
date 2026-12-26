@@ -67,6 +67,7 @@ PLUGIN_API_VERSION = 1
   constructible with `tools=` alone. Accept and forward that argument to
   `Operator.__init__`, or inherit its constructor. Existing plugins with
   `extensions=` keep working. See [operator plugins](../core/operator/README.md#installed-operators).
+- `mobilerun.operator_cli`: optionally [add Click options to an operator](#add-options-to-an-installed-operator).
 - `mobilerun.macro_handoff`: `agent_macro` resolves to a **plain callable**, not a
   Click-decorated callback. The base invokes it with keyword arguments
   `provider: str | None`, `model: str | None`, `path: str` (the pinned JSONL
@@ -110,6 +111,96 @@ def test_handoff(monkeypatch):
             state_threshold=0.5, config_path=None, yes=False)
     assert calls[0][1]["path"] == "/macros/routine/v1.jsonl"
 ```
+
+## Add options to an installed operator
+
+Register the operator in `mobilerun.operators`. To add flags, register an
+object under the same name in `mobilerun.operator_cli`. Its `options` sequence
+contains Click options. Its `open(**values)` async context manager receives
+only the plugin's parsed values and yields the operator. The context stays
+open through execution, including when a run fails.
+
+Here is a complete example. In an empty directory, save these two files.
+Use a Python 3.11–3.13 environment with the Framework installed.
+
+`pyproject.toml`
+
+```toml
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "example-echo-operator"
+version = "0.1.0"
+dependencies = ["mobilerun>=1.1.0.dev0,<2"]
+
+[tool.setuptools]
+py-modules = ["echo_plugin"]
+
+[project.entry-points."mobilerun.operators"]
+echo = "echo_plugin:Echo"
+
+[project.entry-points."mobilerun.operator_cli"]
+echo = "echo_plugin:cli"
+```
+
+`echo_plugin.py`
+
+```python
+from contextlib import asynccontextmanager
+
+import click
+from mobilerun.core.operator import Operator
+from mobilerun.models.results import ExecutionResult
+
+PLUGIN_API_VERSION = 1
+
+
+class Echo(Operator):
+    def __init__(self, *, tools=None, uppercase=False):
+        super().__init__(tools=tools)
+        self.uppercase = uppercase
+
+    async def _execute(self, device, instruction, **kwargs):
+        return ExecutionResult(
+            success=True,
+            answer=instruction.upper() if self.uppercase else instruction,
+            steps=0,
+            device=type(device).__name__,
+        )
+
+
+class EchoCLI:
+    options = [click.Option(["--uppercase"], is_flag=True, help="Capitalize the answer.")]
+
+    @asynccontextmanager
+    async def open(self, **values):
+        yield Echo(tools=(), **values)
+
+
+cli = EchoCLI()
+```
+
+Install the plugin and inspect it without connecting a device.
+
+```sh
+python -m pip install .
+mobilerun plugins list --check
+mobilerun agent run --operator echo --help
+```
+
+With a local Android emulator running as `emulator-5554`, this prints `HELLO`
+and a step count of zero. It makes no model calls.
+
+```sh
+mobilerun agent run "hello" --operator echo --uppercase --android -d emulator-5554
+```
+
+Only the selected plugin adds options. Avoid reusing built-in flags or
+parameter names. Each operator controls masking of model input and recordings.
+The optional `agent` group in `mobilerun.cli` supplies setup subcommands.
+The Framework always handles `agent run`.
 
 The `mobilerun/cli/plugins.py` module contains the top-level CLI for this
 core-side concern; `mobilerun/addons/` owns discovery and shared contracts.

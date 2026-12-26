@@ -4,6 +4,11 @@
 
 ### Added
 
+- Run any installed operator with `mobilerun agent run "goal" --operator NAME`.
+  Operators can register custom options under `mobilerun.operator_cli`.
+  The CLI prints the answer or failure reason and available run details.
+- Use `--mask` and `--mask-recording` with `mobilerun macro replay --on-mismatch agent`.
+
 - Start a local task with `Operator.run(device=..., task=...)` or use `Tasks(device=..., agent=...)` to retain runs.
 - Framework tool dispatch exposes task-local `tool_hooks(before=, after=)` for
   extension, bound native and local tools. Local tools can dispatch with `run_tool`.

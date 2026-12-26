@@ -55,7 +55,7 @@ pip install mobilerun
 
 Requires Python 3.11–3.13. In a uv project: `uv add mobilerun`.
 
-To run a local AI agent on your phone, install the [`mobilerun-agents` add-on](#agent-tasks). It provides `mobilerun agent run`, formerly `mobilerun run`.
+Use [`mobilerun agent run`](#agent-tasks) with any installed operator. The `mobilerun-agents` add-on supplies the default operator.
 
 ## MCP server for Android and iOS
 
@@ -339,6 +339,38 @@ async with Devices() as devices, await devices.get("DEVICE_ID") as phone:
 
 #### Local agent
 
+The Framework provides `mobilerun agent run` (formerly `mobilerun run`).
+List installed operators and inspect the default options without using a phone.
+
+```sh
+mobilerun plugins list
+mobilerun agent run --help
+```
+
+With the [example echo plugin](mobilerun/addons/README.md#add-options-to-an-installed-operator)
+and an Android emulator running as `emulator-5554`, try the following.
+This operator works without `mobilerun-agents`.
+
+```sh
+mobilerun agent run --operator echo --help
+mobilerun agent run "hello" --operator echo --uppercase --android -d emulator-5554
+```
+
+Omit `--operator` to select the operator named `agent`. With a compatible
+`mobilerun-agents` add-on installed and configured, this may consume LLM tokens.
+
+```sh
+mobilerun agent run "Open Settings" --android -d emulator-5554 --steps 10
+```
+
+Each operator controls its own masking. Check the selected operator's help
+before sending sensitive data. Use `--no-record` to disable recording.
+The command prints the answer or failure reason, plus the step count and
+recording path when available. Success goes to stdout (exit 0), failure to
+stderr (exit 1). Ctrl-C exits with code 130.
+
+The Python example below uses the configured `mobilerun-agents` add-on.
+
 ```python
 from mobilerun_agents import MobilerunAgent
 from mobilerun_core import LocalDevices
@@ -379,8 +411,6 @@ agent = MobilerunAgent(tools=[lookup_order, phone.tap, phone.type, mailbox])
 A configured model may consume LLM tokens.
 
 Try the [local Tasks guide](tests/demos/LOCAL_TASKS.md) to run a task offline, connect an Android phone, or plug in your own agent loop. The offline example needs no model, account or device.
-
-Local LLM agents live in the `mobilerun-agents` add-on (`pip install mobilerun-agents`). It provides `mobilerun agent run "goal"`, formerly `mobilerun run`. Support for state-of-the-art models such as Claude and GPT using the phone directly as an operator is coming next.
 
 #### Hosted agent
 

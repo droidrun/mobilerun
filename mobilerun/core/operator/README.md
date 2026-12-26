@@ -207,6 +207,14 @@ instance for each concurrent recorded run, or disable recording on all but one.
 
 ## Installed operators
 
+The Framework runs an installed operator directly. After installing the
+[echo example](../../addons/README.md#add-options-to-an-installed-operator),
+inspect its flags with `mobilerun agent run --operator echo --help`.
+The default operator name is `agent`. Without a matching
+`mobilerun.operator_cli` entry the CLI passes an empty selection to
+`create_operator`, or `None` for `CloudAgentOperator` subclasses to preserve
+hosted defaults. A matching entry supplies its own construction context.
+
 Register a concrete `Operator` subclass under `mobilerun.operators`. Inherit
 the base constructor or name the parameter `tools` with no other required
 arguments, as in `TapOperator` above. Forward the value unchanged with

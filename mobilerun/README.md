@@ -26,7 +26,7 @@ share a caller-owned `mobilerun_core.domains.cloud.CloudClient` client.
 | [telemetry/](telemetry/) | Shared anonymous event plumbing; `DO_NOT_TRACK=1` disables capture. |
 | [addons/](addons/) | Discover installed add-ons. |
 | `__main__.py`, `version.py` | Module CLI entry point and package/plugin version. |
-| `mobilerun-agents` (separate package) | Local LLM operators, integrations and agent commands. |
+| `mobilerun-agents` (separate package) | Default LLM operator, integrations and setup commands. The Framework owns `agent run`. |
 
 ## Dependency direction
 
