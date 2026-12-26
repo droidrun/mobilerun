@@ -19,6 +19,7 @@ from mobilerun.logs.handlers import CLILogHandler, configure_logging
 _log_handler: CLILogHandler | None = None
 
 _COMMANDS = {
+    "agent": ("mobilerun.cli.agent", "agent", "Run an installed operator on a device."),
     "credentials": (
         "mobilerun.cli.credentials",
         "credentials",
@@ -71,7 +72,7 @@ _HIDDEN_COMMANDS: frozenset[str] = frozenset()
 def _retired_run() -> None:
     raise click.UsageError(
         "`mobilerun run` moved to `mobilerun agent run`. "
-        "Install the mobilerun-agents add-on (see README: Agent tasks)."
+        "Use --operator NAME or install the mobilerun-agents add-on for the default."
     )
 
 
@@ -79,6 +80,7 @@ MACRO_HANDOFF_ENTRY_POINT_GROUP = "mobilerun.macro_handoff"
 
 
 def _run_agent_macro(provider: str | None, model: str | None, **options: Any) -> None:
+    """Forward replay options unchanged, including only explicitly requested masks."""
     try:
         handoff = plugins.load(MACRO_HANDOFF_ENTRY_POINT_GROUP, "agent_macro")
     except plugins.MissingPlugin as error:
@@ -95,7 +97,7 @@ def _run_agent_macro(provider: str | None, model: str | None, **options: Any) ->
 
 def reserved_command_names() -> set[str]:
     """Names owned by core commands."""
-    return set(_COMMANDS)
+    return set(_COMMANDS) - {"agent"}  # An agent group can supply setup commands.
 
 
 def _entry_package_exists(entry: metadata.EntryPoint) -> bool:
@@ -165,12 +167,6 @@ class LazyGroup(MenuGroup):
         if not epilog:
             return epilog
         commands = self._plugin_commands(ctx)
-        if "agent" not in commands:
-            epilog = "; ".join(
-                part
-                for part in epilog.split("; ")
-                if not part.startswith("mobilerun agent ")
-            )
         if "skills" not in commands:
             epilog = epilog.replace(
                 "mobilerun skills install", "mobilerun device --help"
@@ -214,10 +210,6 @@ class LazyGroup(MenuGroup):
             if cmd_name not in self._plugin_commands(ctx):
                 if cmd_name == "run":
                     return _retired_run
-                if cmd_name == "agent":
-                    return cast(
-                        click.Command, plugins.load(CLI_ENTRY_POINT_GROUP, cmd_name)
-                    )
                 return None
             ctx.meta["macro_agent_handoff"] = _run_agent_macro
             command = plugins.load(CLI_ENTRY_POINT_GROUP, cmd_name)

@@ -7,10 +7,10 @@ import click
 import pytest
 from click.testing import CliRunner
 from mobilerun_core import (
-    AsyncDevice,
-    AsyncMobilerun,
-    CloudDeviceHandle,
-    DeviceDescriptor,
+    Device,
+    DeviceInfo,
+    LocalDevices,
+    LocalSetup,
 )
 
 from mobilerun.cli.devices.base import selection
@@ -19,13 +19,12 @@ from mobilerun.cli.devices.utils.connection.default import save_default_device
 from mobilerun.clients.cloud.transport import client as cloud_transport
 from mobilerun.config.loader import ConfigLoader
 from mobilerun.config.user_config import DeviceConfig, MobileConfig
-from tests.support.devices import FakeDriver
 
 
 @pytest.fixture
 def core(monkeypatch):
     events = []
-    phone = SimpleNamespace(device_id="chosen")
+    phone = SimpleNamespace(id="chosen", aclose=AsyncMock())
     owner = SimpleNamespace(
         connect=AsyncMock(return_value=phone),
         list_devices=AsyncMock(),
@@ -43,12 +42,20 @@ def core(monkeypatch):
         async def __aexit__(self, *exc):
             events.append("close")
 
-    monkeypatch.setattr(selection, "AsyncMobilerun", Factory)
+    from tests.support.devices import inventory_rows
 
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", Factory)
     monkeypatch.setattr(
-        cloud_transport.LoginStore, "resolve_api_key", lambda self: None
+        "mobilerun_core.domains.CloudDevices.list",
+        inventory_rows(AsyncMock(return_value=[])),
     )
+    monkeypatch.setattr(selection, "cloud_client", Factory)
+    monkeypatch.setattr(LocalDevices, "get", owner.connect)
+
+    async def inventory(self):
+        for item in await owner.list_devices():
+            yield item
+
+    monkeypatch.setattr(LocalDevices, "list", inventory)
     return owner, events
 
 
@@ -69,14 +76,17 @@ def test_selection_precedence_without_discovery(core, args, environment, expecte
 
     @click.command()
     @device_command
-    async def show(device: AsyncDevice):
-        events.append(device.device_id)
+    async def show(device: Device):
+        events.append(device.id)
 
     result = CliRunner().invoke(show, args, env={"ANDROID_SERIAL": environment})
     assert result.exit_code == 0, result.exception
     assert owner.connect.await_args.args == (expected,)
     owner.list_devices.assert_not_awaited()
-    assert events == ["enter", "chosen", "close"]
+    assert events == (
+        ["chosen"] if environment and not args else ["enter", "chosen", "close"]
+    )
+    owner.connect.return_value.aclose.assert_awaited_once()
 
 
 def test_noninteractive_without_target_does_not_discover(core):
@@ -86,7 +96,7 @@ def test_noninteractive_without_target_does_not_discover(core):
 
     @click.command()
     @device_command
-    async def show(device: AsyncDevice):
+    async def show(device: Device):
         pytest.fail("command ran without a device")
 
     result = CliRunner().invoke(show, [])
@@ -108,33 +118,20 @@ def test_android_serial_applies_config_through_core_route(monkeypatch, saved):
             )
         )
     )
-    opened = []
-
-    class AndroidTransport(FakeDriver):
-        def __init__(self, *, serial, portal_mode, use_tcp):
-            super().__init__(device_id=serial)
-            opened.append((serial, portal_mode, use_tcp))
-
-        async def connect(self):
-            pass
-
-    monkeypatch.setattr(
-        "mobilerun_core.detect.adb_serial_present", lambda target: target == serial
-    )
-    monkeypatch.setattr(
-        "mobilerun_core.async_mobilerun.local_module",
-        lambda: SimpleNamespace(AndroidDriver=AndroidTransport),
-    )
+    get = AsyncMock(return_value=SimpleNamespace(id=serial, aclose=AsyncMock()))
+    monkeypatch.setattr(LocalDevices, "get", get)
 
     @click.command()
     @device_command
-    async def show(device: AsyncDevice):
-        click.echo(device.device_id)
+    async def show(device: Device):
+        click.echo(device.id)
 
     result = CliRunner().invoke(show, [] if saved else [serial])
     assert result.exit_code == 0, result.exception
     assert result.stdout == f"{serial}\n"
-    assert opened == [(serial, "disabled", True)]
+    get.assert_awaited_once_with(
+        serial, backend="local-android-adb", portal_mode="disabled", use_tcp=True
+    )
 
 
 @pytest.mark.parametrize("cancel", [False, True])
@@ -144,9 +141,9 @@ def test_picker_shows_origin_and_runs_before_command_prompt(core, monkeypatch, c
     owner, events = core
     url = "https://name:password@phone.test/private?token=secret"
     owner.list_devices.return_value = [
-        SimpleNamespace(info=lambda: DeviceDescriptor(url, "local-ios-http", "ios")),
+        SimpleNamespace(info=lambda: DeviceInfo(url, "local-ios-http", "ios")),
         SimpleNamespace(
-            info=lambda: DeviceDescriptor(
+            info=lambda: DeviceInfo(
                 "serial", "local-android-adb", "android", state="device"
             )
         ),
@@ -163,7 +160,7 @@ def test_picker_shows_origin_and_runs_before_command_prompt(core, monkeypatch, c
 
     @click.command()
     @device.device_command
-    async def show(device: AsyncDevice):
+    async def show(device: Device):
         events.append("command prompt")
 
     result = CliRunner().invoke(show, [])
@@ -174,7 +171,7 @@ def test_picker_shows_origin_and_runs_before_command_prompt(core, monkeypatch, c
         assert events == ["enter", "pick", "close"]
         return
     owner.connect.assert_awaited_once_with(
-        backend="local-ios-http", url=None, token=None
+        backend="local-ios-http", id=None, token=None
     )
     assert events == ["enter", "pick", "command prompt", "close"]
 
@@ -189,8 +186,9 @@ def test_cloud_command_uses_management_handle_without_connecting(core, monkeypat
 
     @click.command()
     @cloud_command
-    async def status(device: CloudDeviceHandle):
-        click.echo(device.device_id)
+    async def status(client, device_id, approve):
+        assert client is owner
+        click.echo(device_id)
 
     result = CliRunner().invoke(status, ["cloud-id", "--base-url", "https://api.test"])
     assert result.exit_code == 0, result.exception
@@ -207,12 +205,12 @@ def test_run_command_does_not_discover_or_connect(core):
 
     @click.command()
     @run_command
-    async def setup(run: AsyncMobilerun):
-        assert run is owner
+    async def setup(local: LocalSetup, base_url):
+        assert isinstance(local, LocalSetup)
         events.append("setup")
 
     result = CliRunner().invoke(setup, [])
     assert result.exit_code == 0, result.exception
     owner.connect.assert_not_awaited()
     owner.list_devices.assert_not_awaited()
-    assert events == ["enter", "setup", "close"]
+    assert events == ["setup"]

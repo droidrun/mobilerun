@@ -4,8 +4,7 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from mobilerun.clients.cloud.resources.proxies import Proxies
-from mobilerun.core.proxy import CloudFixedProxy
+from mobilerun.core.proxy import account
 
 
 def test_purchase_normalizes_country(monkeypatch):
@@ -18,6 +17,6 @@ def test_purchase_normalizes_country(monkeypatch):
         billing_mode=None,
     )
     buy = AsyncMock(return_value=row)
-    monkeypatch.setattr(Proxies, "buy", buy)
-    asyncio.run(CloudFixedProxy.create(" DE "))
+    monkeypatch.setattr(account, "Proxies", lambda: SimpleNamespace(buy=buy))
+    asyncio.run(account.purchase_connect_proxy(" DE "))
     assert buy.await_args.args == ("de",)

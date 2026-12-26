@@ -3,16 +3,30 @@
 import asyncio
 import logging
 import traceback
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
+import mobilerun_core
 import pytest
-from mobilerun_core import AppIdentity, AsyncMobilerun, UploadedApp, cloud_error_facts
-from mobilerun_core.errors import AppOperationError, CloudRequestError
+from mobilerun_core import AppIdentity, InstalledApp
+from mobilerun_sdk import UploadError
+from mobilerun_sdk.sdk import AsyncApp, AsyncAppManager
 
 from mobilerun.clients.cloud.transport import client as cloud_connection
 from mobilerun.core.workspace import Workspace
 from mobilerun.errors import CloudConnectionError
+
+
+@pytest.fixture(autouse=True)
+def metadata(monkeypatch):
+    monkeypatch.setattr(
+        mobilerun_core,
+        "inspect_apk",
+        AsyncMock(
+            return_value=InstalledApp(AppIdentity("org.example", 3, ""), "Example")
+        ),
+    )
 
 
 def test_workspace_delegates_app_upload_and_normalizes_empty_version(
@@ -22,11 +36,21 @@ def test_workspace_delegates_app_upload_and_normalizes_empty_version(
     sdk = AsyncMock()
     sdk.api_key = None
     upload = AsyncMock(
-        return_value=UploadedApp("app-id", AppIdentity("org.example", 3, ""), "Example")
+        return_value=AsyncApp(
+            sdk, "app-id", SimpleNamespace(display_name="Example"), info_root=""
+        )
     )
-    monkeypatch.setattr(AsyncMobilerun, "upload_app", upload)
+    monkeypatch.setattr(AsyncAppManager, "upload", upload)
     app = asyncio.run(Workspace(client=sdk).upload_app(apk))
-    upload.assert_awaited_once_with(apk, client=sdk)
+    upload.assert_awaited_once_with(
+        files=[apk],
+        bundle_id="org.example",
+        display_name="Example",
+        version_code=3,
+        version_name="",
+        platform="android",
+    )
+    mobilerun_core.inspect_apk.assert_awaited_once_with(apk)
     assert app.identity == AppIdentity("org.example", 3)
     assert (app.resource_id, app.name, app.path) == ("app-id", "Example", apk)
     sdk.__aexit__.assert_not_awaited()
@@ -36,21 +60,26 @@ def test_owned_upload_does_not_resolve_credentials_twice(monkeypatch, tmp_path):
     client = AsyncMock()
     client.__aenter__.return_value = client
     monkeypatch.setattr(cloud_connection, "cloud_client", lambda *args: client)
-    monkeypatch.setattr(
-        cloud_connection,
-        "core_session",
-        lambda **kwargs: pytest.fail("unexpected second credential lookup"),
-    )
+    sdk = client
     upload = AsyncMock(
-        return_value=UploadedApp("app-id", AppIdentity("org.example", 3, ""), "Example")
+        return_value=AsyncApp(
+            sdk, "app-id", SimpleNamespace(display_name="Example"), info_root=""
+        )
     )
-    monkeypatch.setattr(AsyncMobilerun, "upload_app", upload)
+    monkeypatch.setattr(AsyncAppManager, "upload", upload)
     apk = tmp_path / "sample.apk"
 
     app = asyncio.run(Workspace().upload_app(apk))
 
     assert app.resource_id == "app-id"
-    upload.assert_awaited_once_with(apk, client=client)
+    upload.assert_awaited_once_with(
+        files=[apk],
+        bundle_id="org.example",
+        display_name="Example",
+        version_code=3,
+        version_name="",
+        platform="android",
+    )
     client.__aexit__.assert_awaited_once()
 
 
@@ -69,12 +98,11 @@ def test_upload_maps_core_failure_and_closes_owned_sdk(monkeypatch, tmp_path, ca
     url = "https://signed.test?token=upload-signature-canary"
     caplog.set_level(logging.INFO, logger="httpx")
 
-    async def upload(_core, path, *, client):
+    async def upload(manager, **kwargs):
         logging.getLogger("httpx").info("PUT %s", url)
-        error = CloudRequestError(cloud_error_facts(httpx.ConnectError(url)))
-        raise AppOperationError("APK upload request failed") from error
+        raise UploadError() from httpx.ConnectError(url)
 
-    monkeypatch.setattr(AsyncMobilerun, "upload_app", upload)
+    monkeypatch.setattr(AsyncAppManager, "upload", upload)
     with pytest.raises(CloudConnectionError) as raised:
         asyncio.run(
             Workspace(
@@ -97,7 +125,7 @@ def test_upload_maps_core_failure_and_closes_owned_sdk(monkeypatch, tmp_path, ca
 
 def test_upload_maps_raw_transport_failure_with_keyed_request(monkeypatch):
     upload = AsyncMock(side_effect=httpx.ConnectError("private endpoint"))
-    monkeypatch.setattr(AsyncMobilerun, "upload_app", upload)
+    monkeypatch.setattr(AsyncAppManager, "upload", upload)
     sdk = AsyncMock()
     sdk.api_key = "borrowed-key"
     workspace = Workspace(client=sdk)

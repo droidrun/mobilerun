@@ -1,6 +1,6 @@
 """Closed replay vocabulary and value-safe validation of persisted arguments."""
 
-from mobilerun_core import AsyncDevice
+from mobilerun_core import DriverDevice
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
 from mobilerun.macro.errors import MacroPreflightError
@@ -13,6 +13,15 @@ class _Args(BaseModel):
     )
 
 
+class LegacyCredential(_Args):
+    """Selectors written by the former vault.type_secret tool."""
+
+    name: str
+    package: str | None = None
+    field: str | None = None
+    unscoped: bool = False
+
+
 class ExtensionCall(_Args):
     name: str = Field(pattern=r"^[a-z][a-z0-9_]{0,31}\.[A-Za-z_][A-Za-z0-9_]*$")
     arguments: dict[str, JsonValue]
@@ -20,7 +29,7 @@ class ExtensionCall(_Args):
 
 # Only portable control actions. Opaque links, files, proxies and maintenance
 # remain run evidence. Matching core method names are dispatched by the player.
-_NATIVE = AsyncDevice.native_actions()
+_NATIVE = DriverDevice.native_actions()
 _ARGUMENT_MODELS: dict[str, type[BaseModel]] = {
     **{
         name: _NATIVE[name].arguments

@@ -2,7 +2,6 @@
 
 import importlib
 import json
-from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 from inspect import signature
@@ -14,7 +13,7 @@ import pytest
 from click.testing import CliRunner
 from mobilerun_core import (
     AppIdentity,
-    AsyncDevice,
+    Device,
     FileEntry,
     InstalledApp,
 )
@@ -22,7 +21,6 @@ from mobilerun_core.errors import AppOperationError
 
 from mobilerun.cli.base import menu
 from mobilerun.cli.devices import device
-from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.utils import approval
 from mobilerun.cli.devices.utils.prompts import pickers, source
 from mobilerun.clients.cloud.transport import client as cloud_client
@@ -31,7 +29,7 @@ from mobilerun.core.workspace import Workspace
 from mobilerun.models import App, WorkspaceFile
 from tests.support.devices import FakeDriver, fake_device
 
-_CORE_SCAN = "scan_media" in signature(AsyncDevice.push_file).parameters
+_CORE_SCAN = "scan_media" in signature(Device.push_file).parameters
 _WORKSPACE_SCAN = "scan_media" in signature(Workspace.push_file).parameters
 
 
@@ -94,38 +92,26 @@ def driver(monkeypatch: pytest.MonkeyPatch) -> FakeDriver:
     )
 
     class Factory:
-        def __init__(
-            self, *, hitl_gate: Callable[..., Awaitable[bool]], **kwargs: Any
-        ) -> None:
-            self.gate = hitl_gate
-            self.phone: AsyncDevice | None = None
+        def __init__(self, **kwargs: Any) -> None:
+            self.cloud = "client" in kwargs
+            self.phone: Device | None = None
 
-        async def __aenter__(self) -> "Factory":
-            return self
-
-        async def __aexit__(self, *args: object) -> None:
-            if self.phone is not None:
-                await self.phone.aclose()
-            fake.calls.append(("close", (), {}))
-
-        async def connect(self, target: str, **kwargs: Any) -> AsyncDevice:
+        async def get(self, target: str, **kwargs: Any) -> Device:
             fake.calls.append(("connect", (target,), {}))
-            self.phone = fake_device(driver=fake, hitl_gate=self.gate)
+            self.phone = fake_device(driver=fake)
             info = replace(
-                self.phone.info(), backend=kwargs.get("backend") or "local-android-adb"
+                self.phone.info(),
+                backend=(
+                    "cloud"
+                    if self.cloud
+                    else kwargs.get("backend") or "local-android-adb"
+                ),
             )
             monkeypatch.setattr(self.phone, "info", lambda: info)
 
             # The caller-driver backend has no native install, list or delete
-            # route. Stub their public facade methods; exercise the real gate.
+            # route. Stub their public facade methods.
             async def install(source: object, **options: Any) -> InstalledApp:
-                action = "device.install_app"
-                details = {
-                    "device_id": self.phone.device_id,
-                    "source": source,
-                    **options,
-                }
-                assert await self.gate(action, details)
                 fake.calls.append(("install_app", (source,), options))
                 return InstalledApp(AppIdentity("org.example", 10, "1.0"), "Example")
 
@@ -134,9 +120,6 @@ def driver(monkeypatch: pytest.MonkeyPatch) -> FakeDriver:
                 return [FileEntry(f"{directory}/a.txt", "a.txt", 3, None, "file")]
 
             async def delete_file(path: str) -> None:
-                operation = "device.delete_file"
-                args = {"device_id": self.phone.device_id, "device_path": path}
-                assert await self.gate(operation, args)
                 fake.calls.append(("delete_file", (path,), {}))
 
             monkeypatch.setattr(self.phone, "install_app", install)
@@ -154,11 +137,20 @@ def driver(monkeypatch: pytest.MonkeyPatch) -> FakeDriver:
                         fake.calls.append(("scan_media", (path,), {}))
 
                 monkeypatch.setattr(self.phone, "push_file", push_file)
+            original = self.phone.aclose
+
+            async def close():
+                await original()
+                fake.calls.append(("close", (), {}))
+
+            monkeypatch.setattr(self.phone, "aclose", close)
             return self.phone
 
-    monkeypatch.setattr(selection, "AsyncMobilerun", Factory)
+    from mobilerun.cli.devices.utils.connection import device as routes
 
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", Factory)
+    monkeypatch.setattr(routes, "LocalDevices", Factory)
+    monkeypatch.setattr(routes, "Devices", Factory)
+    monkeypatch.setenv("MOBILERUN_API_KEY", "test")
     monkeypatch.setattr(
         cloud_transport.LoginStore, "resolve_api_key", lambda self: "test"
     )
@@ -336,7 +328,7 @@ def test_push_workspace_file(
     client.__aenter__.return_value = client
     response = AsyncMock()
     response.read.return_value = b"png"
-    client.files.with_raw_response.download.return_value = response
+    client.files.with_raw_response.contents.return_value = response
     monkeypatch.setattr(cloud_client, "cloud_client", lambda *args, **kwargs: client)
     result = CliRunner().invoke(
         device,
@@ -426,7 +418,7 @@ def test_bad_transfer_source_never_opens_device(
 
 
 @pytest.mark.parametrize("case", ["yes", "approve", "denied", "noninteractive"])
-def test_rm_uses_core_approval(
+def test_rm_uses_cli_approval(
     driver: FakeDriver,
     monkeypatch: pytest.MonkeyPatch,
     case: str,
@@ -469,7 +461,7 @@ def test_uninstall_failure_prints_package_manager_status(driver: FakeDriver) -> 
 
 
 @pytest.mark.parametrize("case", ["yes", "approve", "denied", "noninteractive"])
-def test_uninstall_uses_core_approval(driver, monkeypatch, case):
+def test_uninstall_uses_cli_approval(driver, monkeypatch, case):
     interactive = case in {"approve", "denied"}
     monkeypatch.setattr(approval, "is_interactive", lambda: interactive)
     prompt = AsyncMock(return_value=case == "approve")

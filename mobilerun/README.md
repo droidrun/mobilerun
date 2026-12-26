@@ -1,16 +1,19 @@
 # mobilerun/
 
-The framework adds operators, extensions, prompt-ready screens, recording, macros and a CLI to the async device API in [mobilerun-core](https://github.com/droidrun/mobilerun-core). Use `mobilerun_core.AsyncMobilerun` to open an `AsyncDevice`. Pass that handle to the framework code that needs it.
+The framework adds operators, extensions, prompt-ready screens, recording, macros and a CLI
+to the async device API in [mobilerun-core](https://pypi.org/project/mobilerun-core/).
+Use `LocalDevices().get(serial)` or `Devices(client=sdk).get(id)` to open a `Device`.
+Pass that handle to the framework code that needs it.
 
 See [cloud extension connections](core/extensions/README.md#cloud-connections) to
-share a caller-owned `mobilerun_sdk.AsyncMobilerun` client.
+share a caller-owned `mobilerun_core.domains.cloud.CloudClient` client.
 
 ## Package map
 
 | Folder | Purpose |
 | --- | --- |
 | [core/](core/README.md) | Framework contracts and account resources; import each contract from its own core package. |
-| [core/operator/](core/operator/) | `Operator` contract and hosted task operator. |
+| [core/operator/](core/operator/) | [Local Tasks](core/operator/README.md#start-a-local-task), operator plugins and hosted task operator. |
 | [core/extensions/](core/extensions/) | Standalone extensions and typed tool declarations. |
 | [core/screen/](core/screen/) | Prompt view over native observations. |
 | [core/runs/](core/runs/) | Hook-based recording and run artifacts. |
@@ -23,7 +26,7 @@ share a caller-owned `mobilerun_sdk.AsyncMobilerun` client.
 | [telemetry/](telemetry/) | Shared anonymous event plumbing; `DO_NOT_TRACK=1` disables capture. |
 | [addons/](addons/) | Discover installed add-ons. |
 | `__main__.py`, `version.py` | Module CLI entry point and package/plugin version. |
-| `mobilerun-agents` (separate package) | Local LLM operators, integrations and agent commands. |
+| `mobilerun-agents` (separate package) | Default LLM operator, integrations and setup commands. The Framework owns `agent run`. |
 
 ## Dependency direction
 
@@ -44,13 +47,12 @@ Use only the public `mobilerun_core` API for device access. The [architecture te
 Project the native state of a connected device into a prompt view. No LLM is called.
 
 ```python
-from mobilerun_core import AsyncMobilerun
+from mobilerun_core import LocalDevices
 
 from mobilerun.core.screen import ScreenProvider
 
 async def show_screen(serial: str):
-    async with AsyncMobilerun() as run:
-        phone = await run.connect(serial, backend="local-android-adb")
+    async with await LocalDevices().get(serial) as phone:
         snapshot = await ScreenProvider(phone).observe()
         print(snapshot.formatted_text)
 ```

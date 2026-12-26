@@ -15,6 +15,7 @@ from tests.support.paths import REPO_ROOT
     [
         ("app_demo", "counter"),
         ("intro_demo", "skills:"),
+        ("local_tasks_demo", "completed: com.example.fake"),
         ("mailbox_demo", "Offline preview"),
         ("phone_demo", "Offline preview"),
         ("proxy_demo", "Offline preview"),

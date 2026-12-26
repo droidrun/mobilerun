@@ -6,18 +6,22 @@ import asyncio
 import re
 from collections.abc import Sequence
 
-from mobilerun_core import AsyncDevice, Observation, Secret
+from mobilerun_core import Device, Observation, Secret
 from pydantic import JsonValue
 
 from mobilerun.config.settings import get_settings
-from mobilerun.core.credentials.base import CredentialProvider
+from mobilerun.core.credentials.masking import held_secrets, masking_providers
 from mobilerun.core.extensions import Extension
 from mobilerun.models.screen import ModelGeometry, ProjectedElement, ScreenView
 from mobilerun.utils.images import fit_dimensions_to_max_side
 from mobilerun.utils.prompts import load_prompt_text
 from mobilerun.utils.screen.fingerprint import observation_fingerprint
 from mobilerun.utils.screen.labels import element_label
-from mobilerun.utils.screen.masking import is_password_field, mask_observation
+from mobilerun.utils.screen.masking import (
+    is_password_field,
+    mask_observation,
+    masking_resources,
+)
 
 from .filters import filter_elements, legacy_elements
 from .formatter import format_screen, format_screenshot_only
@@ -39,18 +43,18 @@ class ScreenProvider:
 
     def __init__(
         self,
-        device: AsyncDevice,
+        device: Device,
         *,
         options: ScreenOptions | None = None,
         extensions: Sequence[Extension] = (),
+        resources: Sequence[object] = (),
         mask: bool = False,
     ) -> None:
         self._device = device
         self._mask = mask
-        self._credentials = tuple(
-            extension
-            for extension in extensions
-            if isinstance(extension, CredentialProvider)
+        self._resources = masking_resources(resources, mask=mask)
+        self._providers = masking_providers(
+            device, (*extensions, *self._resources), mask=mask
         )
         self._options = options if options is not None else ScreenOptions()
         self._current: ScreenSnapshot | None = None
@@ -65,9 +69,7 @@ class ScreenProvider:
         if screenshot is None:
             screenshot = not self._device.state_provider.tree_supported
         native_observation = await self._device.observe(screenshot=screenshot)
-        secrets = tuple(
-            secret for provider in self._credentials for secret in provider.secrets()
-        )
+        secrets = held_secrets(self._providers, self._resources)
         observation = native_observation
         if self._mask:
             observation = await asyncio.to_thread(

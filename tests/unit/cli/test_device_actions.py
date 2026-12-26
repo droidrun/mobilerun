@@ -10,16 +10,13 @@ from unittest.mock import AsyncMock
 
 import pytest
 from click.testing import CliRunner
-from mobilerun_core import AsyncDevice, DeviceDescriptor, UnsupportedOperation
+from mobilerun_core import DeviceInfo, UnsupportedOperation
 
 from mobilerun.cli.app import cli
 from mobilerun.cli.devices.base import device as device_base
-from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.group import device
 from mobilerun.cli.devices.utils.connection import device as connection
-from mobilerun.cli.devices.utils.connection import discovery
 from mobilerun.cli.devices.utils.prompts import pickers
-from mobilerun.clients.cloud.transport import client as cloud_transport
 from mobilerun.clients.local.login_store import LoginStore
 from mobilerun.config.loader import ConfigLoader
 from mobilerun.config.user_config import MobileConfig
@@ -37,24 +34,31 @@ def core(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     cloud_inventory = AsyncMock(side_effect=AssertionError("unexpected inventory"))
     inventory = AsyncMock(side_effect=AssertionError("unexpected inventory"))
 
-    class Factory:
-        def __init__(self, **kwargs: object) -> None:
-            self.local = local
-            self.list_cloud_devices = cloud_inventory
-            self.list_devices = inventory
+    from tests.support.devices import inventory_rows
 
-        async def __aenter__(self) -> "Factory":
-            return self
+    async def get(collection, *args, **kwargs):
+        try:
+            phone = await connect(*args, **kwargs)
+        except Exception:
+            await close()
+            raise
+        original = phone.aclose
 
-        async def __aexit__(self, *args: object) -> None:
+        async def release():
+            await original()
             await close()
 
-        async def connect(self, *args: object, **kwargs: object) -> AsyncDevice:
-            return await connect(*args, **kwargs)
+        monkeypatch.setattr(phone, "aclose", release)
+        return phone
 
-    monkeypatch.setattr(selection, "AsyncMobilerun", Factory)
-
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", Factory)
+    monkeypatch.setattr("mobilerun_core.LocalDevices.get", get)
+    monkeypatch.setattr("mobilerun_core.domains.CloudDevices.get", get)
+    monkeypatch.setattr(
+        "mobilerun_core.domains.CloudDevices.list", inventory_rows(cloud_inventory)
+    )
+    monkeypatch.setattr(
+        "mobilerun.cli.devices.base.device.LocalSetup", lambda **kw: local
+    )
     return SimpleNamespace(
         connect=connect,
         close=close,
@@ -111,8 +115,8 @@ def test_location_prompts_for_device_before_coordinates(
         "discover_devices",
         AsyncMock(
             return_value=[
-                DeviceDescriptor("emulator-5554", "local-android-adb", state="device"),
-                DeviceDescriptor("emulator-5556", "local-android-adb", state="device"),
+                DeviceInfo("emulator-5554", "local-android-adb", state="device"),
+                DeviceInfo("emulator-5556", "local-android-adb", state="device"),
             ]
         ),
     )
@@ -170,9 +174,7 @@ def test_unexpected_device_errors_show_details_only_in_debug(
         args = ["device", "app", "open", "https://example.com", "serial"]
         expected = "unexpected failure"
     else:
-        monkeypatch.setattr(
-            discovery.LoginStore, "resolve_api_key", lambda self: "fake"
-        )
+        monkeypatch.setattr(LoginStore, "resolve_api_key", lambda self: "fake")
         boundary = core.cloud
         args = ["device", "list", "--cloud"]
         expected = "Error listing cloud devices"
@@ -213,7 +215,7 @@ def test_unexpected_auth_failures_do_not_print_values(
     [
         ("set-default", "connect_android", ["host:5555", "--yes"]),
         ("ping", "ping_portal", ["serial"]),
-        ("setup", "setup_portal", ["serial"]),
+        ("setup", "setup_portal", ["serial", "--yes"]),
     ],
 )
 def test_unexpected_local_failures_do_not_print_values(
@@ -282,9 +284,11 @@ def test_saved_url_uses_configured_transport_without_discovery(
     result = CliRunner().invoke(cli, ["device", "input", "press", "HOME"])
 
     assert result.exit_code == 0, result.output
-    kwargs = {"url": config.device.serial, "backend": expected_backend}
+    kwargs = {"id": config.device.serial, "backend": expected_backend}
     if backend == "visual-remote":
-        core.connect.assert_awaited_once_with(config.device.device_id, **kwargs)
+        core.connect.assert_awaited_once_with(
+            config.device.serial, backend=expected_backend
+        )
     else:
         core.connect.assert_awaited_once_with(token=config.device.auth_token, **kwargs)
     assert core.driver.calls == [("press_button", ("home",), {})]
@@ -296,8 +300,11 @@ def test_saved_url_uses_configured_transport_without_discovery(
     "args",
     [
         ["agent", "--help"],
-        ["agent", "task", "--help"],
-        ["agent", "task", "trajectory", "--help"],
+        ["agent", "configure", "--help"],
+        ["agent", "profiles", "--help"],
+        ["agent", "profiles", "list", "--help"],
+        ["agent", "providers", "--help"],
+        ["agent", "run", "--help"],
     ],
 )
 def test_agent_management_help_follows_plugin_availability(args: list[str]) -> None:
@@ -308,12 +315,13 @@ from mobilerun.addons.plugins import discover
 from mobilerun.addons.settings import CLI_ENTRY_POINT_GROUP
 from mobilerun.cli.app import cli
 r = CliRunner().invoke(cli, {args!r})
-if ("agent" in discover(CLI_ENTRY_POINT_GROUP)):
+if {args[:-1] in (["agent"], ["agent", "run"])} or "agent" in discover(CLI_ENTRY_POINT_GROUP):
     assert r.exit_code == 0, r.output
+    assert {" ".join(args[:-1])!r} in r.output, r.output
     assert 'Commands' in r.output or 'Options' in r.output
 else:
-    assert r.exit_code != 0
-    assert 'Install the mobilerun-agents add-on (see README: Agent tasks).' in r.output
+    assert r.exit_code == 2
+    assert 'No such command' in r.output
     assert not any(m.startswith(('mobilerun.agents', 'mobilerun_agents')) for m in sys.modules)
     assert not any(m == 'llama_index' or m.startswith('llama_index.') for m in sys.modules)
 """

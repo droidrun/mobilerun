@@ -121,10 +121,11 @@ async def test_operator_consumes_preflight_snapshot_even_if_file_changes(tmp_pat
         write_macro(
             tmp_path, rows=[{"i": 2, "action": "tap", "args": {"x": 1, "y": 2}}]
         )
-        driver = FakeDriver()
+        driver = FakeDriver(device_id="macro-phone")
         async with fake_device(driver=driver) as device:
             result = await MacroOperator().do(device, str(path))
     finally:
         _replay_snapshot.reset(token)
     assert result.success and result.steps == 1
+    assert result.device == type(device).__name__
     assert driver.calls == [("tap", (10, 20), {})]

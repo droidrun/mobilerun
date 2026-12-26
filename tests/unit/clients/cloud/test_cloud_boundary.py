@@ -56,12 +56,27 @@ def test_task_api_owned_values_reach_sdk():
             task="hello",
             execution_timeout=3000,
             humanize=True,
-            stealth=False,
+            reasoning=False,
             vpn_country="NEW",
         )
     )
     assert run.await_args.kwargs["execution_timeout"] == 3000
     assert run.await_args.kwargs["vpn_country"] == "NEW"
+    assert run.await_args.kwargs["reasoning"] is False
+    assert run.await_args.kwargs["humanize"] is True
+
+
+def test_removed_task_option_rejected_before_submission():
+    from mobilerun.errors.base import InvalidParameter
+
+    run = AsyncMock()
+    with pytest.raises(InvalidParameter):
+        asyncio.run(
+            tasks.Tasks(client=NS(tasks=NS(run=run))).run(
+                device_id="device", task="hello", stealth=False
+            )
+        )
+    run.assert_not_awaited()
 
 
 def test_proxy_api_owned_values_reach_sdk():

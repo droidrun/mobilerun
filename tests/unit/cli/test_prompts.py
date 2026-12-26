@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -11,7 +10,7 @@ import pytest
 from click.testing import CliRunner
 from mobilerun_core import (
     ConnectProxyRef,
-    DeviceDescriptor,
+    DeviceInfo,
     ProxyAlreadyConfigured,
     SetupResult,
 )
@@ -24,7 +23,6 @@ import mobilerun.cli.proxy as proxy
 from mobilerun.cli.base import menu, prompts, safety
 from mobilerun.cli.base.prompts import SelectChoice, select_prompt_async
 from mobilerun.cli.devices.app.uninstall import uninstall
-from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.utils import approval
 from mobilerun.cli.devices.utils.prompts import pickers
 from mobilerun.clients.cloud.transport import client as cloud_transport
@@ -47,14 +45,10 @@ def test_select_inside_running_event_loop():
 def test_uninstall_interactive_app_picker(monkeypatch):
     driver = FakeDriver(apps=[{"package": "com.example", "label": "Example"}])
 
-    @asynccontextmanager
-    async def owner(*, hitl_gate, **kwargs):
-        async with fake_device(driver=driver, hitl_gate=hitl_gate) as phone:
-            yield SimpleNamespace(connect=AsyncMock(return_value=phone))
+    async def get(collection, *args, **kwargs):
+        return fake_device(driver=driver)
 
-    monkeypatch.setattr(selection, "AsyncMobilerun", owner)
-
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", owner)
+    monkeypatch.setattr("mobilerun_core.LocalDevices.get", get)
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
     monkeypatch.setattr(pickers, "is_interactive", lambda: True)
     with (
@@ -265,20 +259,10 @@ def test_menu_set_default_prompts_address(monkeypatch: pytest.MonkeyPatch) -> No
         order.append(message)
         return "127.0.0.1:5555"
 
-    connect = AsyncMock()
-
-    @asynccontextmanager
-    async def owner(*, hitl_gate, **kwargs):
-        async def connect_address(serial):
-            await hitl_gate("local.connect_android", {"serial": serial})
-            return SetupResult(True, serial, "connect_android")
-
-        connect.side_effect = connect_address
-        yield SimpleNamespace(local=SimpleNamespace(connect_android=connect))
-
-    monkeypatch.setattr(selection, "AsyncMobilerun", owner)
-
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", owner)
+    connect = AsyncMock(
+        side_effect=lambda serial: SetupResult(True, serial, "connect_android")
+    )
+    monkeypatch.setattr("mobilerun_core.LocalSetup.connect_android", connect)
     monkeypatch.setattr(approval, "is_interactive", lambda: True)
     monkeypatch.setattr(
         approval,
@@ -336,13 +320,6 @@ def test_unset_default_clears_default(monkeypatch: pytest.MonkeyPatch) -> None:
         lambda _: SimpleNamespace(device=SimpleNamespace(serial="serial-1")),
     )
 
-    @asynccontextmanager
-    async def owner(**kwargs):
-        yield SimpleNamespace()
-
-    monkeypatch.setattr(selection, "AsyncMobilerun", owner)
-
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", owner)
     saved = []
     monkeypatch.setattr(
         disconnect_module,
@@ -395,23 +372,12 @@ def test_direct_tap_prompts_coordinates(monkeypatch: pytest.MonkeyPatch) -> None
         "discover_devices",
         AsyncMock(
             return_value=[
-                DeviceDescriptor(
-                    "serial-1", "local-android-adb", "android", state="device"
-                ),
+                DeviceInfo("serial-1", "local-android-adb", "android", state="device"),
             ]
         ),
     )
 
-    @asynccontextmanager
-    async def owner(**kwargs):
-        try:
-            yield SimpleNamespace(connect=connect)
-        finally:
-            await phone.aclose()
-
-    monkeypatch.setattr(selection, "AsyncMobilerun", owner)
-
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", owner)
+    monkeypatch.setattr("mobilerun_core.LocalDevices.get", connect)
     result = CliRunner().invoke(device, ["input", "tap"])
     assert result.exit_code == 0, result.output
     assert labels == ["X coordinate", "Y coordinate"]
@@ -546,36 +512,36 @@ def test_proxy_replacement_requires_opt_in(monkeypatch, tty):
     writes = []
     phone_id = "818c5ba1-e22a-4cc8-8408-aeef33d443cf"
 
-    @asynccontextmanager
-    async def owner(*, hitl_gate, **kwargs):
+    async def get(collection, *args, **kwargs):
         phone = fake_device()
 
         async def set_proxy(value, *, replace=False):
             if not replace:
                 raise ProxyAlreadyConfigured("occupied")
-            await hitl_gate("device.set_proxy", {})
             writes.append(value)
 
         monkeypatch.setattr(phone, "set_proxy", AsyncMock(side_effect=set_proxy))
         monkeypatch.setattr(phone, "proxy_status", AsyncMock())
-        try:
-            yield SimpleNamespace(connect=AsyncMock(return_value=phone))
-        finally:
-            await phone.aclose()
+        original = phone.aclose
+
+        async def close():
+            await original()
             closed.append(phone)
 
+        monkeypatch.setattr(phone, "aclose", close)
+        return phone
+
     prompt = AsyncMock(side_effect=lambda message, *, default: default)
-    core_prompt = AsyncMock(return_value=False)
+    approval_prompt = AsyncMock(return_value=True)
     monkeypatch.setattr(proxy.menu, "is_interactive", lambda: tty)
     monkeypatch.setattr(approval, "is_interactive", lambda: tty)
-    monkeypatch.setattr(selection, "AsyncMobilerun", owner)
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", owner)
+    monkeypatch.setattr("mobilerun_core.domains.CloudDevices.get", get)
     monkeypatch.setattr(
         cloud_transport.LoginStore, "resolve_api_key", lambda self: "test"
     )
-    monkeypatch.setattr(approval, "confirm_prompt_async", core_prompt)
+    monkeypatch.setattr(approval, "confirm_prompt_async", approval_prompt)
     monkeypatch.setattr(proxy, "confirm_prompt_async", prompt)
-    result = CliRunner().invoke(proxy.proxy, ["bind", "new", phone_id])
+    result = CliRunner().invoke(proxy.proxy, ["bind", "new", phone_id, "--yes"])
     assert len(closed) == 1
     assert closed[0].set_proxy.await_args_list[0].args == (ConnectProxyRef("new"),)
     assert closed[0].set_proxy.await_args_list[0].kwargs == {"replace": False}
@@ -583,23 +549,17 @@ def test_proxy_replacement_requires_opt_in(monkeypatch, tty):
     closed[0].proxy_status.assert_not_awaited()
     assert writes == []
     assert prompt.await_count == int(tty)
-    core_prompt.assert_not_awaited()
+    approval_prompt.assert_not_awaited()
     assert result.exit_code == (0 if tty else 1), result.output
     assert ("Cancelled." if tty else "--force") in result.output
 
 
 @pytest.mark.parametrize("tty", [True, False])
 def test_confirmed_credential_delete_skips_field_selection(monkeypatch, tty):
-    delete = AsyncMock()
-    monkeypatch.setattr(
-        credentials.CloudCredentials,
-        "delete",
-        lambda vault, *args: delete(vault.package, *args),
+    store = SimpleNamespace(
+        list=AsyncMock(return_value=[]), delete=AsyncMock(), close=AsyncMock()
     )
-    monkeypatch.setattr(
-        "mobilerun.core.credentials.cloud.cloud_client",
-        lambda: SimpleNamespace(close=AsyncMock()),
-    )
+    monkeypatch.setattr(credentials, "VaultStore", lambda: store)
     monkeypatch.setattr(credentials, "is_interactive", lambda: tty)
     prompt = Mock(return_value=None)
     monkeypatch.setattr(credentials, "select_prompt", prompt)
@@ -608,7 +568,7 @@ def test_confirmed_credential_delete_skips_field_selection(monkeypatch, tty):
     )
     assert result.exit_code == 0, result.output
     prompt.assert_not_called()
-    delete.assert_awaited_once_with("app", "work", None)
+    store.delete.assert_awaited_once_with("app", "work", None)
 
 
 def test_back_returns_to_parent_and_root_says_exit(
@@ -777,15 +737,12 @@ def test_root_help_contains_examples() -> None:
 
     result = CliRunner().invoke(cli, ["--help"])
     assert result.exit_code == 0
-    from mobilerun.addons.plugins import discover
-    from mobilerun.addons.settings import CLI_ENTRY_POINT_GROUP
-
-    for example in ("mobilerun device list", "mobilerun skills install"):
+    for example in (
+        "mobilerun device list",
+        "mobilerun skills install",
+        "mobilerun agent run",
+    ):
         assert example in result.output
-    if "agent" in discover(CLI_ENTRY_POINT_GROUP):
-        assert "mobilerun agent run" in result.output
-    else:
-        assert "mobilerun agent run" not in result.output
 
 
 def test_release_warns_and_yes_skips_confirmation(
@@ -793,12 +750,10 @@ def test_release_warns_and_yes_skips_confirmation(
 ) -> None:
     import mobilerun.cli.mailbox as group
 
-    release = AsyncMock(return_value="cancel_scheduled")
-    monkeypatch.setattr(
-        group.CloudMailbox,
-        "release",
-        lambda resource, _release=release: _release(resource.id),
+    release = AsyncMock(
+        return_value=SimpleNamespace(data=SimpleNamespace(status="cancel_scheduled"))
     )
+    monkeypatch.setattr(group.Mailboxes, "delete", release)
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
     from mobilerun.cli.base import safety
 

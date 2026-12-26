@@ -17,13 +17,13 @@ actions you intend to replay.
 ```python
 from pathlib import Path
 
-from mobilerun_core import AsyncDevice
+from mobilerun_core import Device
 
 from mobilerun.macro import MacroOperator, build_macro
 
 path = build_macro(Path("/path/to/run/steps.jsonl"), "open-settings")
 
-async def replay(device: AsyncDevice):
+async def replay(device: Device):
     return await MacroOperator().do(device, str(path))
 ```
 
@@ -57,16 +57,38 @@ supplied. With a handler, the error is raised by the playback callable for the
 step that needs the extension so the handler can decide how to proceed.
 Only `tap`, `swipe`, `drag`, `type`,
 `key`, `start_app`, `stop_app`, and `wait` are executable native verbs. Tools
-are resolved by canonical name from `MacroOperator(extensions=[...])`. For
-example, call `await vault.type_secret("login")` inside
-`ActionRecording(device, extensions=[vault])`. The recorder stores the
-credential name, not the value. Supply the corresponding vault to
-`MacroPlayer(device, extensions=[vault])` or `MacroOperator(extensions=[vault])`,
-constructed with the exact device handle used for replay. A missing or
-different handle is rejected before any steps run. To record the replay itself,
+are resolved by canonical name from `MacroOperator(tools=[...])`.
+For credentials use `MacroOperator(tools=[credential])` or preflight the
+operator on the replay device and pass `extensions=operator.extensions` and
+`resources=[credential]` to MacroPlayer. Only selected credentials can
+resolve old `vault.type_secret` and current `extensions.credential_type_field`
+rows. A missing or ambiguous field fails preflight. To record the replay itself,
 enter a recorder with the same extension instances before playing the macro.
-Literal `type`
-arguments are replayed as recorded; review recordings before sharing them.
+Literal `type` arguments replay as recorded. Review recordings before sharing them.
+
+### Legacy credential namespaces
+
+The default provider name for old recordings is `vault`. If a trusted recording
+used a custom provider such as `bank.type_secret`, select that single namespace
+explicitly on `MacroOperator` or `MacroPlayer`.
+
+```python
+operator = MacroOperator(
+    macro_file=path, tools=[credential], legacy_credential_namespace="bank"
+)
+await operator.do(phone, "Replay login")
+```
+
+This replaces the default for this replay. Other missing extensions stay
+unresolved. A collision with a supplied extension or an ambiguous credential
+stops preflight before any action. Authorization uses the selected
+`extensions.credential_type_field` tool. Re-recording preserves the original
+provider name and arguments.
+
+`run_replay()` loads configured credentials when you omit `extensions` or
+supply only standalone `Extension` instances. It appends credentials after
+those instances. Pass `extensions=[]` or select any domain object or bound
+method to suppress configured credentials.
 
 `run_replay()` and the agent replay handoff ask for consent if the selected
 rows may send paid SMS. In Python, pass `yes=True` for unattended replay;
@@ -83,4 +105,16 @@ directly, you are responsible for obtaining consent before replaying paid action
 | `settings.py`, `utils.py` | Replay defaults, fingerprint matching and logging |
 | `cli/` | List and replay macros from the terminal |
 
-Agent-assisted repair belongs to the separate `mobilerun_agents` add-on.
+## Agent-assisted replay
+
+With the `mobilerun-agents` add-on, a configured model and a saved macro
+named `checkout`, run the following on a connected device. Repair requires
+a recorded after fingerprint and may consume LLM tokens.
+
+```sh
+mobilerun macro replay checkout --on-mismatch agent --mask --mask-recording
+```
+
+Both flags require `--on-mismatch agent`. Use `--mask` to hide password fields
+and vault values in UI text and screenshots sent to the model. Use
+`--mask-recording` to mask them in the recording. A dry run skips the agent.

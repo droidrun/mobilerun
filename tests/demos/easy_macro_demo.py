@@ -5,7 +5,7 @@ Without DEVICE it uses the device saved by `mobilerun device set-default`.
 """
 
 import click
-from mobilerun_core import AsyncDevice
+from mobilerun_core import Device
 
 from mobilerun.cli.devices.base.device import device_command
 from mobilerun.core.runs import ActionRecording
@@ -15,7 +15,7 @@ APP = "com.android.settings"
 PAUSE = 1  # Seconds between steps, so you can watch the phone.
 
 
-async def main(device: AsyncDevice) -> None:
+async def main(device: Device) -> None:
     # 1. Create the macro: do a few basic actions while recording, then save them.
     async with ActionRecording(device) as recording:
         await device.start_app(APP)
@@ -40,7 +40,7 @@ async def main(device: AsyncDevice) -> None:
 
 @click.command()
 @device_command
-async def cli(device: AsyncDevice) -> None:
+async def cli(device: Device) -> None:
     """Record a short Settings macro, reset the phone, and replay the macro."""
     await main(device)
 

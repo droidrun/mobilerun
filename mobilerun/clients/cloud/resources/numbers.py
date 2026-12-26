@@ -8,18 +8,19 @@ from datetime import datetime
 from functools import partial
 from typing import Literal, Unpack, cast, get_args, get_type_hints
 
-from mobilerun_sdk import AsyncMobilerun
-from mobilerun_sdk.types import (
+from mobilerun_core import PhoneNumbers
+from mobilerun_core.domains.cloud import (
+    CloudClient,
     NumberCapacityResponse,
     NumberCountriesResponse,
+    NumberCreateParams,
     NumberCreateResponse,
     NumberDeleteResponse,
+    NumberItem,
     NumberRetrieveResponse,
 )
-from mobilerun_sdk.types.number_create_params import NumberCreateParams
-from mobilerun_sdk.types.number_list_response import Item as NumberItem
-from mobilerun_sdk.types.numbers import MessageSendResponse as MessageSendResponse
-from mobilerun_sdk.types.numbers.message_list_response import Item as MessageItem
+from mobilerun_core.domains.cloud import MessageSendResponse as MessageSendResponse
+from mobilerun_core.domains.cloud import NumberMessageItem as MessageItem
 
 from mobilerun.clients.cloud.billing.checkout import PaymentFlow
 from mobilerun.clients.cloud.resources.base import CloudResource
@@ -122,7 +123,7 @@ class Numbers(CloudResource):
 
     async def _pending_purchase(
         self,
-        sdk: AsyncMobilerun,
+        sdk: CloudClient,
         conflict: CloudConflict,
         params: NumberCreateParams,
     ) -> CloudConflict:
@@ -181,16 +182,14 @@ class Numbers(CloudResource):
 
     async def _wait_for_purchase(
         self,
-        sdk: AsyncMobilerun,
+        sdk: CloudClient,
         response: NumberCreateResponse,
         on_checkout: CheckoutCallback | None,
         timeout: float,
     ) -> None:
         number_id = response.data.number_id
 
-        await PaymentFlow(
-            "phone number", number_id, partial(self._payment_snapshot, sdk, number_id)
-        ).wait_for_payment(
+        await self._payment_flow(sdk, number_id).wait_for_payment(
             PaymentSnapshot(response.data.state, response.data.checkout_url),
             resume=partial(self._resume_checkout, number_id),
             on_checkout=on_checkout,
@@ -198,23 +197,24 @@ class Numbers(CloudResource):
         )
 
     @staticmethod
-    async def _payment_snapshot(sdk: AsyncMobilerun, number_id: str) -> PaymentSnapshot:
-        data = (await sdk.numbers.retrieve(number_id)).data
-        return PaymentSnapshot(data.state, data.checkout_url)
+    def _payment_flow(sdk: CloudClient, number_id: str) -> PaymentFlow:
+        number = PhoneNumbers(client=sdk).from_id(number_id)
+
+        async def fetch() -> PaymentSnapshot:
+            data = (await number.refresh()).data
+            return PaymentSnapshot(data.state, data.checkout_url)
+
+        return PaymentFlow("phone number", number_id, fetch)
 
     async def _resume_checkout(
         self, number_id: str, timeout: float
     ) -> NumberRetrieveResponse:
         async with self._request("Numbers.resume_checkout") as sdk:
-            await PaymentFlow(
-                "phone number",
-                number_id,
-                partial(self._payment_snapshot, sdk, number_id),
-            ).wait_until_active(timeout=timeout)
-            return await sdk.numbers.retrieve(number_id)
+            await self._payment_flow(sdk, number_id).wait_until_active(timeout=timeout)
+            return await PhoneNumbers(client=sdk).from_id(number_id).refresh()
 
     @staticmethod
-    async def _list_pages(sdk: AsyncMobilerun) -> builtins.list[NumberItem]:
+    async def _list_pages(sdk: CloudClient) -> builtins.list[NumberItem]:
         items, page = [], 1
         while True:
             response = await sdk.numbers.list(page=page, page_size=100)
@@ -232,24 +232,24 @@ class Numbers(CloudResource):
         """Retrieve a number."""
         validate_id(number_id, "number_id")
         async with self._request("Numbers.retrieve") as sdk:
-            return await sdk.numbers.retrieve(number_id)
+            return await PhoneNumbers(client=sdk).from_id(number_id).refresh()
 
     async def delete(self, number_id: str) -> NumberDeleteResponse:
         """Release a number."""
         validate_id(number_id, "number_id")
         async with self._request("Numbers.delete") as sdk:
-            return await sdk.numbers.delete(number_id)
+            return await PhoneNumbers(client=sdk).from_id(number_id).delete()
 
     async def countries(self) -> NumberCountriesResponse:
         """List number countries."""
         async with self._request("Numbers.countries") as sdk:
-            return await sdk.numbers.countries()
+            return await PhoneNumbers(client=sdk).countries()
 
     async def capacity(self, country: str) -> NumberCapacityResponse:
         """Retrieve number capacity."""
         self._validate_country(country)
         async with self._request("Numbers.capacity") as sdk:
-            return await sdk.numbers.capacity(country=country)
+            return await PhoneNumbers(client=sdk).capacity(country=country)
 
     async def messages(
         self,

@@ -1,20 +1,18 @@
 """CLI coverage of product projection, billing and the core device seam."""
 
 import json
-from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 from click.testing import CliRunner
 from mobilerun_core import (
-    AsyncDevice,
     ConnectProxyRef,
+    DriverDevice,
     ProxyStatus,
 )
 
 import mobilerun.cli.proxy as group
-from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.utils import approval
 from mobilerun.clients.cloud.resources.proxies import Proxies
 from mobilerun.clients.cloud.transport import client as cloud_transport
@@ -181,17 +179,18 @@ def test_cli_lists_and_reads_only_safe_account_fields(
 
 
 @pytest.mark.parametrize(
-    "case", ["first", "first_without_yes", "force", "approve", "unapproved"]
+    "case", ["first", "first_without_yes", "force", "approve", "unapproved", "yes"]
 )
-def test_cli_bind_uses_core_approval_and_separate_replacement_consent(
+def test_cli_bind_uses_cli_approval_and_separate_replacement_consent(
     monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
     calls: list[object] = []
+    approvals: list[str] = []
     closed: list[str] = []
     phone_id = "818c5ba1-e22a-4cc8-8408-aeef33d443cf"
     occupied = case in {"force", "approve", "unapproved"}
 
-    class ProxyDevice(AsyncDevice):
+    class ProxyDevice(DriverDevice):
         proxy_types = (ConnectProxyRef,)
 
         async def _prepare_proxy_set(self, proxy):
@@ -208,34 +207,37 @@ def test_cli_bind_uses_core_approval_and_separate_replacement_consent(
         async def _proxy_status(self):
             return ProxyStatus(True, "socks5", "id-1")
 
-    @asynccontextmanager
-    async def owner(*, hitl_gate: approval.AsyncHitlGate, **kwargs):
-        phone = ProxyDevice.from_driver(
-            FakeDriver(device_id=phone_id), hitl_gate=hitl_gate
-        )
+    async def get(collection, identifier):
+        assert identifier == phone_id
+        phone = ProxyDevice.from_driver(FakeDriver(device_id=phone_id))
 
-        async def connect(identifier, *, backend):
-            assert identifier == phone_id and backend == "cloud"
-            return phone
+        original = phone.aclose
 
-        try:
-            yield SimpleNamespace(connect=connect)
-        finally:
-            await phone.aclose()
+        async def release():
+            await original()
             closed.append(phone_id)
 
-    monkeypatch.setattr(selection, "AsyncMobilerun", owner)
+        monkeypatch.setattr(phone, "aclose", release)
+        return phone
 
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", owner)
+    monkeypatch.setattr("mobilerun_core.domains.CloudDevices.get", get)
     monkeypatch.setattr(
         cloud_transport.LoginStore, "resolve_api_key", lambda self: "test-bearer"
     )
-    monkeypatch.setattr(group.menu, "is_interactive", lambda: case == "approve")
-    monkeypatch.setattr(approval, "is_interactive", lambda: False)
-    prompt = AsyncMock(return_value=True)
+
+    def confirm(message, *, default):
+        assert calls == []
+        approvals.append(message)
+        return True
+
+    interactive = case in {"first", "approve"}
+    monkeypatch.setattr(group.menu, "is_interactive", lambda: interactive)
+    monkeypatch.setattr(approval, "is_interactive", lambda: interactive)
+    prompt = AsyncMock(side_effect=confirm)
+    monkeypatch.setattr(approval, "confirm_prompt_async", prompt)
     monkeypatch.setattr(group, "confirm_prompt_async", prompt)
     args = ["bind", "id-1", phone_id, "--json"]
-    if case != "first_without_yes":
+    if case in {"force", "unapproved", "yes"}:
         args.append("--yes")
     if case == "force":
         args.append("--force")
@@ -245,10 +247,12 @@ def test_cli_bind_uses_core_approval_and_separate_replacement_consent(
         assert success.exit_code == 1 and "--yes" in success.stderr
         assert calls == []
         assert success.stdout == ""
+        prompt.assert_not_awaited()
         return
     if case == "unapproved":
         assert success.exit_code == 1 and "--force" in success.output
         assert calls == []
+        prompt.assert_not_awaited()
         return
     assert success.exit_code == 0, success.output
     assert json.loads(success.stdout) == {
@@ -257,4 +261,7 @@ def test_cli_bind_uses_core_approval_and_separate_replacement_consent(
         "device_id": phone_id,
     }
     assert calls == [ConnectProxyRef("id-1")]
-    assert prompt.await_count == int(case == "approve")
+    expected = ["Approve device set proxy?"] if interactive else []
+    if case == "approve":
+        expected.append(f"{phone_id} already has an active proxy. Replace it?")
+    assert approvals == expected

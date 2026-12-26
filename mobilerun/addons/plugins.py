@@ -106,10 +106,7 @@ def load(group: str, name: str) -> Any:
     """Load one plugin, reporting missing and broken installations safely."""
     entry = discover(group).get(name)
     if entry is None:
-        message = f"Command '{name}' is not installed."
-        if name == "agent":
-            message += " Install the mobilerun-agents add-on (see README: Agent tasks)."
-        raise MissingPlugin(message)
+        raise MissingPlugin(f"Command '{name}' is not installed.")
     try:
         return load_entry(entry)
     except PluginAPIVersionError:

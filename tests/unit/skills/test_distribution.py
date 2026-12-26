@@ -56,6 +56,7 @@ def test_skills_wheel_and_sdist_include_full_tree_and_installed_cli(tmp_path):
     )
     wheel = next(dist.glob("*.whl"))
     with ZipFile(wheel) as archive:
+        assert archive.read("mobilerun/py.typed") == b""
         actual = {
             name.removeprefix("mobilerun/assets/skills/"): archive.read(name)
             for name in archive.namelist()

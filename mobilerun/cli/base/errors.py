@@ -15,7 +15,6 @@ from mobilerun_core import (
     EmulatorError,
     FileOperationError,
     FocusUnknown,
-    HitlDenied,
     NoFocusedInput,
     PortalError,
     ProxyOperationError,
@@ -23,6 +22,7 @@ from mobilerun_core import (
     StaleElement,
     UnsupportedOperation,
 )
+from mobilerun_core.domains.cloud import APIError
 from mobilerun_core.errors import CloudRequestError
 
 from mobilerun.cli.base import render
@@ -41,7 +41,6 @@ _CORE_ERRORS = (
     EmulatorError,
     FileOperationError,
     FocusUnknown,
-    HitlDenied,
     NoFocusedInput,
     PortalError,
     ProxyOperationError,
@@ -85,13 +84,15 @@ def safe_error_message(error: BaseException) -> str:
         return _line(error.message)
     if isinstance(error, DeviceDisconnectedError):
         return "Device disconnected. Reconnect before retrying."
+    if isinstance(error, APIError):
+        return _line(CloudErrorMapper.from_exception(error))
     if isinstance(
         error, (CloudLifecycleError, CloudRequestError, httpx.HTTPStatusError)
     ):
         parts: list[str] = []
         if isinstance(error, httpx.HTTPStatusError):
             response = error.response
-            status = response.status_code
+            status: int | None = response.status_code
             parts.append(f"Cloud request failed (HTTP {status}).")
             retry_after = response.headers.get("Retry-After", "").strip()
             if _RETRY_AFTER.fullmatch(retry_after):
@@ -126,7 +127,7 @@ def render_error(error: BaseException, debug: bool = False) -> None:
         if id(current) in seen:
             continue
         seen.add(id(current))
-        if isinstance(current, httpx.HTTPStatusError):
+        if isinstance(current, (APIError, httpx.HTTPStatusError)):
             # Wrappers can copy the raw HTTP error into their own messages.
             click.echo(f"Error: {safe_error_message(current)}", err=True)
             return
@@ -160,3 +161,5 @@ def render_error(error: BaseException, debug: bool = False) -> None:
             render.error(f"{label}{message}")
     else:
         click.echo(f"Error: {safe_error_message(error)}", err=True)
+        for note in getattr(error, "__notes__", ()):
+            click.echo(_line(note), err=True)

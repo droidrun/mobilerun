@@ -12,14 +12,115 @@ from click.testing import CliRunner
 from mobilerun.cli.app import cli
 
 CORE_EXPORTS = {
+    "Tasks": "operator.tasks",
     "Workspace": "workspace",
-    "CloudCredentials": "credentials.cloud",
-    "CloudMailbox": "mailbox.cloud",
-    "CloudPhoneNumber": "phone_number.cloud",
-    "CloudFixedProxy": "proxy.cloud_fixed",
-    "CloudRotatingProxy": "proxy.cloud_rotating",
-    "CloudSocks5Proxy": "proxy.cloud_socks5",
+    "CloudFixedProxy": "proxy",
+    "CloudRotatingProxy": "proxy",
+    "CloudSocks5Proxy": "proxy",
 }
+
+# Only on `mobilerun.core`: core's domain types.
+CORE_ONLY_EXPORTS = {
+    "PhoneNumber": "mobilerun_core.domains",
+    "PhoneNumbers": "mobilerun_core.domains",
+    "Proxy": "mobilerun_core.domains",
+    "Proxies": "mobilerun_core.domains",
+    "Mailbox": "mobilerun_core.domains",
+    "Credential": "mobilerun_core.domains",
+    "ResourceRef": "mobilerun_core.domains",
+}
+
+
+@pytest.mark.parametrize(("name", "module"), CORE_ONLY_EXPORTS.items())
+def test_core_exports_the_adapters_and_domain_types_by_identity(name, module):
+    import mobilerun
+    import mobilerun.core
+
+    assert getattr(mobilerun.core, name) is getattr(
+        importlib.import_module(module), name
+    )
+    assert not hasattr(mobilerun, name)
+
+
+@pytest.mark.parametrize(
+    ("package", "base", "domain", "implementations"),
+    [
+        ("mailbox", "Mailbox", "Mailbox", ("CloudMailbox",)),
+        ("phone_number", "PhoneNumber", "PhoneNumber", ("CloudPhoneNumber",)),
+        (
+            "proxy",
+            "Proxy",
+            "Proxy",
+            ("CloudFixedProxy", "CloudRotatingProxy", "CloudSocks5Proxy"),
+        ),
+        (
+            "credentials",
+            "CredentialProvider",
+            "Credential",
+            (
+                "CloudCredentials",
+                "DictCredentials",
+                "EnvCredentials",
+                "FileCredentials",
+            ),
+        ),
+    ],
+)
+def test_framework_extension_bases_are_distinct_from_core_domains(
+    package: str, base: str, domain: str, implementations: tuple[str, ...]
+) -> None:
+    import mobilerun.core
+    from mobilerun.core.extensions import Extension
+
+    module = importlib.import_module(f"mobilerun.core.{package}")
+    contract = getattr(module, base)
+    assert contract is getattr(importlib.import_module(f"{module.__name__}.base"), base)
+    assert contract is not getattr(mobilerun.core, domain)
+    assert issubclass(contract, Extension)
+    assert {base, *implementations} <= set(module.__all__)
+    for name in implementations:
+        assert issubclass(getattr(module, name), contract)
+
+
+def test_framework_value_error_and_purchase_exports() -> None:
+    from mobilerun.core import credentials, proxy
+    from mobilerun.core.proxy.account import purchase_connect_proxy
+    from mobilerun.errors.credentials import CredentialDeviceRequired
+    from mobilerun.models.credentials import Credential
+
+    assert {"Credential", "CredentialDeviceRequired"} <= set(credentials.__all__)
+    assert credentials.Credential is Credential
+    assert credentials.CredentialDeviceRequired is CredentialDeviceRequired
+    assert "purchase_connect_proxy" in proxy.__all__
+    assert proxy.purchase_connect_proxy is purchase_connect_proxy
+
+
+def test_minimal_1x_extension_subclasses_compile_without_device() -> None:
+    from datetime import datetime
+
+    from mobilerun.core.credentials import CredentialProvider
+    from mobilerun.core.extensions import compile_tools
+    from mobilerun.core.mailbox import Mailbox
+
+    class Vault(CredentialProvider):
+        pass
+
+    class Inbox(Mailbox):
+        @property
+        def address(self) -> str | None:
+            return None
+
+        async def wait_for_code(
+            self,
+            *,
+            sender: str | None = None,
+            timeout: float = 60,
+            after: datetime | None = None,
+        ) -> str:
+            return "123456"
+
+    assert [tool.name for tool in compile_tools([Vault()])] == ["vault.list"]
+    assert not compile_tools([Inbox()])
 
 
 def test_webhook_contract_is_exported_from_its_package():
@@ -36,7 +137,7 @@ def test_exact_root_and_core_exports():
     from mobilerun import PLUGIN_API_VERSION
     from mobilerun.version import PLUGIN_API_VERSION as declared_plugin_api_version
 
-    assert set(mobilerun.core.__all__) == set(CORE_EXPORTS)
+    assert set(mobilerun.core.__all__) == set(CORE_EXPORTS) | set(CORE_ONLY_EXPORTS)
     assert set(mobilerun.__all__) == CORE_EXPORTS.keys() | {
         "__version__",
         "DeviceConfig",
@@ -175,8 +276,6 @@ def test_public_exports_resolve_to_original_objects() -> None:
         defining_module = importlib.import_module(f"mobilerun.core.{module}")
         assert getattr(mobilerun, name) is getattr(mobilerun.core, name)
         assert getattr(mobilerun, name) is getattr(defining_module, name)
-        if module.startswith("proxy."):
-            assert getattr(mobilerun, name) is getattr(mobilerun.core.proxy, name)
 
 
 @pytest.mark.parametrize("option", ["--help", "--version"])
@@ -268,3 +367,32 @@ def test_unknown_alias_suggests_current_command():
 def test_current_command_help(path):
     result = CliRunner().invoke(cli, [*path, "--help"])
     assert result.exit_code == 0, result.output
+
+
+def test_1x_providers_do_not_warn_on_import_or_construction():
+    run_python("""
+import warnings
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+warnings.simplefilter("error", DeprecationWarning)
+with patch("mobilerun.clients.cloud.transport.client.cloud_client"):
+    from mobilerun.core.credentials import CloudCredentials, CredentialProvider
+    CloudCredentials()
+from mobilerun.core.credentials import DictCredentials, EnvCredentials, FileCredentials
+from mobilerun.core.mailbox import CloudMailbox
+from mobilerun.core.phone_number import CloudPhoneNumber
+from mobilerun import CloudFixedProxy, CloudRotatingProxy, CloudSocks5Proxy
+
+CredentialProvider()
+with TemporaryDirectory() as folder:
+    FileCredentials(Path(folder) / "empty.yml")
+DictCredentials({})
+EnvCredentials(prefix="TEST_EMPTY_VAULT_")
+CloudMailbox("existing")
+CloudPhoneNumber("existing")
+CloudFixedProxy("existing")
+CloudRotatingProxy("existing")
+CloudSocks5Proxy("localhost", 1080)
+""")

@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable, Sequence
+from contextlib import AsyncExitStack
 from contextvars import ContextVar
 from dataclasses import replace
 from functools import wraps
@@ -9,19 +10,22 @@ from pathlib import Path
 from typing import Any, NotRequired, TypedDict, TypeVar, Unpack, cast
 
 import click
+from mobilerun_core import LocalSetup
+from mobilerun_core.domains import DictCredentials
 
 from mobilerun.cli.base import render
 from mobilerun.cli.base.menu import is_interactive
 from mobilerun.cli.base.safety import SMS_BILLING, confirm_paid_action
 from mobilerun.cli.devices.base.selection import open_client
-from mobilerun.cli.devices.utils.approval import AsyncHitlGate, cli_hitl_gate
+from mobilerun.cli.devices.utils.approval import cli_approval
 from mobilerun.cli.devices.utils.connection.default import device_target
 from mobilerun.cli.devices.utils.connection.device import connect_device, pick_device
 from mobilerun.cli.devices.utils.targets import classify_target
 from mobilerun.config.loader import ConfigLoader
 from mobilerun.config.settings import get_settings
-from mobilerun.core.credentials import DictCredentials, FileCredentials
+from mobilerun.core.credentials.store import LocalCredentialStore
 from mobilerun.core.extensions import Extension
+from mobilerun.core.operator import create_operator
 from mobilerun.macro import MacroOperator, MacroStep, load_macro, resolve_macro_path
 from mobilerun.macro.builder import _replay_snapshot
 from mobilerun.macro.replay_actions import validate_action
@@ -188,14 +192,34 @@ def confirm_replay_sms(steps: Sequence[MacroStep], *, yes: bool) -> None:
 @click.option("--on-mismatch", type=click.Choice(["stop", "agent"]), default="stop")
 @click.option("--provider", default=None)
 @click.option("--model", default=None)
+@click.option(
+    "--mask",
+    is_flag=True,
+    help="Replace password fields and vault values in agent UI tree text, descriptions and hints "
+    'with "***" '
+    "and black out their screenshot areas. Otherwise secrets may be sent to the LLM.",
+)
+@click.option(
+    "--mask-recording",
+    is_flag=True,
+    help="Replace password fields and vault values in recorded UI tree text, descriptions and hints "
+    'with "***" '
+    "and black out their screenshot areas. Otherwise secrets may be stored.",
+)
 @replay_options
 def replay(
     on_mismatch: str,
     provider: str | None,
     model: str | None,
+    mask: bool,
+    mask_recording: bool,
     **options: Unpack[ReplayOptions],
 ) -> None:
     """Replay a macro name, folder, or pinned version file on DEVICE."""
+    if (mask or mask_recording) and on_mismatch != "agent":
+        raise click.UsageError(
+            "--mask and --mask-recording require --on-mismatch agent."
+        )
     if bool(provider) != bool(model):
         raise click.UsageError("Provide both --provider and --model, or neither")
     if on_mismatch == "agent" and not options["dry_run"]:
@@ -204,7 +228,12 @@ def replay(
             raise click.UsageError(
                 "Agent handoff requires the 'mobilerun macro replay' command"
             )
-        handoff(provider=provider, model=model, **options)
+        masking = {}
+        if mask:
+            masking["mask"] = True
+        if mask_recording:
+            masking["mask_recording"] = True
+        handoff(provider=provider, model=model, **masking, **options)
     else:
         run_replay(MacroOperator, **options)
 
@@ -248,8 +277,7 @@ def run_replay(
     device_kind: str | None = None,
     tcp: bool | None = None,
     base_url: str | None = None,
-    extensions: Sequence[Extension] = (),
-    hitl_gate: AsyncHitlGate | None = None,
+    extensions: Sequence[object] | None = None,
     **operator_options: object,
 ) -> None:
     """Replay pinned rows after getting consent for any selected paid SMS sends."""
@@ -284,24 +312,12 @@ def run_replay(
         )
 
     async def execute() -> ExecutionResult[Any]:
-        approve_setup = cli_hitl_gate(yes=yes)
-        setup_serial: str | None = None
-
-        async def gate(action: str, args: dict[str, Any]) -> bool:
-            if setup_serial is not None:
-                return (
-                    action == "local.ensure_portal_ready"
-                    and args.get("serial") == setup_serial
-                    and await approve_setup(action, args)
-                )
-            return hitl_gate is not None and await hitl_gate(action, args)
-
-        async with open_client(base_url=base_url, hitl_gate=gate) as run:
+        async with open_client(base_url=base_url) as run, AsyncExitStack() as stack:
             if identifier:
                 selected_id, backend = identifier, None
             else:
                 selected = await pick_device(run, kind)
-                selected_id, backend = selected.device_id, selected.backend
+                selected_id, backend = selected.id, selected.backend
             target_kind = classify_target(selected_id)
             android_adb = target_kind != "http" and (
                 backend == "local-android-adb"
@@ -312,35 +328,43 @@ def run_replay(
                 and settings.auto_setup
                 and settings.portal_mode != "disabled"
             ):
-                setup_serial = selected_id
-                try:
-                    await run.local.ensure_portal_ready(
-                        selected_id, client_version=__version__
-                    )
-                finally:
-                    setup_serial = None
-            device = await connect_device(
-                run, selected_id, "android" if android_adb else kind, settings, backend
-            )
-            supplied = list(extensions)
-            configured = config.credentials
-            if configured.get("enabled"):
-                supplied.append(
-                    FileCredentials(
-                        configured.get(
-                            "file_path", str(get_settings().local_credentials_path)
-                        ),
-                        device=device,
-                    )
+                await cli_approval(yes=yes)("local.ensure_portal_ready")
+                await LocalSetup().ensure_portal_ready(
+                    selected_id, client_version=__version__
                 )
+            device = await connect_device(
+                run,
+                selected_id,
+                "android" if android_adb else kind,
+                settings,
+                backend,
+            )
+            stack.push_async_callback(device.aclose)
+            credentials = None
+            use_config = extensions is None or (
+                bool(extensions)
+                and all(isinstance(item, Extension) for item in extensions)
+            )
+            configured = config.credentials if use_config else {}
+            if configured.get("enabled"):
+                credentials = LocalCredentialStore(
+                    configured.get(
+                        "file_path", str(get_settings().local_credentials_path)
+                    )
+                ).credentials()
             elif configured and "enabled" not in configured:
-                supplied.append(DictCredentials(configured, device=device))
-            operator = operator_type(
+                credentials = DictCredentials(configured)
+            selections = extensions
+            if credentials is not None:
+                configured_logins = [c async for c in credentials.list()]
+                selections = [*(extensions or ()), *configured_logins]
+            operator = create_operator(
+                operator_type,
+                selections,
                 start_from_step=start_from - 1,
                 delay_between_actions=delay,
                 state_timeout=state_timeout,
                 state_threshold=state_threshold,
-                extensions=supplied,
                 **operator_options,
             )
             return await operator.do(device, str(resolved), max_steps=max_steps)

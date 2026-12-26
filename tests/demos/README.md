@@ -21,13 +21,14 @@ Run from a source checkout with `python -m tests.demos.NAME`. Use `--fake` for t
 | Module | What it does | Cost |
 | --- | --- | --- |
 | [intro_demo](intro_demo.py) | Introduction to device APIs | Cloud and LLM use can cost money |
+| [local_tasks_demo](local_tasks_demo.py) | [Run a local task and swap operators](LOCAL_TASKS.md) | Offline by default. A live model can incur charges. |
 | [task_demo](task_demo.py) | Temporary cloud phone, tasks and typed output | Phone, proxy and tasks cost money |
 | [app_demo](app_demo.py) | Installs an APK on local and cloud devices and runs tasks | Cloud and LLM use can cost money |
 | [macro_demo](macro_demo.py) | Records Android actions, builds a versioned macro, and replays it | `--fake` is offline; a running cloud phone can cost money |
 | [easy_macro_demo](easy_macro_demo.py) | Smallest macro example: records a Settings macro, resets the phone, and replays it. Needs a device: `python tests/demos/easy_macro_demo.py [DEVICE]` | No LLM; a running cloud phone can cost money |
 | [vault_demo](vault_demo.py) | Saves, uses and deletes a demo vault credential | Cloud account required; local device has no service cost |
 | [credential_input_demo](credential_input_demo.py) | Replays a credential-reference macro into Amazon's email field without submitting | Run the file on a running cloud phone; edit `DEVICE_ID` to pick one |
-| [phone_demo](phone_demo.py) | Rents or reuses a number, optionally attaches it to a temporary cloud phone, and waits for an SMS code | Number and optional cloud phone can cost money |
+| [phone_demo](phone_demo.py) | Rents or reuses a number and waits for an SMS code | Renting a number can cost money |
 | [mailbox_demo](mailbox_demo.py) | Creates a mailbox and waits for an email code without a phone | Mailbox can cost money |
 | [proxy_demo](proxy_demo.py) | Switches the proxy on a borrowed cloud phone | Buying proxy capacity with `--country` can cost money |
 
@@ -36,7 +37,7 @@ Run from a source checkout with `python -m tests.demos.NAME`. Use `--fake` for t
 ### Resource demos
 
 - `mailbox_demo`: send an email with a code to the displayed address. Close releases the mailbox unless `--keep` is set.
-- `phone_demo --live --number-id ID`: read SMS on a borrowed number. `--bind` creates a temporary core cloud phone, attaches the number, and detaches it before the phone closes. This requires the minute plan and an active residential Connect proxy in `MOBILERUN_CLOUD_PROXY_COUNTRY`. Without `--bind`, no phone is needed.
+- `phone_demo --live --number-id ID`: read SMS on a borrowed number.
 - `proxy_demo --live --name PHONE --proxy-id ID`: apply an active Connect proxy to a borrowed phone. `--country CC` requires confirmation (or `--yes`) because it may incur charges. If it buys a proxy, it restores the original before releasing the purchase. If restoration cannot be confirmed, check the phone's routing before releasing the purchased proxy yourself.
 
 | Module | What it does | Cost |

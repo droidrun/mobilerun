@@ -1,5 +1,5 @@
 import click
-from mobilerun_core import AsyncDevice
+from mobilerun_core import Device
 
 from mobilerun.cli.base import render
 from mobilerun.cli.devices.base.device import device_command
@@ -11,9 +11,9 @@ from mobilerun.cli.devices.utils.labels import display_label
 @click.argument("x", type=int, required=False)
 @click.argument("y", type=int, required=False)
 @device_command
-async def tap(x: int | None, y: int | None, device: AsyncDevice) -> None:
+async def tap(x: int | None, y: int | None, device: Device) -> None:
     """Tap at screen coordinates."""
     x = await require_coordinate(x, "X coordinate")
     y = await require_coordinate(y, "Y coordinate")
     await device.tap(x, y)
-    render.success(f"{display_label(device.device_id)}: Tapped ({x}, {y})")
+    render.success(f"{display_label(device.id)}: Tapped ({x}, {y})")

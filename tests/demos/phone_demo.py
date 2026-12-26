@@ -1,8 +1,8 @@
 """Rent a phone number and wait for an SMS code.
 
-The number may cost money; --bind also creates a temporary cloud phone.
+Renting a number may cost money.
 Use --number-id to read an existing number without releasing it. Run:
-python -m tests.demos.phone_demo [--country US | --number-id ID] [--bind] [--yes]
+python -m tests.demos.phone_demo [--country US | --number-id ID] [--yes]
 """
 
 import argparse
@@ -12,45 +12,46 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from mobilerun_core import ConnectProxyRef  # noqa: E402
 
-from mobilerun.cli.devices.base.selection import open_client  # noqa: E402
-from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
-from mobilerun.config.settings import get_settings  # noqa: E402
-from mobilerun.core.phone_number import CloudPhoneNumber
-from mobilerun.core.proxy import CloudRotatingProxy
+from mobilerun_core import PhoneNumber, PhoneNumbers  # noqa: E402
 
-# noqa: E402
+from mobilerun.clients.cloud.resources.numbers import Numbers  # noqa: E402
+from mobilerun.clients.cloud.transport.client import cloud_client  # noqa: E402
+from mobilerun.core.phone_number import cloud, wait_for_code  # noqa: E402
 from mobilerun.errors import PaymentRequired, PurchaseInProgress  # noqa: E402
 from tests.support.demo_cli import add_mode, run_live  # noqa: E402
 
 
-async def select_phone_proxy() -> ConnectProxyRef:
-    """Use existing residential capacity; never purchase a proxy implicitly."""
-    country = get_settings().MOBILERUN_CLOUD_PROXY_COUNTRY
-    proxy = await CloudRotatingProxy.create(country)
-    return proxy.as_device_proxy()
+async def rent_number(country: str, plan: str | None) -> str:
+    """Rent through the SDK adapter and return the ID at once, before any other read."""
+    options = {} if plan in (None, "auto") else {"billing_preference": plan}
+    response = await Numbers().create(country=country, checkout="print", **options)
+    return response.data.number_id
 
 
-async def receive_code(number: CloudPhoneNumber, timeout: float) -> None:
-    print(f"Send an SMS with a code to {number.phone_number} …")
-    code = await number.wait_for_code(timeout=timeout)
+async def release_number(number_id: str) -> None:
+    """Release a rented number; name it if the release fails."""
+    try:
+        await Numbers().delete(number_id)
+    except BaseException:
+        print(f"Could not release number {number_id}; it may keep costing.")
+        raise
+
+
+async def receive_code(number: PhoneNumber, address: str, timeout: float) -> None:
+    print(f"Send an SMS with a code to {address} …")
+    code = await wait_for_code(number, timeout=timeout)
     print(f"Received code: {code}")
 
 
 async def main(args: argparse.Namespace) -> None:
-    plan = getattr(args, "phone_plan", getattr(args, "plan", None))
     number_plan = getattr(args, "number_plan", None)
     number_id = args.number_id
     if number_id == "":
         raise ValueError("--number-id must not be empty")
-    if args.bind and plan not in (None, "minute"):
-        raise ValueError("A temporary cloud phone requires --phone-plan minute.")
-    phone_plan = "minute" if args.bind else None
     number_choice = "existing" if number_id else number_plan or "auto"
-    phone_choice = f"; phone plan: {phone_plan}" if phone_plan else ""
-    print(f"Number plan: {number_choice}{phone_choice}")
-    if (phone_plan or not number_id) and not args.yes:
+    print(f"Number plan: {number_choice}")
+    if not number_id and not args.yes:
         try:
             answer = input("This may incur charges. Continue? [y/N] ")
         except EOFError:
@@ -58,67 +59,33 @@ async def main(args: argparse.Namespace) -> None:
         if answer.strip().lower() not in {"y", "yes"}:
             print("Cancelled.")
             return
-    # Resolve capacity before renting a number so a missing proxy cannot cause a charge.
-    proxy = await select_phone_proxy() if phone_plan else None
-    created_id = None
-
-    def remember_created(resource_id: str) -> None:
-        nonlocal created_id
-        created_id = resource_id
-
+    rented = not number_id
     try:
-        if number_id is None:
-            number = await CloudPhoneNumber.create(
-                args.country or "US",
-                billing_preference=None if number_plan == "auto" else number_plan,
-                checkout="print",
-                _on_created=remember_created,
-            )
-        else:
-            number = CloudPhoneNumber(number_id)
-            await number.wait_ready()
+        if rented:
+            number_id = await rent_number(args.country or "US", number_plan)
     except (PaymentRequired, PurchaseInProgress) as exc:
         print(str(exc))
         if exc.checkout:
             print(f"Checkout: {exc.checkout.url}")
         return
-    except BaseException:
-        if created_id and not args.keep:
-            await CloudPhoneNumber(created_id).release()
-        raise
+    # Cleanup uses the ID before anything else is awaited.
     try:
-        if not number.phone_number:
+        ready = await cloud.wait_ready(number_id)
+        address = ready.data.phone_number
+        if not address:
             raise RuntimeError("The active number has no phone number")
-        if phone_plan is not None and proxy is not None:
-            async with open_client(
-                hitl_gate=cli_hitl_gate(yes=True), cloud=True
-            ) as run:
-                phone = await run.create_cloud(
-                    plan=phone_plan,
-                    proxy=proxy,
-                )
-                await number.attach(phone)
-                try:
-                    print(
-                        f"Attached number {number.id} to cloud phone {phone.device_id}."
-                    )
-                    await receive_code(number, args.timeout)
-                finally:
-                    await number.detach()
-        else:
-            await receive_code(number, args.timeout)
+        async with cloud_client() as client, PhoneNumbers(client=client) as numbers:
+            number = numbers.from_id(number_id)
+            await receive_code(number, address, args.timeout)
     finally:
-        try:
-            await number.close()
-        finally:
-            if created_id and not args.keep:
-                await CloudPhoneNumber(created_id).release()
-        if not created_id:
-            print(f"Preserved existing number {number.id}; it may keep costing.")
+        if rented and not args.keep:
+            await release_number(number_id)
+        if not rented:
+            print(f"Preserved existing number {number_id}; it may keep costing.")
         elif args.keep:
-            print(f"Kept number {number.id}; it may keep costing.")
+            print(f"Kept number {number_id}; it may keep costing.")
         else:
-            print(f"Released number {number.id}.")
+            print(f"Released number {number_id}.")
 
 
 def parse_args() -> argparse.Namespace:
@@ -134,18 +101,7 @@ def parse_args() -> argparse.Namespace:
         "--keep", action="store_true", help="Keep the number after the demo"
     )
     parser.add_argument(
-        "--bind",
-        action="store_true",
-        help="Create a temporary cloud phone and attach the number",
-    )
-    parser.add_argument(
         "--timeout", type=float, default=180, help="Code wait timeout in seconds"
-    )
-    parser.add_argument(
-        "--phone-plan",
-        "--plan",
-        choices=("auto", "minute", "subscription"),
-        help="Cloud phone plan (requires --bind; temporary phones require minute)",
     )
     parser.add_argument(
         "--number-plan",
@@ -153,16 +109,8 @@ def parse_args() -> argparse.Namespace:
         help="Number plan (default: auto)",
     )
     args = parser.parse_args()
-    try:
-        if args.number_id and args.number_plan:
-            parser.error("--number-plan is only for renting a new number")
-        if args.bind:
-            if args.phone_plan not in (None, "minute"):
-                parser.error("A temporary cloud phone requires --phone-plan minute")
-        elif args.phone_plan:
-            parser.error("--phone-plan requires --bind")
-    except ValueError as exc:
-        parser.error(str(exc))
+    if args.number_id and args.number_plan:
+        parser.error("--number-plan is only for renting a new number")
     return args
 
 

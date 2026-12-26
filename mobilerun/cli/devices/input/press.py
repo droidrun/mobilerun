@@ -1,5 +1,5 @@
 import click
-from mobilerun_core import AsyncDevice
+from mobilerun_core import Device
 
 from mobilerun.cli.base import render
 from mobilerun.cli.base.menu import is_interactive
@@ -17,7 +17,7 @@ _BUTTONS = ("back", "home", "enter")
     type=click.Choice(_BUTTONS, case_sensitive=False),
 )
 @device_command
-async def press(button: str | None, device: AsyncDevice) -> None:
+async def press(button: str | None, device: Device) -> None:
     """Press a system button."""
     if button is None:
         if not is_interactive():
@@ -28,4 +28,4 @@ async def press(button: str | None, device: AsyncDevice) -> None:
         if button is None:
             raise click.exceptions.Exit(0)
     await device.key(button)
-    render.success(f"{display_label(device.device_id)}: Pressed {button}")
+    render.success(f"{display_label(device.id)}: Pressed {button}")

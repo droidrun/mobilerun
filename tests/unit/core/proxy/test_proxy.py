@@ -1,146 +1,230 @@
-"""Proxy extension tests at the public core device boundary."""
+"""Existing account proxies are explicit grants for the preflight device."""
 
-import asyncio
 from unittest.mock import AsyncMock
 
 import pytest
-from mobilerun_core import (
-    ConnectProxyRef,
-    HttpProxy,
-    ProxyAlreadyConfigured,
-    ProxyStatus,
-    UnsupportedOperation,
-)
+from mobilerun_core import ConnectProxyRef, HttpProxy
+from mobilerun_sdk import AsyncConnectProxy, AsyncPhoneNumber
 
-from mobilerun.core.extensions import compile_tools, tool_dispatch_guard
-from mobilerun.core.proxy import CloudFixedProxy, CloudSocks5Proxy
-from mobilerun.core.proxy.base import Proxy
+from mobilerun.core.operator import Operator
+from mobilerun.core.proxy import apply_proxy
 from mobilerun.errors.operators import ExtensionBindError
-from mobilerun.errors.tools import ToolInvocationError
-from tests.support.devices import FakeDriver, fake_device
+from mobilerun.errors.tools import ToolArgumentsError, ToolInvocationError
+from tests.support.devices import fake_device
 
 
-@pytest.mark.parametrize("binding", ["same", "different", "unbound", "wrong_type"])
-def test_proxy_pairing_checks_handle_and_value_type(monkeypatch, binding) -> None:
+@pytest.mark.anyio
+async def test_sdk_proxy_and_number_grants(monkeypatch):
+    proxy = AsyncConnectProxy(
+        None,
+        "existing",
+        dict(name="http://private", status="active", password="secret"),
+    )
+    number = AsyncPhoneNumber(None, "line")
     phone = fake_device()
-    monkeypatch.setattr(phone, "supports", {"set_proxy", "proxy_status"}.__contains__)
-    monkeypatch.setattr(phone, "proxy_types", (HttpProxy,))
-    if binding == "wrong_type":
-        proxy = Proxy(ConnectProxyRef("borrowed"), device=phone)
-        with pytest.raises(ExtensionBindError, match="ConnectProxyRef"):
-            proxy.check_bind(phone)
-    else:
-        target = {"same": phone, "different": fake_device()}.get(binding)
-        proxy = Proxy(HttpProxy("example.test", 8080), device=target)
-        if binding == "same":
-            proxy.check_bind(phone)
-        else:
-            with pytest.raises(
-                ExtensionBindError, match="bound to the supplied device"
-            ):
-                proxy.check_bind(phone)
-
-
-def test_proxy_tools_and_explicit_replacement_reach_core_device(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    set_proxy = AsyncMock(side_effect=[None, ProxyAlreadyConfigured(), None])
-    clear_proxy = AsyncMock()
-    proxy_status = AsyncMock(
-        side_effect=[
-            ProxyStatus(True, "socks5", "one"),
-            ProxyStatus(True, "socks5", "two"),
-            ProxyStatus(False, None, None),
-        ]
-    )
-
-    async def scenario() -> None:
-        async with fake_device() as phone:
-            monkeypatch.setattr(phone, "set_proxy", set_proxy)
-            monkeypatch.setattr(phone, "clear_proxy", clear_proxy)
-            monkeypatch.setattr(phone, "proxy_status", proxy_status)
-            first = CloudFixedProxy(ConnectProxyRef("one"), name="first", device=phone)
-            second = CloudFixedProxy(ConnectProxyRef("two"), device=phone)
-            tools = {tool.name: tool for tool in compile_tools([first])}
-            assert set(tools) == {"first.apply", "first.clear", "first.status"}
-            await tools["first.apply"].invoke({})
-            assert await tools["first.status"].invoke({}) == {
-                "connected": True,
-                "protocol": "socks5",
-                "reference": "one",
-            }
-            with pytest.raises(ProxyAlreadyConfigured):
-                await second.apply()
-            await second.apply(replace=True)
-            assert await second.status() == ProxyStatus(True, "socks5", "two")
-            await tools["first.clear"].invoke({})
-            assert await second.status() == ProxyStatus(False, None, None)
-
-    asyncio.run(scenario())
-    assert [(call.args, call.kwargs) for call in set_proxy.await_args_list] == [
-        ((ConnectProxyRef("one"),), {"replace": False}),
-        ((ConnectProxyRef("two"),), {"replace": False}),
-        ((ConnectProxyRef("two"),), {"replace": True}),
-    ]
-    clear_proxy.assert_awaited_once_with()
-
-
-def test_unsupported_caller_driver_uses_core_error() -> None:
-    driver = FakeDriver(supported={"set_proxy", "proxy_status", "clear_proxy"})
-
-    async def scenario() -> None:
-        async with fake_device(driver=driver) as phone:
-            proxy = CloudFixedProxy(ConnectProxyRef("borrowed"), device=phone)
-            assert proxy.as_device_proxy() == ConnectProxyRef("borrowed")
-            tools = {tool.name: tool for tool in compile_tools([proxy])}
-            checked = []
-            with tool_dispatch_guard(checked.append):
-                for verb, call in (
-                    ("set_proxy", proxy.apply),
-                    ("proxy_status", proxy.status),
-                    ("clear_proxy", proxy.clear),
-                ):
-                    with pytest.raises(UnsupportedOperation) as raised:
-                        await call()
-                    assert raised.value.verb == verb
-                    with pytest.raises(ToolInvocationError) as tool_error:
-                        await tools[f"proxy.{call.__name__}"].invoke({})
-                    assert tool_error.value.__context__ is None
-            assert [info.name for info in checked] == [
-                "proxy.apply",
-                "proxy.status",
-                "proxy.clear",
-            ]
-
-    asyncio.run(scenario())
-    assert driver.calls == []
-
-
-def test_status_tool_respects_product_override() -> None:
-    class Product(CloudFixedProxy):
-        async def status(self) -> ProxyStatus:
-            return ProxyStatus(True, "socks5", "borrowed")
-
-    status = next(
-        tool
-        for tool in compile_tools([Product("borrowed")])
-        if tool.name == "proxy.status"
-    )
-    assert asyncio.run(status.invoke({})) == {
-        "connected": True,
-        "protocol": "socks5",
-        "reference": "borrowed",
+    operator = Operator(tools=[proxy, apply_proxy(proxy), number, phone.tap])
+    tools = {t.name: t for t in operator.tools()}
+    assert set(tools) == {
+        "proxy_apply",
+        "proxy_status",
+        "phone_number_messages",
+        "phone_number_wait_for_code",
     }
+    assert "extensions.phone_number_send" in operator.blocked_sends()
+    assert "private" not in repr(await operator.context())
+    assert "secret" not in repr(await operator.context())
+    assert await tools["proxy_status"].invoke({"id": "existing"}) == "active"
+    apply = tools["proxy_apply"]
+    assert list(apply.input_schema["properties"]) == ["id"]
+    with pytest.raises(ToolInvocationError):
+        await apply.invoke({"id": "existing"})
+    monkeypatch.setattr(phone, "supports", lambda name: name in {"tap", "set_proxy"})
+    monkeypatch.setattr(phone, "proxy_types", (HttpProxy,))
+    with pytest.raises(ExtensionBindError, match="ConnectProxyRef"):
+        operator.preflight(phone)
+    monkeypatch.setattr(phone, "proxy_types", (ConnectProxyRef,))
+    monkeypatch.setattr(phone, "supports", lambda name: False)
+    with pytest.raises(ExtensionBindError, match="set_proxy"):
+        operator.preflight(phone)
+    monkeypatch.setattr(phone, "supports", lambda name: name in {"tap", "set_proxy"})
+    setter = AsyncMock()
+    monkeypatch.setattr(phone, "set_proxy", setter)
+    operator.preflight(phone)
+    with pytest.raises(ExtensionBindError):
+        operator.preflight(fake_device())
+    for args in (
+        {"id": "other"},
+        {"id": "existing", "replace": True},
+        {"id": "existing", "device": "other"},
+    ):
+        with pytest.raises(ToolArgumentsError):
+            await apply.invoke(args)
+    proxy.id = "foreign"
+    setter.assert_not_awaited()
+    await apply.invoke({"id": "existing"})
+    setter.assert_awaited_once_with(ConnectProxyRef("existing"))
 
 
-def test_socks5_dispatch_applies_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_sdk_mutations_are_not_grants():
+    number = AsyncPhoneNumber(None, "line")
+    proxy = AsyncConnectProxy(None, "existing")
+    for method in (number.update, number.messages.delete, proxy.update, proxy.refresh):
+        with pytest.raises(TypeError):
+            Operator(tools=[method])
+
+
+@pytest.mark.anyio
+async def test_proxy_replay_rejects_foreign_device_and_does_not_refresh(monkeypatch):
+    import httpx
+    from mobilerun_sdk import AsyncConnectProxyManager, AsyncMobilerun
+
+    from mobilerun.macro import MacroPlayer, MacroPreflightError, MacroStep
+
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        assert request.method == "GET"
+        return httpx.Response(
+            200,
+            json={
+                "id": "p1",
+                "status": "active",
+                "name": "http://private",
+                "password": "canary",
+            },
+        )
+
+    async with AsyncMobilerun(
+        api_key="offline",
+        base_url="https://example.invalid",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+    ) as client:
+        proxy = await AsyncConnectProxyManager(client).get("p1")
+        operator = Operator(tools=[proxy, apply_proxy(proxy)])
+        phone = fake_device()
+        monkeypatch.setattr(phone, "supports", lambda name: name == "set_proxy")
+        monkeypatch.setattr(phone, "proxy_types", (ConnectProxyRef,))
+        setter = AsyncMock()
+        monkeypatch.setattr(phone, "set_proxy", setter)
+        operator.preflight(phone)
+        step = MacroStep(
+            schema_version=3,
+            i=1,
+            action="extension_call",
+            args={"name": "extensions.proxy_apply", "arguments": {"id": "p1"}},
+        )
+        with pytest.raises(MacroPreflightError):
+            await MacroPlayer(fake_device(), extensions=operator.extensions).play_step(
+                step
+            )
+        setter.assert_not_awaited()
+        await MacroPlayer(phone, extensions=operator.extensions).play_step(step)
+        setter.assert_awaited_once_with(ConnectProxyRef("p1"))
+        tools = {t.name: t for t in operator.tools()}
+        assert await tools["proxy_status"].invoke({"id": "p1"}) == "active"
+        evidence = repr((await operator.context(), operator.tools()))
+        assert "canary" not in evidence and "private" not in evidence
+        assert len(requests) == 1
+
+
+def test_default_proxy_is_read_only_without_device_requirements():
+    proxy = AsyncConnectProxy(None, "existing")
     phone = fake_device()
-    proxy = CloudSocks5Proxy.from_url(
-        "socks5://user-canary:password-canary@example.test:1080", device=phone
-    )
+    operator = Operator(tools=[proxy])
+    operator.preflight(phone)
+    (tool,) = operator.tools()
+    assert tool.canonical_name == "extensions.proxy_status"
 
-    async def set_proxy(value: object, *, replace: bool = False) -> None:
-        assert value is proxy.as_device_proxy()
 
-    monkeypatch.setattr(phone, "set_proxy", set_proxy)
-    asyncio.run(proxy.apply())
+@pytest.mark.anyio
+async def test_apply_only_and_mixed_grants_do_not_share_ids(monkeypatch):
+    from copy import copy
+    from functools import partial
+
+    read = AsyncConnectProxy(None, "read")
+    write = AsyncConnectProxy(None, "write", {"status": "active"})
+    grant = apply_proxy(write)
+    assert type(grant) is partial
+    only = Operator(tools=[grant])
+    (tool,) = only.tools()
+    assert tool.canonical_name == "extensions.proxy_apply"
+    assert "active" not in repr(await only.context())
+
+    original = Operator(tools=[grant, read])
+    first, second = fake_device(), fake_device()
+    for phone in (first, second):
+        monkeypatch.setattr(phone, "proxy_types", (ConnectProxyRef,))
+        monkeypatch.setattr(phone, "supports", lambda name: True)
+        monkeypatch.setattr(phone, "set_proxy", AsyncMock())
+    original.preflight(first)
+    assert list(original.bound_actions(first, native_names=None, wait_duration=1))
+    cloned = copy(original)
+    tools = {t.name: t for t in cloned.tools()}
+    with pytest.raises(ToolInvocationError):
+        await tools["proxy_apply"].invoke({"id": "write"})
+    cloned.preflight(second)
+    with pytest.raises(ToolArgumentsError):
+        await tools["proxy_apply"].invoke({"id": "read"})
+    with pytest.raises(ToolArgumentsError):
+        await tools["proxy_status"].invoke({"id": "write"})
+    second.set_proxy.assert_not_awaited()
+    await tools["proxy_apply"].invoke({"id": "write"})
+    second.set_proxy.assert_awaited_once_with(ConnectProxyRef("write"))
+    first.set_proxy.assert_not_awaited()
+    write.id = "read"
+    with pytest.raises(ExtensionBindError, match="resource IDs changed"):
+        copy(original)
+
+
+def test_only_exact_proxy_apply_selection_is_accepted():
+    from functools import partial
+
+    proxy = AsyncConnectProxy(None, "existing")
+    with pytest.raises(TypeError):
+        apply_proxy(AsyncPhoneNumber(None, "line"))
+    operation = apply_proxy(proxy).func
+    for invalid in (
+        partial(proxy.refresh),
+        partial(lambda value: value, proxy),
+        partial(operation),
+        partial(operation, proxy, proxy),
+        partial(operation, proxy, device=fake_device()),
+        partial(operation, "existing"),
+        partial(operation, AsyncPhoneNumber(None, "line")),
+        partial(operation, ConnectProxyRef("existing")),
+    ):
+        with pytest.raises(TypeError):
+            Operator(tools=[invalid])
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "wrapped", [False, pytest.param(True, marks=pytest.mark.functions)]
+)
+@pytest.mark.parametrize("change", ["status", "copy_proxy", "copy_number"])
+async def test_mixed_read_grants_keep_original_ids_on_invoke_and_copy(wrapped, change):
+    from copy import copy
+
+    number = AsyncPhoneNumber(None, "line")
+    read = AsyncConnectProxy(None, "read")
+    write = AsyncConnectProxy(None, "write")
+    reads = [number, read]
+    if wrapped:
+        from mobilerun_functions._internal.bindings import bind
+        from mobilerun_functions._internal.common import LoopOwner
+
+        reads = [bind(item, LoopOwner()) for item in reads]
+    operator = Operator(tools=[*reads, apply_proxy(write)])
+    tools = {t.name: t for t in copy(operator).tools()}
+    assert await tools["proxy_status"].invoke({"id": "read"}) is None
+    if change == "copy_number":
+        number.id = "other"
+    else:
+        read.id = "write"
+    if change == "status":
+        with pytest.raises(ToolInvocationError):
+            await tools["proxy_status"].invoke({"id": "read"})
+    else:
+        with pytest.raises(ExtensionBindError):
+            copy(operator)

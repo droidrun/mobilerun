@@ -10,10 +10,11 @@ from typing import Any, cast
 
 from pydantic import BaseModel, TypeAdapter
 
+from mobilerun.core.extensions.helpers.invocation import run_sanitized
 from mobilerun.core.extensions.helpers.tool_input import tool_input_context
 from mobilerun.errors.tools import ToolArgumentsError, ToolInvocationError
 from mobilerun.models.context import JSONValue
-from mobilerun.models.tool_call import ToolCallInfo
+from mobilerun.models.tool_call import ToolCall, ToolCallInfo
 from mobilerun.utils.tools.dispatch import authorize_tool
 
 
@@ -31,6 +32,9 @@ class Tool:
     _call: Callable[..., Awaitable[Any]] = field(repr=False)
     _atomic: bool = field(repr=False)
     _bound_json: str | None = field(default=None, repr=False)
+    _record_as: tuple[str, Mapping[str, object]] | None = field(
+        default=None, repr=False
+    )
 
     @property
     def is_atomic(self) -> bool:
@@ -52,13 +56,19 @@ class Tool:
         if not self._atomic:
             # Keep the original wire keys and omit defaults in recordings,
             # without changing the validated values delivered to Python.
-            token = tool_input_context.set((self._call, arguments))
+            wire = self._record_as or (self.canonical_name, arguments)
+            token = tool_input_context.set((self._call, self.name, *wire))
             try:
                 result = await self._call(**dict(parsed))
             finally:
                 tool_input_context.reset(token)
         else:
-            result = await self._invoke_atomic()
+            authorize_tool(ToolCallInfo(self.name, self.canonical_name))
+            result = await run_sanitized(
+                self.name,
+                lambda: ToolCall(self.name, self.canonical_name, {}, "extension"),
+                self._call,
+            )
         return self._serialize(result)
 
     def validate_arguments(self, arguments: Mapping[str, object]) -> BaseModel:
@@ -74,16 +84,6 @@ class Tool:
         except Exception:
             pass
         raise ToolArgumentsError(f"Invalid arguments for '{self.name}'") from None
-
-    async def _invoke_atomic(self) -> object:
-        authorize_tool(ToolCallInfo(self.name, self.canonical_name))
-        try:
-            return await self._call()
-        except Exception as error:
-            failure = ToolInvocationError.from_exception(
-                f"Tool '{self.name}' failed", error
-            )
-        raise failure from None
 
     def _serialize(self, result: object) -> JSONValue:
         try:

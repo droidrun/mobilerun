@@ -164,23 +164,32 @@ def isolate_device_discovery(
     """Require explicit fakes for unit tests that probe real device seams."""
     if request.node.get_closest_marker("smoke"):
         return
-    from unittest.mock import AsyncMock
 
-    from mobilerun_core import AsyncMobilerun, LocalDevices
+    from mobilerun_core import LocalDevices, LocalSetup
+    from mobilerun_core.domains import CloudDevices
 
-    monkeypatch.setattr(AsyncMobilerun, "list_devices", AsyncMock(return_value=[]))
-    monkeypatch.setattr(
-        LocalDevices, "list_android_devices", AsyncMock(return_value=[])
-    )
-    monkeypatch.setattr(
-        LocalDevices,
-        "discover_ios",
-        AsyncMock(side_effect=RuntimeError("No iOS device found")),
-    )
+    async def empty(self):
+        for item in ():
+            yield item
 
     async def block_discovery(*args: object, **kwargs: object) -> Never:
         pytest.fail("unit test reached real device discovery: fake it")
 
-    monkeypatch.setattr(AsyncMobilerun, "list_cloud_devices", block_discovery)
-    monkeypatch.setattr(LocalDevices, "diagnose_android", block_discovery)
-    monkeypatch.setattr(LocalDevices, "ping_portal", block_discovery)
+    async def block_list(*args, **kwargs):
+        await block_discovery()
+        yield
+
+    monkeypatch.setattr(LocalDevices, "list", empty)
+    monkeypatch.setattr(CloudDevices, "list", block_list)
+    for name in (
+        "diagnose_android",
+        "ping_portal",
+        "discover_ios",
+        "connect_android",
+        "disconnect_android",
+        "setup_portal",
+        "ensure_portal_ready",
+        "enable_portal_accessibility",
+        "latest_portal_release",
+    ):
+        monkeypatch.setattr(LocalSetup, name, block_discovery)

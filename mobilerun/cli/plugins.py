@@ -5,7 +5,11 @@ import json
 import click
 
 from mobilerun.addons import plugins as registry
-from mobilerun.addons.settings import CLI_ENTRY_POINT_GROUP, OPERATOR_ENTRY_POINT_GROUP
+from mobilerun.addons.settings import (
+    CLI_ENTRY_POINT_GROUP,
+    OPERATOR_CLI_ENTRY_POINT_GROUP,
+    OPERATOR_ENTRY_POINT_GROUP,
+)
 from mobilerun.cli.base.menu import MenuGroup
 from mobilerun.core.operator.helpers.plugins import load_operator_entry
 
@@ -34,6 +38,7 @@ def list_plugins(check: bool, as_json: bool) -> None:
     for group in (
         CLI_ENTRY_POINT_GROUP,
         OPERATOR_ENTRY_POINT_GROUP,
+        OPERATOR_CLI_ENTRY_POINT_GROUP,
         MACRO_HANDOFF_ENTRY_POINT_GROUP,
     ):
         entries = sorted(
@@ -52,8 +57,16 @@ def list_plugins(check: bool, as_json: bool) -> None:
                     if group == OPERATOR_ENTRY_POINT_GROUP:
                         load_operator_entry(entry)
                         valid = True
+                    elif group == OPERATOR_CLI_ENTRY_POINT_GROUP:
+                        from mobilerun.cli.agent import operator_options
+
+                        operator_options(entry.name, registry.load_entry(entry))
+                        valid = True
                     elif group == CLI_ENTRY_POINT_GROUP:
-                        valid = isinstance(registry.load_entry(entry), click.Command)
+                        expected = (
+                            click.Group if entry.name == "agent" else click.Command
+                        )
+                        valid = isinstance(registry.load_entry(entry), expected)
                     else:
                         valid = callable(registry.load_entry(entry))
                     status = "ok" if valid else "broken"

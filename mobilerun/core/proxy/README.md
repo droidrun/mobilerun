@@ -1,85 +1,72 @@
-# Proxy products
+# Connect proxies
 
-The framework chooses and buys proxy products. `mobilerun_core` validates,
-applies, and verifies proxy bindings on one phone. Nothing is adopted or
-applied automatically when a phone connects.
-
-Cloud proxy constructors and class methods accept a caller-owned
-[cloud client](../extensions/README.md#cloud-connections).
-Use `client=` to select an account. Creation waits for a purchased proxy to
-activate. Explicit release uses the instance's client.
-
-Use `mobilerun.core.proxy.Proxy` to type code that reads proxy status. Fixed,
-rotating, and SOCKS5 products inherit the same status implementation.
+Use `Proxies` to open an existing `Proxy` for `tools=`.
+Saved proxy configurations and a device's current routing are separate.
 
 ```python
-from mobilerun_core import ConnectProxyRef
+from mobilerun_core import Proxies
+from mobilerun.core.operator import Operator
+from mobilerun.core.proxy import apply_proxy
 
-from mobilerun.core.proxy import CloudFixedProxy
-
-# This can incur per-minute charges. `run` must also have an approval gate.
-phone = await run.create_cloud(proxy=ConnectProxyRef("my-connect-id"), plan="minute")
-
-# Wrap only when you want the extension tools.
-selected = CloudFixedProxy(ConnectProxyRef("another-connect-id"), device=phone)
-await selected.apply(replace=True)
-status = await selected.status()
+async with Proxies() as proxies:
+    proxy = await proxies.get("PROXY_ID")
+    operator = Operator(tools=[proxy, apply_proxy(proxy)])
+    operator.preflight(phone)
+    tools = {t.name: t for t in operator.tools()}
+    state = await tools["proxy_status"].invoke({"id": proxy.id})
+    await tools["proxy_apply"].invoke({"id": proxy.id})
 ```
 
-Give an extension its phone with `device=` before passing it to an operator.
-`compile_tools([selected])` exposes `proxy.apply`, `proxy.clear` and
-`proxy.status`. The direct Python methods preserve core's typed errors;
-compiled tool calls use the framework's generic tool-error boundary.
-Cloud phones support Connect IDs and SOCKS5 for live binding; Android ADB
-supports HTTP and is the only backend that supports clearing. The current core
-factory accepts only Connect IDs for cloud creation.
+Use `tools=[proxy]` for cached account status alone. This requires no
+device proxy support. Use `tools=[apply_proxy(proxy)]` to grant only
+`proxy_apply`. The example selects both. In a mixed selection such as
+`[first, apply_proxy(second)]`, only the second ID can change routing.
+
+`proxy_status` reads cached account status only. A handle created by
+`from_id` may have no cached status. `proxy_apply` uses the selected
+`ConnectProxyRef` on the preflight device. The device must support
+`set_proxy` and accept Connect references. Reusing the operator with another
+handle fails for apply grants. Preflight a shallow copy on the new
+device. Copying fails if the granted resource IDs have changed since operator
+construction. Cloud tasks reject apply grants before submission. Whole proxy
+references reach the server, which currently rejects them with HTTP 422.
+
+For explicit host actions use `await phone.proxy_status()`,
+`await phone.set_proxy(value, replace=True)` or `await phone.clear_proxy()`
+where supported. Core also provides `HttpProxy` and `Socks5Proxy`.
+These SDK grants do not permit replacement, clearing, purchase or release.
+
+## 1.x proxy extensions
 
 ```python
-from mobilerun_core import ConnectProxyRef, HttpProxy
-
 from mobilerun.core.proxy import CloudFixedProxy, CloudRotatingProxy
 
-async for entry in CloudFixedProxy.list(included_only=True):
-    print(entry.ref.id, entry.status)  # no endpoint or credentials
-
-rotating = await CloudRotatingProxy.create("de", device=phone)  # reuse, never buy
-existing = CloudRotatingProxy("proxy-id")  # borrowed, never released on close
-status = await phone.proxy_status()
-if status.connected and status.protocol == "socks5" and status.reference:
-    configured = ConnectProxyRef(status.reference)
-
-await local_android.set_proxy(HttpProxy("proxy.example", 8080))
+selected = CloudFixedProxy("proxy-id", device=phone)
+await selected.apply(replace=True)
+status = await selected.status()
+rotating = await CloudRotatingProxy.select("de")
 ```
 
-An unidentified active proxy has no reusable Connect reference.
-Country selection only reuses an active
-residential proxy; it does not request Smart IP or provision implicitly.
-Both Connect classes offer `list()`, `get(id)`, and `release()` on the handle.
-They have no `included_available()` because the backend has no capacity endpoint;
-use `list(included_only=True)` to see included proxies already on the account.
-The Connect API has no fixed-versus-rotating flag: `CloudFixedProxy.list/get`
-cover the full catalogue, while `CloudRotatingProxy.list/get` only expose
-`residential` products. Those rows can appear in both views; `create()` on the
-rotating class only selects active capacity and never purchases it.
-`CloudSocks5Proxy.from_url(...)` accepts a SOCKS5 URL with optional percent-encoded
-userinfo; the resolved core value holds credentials as `Secret`.
+Selecting existing capacity never buys a proxy. Bind a proxy extension to
+the same phone before giving it to a local operator. The extension exposes
+`proxy.apply`, `proxy.clear` and `proxy.status` for that phone. A borrowed
+ID stays on the account after close. Closing never clears the phone route.
 
-`CloudFixedProxy.create(...)` **can incur charges**. If purchase raises
-`PaymentRequired`, `await error.wait_until_paid(...)` returns a `CloudFixedProxy` without
-another purchase. Extensions wrap existing IDs only, and closing an extension
-never releases the proxy or clears a phone. Use
-`proxy.release()` for explicit release. Pass `proxy.as_device_proxy()`
-to `device.set_proxy()` or `run.create_cloud()` to use the Connect reference.
-
-For raw SDK responses and individual catalogue pages, use the
-[bound Proxies adapter](../../clients/cloud/README.md). Prefer class catalogue
-methods when you only need product details without credentials.
+Awaiting a fixed or rotating extension with `country=` **may incur charges**.
+Call `await proxy.close()` to release newly created capacity, or set
+`keep=True` to retain it. On `PaymentRequired`, resume the same purchase with
+`await error.wait_until_paid()`. For a persistent purchase,
+`await purchase_connect_proxy("de")` **may incur charges** and returns a
+credential-free product. Release it explicitly with `release_connect_proxy`.
 
 | File | Purpose |
 | --- | --- |
-| `base.py` | Core value conversion and three device tools |
-| `_connect.py` | Shared Connect catalogue reads, handle and explicit release |
-| `cloud_fixed.py`, `cloud_rotating.py` | Wrap existing Connect capacity |
-| `cloud_socks5.py` | Bring your own SOCKS5 endpoint |
+| `account.py` | Catalogue, selection, purchase and release |
+| `legacy/base.py` | Generic proxy extension and device tools |
+| `legacy/cloud_fixed.py`, `legacy/cloud_rotating.py` | Connect capacity and ownership |
+| `legacy/cloud_socks5.py` | `CloudSocks5Proxy.from_url(url)` with opaque credentials |
+| `grants.py` | Select proxy application for a single account ID. |
+| `local.py` | `socks5_from_url(url)` parses a SOCKS5 URL into a Core value with opaque credentials. |
 
-See [proxy CLI](../../cli/README.md#proxy) and [extensions](../extensions/README.md).
+Creating capacity with `mobilerun proxy create` may cost money. Never release
+a borrowed proxy. See [resource selection](../extensions/README.md#resources).

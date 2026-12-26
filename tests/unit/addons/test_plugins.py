@@ -10,7 +10,6 @@ from copy import deepcopy
 from dataclasses import dataclass
 from importlib import import_module
 from importlib.metadata import EntryPoint
-from importlib.util import find_spec
 from types import ModuleType, SimpleNamespace
 
 import click
@@ -202,14 +201,16 @@ def test_help_discovers_plugins_without_loading(monkeypatch, make_entry):
 def test_missing_and_broken_plugins(monkeypatch, make_entry):
 
     monkeypatch.setattr(plugins.metadata, "entry_points", lambda *, group: [])
-    assert "  agent " not in CliRunner().invoke(cli, ["--help"]).output
+    assert "  agent " in CliRunner().invoke(cli, ["--help"]).output
     with pytest.raises(
         click.ClickException, match="Install the mobilerun-agents add-on"
     ):
         _run_agent_macro(None, None, config_path=None)
     broken = make_entry("agent", ValueError("secret-value"))
     monkeypatch.setattr(plugins.metadata, "entry_points", lambda *, group: [broken])
-    result = CliRunner().invoke(cli, ["agent"])
+    assert CliRunner().invoke(cli, ["agent", "--help"]).exit_code == 0
+    assert broken.loads == 1
+    result = CliRunner().invoke(cli, ["agent", "configure"])
     assert result.exit_code != 0
     assert "secret-value" not in result.output
     assert "plugin" in result.output.lower()
@@ -246,19 +247,12 @@ def test_plugin_import_exit_is_reported_but_interrupt_propagates(
         ("mobilerun.cli", "other"),
     ],
 )
-def test_missing_plugin_message_names_plugin_and_only_agent_has_hint(
-    monkeypatch, group, name
-):
+def test_missing_plugin_message_names_plugin(monkeypatch, group, name):
 
     monkeypatch.setattr(plugins, "discover", lambda group: {})
     with pytest.raises(plugins.MissingPlugin) as caught:
         plugins.load(group, name)
-    message = str(caught.value)
-    assert f"Command '{name}' is not installed." in message
-    assert (
-        "Install the mobilerun-agents add-on (see README: Agent tasks)." in message
-    ) == (name == "agent")
-    assert "pip install" not in message
+    assert str(caught.value) == f"Command '{name}' is not installed."
 
 
 def test_broken_first_party_plugin_names_distribution_without_exception(
@@ -303,6 +297,57 @@ def test_removed_alias_name_is_available_to_plugin(monkeypatch, make_entry):
     assert result.exit_code == 0 and "plugin run" in result.output
     result = CliRunner().invoke(cli, ["plugins", "list", "--json"])
     assert json.loads(result.output)[0]["status"] == "not checked"
+
+
+@pytest.mark.parametrize(
+    "flags, expected",
+    [
+        (["--mask"], {"mask": True}),
+        (["--mask-recording"], {"mask_recording": True}),
+        (["--mask", "--mask-recording"], {"mask": True, "mask_recording": True}),
+    ],
+)
+def test_replay_forwards_requested_masks(
+    monkeypatch, tmp_path, make_entry, flags, expected
+):
+    from tests.support.macro import write_macro
+
+    received = {}
+    entry = make_entry("agent_macro", received.update)
+    original = plugins.installed_entries
+    monkeypatch.setattr(
+        plugins,
+        "installed_entries",
+        lambda group: (
+            [entry] if group == "mobilerun.macro_handoff" else original(group)
+        ),
+    )
+    result = CliRunner().invoke(
+        cli,
+        [
+            "macro",
+            "replay",
+            str(write_macro(tmp_path)),
+            "--on-mismatch",
+            "agent",
+            *flags,
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert {
+        key: value for key, value in received.items() if key.startswith("mask")
+    } == expected
+
+
+@pytest.mark.parametrize("flag", ["--mask", "--mask-recording"])
+def test_replay_mask_requires_agent(tmp_path, flag):
+    from tests.support.macro import write_macro
+
+    result = CliRunner().invoke(
+        cli, ["macro", "replay", str(write_macro(tmp_path)), "--dry-run", flag]
+    )
+    assert result.exit_code == 2
+    assert "require --on-mismatch agent" in result.stderr
 
 
 def test_replay_handoff_passes_plain_options(monkeypatch, make_entry):
@@ -350,14 +395,31 @@ def test_plugin_list_is_lazy_and_reports_shadowed_and_check_status(
     invalid = make_entry("not_operator", lambda **kwargs: None)
     broken = make_entry("broken_operator", ImportError("sensitive"))
     handoff = make_entry("agent_macro", lambda **kwargs: None)
-    all_entries = (good, bad, shadow, operator, invalid, broken, handoff)
+    adapter = make_entry("custom", SimpleNamespace(options=[], open=lambda: None))
+    bad_adapter = make_entry(
+        "bad_adapter", SimpleNamespace(options=None, open=lambda: None)
+    )
+    agent = make_entry("agent", click.Command("agent"))
+    all_entries = (
+        good,
+        bad,
+        shadow,
+        operator,
+        invalid,
+        broken,
+        handoff,
+        adapter,
+        bad_adapter,
+        agent,
+    )
     for entry in all_entries:
         entry.dist = SimpleNamespace(metadata={"Name": "demo-plugin"}, version="1.2")
 
     def entries(*, group):
         return {
-            "mobilerun.cli": [good, bad, shadow],
+            "mobilerun.cli": [good, bad, shadow, agent],
             "mobilerun.operators": [operator, invalid, broken],
+            "mobilerun.operator_cli": [adapter, bad_adapter],
             "mobilerun.macro_handoff": [handoff],
         }[group]
 
@@ -376,6 +438,9 @@ def test_plugin_list_is_lazy_and_reports_shadowed_and_check_status(
         "not_operator": "not checked",
         "broken_operator": "not checked",
         "agent_macro": "not checked",
+        "custom": "not checked",
+        "bad_adapter": "not checked",
+        "agent": "not checked",
     }
     assert sum(entry.loads for entry in all_entries) == 0
     result = CliRunner().invoke(cli, ["plugins", "list", "--json", "--check"])
@@ -388,6 +453,9 @@ def test_plugin_list_is_lazy_and_reports_shadowed_and_check_status(
         "not_operator": "broken",
         "broken_operator": "broken",
         "agent_macro": "ok",
+        "custom": "ok",
+        "bad_adapter": "broken",
+        "agent": "broken",
     }
     assert "sensitive" not in result.output
     assert shadow.loads == 0
@@ -398,6 +466,7 @@ def test_plugin_list_is_lazy_and_reports_shadowed_and_check_status(
     "expected_group,target",
     [
         ("mobilerun.cli", click.Command("example")),
+        ("mobilerun.operator_cli", SimpleNamespace(options=[], open=lambda: None)),
         ("mobilerun.macro_handoff", lambda **kwargs: None),
         ("mobilerun.operators", type("Inventory", (Operator,), {})),
     ],
@@ -471,7 +540,7 @@ def test_bundled_entry_modules_declare_supported_plugin_api_version():
 def test_fake_addon_operator_and_macro_handoff(monkeypatch, tmp_path, make_entry):
     from importlib import metadata
 
-    from mobilerun_core import AsyncMobilerun
+    from mobilerun_core import LocalDevices
 
     from mobilerun.config.loader import ConfigLoader
     from mobilerun.config.user_config import MobileConfig
@@ -495,7 +564,7 @@ def test_fake_addon_operator_and_macro_handoff(monkeypatch, tmp_path, make_entry
     config = MobileConfig()
     config.device.auto_setup = False
     monkeypatch.setattr(ConfigLoader, "load", lambda _: config)
-    monkeypatch.setattr(AsyncMobilerun, "connect", open_target)
+    monkeypatch.setattr(LocalDevices, "get", open_target)
 
     received = {}
 
@@ -519,7 +588,7 @@ def test_fake_addon_operator_and_macro_handoff(monkeypatch, tmp_path, make_entry
 
     monkeypatch.setattr(plugins.metadata, "entry_points", entries)
     extension = Extension()
-    assert load_operator("inventory")(extensions=[extension]).extensions == (extension,)
+    assert load_operator("inventory")(tools=[extension]).extensions == (extension,)
     assert groups_read == ["mobilerun.operators"]
     groups_read.clear()
     path = write_macro(tmp_path)
@@ -596,36 +665,27 @@ def test_fake_agent_entry_point_is_discovered(monkeypatch):
     result = runner.invoke(cli, [])
     assert result.exit_code == 0, result.output
     assert "agent" in [item.value for item in choices]
-    for args, expected in (
-        (["agent", "run", "task"], "run:task"),
-        (["agent", "llm", "configure"], "configured"),
-    ):
-        result = runner.invoke(cli, args)
-        assert result.exit_code == 0, result.output
-        assert expected in result.output
+    result = runner.invoke(cli, ["agent", "run", "--help"])
+    assert "--operator" in result.output
+    result = runner.invoke(cli, ["agent", "llm", "configure"])
+    assert result.exit_code == 0, result.output
+    assert "configured" in result.output
 
 
-@pytest.mark.parametrize("mode", ["present", "blocked", "absent"])
-def test_interactive_menu_uses_available_agent_epilog(mode):
-    if mode == "present" and find_spec("mobilerun_agents") is None:
-        pytest.skip("present-state test requires the agents add-on")
+def test_interactive_menu_uses_available_agent_epilog():
     script = """
-import importlib.abc, sys
+import importlib.abc
+import sys
+class BlockAgents(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.startswith(("mobilerun.agents", "mobilerun_agents")):
+            raise ModuleNotFoundError("blocked", name=fullname)
+sys.meta_path.insert(0, BlockAgents())
 from click.testing import CliRunner
 from mobilerun.addons import plugins
+plugins.discover = lambda group: {}
 from mobilerun.cli.base import menu
 from mobilerun.cli.app import cli
-mode = sys.argv[1]
-if mode != "present":
-    plugins.discover = lambda group: {}
-if mode == "absent":
-    sys.modules["mobilerun_agents"] = None
-elif mode == "blocked":
-    class Block(importlib.abc.MetaPathFinder):
-        def find_spec(self, fullname, path=None, target=None):
-            if fullname in {"mobilerun.agents", "mobilerun_agents"}:
-                raise ModuleNotFoundError(name=fullname)
-    sys.meta_path.insert(0, Block())
 menu.is_interactive = lambda: True
 choices = []
 def select(message, items):
@@ -634,47 +694,41 @@ def select(message, items):
 menu.select_prompt = select
 result = CliRunner().invoke(cli, [])
 assert result.exit_code == 0, result.output
-assert ("agent" in choices) == (mode == "present"), choices
-assert ('mobilerun agent run "open settings"' in result.output) == (mode == "present"), result.output
+assert "agent" in choices, choices
+assert ('mobilerun agent run "open settings"' in result.output), result.output
 """
     result = subprocess.run(
-        [sys.executable, "-c", script, mode], capture_output=True, text=True
+        [sys.executable, "-c", script], capture_output=True, text=True
     )
     assert result.returncode == 0, result.stderr
 
 
-@pytest.mark.parametrize("absent", [True, False])
-def test_root_visibility_epilog_and_completion_follow_addon(absent):
-    if not absent and find_spec("mobilerun_agents") is None:
-        pytest.skip("present-state test requires the agents add-on")
+def test_root_visibility_epilog_and_completion_include_agent():
     script = """
 import importlib.abc
 import sys
-if sys.argv[1] == "True":
-    class BlockAgents(importlib.abc.MetaPathFinder):
-        def find_spec(self, fullname, path=None, target=None):
-            if fullname.startswith(("mobilerun.agents", "mobilerun_agents")):
-                raise ModuleNotFoundError("blocked", name=fullname)
-    sys.meta_path.insert(0, BlockAgents())
+class BlockAgents(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.startswith(("mobilerun.agents", "mobilerun_agents")):
+            raise ModuleNotFoundError("blocked", name=fullname)
+sys.meta_path.insert(0, BlockAgents())
 import click
 from click.testing import CliRunner
 from mobilerun.addons import plugins
-if sys.argv[1] == "True":
-    plugins.discover = lambda group: {}
+plugins.discover = lambda group: {}
 from mobilerun.cli.app import cli
 result = CliRunner().invoke(cli, ["--help"])
 assert result.exit_code == 0, result.output
-present = sys.argv[1] == "False"
 ctx = click.Context(cli, info_name="mobilerun")
-assert ("agent" in cli.list_commands(ctx)) == present
-assert ("  agent " in result.output) == present
-assert ('mobilerun agent run "open settings"' in result.output) == present
+assert ("agent" in cli.list_commands(ctx))
+assert ("  agent " in result.output)
+assert ('mobilerun agent run "open settings"' in result.output)
 completions = [item.value for item in cli.shell_complete(ctx, "")]
-assert ("agent" in completions) == present
+assert ("agent" in completions)
 assert "run" not in completions and "configure" not in completions
 """
     result = subprocess.run(
-        [sys.executable, "-c", script, str(absent)],
+        [sys.executable, "-c", script],
         capture_output=True,
         text=True,
         check=False,
@@ -685,7 +739,7 @@ assert "run" not in completions and "configure" not in completions
 @pytest.mark.parametrize(
     "operation",
     [
-        "cli:agent,--help",
+        "cli:agent,configure,--help",
         "macro",
     ],
 )
@@ -721,7 +775,10 @@ try:
         importlib.import_module(operation[7:])
 except ModuleNotFoundError as error:
     message = str(error)
-assert "Install the mobilerun-agents add-on (see README: Agent tasks)." in message, message
+if operation.startswith("cli:"):
+    assert "No such command" in message, message
+else:
+    assert "Install the mobilerun-agents add-on (see README: Agent tasks)." in message, message
 assert "pip install" not in message, message
 """
     result = subprocess.run(
@@ -778,3 +835,19 @@ def test_shared_config_round_trips_raw_optional_sections_without_mutating_input(
     for section in ("agent", "llm_profiles", "mcp", "credentials", "tools"):
         assert shared.to_dict()[section] == data[section]
     assert data == original
+
+
+def test_replay_options_allow_plugin_mask(tmp_path):
+    from mobilerun.macro.cli.replay import replay_options
+    from tests.support.macro import write_macro
+
+    @click.command()
+    @click.option("--mask", is_flag=True)
+    @replay_options
+    def custom(mask, **options):
+        click.echo(mask)
+
+    result = CliRunner().invoke(
+        custom, [str(write_macro(tmp_path)), "--dry-run", "--mask"]
+    )
+    assert result.stdout == "True\n"

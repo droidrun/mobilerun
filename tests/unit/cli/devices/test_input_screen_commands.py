@@ -8,9 +8,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 from click.testing import CliRunner
-from mobilerun_core import AsyncDevice, DeviceDisconnectedError
+from mobilerun_core import Device, DeviceDisconnectedError
 
-from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.group import device
 from mobilerun.cli.devices.utils.prompts import pickers
 from mobilerun.clients.cloud.transport import client as cloud_transport
@@ -22,12 +21,12 @@ CLOUD_ID = "11111111-1111-1111-1111-111111111111"
 @pytest.fixture
 def factory(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     driver = FakeDriver(device_id="serial")
-    connected: list[AsyncDevice] = []
+    connected: list[Device] = []
     inventory = AsyncMock(return_value=[])
 
     class Factory:
         def __init__(self, **kwargs: object) -> None:
-            self.phone: AsyncDevice | None = None
+            self.phone: Device | None = None
 
         async def __aenter__(self) -> "Factory":
             return self
@@ -36,10 +35,8 @@ def factory(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
             if self.phone is not None:
                 await self.phone.aclose()
 
-        async def connect(
-            self, target=None, *, backend=None, url=None, **kwargs
-        ) -> AsyncDevice:
-            driver.device_id = url or target or "serial"
+        async def get(self, target=None, *, backend=None, id=None, **kwargs) -> Device:
+            driver.device_id = id or target or "serial"
             if backend == "local-ios-http":
                 driver.platform = "ios"
             self.phone = fake_device(driver=driver, platform=driver.platform)
@@ -54,9 +51,11 @@ def factory(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 
         list_devices = inventory
 
-    monkeypatch.setattr(selection, "AsyncMobilerun", Factory)
+    from mobilerun.cli.devices.utils.connection import device as routes
 
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", Factory)
+    monkeypatch.setattr(routes, "LocalDevices", Factory)
+    monkeypatch.setattr(routes, "Devices", Factory)
+    monkeypatch.setenv("MOBILERUN_API_KEY", "test")
     return SimpleNamespace(driver=driver, connected=connected, inventory=inventory)
 
 

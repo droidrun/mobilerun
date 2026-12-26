@@ -1,5 +1,5 @@
 import click
-from mobilerun_core import AsyncDevice
+from mobilerun_core import Device
 
 from mobilerun.cli.devices.base.device import device_command
 from mobilerun.core.screen import ScreenOptions, ScreenProvider
@@ -9,7 +9,7 @@ from mobilerun.logs.progress import log_progress_to_stderr
 @click.command()
 @click.option("--raw", is_flag=True, help="Print the unmodified tree.")
 @device_command
-async def ui(raw: bool, device: AsyncDevice) -> None:
+async def ui(raw: bool, device: Device) -> None:
     """Print the UI accessibility tree with element bounds for targeting."""
     log_progress_to_stderr()
     provider = ScreenProvider(device, options=ScreenOptions(detail="concise"))

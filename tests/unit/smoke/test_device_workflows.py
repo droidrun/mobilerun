@@ -8,7 +8,8 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
-from mobilerun_core import AppIdentity, AsyncDevice, AsyncMobilerun
+from mobilerun_core import AppIdentity, Device, LocalDevices
+from mobilerun_core.domains import CloudDevices
 
 from mobilerun.core.runs import ActionRecording
 from tests.support.macro import read_run_steps
@@ -18,7 +19,7 @@ PNG = b"\x89PNG\r\n\x1a\n"
 COUNTER = "ai.droidrun.counter"
 
 
-async def exercise(device: AsyncDevice) -> None:
+async def exercise(device: Device) -> None:
     try:
         assert (await device.screenshot_bytes()).startswith(PNG)
         await device.start_app("com.android.settings")
@@ -33,11 +34,9 @@ async def exercise(device: AsyncDevice) -> None:
 @pytest.mark.smoke_device
 def test_local_device(local_ready):
     async def run() -> None:
-        async with AsyncMobilerun() as core:
-            async with await core.connect(
-                SERIAL, backend="local-android-adb"
-            ) as device:
-                await exercise(device)
+        core = LocalDevices()
+        async with await core.get(SERIAL, backend="local-android-adb") as device:
+            await exercise(device)
 
     asyncio.run(run())
 
@@ -45,21 +44,19 @@ def test_local_device(local_ready):
 @pytest.mark.smoke_device
 def test_local_observation_and_recording(local_ready, tmp_path):
     async def run() -> None:
-        async with AsyncMobilerun() as core:
-            async with await core.connect(
-                SERIAL, backend="local-android-adb"
-            ) as device:
-                try:
-                    async with ActionRecording(device, runs_dir=tmp_path) as recording:
-                        await device.start_app("com.android.settings")
-                        assert (await device.observe(screenshot=False)).elements
-                        await device.key("home")
-                        recording.finish("succeeded")
-                    row = read_run_steps(recording.run_dir)[-1]
-                    assert row.ok and row.action == "key"
-                    assert row.args == {"name_or_code": "home"}
-                finally:
+        core = LocalDevices()
+        async with await core.get(SERIAL, backend="local-android-adb") as device:
+            try:
+                async with ActionRecording(device, runs_dir=tmp_path) as recording:
+                    await device.start_app("com.android.settings")
+                    assert (await device.observe(screenshot=False)).elements
                     await device.key("home")
+                    recording.finish("succeeded")
+                row = read_run_steps(recording.run_dir)[-1]
+                assert row.ok and row.action == "key"
+                assert row.args == {"name_or_code": "home"}
+            finally:
+                await device.key("home")
 
     asyncio.run(run())
 
@@ -68,7 +65,7 @@ def test_local_observation_and_recording(local_ready, tmp_path):
 def test_cloud_device(cloud_ready, cloud_run):
     async def run() -> None:
         async with cloud_run() as core:
-            async with await core.connect(CLOUD_ID, backend="cloud") as device:
+            async with await CloudDevices(client=core).get(CLOUD_ID) as device:
                 await exercise(device)
 
     asyncio.run(run())
@@ -132,20 +129,11 @@ def counter_apk(real_smoke_apk: Path) -> Path:
     return real_smoke_apk
 
 
-def _approve_app_changes(verb: str, args: Mapping[str, object]) -> bool:
-    if verb == "device.install_app":
-        source = args.get("source")
-        return isinstance(source, Path) or (
-            isinstance(source, AppIdentity) and source.app_id == COUNTER
-        )
-    return verb == "device.uninstall_app" and args.get("app_id") == COUNTER
-
-
-async def _has_counter(device: AsyncDevice) -> bool:
+async def _has_counter(device: Device) -> bool:
     return any(app.identity.app_id == COUNTER for app in await device.list_apps())
 
 
-async def _exercise_counter(device: AsyncDevice, source: Path | AppIdentity) -> None:
+async def _exercise_counter(device: Device, source: Path | AppIdentity) -> None:
     if await _has_counter(device):
         pytest.skip(
             "Counter is already installed; refusing to replace a pre-existing app"
@@ -166,11 +154,9 @@ async def _exercise_counter(device: AsyncDevice, source: Path | AppIdentity) -> 
 @pytest.mark.smoke_device
 def test_local_counter_install(local_ready, counter_apk):
     async def run() -> None:
-        async with AsyncMobilerun(hitl_gate=_approve_app_changes) as core:
-            async with await core.connect(
-                SERIAL, backend="local-android-adb"
-            ) as device:
-                await _exercise_counter(device, counter_apk)
+        core = LocalDevices()
+        async with await core.get(SERIAL, backend="local-android-adb") as device:
+            await _exercise_counter(device, counter_apk)
 
     asyncio.run(run())
 
@@ -179,8 +165,10 @@ def test_local_counter_install(local_ready, counter_apk):
 def test_cloud_counter_install_and_uninstall(cloud_ready, cloud_run):
     # Use an existing library entry: APK uploads leave a shared server-side artifact.
     async def run() -> None:
-        async with cloud_run(hitl_gate=_approve_app_changes) as core:
-            async with await core.connect(CLOUD_ID, backend="cloud") as device:
+        async with cloud_run() as core:
+            async with await CloudDevices(
+                client=core,
+            ).get(CLOUD_ID) as device:
                 await _exercise_counter(device, AppIdentity(COUNTER))
 
     asyncio.run(run())
@@ -188,47 +176,45 @@ def test_cloud_counter_install_and_uninstall(cloud_ready, cloud_run):
 
 @pytest.mark.smoke_device
 def test_record_named_home_then_replay_wait(local_ready, tmp_path, monkeypatch):
-    from mobilerun.core.extensions import Extension, function
+    from mobilerun.core.extensions import Extension, tool
     from mobilerun.macro import MacroPlayer, build_macro, load_macro
 
     monkeypatch.setenv("MOBILERUN_MACRO_DIRECTORY", str(tmp_path / "macros"))
 
     class Navigation(Extension):
-        def __init__(self, device: AsyncDevice) -> None:
+        def __init__(self, device: Device) -> None:
             super().__init__(name="navigation")
             self.device = device
 
-        @function
+        @tool
         async def home(self) -> None:
             """Return the emulator to its home screen."""
             await self.device.key("home")
 
     async def run() -> None:
-        async with AsyncMobilerun() as core:
-            async with await core.connect(
-                SERIAL, backend="local-android-adb"
-            ) as device:
-                navigation = Navigation(device)
-                try:
-                    async with ActionRecording(
-                        device, runs_dir=tmp_path, extensions=[navigation]
-                    ) as recording:
-                        await navigation.home()
-                        await device.wait(0.01)
-                        recording.finish("succeeded")
-                    home, wait = read_run_steps(recording.run_dir)
-                    assert home.ok and home.action.name == "extension_call"
-                    assert home.action.arguments == {
-                        "name": "navigation.home",
-                        "arguments": {},
-                    }
-                    assert wait.ok and wait.action.name == "wait"
-                    assert wait.action.arguments == {"seconds": 0.01}
-                    path = build_macro(
-                        recording.run_dir / "steps.jsonl", "home", step_ids={2}
-                    )
-                    assert await MacroPlayer(device).replay_macro(load_macro(path))
-                finally:
-                    await navigation.close()
+        core = LocalDevices()
+        async with await core.get(SERIAL, backend="local-android-adb") as device:
+            navigation = Navigation(device)
+            try:
+                async with ActionRecording(
+                    device, runs_dir=tmp_path, extensions=[navigation]
+                ) as recording:
+                    await navigation.home()
+                    await device.wait(0.01)
+                    recording.finish("succeeded")
+                home, wait = read_run_steps(recording.run_dir)
+                assert home.ok and home.action.name == "extension_call"
+                assert home.action.arguments == {
+                    "name": "navigation.home",
+                    "arguments": {},
+                }
+                assert wait.ok and wait.action.name == "wait"
+                assert wait.action.arguments == {"seconds": 0.01}
+                path = build_macro(
+                    recording.run_dir / "steps.jsonl", "home", step_ids={2}
+                )
+                assert await MacroPlayer(device).replay_macro(load_macro(path))
+            finally:
+                await navigation.close()
 
     asyncio.run(run())

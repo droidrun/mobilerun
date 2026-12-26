@@ -25,6 +25,7 @@ from mobilerun.errors.cloud import (
     CloudPermissionDenied,
     CloudServiceUnavailable,
 )
+from tests.support.cloud import REQUEST_DEFAULTS
 
 
 def fake_client(monkeypatch, error=None):
@@ -403,42 +404,6 @@ def test_default_base_url_comes_from_settings(monkeypatch):
     )
 
 
-@pytest.mark.parametrize("field", ["api_key", "access_token"])
-def test_core_session_resolves_environment_then_saved_login(
-    monkeypatch, tmp_path, field
-):
-    store = LoginStore(tmp_path / "login.json")
-    store.save({field: "saved-secret"})
-    monkeypatch.setattr(LoginStore, "from_settings", lambda: store)
-    monkeypatch.setattr(client, "CoreMobilerun", lambda **options: options)
-    monkeypatch.delenv("MOBILERUN_API_KEY", raising=False)
-    assert client.core_session()["bearer"] == "saved-secret"
-    monkeypatch.setenv("MOBILERUN_API_KEY", "environment-secret")
-    assert client.core_session(base_url="https://example.test", hitl_gate="gate") == {
-        "bearer": "environment-secret",
-        "base_url": "https://example.test",
-        "hitl_gate": "gate",
-    }
-
-
-def test_core_session_missing_credentials(monkeypatch, tmp_path):
-    from mobilerun.errors import CloudAuthRequired
-
-    monkeypatch.delenv("MOBILERUN_API_KEY", raising=False)
-    monkeypatch.setattr(
-        LoginStore, "from_settings", lambda: LoginStore(tmp_path / "missing")
-    )
-    with pytest.raises(CloudAuthRequired) as error:
-        client.core_session()
-    assert error.value.code == "credentials_required"
-
-
-def test_core_session_explicit_key_takes_precedence(monkeypatch):
-    monkeypatch.setenv("MOBILERUN_API_KEY", "environment-secret")
-    monkeypatch.setattr(client, "CoreMobilerun", lambda **options: options)
-    assert client.core_session(api_key="explicit-secret")["bearer"] == "explicit-secret"
-
-
 def test_progress_disconnect_polls_without_stopping():
     @asynccontextmanager
     async def attach(task_id, *, timeout):
@@ -459,9 +424,9 @@ def test_progress_disconnect_polls_without_stopping():
     )
     operator = CloudAgentOperator(client=SimpleNamespace(tasks=service))
     phone = SimpleNamespace(
-        device_id="phone", info=lambda: SimpleNamespace(backend="cloud")
+        id="phone", device_id="phone", info=lambda: SimpleNamespace(backend="cloud")
     )
     result = asyncio.run(operator.do(phone, "fake"))
     assert result.success
-    status.assert_awaited_once_with("id")
+    status.assert_awaited_once_with("id", **REQUEST_DEFAULTS)
     stop.assert_not_awaited()

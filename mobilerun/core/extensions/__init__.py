@@ -5,24 +5,35 @@ from mobilerun.errors.tools import (
     ToolCompilationError,
     ToolInvocationError,
 )
-from mobilerun.models.tool_call import ToolCallInfo
-from mobilerun.utils.tools.dispatch import tool_dispatch_guard
+from mobilerun.models.tool_call import ToolCall, ToolCallInfo, ToolEvent
+from mobilerun.utils.tools.dispatch import run_tool, tool_dispatch_guard, tool_hooks
 
 from .base import Extension
 from .functions import bind_atomic, function, get_function_declaration
 from .helpers.compiler import compile_tools
 from .tool import Tool
 
+# isort: split
+# Bind the decorator after the `.tool` submodule and before resources uses it.
+from .functions import tool
+from .resources import is_resource
+
 __all__ = [
     "Extension",
     "Tool",
     "ToolArgumentsError",
+    "ToolCall",
     "ToolCallInfo",
     "ToolCompilationError",
+    "ToolEvent",
     "ToolInvocationError",
     "bind_atomic",
     "compile_tools",
     "function",
     "get_function_declaration",
+    "is_resource",
+    "run_tool",
+    "tool",
     "tool_dispatch_guard",
+    "tool_hooks",
 ]

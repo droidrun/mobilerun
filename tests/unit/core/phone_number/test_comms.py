@@ -5,30 +5,26 @@ import traceback
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from types import SimpleNamespace as NS
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 from click.testing import CliRunner
-from mobilerun_sdk import APIStatusError
+from mobilerun_sdk import APIStatusError, AsyncMobilerun, AsyncPhoneNumber
 
 import mobilerun.cli.phone_number as group
 from mobilerun.clients.cloud.resources import numbers
 from mobilerun.clients.cloud.transport.error_mapper import CloudErrorMapper
-from mobilerun.core.extensions import (
-    ToolInvocationError,
-    compile_tools,
-)
-from mobilerun.core.mailbox import CloudMailbox
-from mobilerun.core.mailbox import CloudMailbox as Mailbox
-from mobilerun.core.phone_number import CloudPhoneNumber
-from mobilerun.core.phone_number import CloudPhoneNumber as PhoneNumber
-from mobilerun.errors import CloudConflict, ExtensionClosed
+from mobilerun.core.operator import Operator
+from mobilerun.core.phone_number import cloud, messages, wait_for_code
+from mobilerun.errors import CloudConflict
 from mobilerun.errors.cloud import CloudAPIError
 from mobilerun.models import SmsMessage
 from mobilerun.utils import codes
+from mobilerun.utils.checkout import presentation
 from mobilerun.utils.codes import extract_code
 from mobilerun.utils.tools.dispatch import tool_dispatch_guard
+from tests.support.cloud import REQUEST_DEFAULTS
 
 
 def run(coro):
@@ -47,7 +43,7 @@ def test_shared_code_poller_returns_code_for_sender():
 
 
 def page(items, has_next=False):
-    return NS(items=items, pagination=NS(has_next=has_next))
+    return NS(items=items, pagination=NS(page=1, pages=1, has_next=has_next))
 
 
 @pytest.fixture
@@ -149,123 +145,17 @@ def sdk():
         ),
         retrieve=AsyncMock(
             return_value=NS(
-                data=NS(
-                    id="existing",
-                    address="test@example.com",
-                    status="active",
-                    checkout_url=None,
-                )
+                data=NS(address="test@example.com", status="active", checkout_url=None)
             )
         ),
-        list=AsyncMock(
-            return_value=page(
-                [NS(id="existing-mailbox", address=None, status="active")]
-            )
-        ),
+        list=AsyncMock(return_value=page([NS(id="existing-mailbox", address=None)])),
         delete=AsyncMock(),
         capacity=AsyncMock(),
         restart=AsyncMock(),
         otp=AsyncMock(return_value=NS(data=None)),
         messages=NS(list=AsyncMock(return_value=NS(items=[], next_cursor=None))),
     )
-    binding = NS(
-        retrieve=AsyncMock(return_value=NS(binding=None)),
-        bind=AsyncMock(),
-        unbind=AsyncMock(),
-    )
-    return NS(
-        numbers=numbers,
-        mailboxes=mailboxes,
-        devices=NS(
-            number=binding,
-            retrieve_capabilities=AsyncMock(
-                return_value=NS(capabilities=NS(telephony=True, proxy=True))
-            ),
-        ),
-    )
-
-
-@pytest.mark.parametrize("resource", [Mailbox])
-def test_create_omits_default_billing_preference(sdk, resource):
-    item = run(CloudMailbox.create(client=sdk))
-    adapter = sdk.numbers if resource is PhoneNumber else sdk.mailboxes
-    adapter.create.assert_awaited_once_with()
-    assert item.id
-
-
-def test_number_country_is_normalized_before_create(sdk):
-
-    run(CloudPhoneNumber.create(client=sdk, country=" us "))
-    assert sdk.numbers.create.await_args.kwargs["country"] == "US"
-
-
-def test_number_purchase_omits_default_billing_preference(sdk):
-
-    item = run(CloudPhoneNumber.create(client=sdk))
-    sdk.numbers.create.assert_awaited_once_with()
-    assert item.id == "number-id"
-
-
-def test_number_included_only_failure_does_not_retry(sdk):
-
-    response = httpx.Response(
-        402, request=httpx.Request("POST", "https://example.invalid")
-    )
-    sdk.numbers.create.side_effect = APIStatusError(
-        "capacity unavailable", response=response, body={}
-    )
-    with pytest.raises(CloudAPIError):
-        run(CloudPhoneNumber.create(client=sdk, billing_preference="included_only"))
-    assert sdk.numbers.create.await_count == 1
-
-
-def test_existing_number_is_retrieved_and_never_released_on_close(sdk):
-    async def exercise():
-        item = await PhoneNumber("existing", client=sdk)
-        assert item.id == "existing"
-        await item.close()
-        await item.close()
-
-    run(exercise())
-    sdk.numbers.retrieve.assert_awaited_once_with("existing")
-    sdk.numbers.create.assert_not_awaited()
-    sdk.numbers.delete.assert_not_awaited()
-
-
-@pytest.mark.parametrize("resource", [Mailbox])
-def test_no_paid_fallback_and_actionable_error(sdk, resource):
-    response = httpx.Response(
-        402, request=httpx.Request("POST", "https://example.invalid")
-    )
-    adapter = sdk.numbers if resource is PhoneNumber else sdk.mailboxes
-    adapter.create.side_effect = APIStatusError(
-        "capacity unavailable", response=response, body={}
-    )
-    with pytest.raises(
-        CloudAPIError,
-    ):
-        run(CloudMailbox.create(client=sdk, billing_preference="included_only"))
-    assert adapter.create.await_count == 1
-
-
-@pytest.mark.parametrize("resource", [Mailbox])
-def test_resource_requires_id_get_verifies_and_list_is_full(sdk, resource):
-    with pytest.raises(TypeError):
-        resource()
-    with pytest.raises(ValueError):
-        resource("")
-    assert resource("existing").id == "existing"
-    item = run(resource("existing", client=sdk))
-    adapter = sdk.numbers if resource is PhoneNumber else sdk.mailboxes
-    adapter.retrieve.assert_awaited_once_with("existing")
-    assert item.id == "existing"
-
-    async def listing():
-        return [entry async for entry in CloudMailbox.list(client=sdk)]
-
-    assert run(listing())[0].id.startswith("existing-")
-    run(CloudMailbox(item.id, client=sdk).release())
-    adapter.delete.assert_awaited_once_with("existing")
+    return NS(numbers=numbers, mailboxes=mailboxes)
 
 
 @pytest.mark.parametrize(
@@ -297,6 +187,7 @@ def sms_item(**fields):
         **(
             {
                 "id": "m1",
+                "kind": "message",
                 "direction": "inbound",
                 "status": "received",
                 "createdAt": datetime(2026, 1, 1, tzinfo=timezone.utc),
@@ -313,7 +204,7 @@ def test_send_returns_sms_message(sdk):
     )
     sdk.numbers.messages.send.return_value = NS(data=item)
     assert run(
-        PhoneNumber("number-id", client=sdk).send("destination", "hello")
+        cloud.send("number-id", "destination", "hello", client=sdk)
     ) == SmsMessage(
         id="m1",
         direction="outbound",
@@ -327,7 +218,7 @@ def test_send_returns_sms_message(sdk):
 def test_messages_map_inbound_items(sdk):
     item = sms_item(body="hello", peer_number="origin", detected_sender="Example")
     sdk.numbers.messages.list.return_value = page([item])
-    assert run(PhoneNumber("number-id", client=sdk).messages()) == [
+    assert run(messages(AsyncPhoneNumber(sdk, "number-id"))) == [
         SmsMessage(
             id="m1",
             direction="inbound",
@@ -342,10 +233,10 @@ def test_messages_map_inbound_items(sdk):
 
 def test_messages_passes_datetime_to_adapter(sdk):
     after = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    listing = AsyncMock(return_value=[])
-    with patch.object(numbers.Numbers, "messages", listing):
-        assert run(PhoneNumber("number-id", client=sdk).messages(after=after)) == []
-    listing.assert_awaited_once_with("number-id", after=after, direction="inbound")
+    assert run(messages(AsyncPhoneNumber(sdk, "number-id"), after=after)) == []
+    assert (
+        sdk.numbers.messages.list.await_args.kwargs["since"] == "2026-01-01T00:00:00Z"
+    )
 
 
 @pytest.mark.parametrize(
@@ -354,7 +245,7 @@ def test_messages_passes_datetime_to_adapter(sdk):
 def test_mapping_tolerates_missing_optional_fields(sdk, optional):
     item = sms_item(**optional)
     sdk.numbers.messages.list.return_value = page([item])
-    (result,) = run(PhoneNumber("number-id", client=sdk).messages())
+    (result,) = run(messages(AsyncPhoneNumber(sdk, "number-id")))
     assert result == SmsMessage(
         id="m1", direction="inbound", status="received", occurred_at=item.occurred_at
     )
@@ -363,7 +254,7 @@ def test_mapping_tolerates_missing_optional_fields(sdk, optional):
 def test_mapping_ignores_unknown_status_and_extra_fields(sdk):
     item = sms_item(status="new-provider-status", extra="provider-only")
     sdk.numbers.messages.list.return_value = page([item])
-    (result,) = run(PhoneNumber("number-id", client=sdk).messages())
+    (result,) = run(messages(AsyncPhoneNumber(sdk, "number-id")))
     assert result == SmsMessage(
         id="m1",
         direction="inbound",
@@ -378,6 +269,7 @@ def test_wait_for_code_reads_mapped_body(sdk):
         "id": "id",
         "createdAt": after,
         "occurredAt": after,
+        "kind": "message",
         "direction": "inbound",
         "status": "received",
     }
@@ -392,41 +284,20 @@ def test_wait_for_code_reads_mapped_body(sdk):
             ),
         ]
     )
-    sdk.numbers.messages.send.return_value = numbers.MessageSendResponse.model_validate(
-        {"data": message}
-    )
-    number = PhoneNumber("number-id", client=sdk)
-    assert run(number.wait_for_code(sender="example", after=after)) == "012345"
-    sdk.numbers.messages.list.assert_awaited_once_with(
-        "number-id",
-        page=1,
-        page_size=100,
-        direction="inbound",
-        since=after.isoformat().replace("+00:00", "Z"),
-    )
-    run(number.send("destination", "body"))
-    sdk.numbers.messages.send.assert_awaited_once_with(
-        "number-id", to="destination", body="body"
-    )
+    number = AsyncPhoneNumber(sdk, "number-id")
+    assert run(wait_for_code(number, sender="example", after=after)) == "012345"
+    args = sdk.numbers.messages.list.await_args
+    assert args.args == ("number-id",)
+    assert args.kwargs["direction"] == "inbound"
+    assert args.kwargs["since"] == after.isoformat().replace("+00:00", "Z")
 
 
-@pytest.mark.parametrize("resource", [PhoneNumber, Mailbox])
-def test_wait_timeout_is_safe(sdk, resource):
-    item = resource("id", client=sdk)
-    with pytest.raises(ToolInvocationError, match="failed") as caught:
-        run(item.wait_for_code(timeout=0.001))
-    assert caught.value.__context__ is None
+def test_wait_timeout_is_safe(sdk):
+    item = AsyncPhoneNumber(sdk, "id")
+    with pytest.raises(TimeoutError):
+        run(wait_for_code(item, timeout=0.001))
 
 
-def test_mailbox_otp_filters_and_cursor_messages(sdk):
-    sdk.mailboxes.otp.return_value = NS(data=NS(code="012345"))
-    mailbox = Mailbox("id", client=sdk)
-    assert run(mailbox.wait_for_code(sender="example")) == "012345"
-    assert sdk.mailboxes.otp.call_args.kwargs["sender"] == "example"
-    assert sdk.mailboxes.otp.call_args.kwargs["min_length"] == 4
-
-
-@pytest.mark.parametrize("resource", [PhoneNumber, Mailbox])
 @pytest.mark.parametrize(
     "message,typed",
     [
@@ -467,20 +338,12 @@ def test_mailbox_otp_filters_and_cursor_messages(sdk):
         pytest.param("No code here", (), id="no-code"),
     ],
 )
-def test_history_preserves_message_content(sdk, resource, message, typed, tmp_path):
-    if resource is PhoneNumber:
-        sdk.numbers.messages.list.return_value = page([sms_item(body=message)])
-        field = "body"
-    else:
-        sdk.mailboxes.messages.list.return_value = NS(
-            items=[NS(preview=message)], next_cursor=None
-        )
-        field = "preview"
+def test_history_preserves_message_content(sdk, message, typed, tmp_path):
+    sdk.numbers.messages.list.return_value = page([sms_item(body=message)])
 
     async def exercise():
-        item = resource("known-id", client=sdk)
-        history = await item.messages()
-        assert [getattr(entry, field) for entry in history] == [message]
+        history = await messages(AsyncPhoneNumber(sdk, "known-id"))
+        assert [entry.body for entry in history] == [message]
 
     run(exercise())
 
@@ -489,89 +352,23 @@ def test_sms_wait_does_not_guess_a_code_from_a_grouped_message(sdk):
     sdk.numbers.messages.list.return_value = page(
         [sms_item(body="Your code: 12 34 56 10 minutes")]
     )
-    with pytest.raises(ToolInvocationError, match="failed"):
-        run(PhoneNumber("known-id", client=sdk).wait_for_code(timeout=0.05))
+    with pytest.raises(TimeoutError):
+        run(wait_for_code(AsyncPhoneNumber(sdk, "known-id"), timeout=0.05))
 
 
-@pytest.mark.parametrize("resource", [PhoneNumber, Mailbox])
-def test_cloud_context_and_aexit_still_work(sdk, resource):
-    number = resource is PhoneNumber
-
-    async def exercise():
-        provider = resource("known-id", client=sdk)
-        ready = AsyncMock(return_value=provider)
-        close = AsyncMock(wraps=provider.close)
-        with (
-            patch.object(provider, "_ready", ready),
-            patch.object(provider, "close", close),
-        ):
-            async with provider as opened:
-                assert opened is provider
-                (item,) = await provider.context()
-                assert (item.source, item.kind, item.data) == (
-                    ("sms", "phone_number", {"number": None})
-                    if number
-                    else ("email", "mailbox", {"address": None})
-                )
-            close.assert_awaited_once_with()
-
-    run(exercise())
-
-
-@pytest.mark.parametrize("resource", [PhoneNumber, Mailbox])
-def test_wait_for_code_returns_the_code(sdk, resource, tmp_path):
-    if resource is PhoneNumber:
-        sdk.numbers.messages.list.return_value = page(
-            [
-                sms_item(body="Support: 021 555 12 34"),
-                sms_item(body="Your code: 938271"),
-            ]
-        )
-        expected = "938271"
-    else:
-        expected = "93 -\t82 - 71"
-        sdk.mailboxes.otp.return_value = NS(data=NS(code=expected))
+def test_wait_for_code_returns_the_code(sdk, tmp_path):
+    sdk.numbers.messages.list.return_value = page(
+        [
+            sms_item(body="Support: 021 555 12 34"),
+            sms_item(body="Your code: 938271"),
+        ]
+    )
 
     async def exercise():
-        item = resource("known-id", client=sdk)
-        assert await item.wait_for_code(timeout=0.05) == expected
+        item = AsyncPhoneNumber(sdk, "known-id")
+        assert await wait_for_code(item, timeout=0.05) == "938271"
 
     run(exercise())
-
-
-@pytest.mark.parametrize("resource", [Mailbox])
-@pytest.mark.parametrize("resource_id", ["existing"])
-@pytest.mark.parametrize("operation", ["enter", "await", "messages", "wait_for_code"])
-def test_closed_uninitialized_handle_cannot_enter_or_access_backend(
-    sdk, resource, resource_id, operation
-):
-    async def exercise():
-        item = resource(resource_id, client=sdk)
-        await item.close()
-        with pytest.raises((ExtensionClosed, ToolInvocationError)):
-            if operation == "enter":
-                async with item:
-                    pass
-            elif operation == "await":
-                await item
-            else:
-                await getattr(item, operation)()
-
-    run(exercise())
-    adapter = sdk.numbers if resource is PhoneNumber else sdk.mailboxes
-    for endpoint in (adapter.create, adapter.retrieve, adapter.delete):
-        assert endpoint.call_args_list == []
-
-
-def test_closed_number_cannot_poll_readiness(sdk):
-    async def exercise():
-        number = PhoneNumber("existing", client=sdk)
-        await number.close()
-        with pytest.raises(ExtensionClosed):
-            await number.wait_ready()
-
-    run(exercise())
-    assert sdk.numbers.retrieve.call_args_list == []
 
 
 def test_thin_adapter_pagination_and_metadata(sdk):
@@ -582,61 +379,19 @@ def test_thin_adapter_pagination_and_metadata(sdk):
     ]
     run(numbers.Numbers(client=sdk).countries())
     run(numbers.Numbers(client=sdk).capacity("US"))
-    sdk.numbers.capacity.assert_awaited_once_with(country="US")
-
-
-def test_sms_tools_read_without_exposing_send_or_recording_codes(caplog):
-
-    async def run():
-        now = datetime.now(timezone.utc)
-        item = {
-            "id": "one",
-            "createdAt": now,
-            "occurredAt": now,
-            "direction": "inbound",
-            "status": "received",
-            "detectedSender": "Example",
-            "body": "Code 012345",
-        }
-        number = PhoneNumber("number")
-        tools = {tool.name: tool for tool in compile_tools([number])}
-        assert set(tools) == {"sms.messages", "sms.wait_for_code"}
-        with (
-            patch(
-                "mobilerun.clients.cloud.resources.numbers.Numbers.messages",
-                AsyncMock(return_value=[numbers.MessageItem.model_validate(item)]),
-            ),
-            patch(
-                "mobilerun.clients.cloud.resources.numbers.Numbers.send",
-                AsyncMock(
-                    return_value=numbers.MessageSendResponse.model_validate(
-                        {"data": item}
-                    )
-                ),
-            ),
-        ):
-            assert (
-                await tools["sms.wait_for_code"].invoke({"sender": "example"})
-                == "012345"
-            )
-            history = await tools["sms.messages"].invoke({})
-            assert isinstance(history, list) and history[0]["body"] == "Code 012345"
-            assert (await number.send("to", "body")).id == "one"
-            assert "012345" not in repr(await number.context()) + caplog.text
-
-    asyncio.run(run())
+    sdk.numbers.capacity.assert_awaited_once_with(country="US", **REQUEST_DEFAULTS)
 
 
 def test_send_returns_message_body_and_recipient(sdk):
     text = "Code 012345"
     outbound_body = f"{text} — sent"
     recipient = "+15551234567"
-    number = PhoneNumber("number-id", client=sdk)
+    number = AsyncPhoneNumber(sdk, "number-id")
     sdk.numbers.messages.send.return_value = NS(
         data=sms_item(direction="outbound", body=outbound_body, peer_number=recipient)
     )
 
-    result = run(number.send("destination", text))
+    result = run(cloud.send(number.id, "destination", text, client=sdk))
     assert result.id == "m1" and result.body == outbound_body
     assert result.peer_number == recipient
 
@@ -649,7 +404,7 @@ def test_denied_send_never_calls_backend(sdk):
 
     with tool_dispatch_guard(deny):
         with pytest.raises(PermissionError, match="SMS disabled"):
-            run(PhoneNumber("number", client=sdk).send(recipient, body))
+            run(cloud.send("number", recipient, body, client=sdk))
     sdk.numbers.messages.send.assert_not_awaited()
 
 
@@ -667,7 +422,7 @@ def test_send_does_not_disclose_recipient_or_sms_body(sdk, caplog):
 
     sdk.numbers.messages.send.side_effect = error
     with pytest.raises(CloudAPIError) as caught:
-        run(PhoneNumber("number", client=sdk).send(target, body))
+        run(cloud.send("number", target, body, client=sdk))
     output = "".join(traceback.format_exception(caught.value))
     assert target not in output
     assert body not in output  # The provider may echo the body in its error.
@@ -758,11 +513,11 @@ def test_noninteractive_create_forwards_missing_country(monkeypatch):
     monkeypatch.setattr(group, "is_interactive", lambda: False)
     created = []
 
-    async def phone(**kwargs):
-        created.append(kwargs)
-        return NS(id="n1", state="active", phone_number="+1")
+    async def buy(country, plan, payment_timeout):
+        created.append(country)
+        return "n1"
 
-    monkeypatch.setattr(group.CloudPhoneNumber, "create", phone)
+    monkeypatch.setattr(group, "_buy_number", buy)
     monkeypatch.setattr(
         group.Numbers,
         "retrieve",
@@ -770,7 +525,7 @@ def test_noninteractive_create_forwards_missing_country(monkeypatch):
     )
     result = CliRunner().invoke(group.number, ["create", "--yes"])
     assert result.exit_code == 0, result.output
-    assert created[0]["country"] is None
+    assert created == [None]
 
 
 def test_number_create_prompts_for_supported_country(monkeypatch):
@@ -790,16 +545,14 @@ def test_number_create_prompts_for_supported_country(monkeypatch):
         ),
     )
     monkeypatch.setattr(group, "select_prompt", AsyncMock(return_value="US"))
+    monkeypatch.setattr(group, "_included_remaining", AsyncMock(return_value=1))
     created = []
 
-    async def phone(**kwargs):
-        created.append(kwargs)
-        return NS(id="n1", state="active", phone_number="+1")
+    async def buy(country, plan, payment_timeout):
+        created.append((country, plan, payment_timeout))
+        return "n1"
 
-    monkeypatch.setattr(
-        group.CloudPhoneNumber, "included_available", AsyncMock(return_value=1)
-    )
-    monkeypatch.setattr(group.CloudPhoneNumber, "create", phone)
+    monkeypatch.setattr(group, "_buy_number", buy)
     monkeypatch.setattr(
         group.Numbers,
         "retrieve",
@@ -807,74 +560,124 @@ def test_number_create_prompts_for_supported_country(monkeypatch):
     )
     result = CliRunner().invoke(group.number, ["create", "--yes"])
     assert result.exit_code == 0, result.output
-    assert created[0]["country"] == "US"
-    assert created[0]["checkout"] == "browser"
+    assert created == [("US", None, 600)]
 
 
-@pytest.mark.parametrize("resource", [Mailbox])
-def test_context_ownership_and_idempotent_close(resource):
-    adapter = NS(
-        create=AsyncMock(
-            return_value=NS(
-                data=NS(
-                    number_id="new",
-                    id="new",
-                    address="demo@example.test",
-                    state="provisioning",
-                    status="active",
-                    checkout_url=None,
-                )
-            )
-        ),
-        retrieve=AsyncMock(
-            return_value=NS(
-                data=NS(
-                    device_binding=None,
-                    phone_number=None,
-                    address="demo@example.test",
-                    state="active",
-                    status="active",
-                    checkout_url=None,
-                )
-            )
-        ),
-        delete=AsyncMock(),
-    )
+def test_buy_number_normalizes_country_and_opens_browser_checkout(monkeypatch):
+    create = AsyncMock(return_value=NS(data=NS(number_id="n1")))
+    monkeypatch.setattr(group.Numbers, "create", create)
+    assert asyncio.run(group._buy_number(" us ", "rent", 30)) == "n1"
+    assert create.await_args.kwargs == {
+        "billing_preference": "rent",
+        "on_checkout": presentation.browser_checkout,
+        "payment_timeout": 30,
+        "country": "US",
+    }
 
-    async def exercise():
-        instance = resource(
-            "existing",
-            client=NS(
-                **{"numbers" if resource is PhoneNumber else "mailboxes": adapter}
-            ),
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "wrapped", [False, pytest.param(True, marks=pytest.mark.functions)]
+)
+async def test_sdk_inbound_pager_and_code_tools(caplog, polling_clock, wrapped):
+    from mobilerun.macro import MacroPlayer, MacroStep
+    from tests.support.devices import fake_device
+
+    loop = asyncio.get_running_loop()
+    calls = []
+
+    def respond(request):
+        assert request.method == "GET"
+        assert request.url.params["direction"] == "inbound"
+        assert asyncio.get_running_loop() is loop
+        calls.append(request)
+        number.id = "changed"
+        page = int(request.url.params.get("page", "1"))
+        return httpx.Response(
+            200,
+            json={
+                "items": [
+                    {
+                        "id": str(page),
+                        "kind": "message",
+                        "direction": "inbound",
+                        "status": "received",
+                        "createdAt": "2026-01-01T00:00:00Z",
+                        "occurredAt": "2026-01-01T00:00:00Z",
+                        "body": "Code 012345" if page == 2 else "Code 9876",
+                        "detectedSender": (
+                            "Bank" if polling_clock.now == 1 and page == 2 else "Other"
+                        ),
+                    }
+                ],
+                "pagination": {
+                    "page": page,
+                    "pages": 2,
+                    "hasNext": page == 1,
+                    "pageSize": 1,
+                    "total": 2,
+                },
+            },
         )
-        async with instance as ready:
-            assert ready is instance
-            assert instance.id == "existing"
-        await instance.close()
 
-    asyncio.run(exercise())
-    adapter.create.assert_not_awaited()
-    adapter.delete.assert_not_awaited()
+    async with AsyncMobilerun(
+        api_key="offline",
+        base_url="https://example.invalid",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+    ) as client:
+        number = AsyncPhoneNumber(client, "line")
+        selected = number
+        if wrapped:
+            from mobilerun_functions._internal.bindings import bind
+            from mobilerun_functions._internal.common import LoopOwner
+
+            selected = bind(number, LoopOwner(loop))
+        operator = Operator(tools=[selected, AsyncPhoneNumber(client, "other")])
+        tools = {t.name: t for t in operator.tools()}
+        assert set(tools) == {"phone_number_messages", "phone_number_wait_for_code"}
+        assert not calls
+        args = {"id": "line", "after": "2026-01-01T00:00:00Z"}
+
+        async def poll():
+            return await tools["phone_number_wait_for_code"].invoke(
+                {**args, "sender": "bank", "timeout": 3}
+            )
+
+        code = (
+            await asyncio.to_thread(lambda: asyncio.run(poll()))
+            if wrapped
+            else await poll()
+        )
+        assert code == "012345"
+        assert polling_clock.now == 1
+        history = await tools["phone_number_messages"].invoke(args)
+        assert [m["id"] for m in history] == ["1", "2"]
+        step = MacroStep(
+            schema_version=3,
+            i=1,
+            action="extension_call",
+            args={"name": "extensions.phone_number_messages", "arguments": args},
+        )
+        await MacroPlayer(fake_device(), extensions=operator.extensions).play_step(step)
+        assert [int(r.url.params.get("page", "1")) for r in calls] == [1, 2] * 4
+        assert [r.url.path for r in calls] == ["/numbers/phones/line/messages"] * 8
+        assert all(r.url.params["since"] == args["after"] for r in calls)
+        assert "012345" not in repr(await operator.context()) + caplog.text
+        assert not client.is_closed()
 
 
-@pytest.mark.parametrize("resource", [Mailbox])
-def test_unawaited_creation_cannot_be_used(resource):
-    instance = resource("existing")
-    assert instance.id == "existing"
-    assert callable(instance.release)
-    assert callable(resource.create)
+def test_mixed_grant_denies_host_sms_before_dispatch(sdk):
+    from tests.support.devices import fake_device
 
+    operator = Operator(tools=[AsyncPhoneNumber(sdk, "number"), fake_device().tap])
 
-@pytest.mark.parametrize("resource", [Mailbox])
-def test_creation_failure_does_not_claim_ownership(resource):
-    adapter = NS(
-        create=AsyncMock(side_effect=ValueError("blocked")), delete=AsyncMock()
-    )
+    def guard(call):
+        if call.canonical_name in operator.blocked_sends():
+            raise PermissionError("SMS disabled")
 
-    async def exercise():
-        with pytest.raises(ValueError, match="blocked"):
-            await CloudMailbox.create(client=NS(mailboxes=adapter))
-
-    asyncio.run(exercise())
-    adapter.delete.assert_not_awaited()
+    with (
+        tool_dispatch_guard(guard),
+        pytest.raises(PermissionError, match="SMS disabled"),
+    ):
+        run(cloud.send("number", "recipient", "body", client=sdk))
+    sdk.numbers.messages.send.assert_not_awaited()

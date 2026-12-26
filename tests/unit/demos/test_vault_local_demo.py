@@ -1,12 +1,11 @@
 """Exercise the local vault demo without a device or network."""
 
 import asyncio
-import json
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
-from mobilerun.core.credentials import DictCredentials
-from mobilerun.models.recording import RECORDING_SCHEMA_VERSION
+from mobilerun_core.testing import FakeCredential
+
 from tests.demos import vault_local_demo as demo
 from tests.support.devices import FakeDriver, fake_device
 
@@ -14,12 +13,6 @@ from tests.support.devices import FakeDriver, fake_device
 def test_vault_local_demo_runs_offline(monkeypatch, capsys) -> None:
     events = []
     secret = "fake-password"
-    entries = {
-        ("com-ubercab", "googleuberaccount"): {
-            "username": "fake-user",
-            "password": secret,
-        }
-    }
     driver = FakeDriver(
         ui_tree={
             "phone_state": {"packageName": "com.android.chrome"},
@@ -40,45 +33,40 @@ def test_vault_local_demo_runs_offline(monkeypatch, capsys) -> None:
         }
     )
 
-    class Vault(DictCredentials):
-        def __init__(self, package, *, device=None):
-            super().__init__(
-                {
-                    package: {
-                        n: fields for (p, n), fields in entries.items() if p == package
-                    }
-                },
-                device=device,
-            )
+    class TypedCredential(FakeCredential):
+        async def _read_value(self, field, app):
+            events.append(f"type {field}")
+            return secret
 
-        async def list_metadata(self, package=None):
-            events.append("load")
-            return await self._credential_metadata(package)
-
-    async def run() -> None:
+    async def run():
         async with fake_device(driver=driver) as device:
 
-            async def list_android_devices():
-                return [SimpleNamespace(device_id="local", state="device")]
+            async def credentials(client):
+                events.append("load")
+                yield TypedCredential(
+                    "com.android.chrome", "googleuberaccount", ["password"], id="id-1"
+                )
 
-            async def connect(serial, backend):
+            async def inventory(self):
+                yield SimpleNamespace(
+                    info=lambda: SimpleNamespace(id="local", state="device")
+                )
+
+            async def get(self, serial):
                 return device
 
             @asynccontextmanager
-            async def session(**kwargs):
-                yield SimpleNamespace(
-                    local=SimpleNamespace(list_android_devices=list_android_devices),
-                    connect=connect,
-                )
+            async def client():
+                yield "sdk-client"
 
-            monkeypatch.setattr(demo, "CloudCredentials", Vault)
-            monkeypatch.setattr(demo, "core_session", session)
+            monkeypatch.setattr(demo.Credentials, "list", credentials)
+            monkeypatch.setattr(demo, "cloud_client", client)
+            monkeypatch.setattr(demo.LocalDevices, "list", inventory)
+            monkeypatch.setattr(demo.LocalDevices, "get", get)
             await demo.main()
 
     asyncio.run(run())
-    assert events[0] == "load"
+    assert events == ["load", "type password"]
     assert ("input_text", (secret,)) in [(name, args) for name, args, _ in driver.calls]
     assert secret not in capsys.readouterr().out
-    rows = [json.loads(line) for line in demo.MACRO_PATH.read_text().splitlines()]
-    assert all(row["schema_version"] == RECORDING_SCHEMA_VERSION for row in rows)
     assert not any(name == "press_button" for name, _, _ in driver.calls)

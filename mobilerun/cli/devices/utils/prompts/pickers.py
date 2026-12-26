@@ -1,7 +1,7 @@
 """Device-scoped choices, fetched only after opening the selected device."""
 
 import click
-from mobilerun_core import AsyncDevice
+from mobilerun_core import Device
 
 from mobilerun.cli.base.menu import is_interactive
 from mobilerun.cli.base.prompts import (
@@ -26,7 +26,7 @@ async def choose_value_async(
     return await text_prompt_async(label) if selected == "__manual__" else selected
 
 
-async def choose_app(device: AsyncDevice, package: str | None) -> str:
+async def choose_app(device: Device, package: str | None) -> str:
     if package is not None or not is_interactive():
         return await choose_value_async(package, "package", [])
     try:
