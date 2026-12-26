@@ -645,17 +645,13 @@ def test_shared_packages_do_not_import_cli_or_click():
 def test_root_cli_help_does_not_load_agents():
     script = """
 from click.testing import CliRunner
-from mobilerun.addons.plugins import discover
-from mobilerun.addons.settings import CLI_ENTRY_POINT_GROUP
 from mobilerun.cli.app import cli
 import sys
 result = CliRunner().invoke(cli, ["--help"])
 assert result.exit_code == 0, result.output
-names = {"account", "device", "doctor", "macro", "skills"}
-if ("agent" in discover(CLI_ENTRY_POINT_GROUP)):
-    names.add("agent")
+names = {"account", "agent", "device", "doctor", "macro", "skills"}
 rows = [line.strip().split(maxsplit=1) for line in result.output.splitlines()
-        if line.startswith("  ") and line.strip().split()[0] in names | {"agent"}]
+        if line.startswith("  ") and line.strip().split()[0] in names]
 assert {row[0] for row in rows} == names, rows
 assert all(len(row) == 2 and row[1] for row in rows), rows
 assert not any(m.startswith(("mobilerun.agents", "mobilerun_agents")) for m in sys.modules)

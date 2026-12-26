@@ -172,16 +172,17 @@ def test_installed_app_picker(
 def test_agent_run_device_option_reaches_runner(
     monkeypatch: pytest.MonkeyPatch, core: SimpleNamespace, flag: str
 ) -> None:
-    pytest.importorskip("mobilerun_agents", reason="requires mobilerun-agents add-on")
-    from mobilerun_agents.agent.action_selector.loader import SetupSpec
-    from mobilerun_agents.config.user_config import MobileConfig as AgentConfig
+    from mobilerun.core.operator import Operator
 
-    module = importlib.import_module("mobilerun_agents.cli.agent.run")
+    class DefaultOperator(Operator):
+        pass
+
     do = AsyncMock(return_value=ExecutionResult(success=True, device="serial"))
-    monkeypatch.setattr(module, "load_config", lambda path: AgentConfig())
-    monkeypatch.setattr(module, "configure_cli_logging", lambda **kwargs: None)
-    monkeypatch.setattr(module, "build_setup", AsyncMock(return_value=SetupSpec()))
-    monkeypatch.setattr(module.MobilerunAgent, "do", do)
+    monkeypatch.setattr(DefaultOperator, "do", do)
+    monkeypatch.setattr(
+        "mobilerun.cli.agent.load_operator", lambda name: DefaultOperator
+    )
+    monkeypatch.setattr("mobilerun.addons.plugins.discover", lambda group: {})
     result = CliRunner().invoke(cli, ["agent", "run", "Open settings", flag, "serial"])
     assert result.exit_code == 0, (result.output, result.exception)
     (owner,) = core.owners

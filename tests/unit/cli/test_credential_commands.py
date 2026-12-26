@@ -1,8 +1,6 @@
 """Account login, credential commands and private file storage."""
 
 import asyncio
-import importlib
-import importlib.util
 import json
 import os
 import stat
@@ -42,22 +40,12 @@ def test_account_help_and_commands():
     root = runner.invoke(cli, ["--help"])
     assert root.exit_code == 0
     assert all(name in root.output for name in ("account", "device", "macro", "doctor"))
-    assert ("  agent " in root.output) == (
-        importlib.util.find_spec("mobilerun_agents") is not None
-    )
+    assert "  agent " in root.output
     assert "llm" not in root.output
     assert runner.invoke(cli, ["llm", "--help"]).exit_code == 2
     agent = runner.invoke(cli, ["agent", "--help"])
-    if importlib.util.find_spec("mobilerun_agents") is None:
-        assert agent.exit_code != 0
-        assert (
-            "Install the mobilerun-agents add-on (see README: Agent tasks)."
-            in agent.output
-        )
-        return
     assert agent.exit_code == 0
-    for name in ("configure", "profiles", "providers", "run"):
-        assert f"  {name} " in agent.output
+    assert "  run " in agent.output
 
 
 def test_login_flow(monkeypatch, tmp_path):
@@ -346,13 +334,11 @@ def test_root_menu_matches_help_without_loading_agent():
 import sys
 import click
 from mobilerun.cli.app import cli
-from mobilerun.addons.plugins import discover
-from mobilerun.addons.settings import CLI_ENTRY_POINT_GROUP
 ctx = click.Context(cli)
 names = [choice.value for choice in cli.menu_choices(ctx)]
 assert names == cli.list_commands(ctx)
 assert {"account", "credentials"} <= set(names)
-assert ("agent" in names) == ("agent" in discover(CLI_ENTRY_POINT_GROUP))
+assert "agent" in names
 assert not any(x.startswith(("mobilerun.agents", "mobilerun_agents")) for x in sys.modules)
 """
     result = subprocess.run(

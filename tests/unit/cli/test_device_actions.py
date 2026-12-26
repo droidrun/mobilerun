@@ -315,7 +315,7 @@ from mobilerun.addons.plugins import discover
 from mobilerun.addons.settings import CLI_ENTRY_POINT_GROUP
 from mobilerun.cli.app import cli
 r = CliRunner().invoke(cli, {args!r})
-if ("agent" in discover(CLI_ENTRY_POINT_GROUP)):
+if {args[:-1] in (["agent"], ["agent", "run"])} or "agent" in discover(CLI_ENTRY_POINT_GROUP):
     assert r.exit_code == 0, r.output
     assert {" ".join(args[:-1])!r} in r.output, r.output
     assert 'Commands' in r.output or 'Options' in r.output

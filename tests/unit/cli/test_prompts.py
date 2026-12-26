@@ -737,15 +737,12 @@ def test_root_help_contains_examples() -> None:
 
     result = CliRunner().invoke(cli, ["--help"])
     assert result.exit_code == 0
-    from mobilerun.addons.plugins import discover
-    from mobilerun.addons.settings import CLI_ENTRY_POINT_GROUP
-
-    for example in ("mobilerun device list", "mobilerun skills install"):
+    for example in (
+        "mobilerun device list",
+        "mobilerun skills install",
+        "mobilerun agent run",
+    ):
         assert example in result.output
-    if "agent" in discover(CLI_ENTRY_POINT_GROUP):
-        assert "mobilerun agent run" in result.output
-    else:
-        assert "mobilerun agent run" not in result.output
 
 
 def test_release_warns_and_yes_skips_confirmation(
