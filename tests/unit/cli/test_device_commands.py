@@ -198,21 +198,15 @@ def test_agent_run_device_option_reaches_runner(
 def test_agent_replay_device_option_reaches_replay(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, flag: str
 ) -> None:
-    pytest.importorskip("mobilerun_agents", reason="requires mobilerun-agents add-on")
-    from mobilerun_agents.config.user_config import MobileConfig as AgentConfig
-
-    module = importlib.import_module("mobilerun_agents.cli.macro_agent.replay")
-    monkeypatch.setattr(module, "load_config", AgentConfig)
-    # This callback is synchronous; keep the async replay/LLM path uncalled.
     received: list[str | None] = []
 
-    def intercept(operator: object, *, target: str | None, **kwargs: object) -> None:
+    def intercept(*, target: str | None, **kwargs: object) -> None:
         received.append(target)
 
-    monkeypatch.setattr(module, "run_replay", intercept)
+    monkeypatch.setattr("mobilerun.cli.app._run_agent_macro", intercept)
     path = write_macro(tmp_path)
     result = CliRunner().invoke(
-        cli, ["macro-agent", "replay", str(path), flag, "serial"]
+        cli, ["macro", "replay", str(path), "--on-mismatch", "agent", flag, "serial"]
     )
     assert result.exit_code == 0, (result.output, result.exception)
     assert received == ["serial"]

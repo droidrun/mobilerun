@@ -80,6 +80,7 @@ MACRO_HANDOFF_ENTRY_POINT_GROUP = "mobilerun.macro_handoff"
 
 
 def _run_agent_macro(provider: str | None, model: str | None, **options: Any) -> None:
+    """Forward replay options unchanged, including only explicitly requested masks."""
     try:
         handoff = plugins.load(MACRO_HANDOFF_ENTRY_POINT_GROUP, "agent_macro")
     except plugins.MissingPlugin as error:

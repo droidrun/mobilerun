@@ -105,4 +105,16 @@ directly, you are responsible for obtaining consent before replaying paid action
 | `settings.py`, `utils.py` | Replay defaults, fingerprint matching and logging |
 | `cli/` | List and replay macros from the terminal |
 
-Agent-assisted repair belongs to the separate `mobilerun_agents` add-on.
+## Agent-assisted replay
+
+With the `mobilerun-agents` add-on, a configured model and a saved macro
+named `checkout`, run the following on a connected device. Repair requires
+a recorded after fingerprint and may consume LLM tokens.
+
+```sh
+mobilerun macro replay checkout --on-mismatch agent --mask --mask-recording
+```
+
+Both flags require `--on-mismatch agent`. Use `--mask` to hide password fields
+and vault values in UI text and screenshots sent to the model. Use
+`--mask-recording` to mask them in the recording. A dry run skips the agent.

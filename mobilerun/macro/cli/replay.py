@@ -117,6 +117,12 @@ def replay_options(command: F) -> F:
 
     @wraps(command)
     def invoke(**options: Any) -> Any:
+        if (options.get("mask") or options.get("mask_recording")) and options.get(
+            "on_mismatch"
+        ) != "agent":
+            raise click.UsageError(
+                "--mask and --mask-recording require --on-mismatch agent."
+            )
         path = resolve_macro_path(options["path"])
         steps = load_macro(path)
         snapshot = (path, steps)
@@ -192,11 +198,27 @@ def confirm_replay_sms(steps: Sequence[MacroStep], *, yes: bool) -> None:
 @click.option("--on-mismatch", type=click.Choice(["stop", "agent"]), default="stop")
 @click.option("--provider", default=None)
 @click.option("--model", default=None)
+@click.option(
+    "--mask",
+    is_flag=True,
+    help="Replace password fields and vault values in agent UI tree text, descriptions and hints "
+    'with "***" '
+    "and black out their screenshot areas. Otherwise secrets may be sent to the LLM.",
+)
+@click.option(
+    "--mask-recording",
+    is_flag=True,
+    help="Replace password fields and vault values in recorded UI tree text, descriptions and hints "
+    'with "***" '
+    "and black out their screenshot areas. Otherwise secrets may be stored.",
+)
 @replay_options
 def replay(
     on_mismatch: str,
     provider: str | None,
     model: str | None,
+    mask: bool,
+    mask_recording: bool,
     **options: Unpack[ReplayOptions],
 ) -> None:
     """Replay a macro name, folder, or pinned version file on DEVICE."""
@@ -208,7 +230,12 @@ def replay(
             raise click.UsageError(
                 "Agent handoff requires the 'mobilerun macro replay' command"
             )
-        handoff(provider=provider, model=model, **options)
+        masking = {}
+        if mask:
+            masking["mask"] = True
+        if mask_recording:
+            masking["mask_recording"] = True
+        handoff(provider=provider, model=model, **masking, **options)
     else:
         run_replay(MacroOperator, **options)
 

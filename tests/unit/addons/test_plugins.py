@@ -307,6 +307,57 @@ def test_removed_alias_name_is_available_to_plugin(monkeypatch, make_entry):
     assert json.loads(result.output)[0]["status"] == "not checked"
 
 
+@pytest.mark.parametrize(
+    "flags, expected",
+    [
+        (["--mask"], {"mask": True}),
+        (["--mask-recording"], {"mask_recording": True}),
+        (["--mask", "--mask-recording"], {"mask": True, "mask_recording": True}),
+    ],
+)
+def test_replay_forwards_requested_masks(
+    monkeypatch, tmp_path, make_entry, flags, expected
+):
+    from tests.support.macro import write_macro
+
+    received = {}
+    entry = make_entry("agent_macro", received.update)
+    original = plugins.installed_entries
+    monkeypatch.setattr(
+        plugins,
+        "installed_entries",
+        lambda group: (
+            [entry] if group == "mobilerun.macro_handoff" else original(group)
+        ),
+    )
+    result = CliRunner().invoke(
+        cli,
+        [
+            "macro",
+            "replay",
+            str(write_macro(tmp_path)),
+            "--on-mismatch",
+            "agent",
+            *flags,
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert {
+        key: value for key, value in received.items() if key.startswith("mask")
+    } == expected
+
+
+@pytest.mark.parametrize("flag", ["--mask", "--mask-recording"])
+def test_replay_mask_requires_agent(tmp_path, flag):
+    from tests.support.macro import write_macro
+
+    result = CliRunner().invoke(
+        cli, ["macro", "replay", str(write_macro(tmp_path)), "--dry-run", flag]
+    )
+    assert result.exit_code == 2
+    assert "require --on-mismatch agent" in result.stderr
+
+
 def test_replay_handoff_passes_plain_options(monkeypatch, make_entry):
 
     received = {}

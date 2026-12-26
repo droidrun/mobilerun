@@ -75,7 +75,10 @@ PLUGIN_API_VERSION = 1
   `max_steps: int | None`, `debug: bool`, `dry_run: bool`,
   `state_timeout: float`, `state_threshold: float`,
   `config_path: str | None`, and `yes: bool` (explicit paid-SMS consent). It
-  owns configuration and replay. Forward the parsed options to `run_replay`;
+  owns configuration and replay. With `--on-mismatch agent`, the CLI also passes
+  `mask=True` for `--mask` and `mask_recording=True` for `--mask-recording`.
+  Unset flags are omitted so existing handoffs keep working. Consume these
+  options in the agent and forward the remaining options to `run_replay`;
   it resolves the target and opens the core connection. Replay only loads the
   callable when agent fallback is requested.
 
