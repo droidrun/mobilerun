@@ -320,8 +320,8 @@ if {args[:-1] in (["agent"], ["agent", "run"])} or "agent" in discover(CLI_ENTRY
     assert {" ".join(args[:-1])!r} in r.output, r.output
     assert 'Commands' in r.output or 'Options' in r.output
 else:
-    assert r.exit_code != 0
-    assert 'Install the mobilerun-agents add-on (see README: Agent tasks).' in r.output
+    assert r.exit_code == 2
+    assert 'No such command' in r.output
     assert not any(m.startswith(('mobilerun.agents', 'mobilerun_agents')) for m in sys.modules)
     assert not any(m == 'llama_index' or m.startswith('llama_index.') for m in sys.modules)
 """

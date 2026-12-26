@@ -2,13 +2,14 @@
 
 import logging
 import webbrowser
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import click
 from click.core import ParameterSource
 from rich.console import Console
 
 from mobilerun.cli.base import render
+from mobilerun.cli.base.qr import print_qr
 from mobilerun.cli.base.run import coro
 from mobilerun.clients.cloud.resources.api_keys import ApiKeys
 from mobilerun.clients.cloud.transport.device_flow import DeviceAuthorization
@@ -42,7 +43,7 @@ DEFAULT_DEVICE_CLIENT_ID = "mobilerun-cli"
 )
 @coro
 async def login(auth_url: str | None, client_id: str, api_key: str | None) -> None:
-    """Authenticate via OAuth 2.0 device authorization and save the session token."""
+    """Save a session or a scoped API key depending on what you approve."""
     if api_key is not None:
         ctx = click.get_current_context()
         if any(
@@ -75,6 +76,8 @@ async def login(auth_url: str | None, client_id: str, api_key: str | None) -> No
     except MobilerunError as e:
         raise click.ClickException(f"request device code: {e}") from e
 
+    if code.verification_uri_complete:
+        print_qr(code.verification_uri_complete)
     console.print(f"Visit: [bold]{code.verification_uri}[/]")
     console.print(f"Code:  [bold cyan]{code.user_code}[/]")
     if code.verification_uri_complete:
@@ -90,15 +93,39 @@ async def login(auth_url: str | None, client_id: str, api_key: str | None) -> No
     )
 
     try:
-        token = await auth.poll_token(client_id, code)
+        credential = await auth.poll_credential(client_id, code)
     except (DeviceAuthError, CloudAPIError) as e:
         raise click.ClickException(f"authorization failed: {e}") from e
     except KeyboardInterrupt:
         raise click.ClickException("login cancelled") from None
 
-    path = LoginStore.from_settings().save(
-        {"access_token": token, "auth_url": auth_url}
-    )
+    token = credential.access_token.get_secret_value()
+    store = LoginStore.from_settings()
+    if credential.is_api_key:
+        now = datetime.now(timezone.utc)
+        saved = {
+            "api_key": token,
+            "auth_type": "api_key",
+            "auth_url": auth_url,
+            "saved_at": now.isoformat(timespec="seconds"),
+        }
+        if credential.scope is not None:
+            saved["scope"] = credential.scope
+        if credential.expires_in is not None:
+            try:
+                saved["expires_at"] = (
+                    now + timedelta(seconds=credential.expires_in)
+                ).isoformat(timespec="seconds")
+            except OverflowError:
+                pass  # Keep the redeemed key even if the date is out of range.
+        path = store.save(saved)
+        render.success("Logged in with a scoped API key.")
+        render.kv([("Credentials saved to", render.secondary(path))])
+        if "expires_at" in saved:
+            render.kv([("Expires", saved["expires_at"])])
+        return
+
+    path = store.save({"access_token": token, "auth_url": auth_url})
     email = None
     try:
         info = await auth.fetch_session(token)

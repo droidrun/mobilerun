@@ -8,6 +8,9 @@
   Operators can register custom options under `mobilerun.operator_cli`.
   The CLI prints the answer or failure reason and available run details.
 - Use `--mask` and `--mask-recording` with `mobilerun macro replay --on-mismatch agent`.
+- `mobilerun account login` shows a QR code alongside the link and code on supported terminals.
+- `mobilerun account login` saves scoped API keys and `mobilerun account status` shows their permissions and expiry.
+- Extensions and operators expose `is_cloud` to identify eligibility for hosted Mobilerun scripts.
 
 - Start a local task with `Operator.run(device=..., task=...)` or use `Tasks(device=..., agent=...)` to retain runs.
 - Framework tool dispatch exposes task-local `tool_hooks(before=, after=)` for

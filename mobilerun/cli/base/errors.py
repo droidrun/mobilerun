@@ -51,7 +51,10 @@ _CORE_ERRORS = (
 _STATUS_HINTS = {
     400: "Check the supplied parameters.",
     401: "Run `mobilerun account login` again or check MOBILERUN_API_KEY.",
-    403: "Check your credentials' permissions and resource ownership.",
+    403: (
+        "Run `mobilerun account login` again and grant the permission, "
+        "or check MOBILERUN_API_KEY and resource ownership."
+    ),
     404: "Check the resource ID with the corresponding list command.",
     409: "Check the resource state and resolve the conflict before retrying.",
     422: "Check the input fields and validation details.",

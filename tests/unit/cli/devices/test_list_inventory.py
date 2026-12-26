@@ -190,7 +190,7 @@ def test_cloud_list_shows_sdk_status_and_hint(inventory, monkeypatch, strict):
     assert (
         "Error listing cloud devices: Cloud request failed (HTTP 403)." in result.stderr
     )
-    assert "check its permissions" in result.stderr
+    assert "grant the permission" in result.stderr
     assert "raw-body-canary" not in result.output
 
 

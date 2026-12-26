@@ -23,6 +23,8 @@ class SavedLogin(TypedDict, total=False):
     auth_url: str
     auth_type: str
     saved_at: str
+    expires_at: str
+    scope: str
 
 
 class CredentialEntry(Protocol):
