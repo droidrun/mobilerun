@@ -13,13 +13,18 @@ from click.testing import CliRunner
 from mobilerun.addons import plugins
 from mobilerun.cli.app import cli
 from mobilerun.cli.devices.base import device
-from mobilerun.core.operator import Operator
+from mobilerun.core.operator import CloudAgentOperator, Operator
 from mobilerun.core.runs import recording_policy
 from mobilerun.models.results import ExecutionResult
 
 
 @pytest.fixture
-def plugin(monkeypatch):
+def operator_base():
+    return Operator
+
+
+@pytest.fixture
+def plugin(monkeypatch, operator_base):
     module = ModuleType("sample_operator")
     module.PLUGIN_API_VERSION = 1
     module.connect = AsyncMock()
@@ -28,7 +33,7 @@ def plugin(monkeypatch):
     )
     module.events = []
 
-    class Sample(Operator):
+    class Sample(operator_base):
         async def do(self, device, instruction, *, max_steps):
             module.events.append(
                 (instruction, max_steps, self.selection, recording_policy()[0])
@@ -75,14 +80,17 @@ def invoke(*args):
     )
 
 
-def test_run_installed_operator(plugin):
+@pytest.mark.parametrize(
+    "operator_base,selection", [(Operator, ()), (CloudAgentOperator, None)]
+)
+def test_run_installed_operator(plugin, selection):
     result = invoke("--operator", "sample", "--steps", "4", "--no-record")
     assert result.exit_code == 0, result.output
     assert result.stderr == ""
     assert "Done" in result.stdout
     assert "Steps: 2" in result.stdout
     assert "Recording: run.jsonl" in result.stdout
-    assert plugin.events == [("task", 4, (), False)]
+    assert plugin.events == [("task", 4, selection, False)]
 
 
 def test_failure_reason(plugin):
@@ -96,10 +104,16 @@ def test_failure_reason(plugin):
     assert "Recording: run.jsonl" in result.stderr
 
 
-def test_empty_answer(plugin):
+@pytest.mark.parametrize(
+    "success,code,stream,message",
+    [(True, 0, "stdout", "Task completed."), (False, 1, "stderr", "Task failed.")],
+)
+def test_empty_answer(plugin, success, code, stream, message):
+    plugin.result.success = success
     plugin.result.answer = None
     result = invoke("--operator", "sample")
-    assert "Task completed." in result.stdout
+    assert result.exit_code == code
+    assert getattr(result, stream).splitlines()[0] == message
 
 
 def test_missing_default_before_connection(plugin):
@@ -113,7 +127,13 @@ def test_missing_default_before_connection(plugin):
 def test_option_help_is_local(adapter):
     assert "--tone" in invoke("--operator=sample", "--help").stdout
     assert "--tone" not in invoke("--help").stdout
-    assert "--tone" in invoke("--tone", "brief").stderr
+
+
+def test_unselected_operator_option(adapter):
+    result = invoke("--tone", "brief")
+    assert result.exit_code == 2
+    assert "No such option: --tone" in result.stderr
+    adapter.connect.assert_not_awaited()
 
 
 def test_plugin_options_and_lifetime(adapter):
@@ -146,6 +166,17 @@ def test_adapter_api_version(adapter):
     result = invoke("--operator", "sample", "--help")
     assert result.exit_code == 1
     assert "PLUGIN_API_VERSION" in result.stderr
+
+
+def test_constructor_error(plugin):
+    class Broken(plugin.Sample):
+        def __init__(self, *, tools):
+            raise TypeError("bad constructor")
+
+    plugin.Sample = Broken
+    result = invoke("--operator", "sample")
+    assert result.exit_code == 1
+    assert result.stderr == "Error: Operator 'sample': bad constructor\n"
 
 
 def test_build_error(adapter):

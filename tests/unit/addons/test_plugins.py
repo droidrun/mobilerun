@@ -10,7 +10,6 @@ from copy import deepcopy
 from dataclasses import dataclass
 from importlib import import_module
 from importlib.metadata import EntryPoint
-from importlib.util import find_spec
 from types import ModuleType, SimpleNamespace
 
 import click
@@ -248,19 +247,12 @@ def test_plugin_import_exit_is_reported_but_interrupt_propagates(
         ("mobilerun.cli", "other"),
     ],
 )
-def test_missing_plugin_message_names_plugin_and_only_agent_has_hint(
-    monkeypatch, group, name
-):
+def test_missing_plugin_message_names_plugin(monkeypatch, group, name):
 
     monkeypatch.setattr(plugins, "discover", lambda group: {})
     with pytest.raises(plugins.MissingPlugin) as caught:
         plugins.load(group, name)
-    message = str(caught.value)
-    assert f"Command '{name}' is not installed." in message
-    assert (
-        "Install the mobilerun-agents add-on (see README: Agent tasks)." in message
-    ) == (name == "agent")
-    assert "pip install" not in message
+    assert str(caught.value) == f"Command '{name}' is not installed."
 
 
 def test_broken_first_party_plugin_names_distribution_without_exception(
@@ -404,15 +396,30 @@ def test_plugin_list_is_lazy_and_reports_shadowed_and_check_status(
     broken = make_entry("broken_operator", ImportError("sensitive"))
     handoff = make_entry("agent_macro", lambda **kwargs: None)
     adapter = make_entry("custom", SimpleNamespace(options=[], open=lambda: None))
-    all_entries = (good, bad, shadow, operator, invalid, broken, handoff, adapter)
+    bad_adapter = make_entry(
+        "bad_adapter", SimpleNamespace(options=None, open=lambda: None)
+    )
+    agent = make_entry("agent", click.Command("agent"))
+    all_entries = (
+        good,
+        bad,
+        shadow,
+        operator,
+        invalid,
+        broken,
+        handoff,
+        adapter,
+        bad_adapter,
+        agent,
+    )
     for entry in all_entries:
         entry.dist = SimpleNamespace(metadata={"Name": "demo-plugin"}, version="1.2")
 
     def entries(*, group):
         return {
-            "mobilerun.cli": [good, bad, shadow],
+            "mobilerun.cli": [good, bad, shadow, agent],
             "mobilerun.operators": [operator, invalid, broken],
-            "mobilerun.operator_cli": [adapter],
+            "mobilerun.operator_cli": [adapter, bad_adapter],
             "mobilerun.macro_handoff": [handoff],
         }[group]
 
@@ -432,6 +439,8 @@ def test_plugin_list_is_lazy_and_reports_shadowed_and_check_status(
         "broken_operator": "not checked",
         "agent_macro": "not checked",
         "custom": "not checked",
+        "bad_adapter": "not checked",
+        "agent": "not checked",
     }
     assert sum(entry.loads for entry in all_entries) == 0
     result = CliRunner().invoke(cli, ["plugins", "list", "--json", "--check"])
@@ -445,6 +454,8 @@ def test_plugin_list_is_lazy_and_reports_shadowed_and_check_status(
         "broken_operator": "broken",
         "agent_macro": "ok",
         "custom": "ok",
+        "bad_adapter": "broken",
+        "agent": "broken",
     }
     assert "sensitive" not in result.output
     assert shadow.loads == 0
@@ -661,27 +672,20 @@ def test_fake_agent_entry_point_is_discovered(monkeypatch):
     assert "configured" in result.output
 
 
-@pytest.mark.parametrize("mode", ["present", "blocked", "absent"])
-def test_interactive_menu_uses_available_agent_epilog(mode):
-    if mode == "present" and find_spec("mobilerun_agents") is None:
-        pytest.skip("present-state test requires the agents add-on")
+def test_interactive_menu_uses_available_agent_epilog():
     script = """
-import importlib.abc, sys
+import importlib.abc
+import sys
+class BlockAgents(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.startswith(("mobilerun.agents", "mobilerun_agents")):
+            raise ModuleNotFoundError("blocked", name=fullname)
+sys.meta_path.insert(0, BlockAgents())
 from click.testing import CliRunner
 from mobilerun.addons import plugins
+plugins.discover = lambda group: {}
 from mobilerun.cli.base import menu
 from mobilerun.cli.app import cli
-mode = sys.argv[1]
-if mode != "present":
-    plugins.discover = lambda group: {}
-if mode == "absent":
-    sys.modules["mobilerun_agents"] = None
-elif mode == "blocked":
-    class Block(importlib.abc.MetaPathFinder):
-        def find_spec(self, fullname, path=None, target=None):
-            if fullname in {"mobilerun.agents", "mobilerun_agents"}:
-                raise ModuleNotFoundError(name=fullname)
-    sys.meta_path.insert(0, Block())
 menu.is_interactive = lambda: True
 choices = []
 def select(message, items):
@@ -694,29 +698,24 @@ assert "agent" in choices, choices
 assert ('mobilerun agent run "open settings"' in result.output), result.output
 """
     result = subprocess.run(
-        [sys.executable, "-c", script, mode], capture_output=True, text=True
+        [sys.executable, "-c", script], capture_output=True, text=True
     )
     assert result.returncode == 0, result.stderr
 
 
-@pytest.mark.parametrize("absent", [True, False])
-def test_root_visibility_epilog_and_completion_include_agent(absent):
-    if not absent and find_spec("mobilerun_agents") is None:
-        pytest.skip("present-state test requires the agents add-on")
+def test_root_visibility_epilog_and_completion_include_agent():
     script = """
 import importlib.abc
 import sys
-if sys.argv[1] == "True":
-    class BlockAgents(importlib.abc.MetaPathFinder):
-        def find_spec(self, fullname, path=None, target=None):
-            if fullname.startswith(("mobilerun.agents", "mobilerun_agents")):
-                raise ModuleNotFoundError("blocked", name=fullname)
-    sys.meta_path.insert(0, BlockAgents())
+class BlockAgents(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.startswith(("mobilerun.agents", "mobilerun_agents")):
+            raise ModuleNotFoundError("blocked", name=fullname)
+sys.meta_path.insert(0, BlockAgents())
 import click
 from click.testing import CliRunner
 from mobilerun.addons import plugins
-if sys.argv[1] == "True":
-    plugins.discover = lambda group: {}
+plugins.discover = lambda group: {}
 from mobilerun.cli.app import cli
 result = CliRunner().invoke(cli, ["--help"])
 assert result.exit_code == 0, result.output
@@ -729,7 +728,7 @@ assert ("agent" in completions)
 assert "run" not in completions and "configure" not in completions
 """
     result = subprocess.run(
-        [sys.executable, "-c", script, str(absent)],
+        [sys.executable, "-c", script],
         capture_output=True,
         text=True,
         check=False,
