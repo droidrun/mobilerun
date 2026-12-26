@@ -18,9 +18,14 @@ if TYPE_CHECKING:
 
 
 class Extension:
-    """A standalone resource that can contribute tools and context to operators."""
+    """A standalone resource that can contribute tools and context to operators.
+
+    ``is_cloud``: eligible for hosted Mobilerun scripts. ``cloud_native``:
+    can be passed to CloudAgentOperator.
+    """
 
     default_name: ClassVar[str] = "extension"
+    is_cloud: ClassVar[bool] = False
     cloud_native: ClassVar[bool] = False
     requires: ClassVar[frozenset[str]] = frozenset()
 

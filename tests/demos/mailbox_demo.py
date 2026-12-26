@@ -26,16 +26,26 @@ async def main(args: argparse.Namespace) -> None:
             answer = ""
         if answer.strip().lower() not in {"y", "yes"}:
             return
+    created_id = None
+
+    def remember_created(resource_id: str) -> None:
+        nonlocal created_id
+        created_id = resource_id
+
     try:
-        mailbox = await CloudMailbox(
-            keep=args.keep,
+        mailbox = await CloudMailbox.create(
             checkout="print",
             payment_timeout=args.payment_timeout,
+            _on_created=remember_created,
         )
     except PaymentRequired as exc:
         print(str(exc))
         print(f"Checkout: {exc.checkout.url}")
         return
+    except BaseException:
+        if created_id and not args.keep:
+            await CloudMailbox(created_id).release()
+        raise
     try:
         # Capture the start before displaying the address so fast messages count.
         after = datetime.now(timezone.utc)
@@ -44,8 +54,14 @@ async def main(args: argparse.Namespace) -> None:
         code = await mailbox.wait_for_code(timeout=args.timeout, after=after)
         print(f"Received code: {code}")
     finally:
-        await mailbox.close()
-        if not args.keep:
+        try:
+            await mailbox.close()
+        finally:
+            if created_id and not args.keep:
+                await CloudMailbox(created_id).release()
+        if not created_id:
+            print(f"Preserved existing mailbox {mailbox.id}.")
+        elif not args.keep:
             print(f"Released mailbox {mailbox.id}.")
         else:
             print(f"Kept mailbox {mailbox.id}; it may continue to incur charges.")

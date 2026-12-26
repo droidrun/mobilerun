@@ -16,8 +16,8 @@ from mobilerun_core import (
 import mobilerun.cli.proxy as group
 from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.utils import approval
+from mobilerun.clients.cloud.resources.proxies import Proxies
 from mobilerun.clients.cloud.transport import client as cloud_transport
-from mobilerun.core.proxy import account
 from tests.support.devices import FakeDriver
 
 
@@ -157,13 +157,13 @@ def test_cli_lists_and_reads_only_safe_account_fields(
         billing_mode="included",
         password="password-canary",
     )
-    monkeypatch.setattr(account.Proxies, "retrieve", AsyncMock(return_value=row))
+    monkeypatch.setattr(Proxies, "retrieve", AsyncMock(return_value=row))
     catalogue = AsyncMock(
         return_value=SimpleNamespace(
             items=[row], pagination=SimpleNamespace(has_next=False)
         )
     )
-    monkeypatch.setattr(account.Proxies, "list", catalogue)
+    monkeypatch.setattr(Proxies, "list", catalogue)
     cli = CliRunner()
     status = cli.invoke(group.proxy, ["status", row.id, "--json"])
     included = cli.invoke(group.proxy, ["included", "--json"])

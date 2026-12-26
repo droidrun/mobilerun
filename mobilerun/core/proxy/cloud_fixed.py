@@ -1,178 +1,99 @@
-"""Use or create Mobilerun Connect proxy capacity."""
+"""Purchase or use a fixed Mobilerun Connect proxy."""
 
 import asyncio
-from collections.abc import Generator
-from typing import Any, ClassVar, Self
+from collections.abc import Callable
+from typing import Self
 
-from mobilerun_core import AsyncDevice, ConnectProxyRef
+from mobilerun_core import AsyncDevice
 
 from mobilerun.clients.cloud.billing.checkout import PaymentFlow
-from mobilerun.clients.cloud.resources.proxies import Proxies
-from mobilerun.core.proxy.account import (
-    _account_call,
-    purchase_connect_proxy,
-    release_connect_proxy,
-)
-from mobilerun.core.proxy.base import Proxy
-from mobilerun.errors import ExtensionClosed, InvalidParameter, PaymentRequired
+from mobilerun.clients.cloud.resources.proxies import BuyParams, Proxies
+from mobilerun.clients.cloud.transport.client import AsyncMobilerun
+from mobilerun.core.proxy._connect import _CloudConnectProxy
+from mobilerun.errors.cloud import PaymentRequired
 from mobilerun.models.checkout import CheckoutCallback, PaymentSnapshot
-from mobilerun.models.proxy import ProxyProduct, ProxyProductType
-from mobilerun.utils.checkout.presentation import CheckoutMode, checkout_callback
+from mobilerun.models.proxy import ProxyProductType
+from mobilerun.utils.checkout.presentation import CheckoutMode
+from mobilerun.utils.cloud.errors import account_call, resource_recovery
 
 
-class CloudFixedProxy(Proxy[ConnectProxyRef]):
-    """Wrap an existing proxy or await creation of owned capacity."""
+class CloudFixedProxy(_CloudConnectProxy):
+    """Buy or wrap Connect proxies; catalogue reads cover all Connect types."""
 
-    _purchase_type: ClassVar[ProxyProductType] = "dedicated_residential"
-
-    def __init__(
-        self,
-        ref: str | ConnectProxyRef | None = None,
+    @classmethod
+    async def create(
+        cls,
+        country: str,
         *,
-        country: str | None = None,
+        proxy_type: ProxyProductType = "residential",
+        client: AsyncMobilerun | None = None,
         device: AsyncDevice | None = None,
         name: str | None = None,
         product_name: str | None = None,
-        keep: bool = False,
         checkout: CheckoutMode = "error",
         payment_timeout: float = 600,
         on_checkout: CheckoutCallback | None = None,
-    ) -> None:
-        if ref is not None and country is not None:
-            raise InvalidParameter("proxy", "supply either an ID or a country")
-        value = ConnectProxyRef(ref) if isinstance(ref, str) else ref
-        super().__init__(value or ConnectProxyRef("pending"), device=device, name=name)
-        self._has_ref = value is not None
-        self._country = country
-        self._product_name = product_name
-        self._keep = keep
-        self._checkout = checkout
-        self._payment_timeout = payment_timeout
-        self._on_checkout = on_checkout
-        self._owned = False
-        self._ready_for_use = value is not None
-        self._pending: PaymentRequired[ProxyProduct] | None = None
-
-    @property
-    def id(self) -> str:
-        """The Connect proxy ID, not a credential."""
-        if not self._has_ref:
-            raise RuntimeError("Await the proxy before using it")
-        return self._value.id
-
-    def as_device_proxy(self) -> ConnectProxyRef:
-        if not self._ready_for_use:
-            raise RuntimeError("Proxy is not ready; await it before using it")
-        return super().as_device_proxy()
-
-    def __await__(self) -> Generator[Any, None, Self]:
-        return self._ready().__await__()
-
-    async def _ready(self) -> Self:
-        async with self._lifecycle_lock:
-            if self._closed:
-                raise ExtensionClosed(f"Extension {self.name!r} is closed")
-            if self._ready_for_use:
-                return self
-            if self._pending is not None:
-                raise PaymentRequired(self._pending.checkout, self.wait_until_paid)
-            if self._has_ref:
-                state = await self._payment_state()
-                flow = PaymentFlow(
-                    "Connect proxy",
-                    self.id,
-                    self._payment_state,
-                    preparing=frozenset({"checking"}),
-                )
-                state = await flow.wait_for_payment(
-                    state,
-                    resume=self.wait_until_paid,
-                    on_checkout=checkout_callback(self._checkout, self._on_checkout),
-                    timeout=self._payment_timeout,
-                )
-                initial: PaymentSnapshot | None = state
-
-                async def fetch() -> PaymentSnapshot:
-                    nonlocal initial
-                    if initial is not None:
-                        snapshot, initial = initial, None
-                        return snapshot
-                    return await self._payment_state()
-
-                await PaymentFlow(
-                    "Connect proxy", self.id, fetch, preparing=flow.preparing
-                ).wait_until_active(timeout=self._payment_timeout)
-                self._ready_for_use = True
-                return self
-            if self._country is None:
-                raise InvalidParameter(
-                    "country", "required when no proxy ID is supplied"
-                )
-            try:
-                product = await purchase_connect_proxy(
-                    self._country,
-                    proxy_type=self._purchase_type,
-                    product_name=self._product_name,
-                    checkout=self._checkout,
-                    payment_timeout=self._payment_timeout,
-                    on_checkout=self._on_checkout,
-                    _on_created=self._remember_created,
-                )
-            except PaymentRequired as error:
-                self._remember_created(error.checkout.resource_id)
-                self._pending = error
-            else:
-                self._value = product.ref
-                self._has_ref = self._owned = True
-                self._ready_for_use = True
-                return self
-            raise PaymentRequired(self._pending.checkout, self.wait_until_paid)
-
-    def _remember_created(self, resource_id: str) -> None:
-        self._value = ConnectProxyRef(resource_id)
-        self._has_ref = self._owned = True
-
-    async def _payment_state(self) -> PaymentSnapshot:
-        data = await _account_call(Proxies().retrieve(self.id))
-        return PaymentSnapshot(data.status, data.payment_url)
-
-    async def wait_until_paid(self, timeout: float = 600) -> Self:
-        pending = self._pending
-        if self._ready_for_use or self._closed:
-            return self
+        _on_created: Callable[[str], None] | None = None,
+    ) -> Self:
+        """Buy and wait for an active account proxy; this may incur charges."""
+        if product_name is not None and "://" in product_name:
+            raise ValueError("Use a display name, not a URL, for the proxy product")
+        params: BuyParams = {}
+        if product_name is not None:
+            params["name"] = product_name
+        proxies = Proxies(client=client)
+        created_id: str | None = None
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + timeout
-        checkout_wait = asyncio.timeout_at(deadline)
-        continuation_timed_out = False
-        try:
-            async with checkout_wait, self._lifecycle_lock:
-                if not self._ready_for_use and not self._closed:
-                    try:
-                        if pending is not None:
-                            product = await pending.wait_until_paid(
-                                deadline - loop.time()
-                            )
-                            self._value = product.ref
-                        else:
-                            await PaymentFlow(
-                                "Connect proxy",
-                                self.id,
-                                self._payment_state,
-                                preparing=frozenset({"checking"}),
-                            ).wait_until_active(timeout=deadline - loop.time())
-                    except TimeoutError:
-                        continuation_timed_out = True
-                        raise
-                    self._ready_for_use = True
-                return self
-        except TimeoutError:
-            if continuation_timed_out or not checkout_wait.expired():
-                raise
-            raise TimeoutError(
-                f"Timed out waiting for Connect proxy {self.id}; check the dashboard."
-            ) from None
+        deadline = asyncio.timeout(None)
 
-    async def on_close(self) -> None:
-        if self._owned and not self._keep:
-            await release_connect_proxy(self.id)
-            self._owned = False
+        def remember(proxy_id: str) -> None:
+            nonlocal created_id
+            created_id = proxy_id
+            deadline.reschedule(loop.time() + payment_timeout)
+            if _on_created is not None:
+                _on_created(proxy_id)
+
+        try:
+            with resource_recovery("Connect proxy", lambda: created_id):
+                async with deadline:
+                    result = await account_call(
+                        proxies.buy(
+                            (
+                                country.strip().lower()
+                                if isinstance(country, str)
+                                else country
+                            ),
+                            type=proxy_type,
+                            checkout=checkout,
+                            payment_timeout=payment_timeout,
+                            on_checkout=on_checkout,
+                            _on_created=remember,
+                            **params,
+                        )
+                    )
+                    proxy_id = result.id
+                    if created_id is None:
+                        remember(proxy_id)
+                    if result.status != "active":
+
+                        async def state() -> PaymentSnapshot:
+                            row = await account_call(proxies.retrieve(proxy_id))
+                            return PaymentSnapshot(row.status, row.payment_url)
+
+                        await PaymentFlow(
+                            "Connect proxy",
+                            proxy_id,
+                            state,
+                            preparing=frozenset({"checking"}),
+                        ).wait_until_active(timeout=payment_timeout)
+                    return cls(proxy_id, client=client, device=device, name=name)
+        except PaymentRequired as error:
+            pending = error
+
+            async def resume_pending(timeout: float) -> Self:
+                with resource_recovery("Connect proxy", lambda: pending.resource_id):
+                    async with asyncio.timeout(timeout):
+                        row = await account_call(pending.wait_until_paid(timeout))
+                        return cls(row.id, client=client, device=device, name=name)
+
+        raise PaymentRequired(pending.checkout, resume_pending) from None

@@ -2,6 +2,11 @@
 
 **Purpose:** Execute tasks on a `mobilerun_core.AsyncDevice` with caller-owned extensions.
 
+`is_cloud` indicates whether an operator or extension is eligible for hosted
+Mobilerun scripts; it defaults to `False`. Extension `cloud_native` instead
+indicates whether it can be passed to `CloudAgentOperator`. For example,
+`CloudMailbox.is_cloud` is `True`, but `CloudMailbox.cloud_native` is `False`.
+
 **What belongs here / what doesn't:** Put the operator interface here, not concrete agent implementations.
 
 **Contents:**
@@ -114,4 +119,3 @@ from `mobilerun.errors.operator_plugins`. An unknown name lists available
 operators; import failures retain the original exception as their cause.
 See [add-on registration](../../addons/README.md#write-a-plugin) and
 `mobilerun plugins list --check` to inspect installed entries.
-

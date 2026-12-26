@@ -3,7 +3,7 @@
 import asyncio
 import json
 import traceback
-from contextlib import nullcontext
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import replace
 from types import SimpleNamespace as NS
 
@@ -104,6 +104,34 @@ def test_attach_and_detach_update_the_server(phone):
     asyncio.run(run())
 
 
+def test_attach_and_detach_close_owned_clients(phone, monkeypatch):
+    from mobilerun.clients.cloud.transport import client as transport
+
+    sdk = PhoneNumbers()
+    events = []
+
+    @asynccontextmanager
+    async def open_client(api_key, base_url):
+        assert api_key is None and base_url is None
+        events.append("open")
+        try:
+            yield sdk.client
+        finally:
+            events.append("close")
+
+    monkeypatch.setattr(transport, "cloud_client", open_client)
+
+    async def run():
+        number = CloudPhoneNumber("new")
+        await number.attach(phone)
+        assert await number.detach() is True
+        await number.close()
+
+    asyncio.run(run())
+    assert sdk.writes == [("attach", "new"), ("detach", "new")]
+    assert events == ["open", "close", "open", "close"]
+
+
 def test_occupied_phone_requires_explicit_replace(phone, caplog):
     async def run():
         sdk = PhoneNumbers("old")
@@ -132,19 +160,18 @@ def test_close_leaves_existing_server_link_when_not_created_here(phone):
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("owned", [False, True])
-def test_close_only_releases_owned_number(phone, owned):
+def test_close_detaches_but_does_not_release_number(phone):
     async def run():
         sdk = PhoneNumbers()
-        number = await CloudPhoneNumber(None if owned else "new", client=sdk.client)
+        number = await CloudPhoneNumber("new", client=sdk.client)
         await number.attach(phone)
         await number.close()
         await number.close()
         assert sdk.current is None
-        assert sdk.writes == ([("purchase", None)] if owned else []) + [
+        assert sdk.writes == [
             ("attach", "new"),
             ("detach", "new"),
-        ] + ([("release", "new")] if owned else [])
+        ]
 
     asyncio.run(run())
 

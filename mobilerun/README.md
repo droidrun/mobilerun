@@ -1,6 +1,9 @@
 # mobilerun/
 
-The framework adds operators, extensions, prompt-ready screens, recording, macros and a CLI to the async device API in [mobilerun-core](https://github.com/droidrun/mobilerun-core). Use `AsyncMobilerun` to open an `AsyncDevice`. Pass that handle to the framework code that needs it.
+The framework adds operators, extensions, prompt-ready screens, recording, macros and a CLI to the async device API in [mobilerun-core](https://github.com/droidrun/mobilerun-core). Use `mobilerun_core.AsyncMobilerun` to open an `AsyncDevice`. Pass that handle to the framework code that needs it.
+
+See [cloud extension connections](core/extensions/README.md#cloud-connections) to
+share a caller-owned `mobilerun_sdk.AsyncMobilerun` client.
 
 ## Package map
 

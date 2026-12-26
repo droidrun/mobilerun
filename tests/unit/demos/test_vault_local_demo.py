@@ -6,7 +6,6 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 from mobilerun.core.credentials import DictCredentials
-from mobilerun.models.credentials import Credential
 from mobilerun.models.recording import RECORDING_SCHEMA_VERSION
 from tests.demos import vault_local_demo as demo
 from tests.support.devices import FakeDriver, fake_device
@@ -42,27 +41,19 @@ def test_vault_local_demo_runs_offline(monkeypatch, capsys) -> None:
     )
 
     class Vault(DictCredentials):
-        def __init__(self, *, device=None):
-            super().__init__({}, device=device)
+        def __init__(self, package, *, device=None):
+            super().__init__(
+                {
+                    package: {
+                        n: fields for (p, n), fields in entries.items() if p == package
+                    }
+                },
+                device=device,
+            )
 
-        async def save(self, package, name, fields):
-            events.append("save")
-            entries[(package, name)] = fields
-
-        async def _list_credentials(self, package=None):
-            return [
-                Credential(p, n, fields)
-                for (p, n), fields in entries.items()
-                if package is None or package == p
-            ]
-
-        async def list(self, package=None):
+        async def list_metadata(self, package=None):
             events.append("load")
             return await self._credential_metadata(package)
-
-        async def delete(self, package, name):
-            events.append("delete")
-            del entries[(package, name)]
 
     async def run() -> None:
         async with fake_device(driver=driver) as device:
@@ -86,8 +77,6 @@ def test_vault_local_demo_runs_offline(monkeypatch, capsys) -> None:
 
     asyncio.run(run())
     assert events[0] == "load"
-    assert "save" not in events
-    assert "delete" not in events
     assert ("input_text", (secret,)) in [(name, args) for name, args, _ in driver.calls]
     assert secret not in capsys.readouterr().out
     rows = [json.loads(line) for line in demo.MACRO_PATH.read_text().splitlines()]

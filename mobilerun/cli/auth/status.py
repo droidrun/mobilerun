@@ -25,6 +25,23 @@ def workspace_rows(info: WorkspaceInfo) -> list[tuple[str, str]]:
     return rows
 
 
+def _permissions(scope: str) -> str:
+    """Group actions by resource in the order granted."""
+    groups: dict[str, list[str]] = {}
+    for permission in scope.split():
+        resource, _, action = permission.partition(":")
+        actions = groups.setdefault(resource, [])
+        if action:
+            actions.append(action)
+    return (
+        "\n".join(
+            f"{resource}: {', '.join(actions)}" if actions else resource
+            for resource, actions in groups.items()
+        )
+        or "none"
+    )
+
+
 @click.command(name="whoami", short_help="Show the current cloud account")
 @click.option("--json", "as_json", is_flag=True, help="Output JSON.")
 @coro
@@ -40,14 +57,25 @@ async def whoami(as_json: bool) -> None:
     if api_key:
         workspace = await Workspace().info()
         hint = f"…{api_key.get_secret_value()[-4:]}" if len(api_key) >= 8 else None
+        scope = creds.get("scope")
+        expires = creds.get("expires_at")
         if as_json:
             payload = {"source": source, "workspace": asdict(workspace)}
             if hint is not None:
                 payload["api_key_hint"] = hint
+            if scope is not None:
+                payload["scope"] = scope
+            if expires is not None:
+                payload["expires_at"] = expires
             click.echo(json.dumps(payload))
             return
         render.message(f"API key login ({source})" + (f" {hint}" if hint else ""))
-        render.kv(workspace_rows(workspace))
+        rows = workspace_rows(workspace)
+        if scope is not None:
+            rows.append(("Permissions", _permissions(scope)))
+        if expires is not None:
+            rows.append(("Expires", expires))
+        render.kv(rows)
         return
     token = creds.get("access_token")
     auth_url = creds.get("auth_url") or settings.MOBILERUN_AUTH_URL

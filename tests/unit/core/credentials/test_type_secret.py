@@ -71,7 +71,7 @@ async def test_file_credentials_skip_empty_fields(tmp_path: Path) -> None:
     driver = FakeDriver()
     async with fake_device(driver=driver) as device:
         vault = FileCredentials(path, device=device)
-        assert await vault.list() == [
+        assert await vault.list_metadata() == [
             {"package": "app.test", "name": "login", "fields": ["password"]}
         ]
         await vault.type_secret("login", package="app.test")
@@ -96,7 +96,7 @@ async def test_secret_action_hook_receives_masked_argument() -> None:
 
 def test_provider_needs_no_private_hooks_for_an_empty_vault() -> None:
     vault = CredentialProvider()
-    assert asyncio.run(vault.list()) == []
+    assert asyncio.run(vault.list_metadata()) == []
     assert [tool.name for tool in compile_tools([vault])] == ["vault.list"]
 
 
@@ -115,7 +115,7 @@ def test_type_secret_requires_explicit_device() -> None:
         asyncio.run(vault.type_secret("github"))
     assert "private-canary" not in str(caught.value)
     assert "private-canary" not in repr(caught.value)
-    assert asyncio.run(vault.list()) == [
+    assert asyncio.run(vault.list_metadata()) == [
         {"package": None, "name": "github", "fields": ["password"]}
     ]
 

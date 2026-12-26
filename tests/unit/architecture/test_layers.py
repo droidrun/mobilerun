@@ -263,6 +263,11 @@ def test_root_import_scanner_detects_both_import_forms(tmp_path):
 def test_utils_import_only_utils_from_mobilerun():
     """Standalone utilities must not depend on domain packages."""
     typed_boundaries = {
+        "utils/cloud/errors.py": (
+            "mobilerun.errors.cloud",
+            "CloudAPIError",
+            "PaymentRequired",
+        ),
         "utils/recording/policy.py": ("mobilerun.models.recording", "Actor"),
         "utils/screen/fingerprint.py": ("mobilerun.models.recording", "Fingerprint"),
         "utils/tools/dispatch.py": ("mobilerun.models.tool_call", "ToolCallInfo"),
@@ -278,6 +283,22 @@ def test_utils_import_only_utils_from_mobilerun():
     for path in (ROOT / "utils").rglob("*.py"):
         boundary = typed_boundaries.get(path.relative_to(ROOT).as_posix())
         for line, target in _references(path):
+            if path == ROOT / "utils" / "cloud" / "errors.py" and target in {
+                "mobilerun.errors.cloud",
+                "mobilerun.errors.cloud.CloudAPIError",
+                "mobilerun.errors.cloud.PaymentRequired",
+            }:
+                continue  # Preserve public cloud error types at this boundary.
+            if path == ROOT / "utils" / "cloud" / "products.py" and target in {
+                "mobilerun.models.mailbox",
+                "mobilerun.models.mailbox.MailboxProduct",
+                "mobilerun.models.phone_number",
+                "mobilerun.models.phone_number.NumberProduct",
+                "mobilerun.models.proxy",
+                "mobilerun.models.proxy.ProxyProduct",
+                "mobilerun.models.proxy.ProxyProductType",
+            }:
+                continue  # Product mapping emits public, credential-free rows.
             if path.relative_to(ROOT).as_posix() in {
                 "utils/checkout/presentation.py",
                 "utils/validation/allocation.py",
