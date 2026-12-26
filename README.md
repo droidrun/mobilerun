@@ -356,6 +356,10 @@ mobilerun agent run --operator echo --help
 mobilerun agent run "hello" --operator echo --uppercase --android -d emulator-5554
 ```
 
+Put `--operator NAME` before plugin options. The CLI first selects the
+operator, then parses its options. A plugin value like `-d` can otherwise
+be mistaken for a device option during the first pass.
+
 Omit `--operator` to select the operator named `agent`. With a compatible
 `mobilerun-agents` add-on installed and configured, this may consume LLM tokens.
 

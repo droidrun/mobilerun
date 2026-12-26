@@ -117,12 +117,6 @@ def replay_options(command: F) -> F:
 
     @wraps(command)
     def invoke(**options: Any) -> Any:
-        if (options.get("mask") or options.get("mask_recording")) and options.get(
-            "on_mismatch"
-        ) != "agent":
-            raise click.UsageError(
-                "--mask and --mask-recording require --on-mismatch agent."
-            )
         path = resolve_macro_path(options["path"])
         steps = load_macro(path)
         snapshot = (path, steps)
@@ -222,6 +216,10 @@ def replay(
     **options: Unpack[ReplayOptions],
 ) -> None:
     """Replay a macro name, folder, or pinned version file on DEVICE."""
+    if (mask or mask_recording) and on_mismatch != "agent":
+        raise click.UsageError(
+            "--mask and --mask-recording require --on-mismatch agent."
+        )
     if bool(provider) != bool(model):
         raise click.UsageError("Provide both --provider and --model, or neither")
     if on_mismatch == "agent" and not options["dry_run"]:

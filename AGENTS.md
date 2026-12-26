@@ -23,7 +23,7 @@ examples, and dependency diagram.
 - `mobilerun/models/`, `config/`, `errors/`, `logs/`, `utils/`: shared types and support.
 - `mobilerun/cli/`: command groups and shared CLI helpers.
 - `mobilerun/macro/`, `mcp/`, `skills/`: independent framework features.
-- `mobilerun-agents` (separate package): agent execution, integrations and agent commands.
+- `mobilerun-agents` (separate package): agent execution, integrations and setup commands. The Framework owns `agent run`.
 - `tests/unit/`: unit tests and opt-in real-world smoke tests.
 - `skills/`: git submodule; `hatch_build.py` bundles its files in the wheel.
 

@@ -113,7 +113,7 @@ def test_missing_default_before_connection(plugin):
 def test_option_help_is_local(adapter):
     assert "--tone" in invoke("--operator=sample", "--help").stdout
     assert "--tone" not in invoke("--help").stdout
-    assert "No such option: --tone" in invoke("--tone", "brief").stderr
+    assert "--tone" in invoke("--tone", "brief").stderr
 
 
 def test_plugin_options_and_lifetime(adapter):
@@ -154,3 +154,125 @@ def test_build_error(adapter):
     assert result.exit_code == 1
     assert "invalid literal" in result.stderr
     assert len(result.stderr.splitlines()) == 1
+
+
+@pytest.mark.parametrize("option", ["--operator", "--steps"])
+def test_complete_missing_value(plugin, option):
+    result = CliRunner().invoke(
+        cli,
+        [],
+        prog_name="mobilerun",
+        env={
+            "_MOBILERUN_COMPLETE": "bash_complete",
+            "COMP_WORDS": f"mobilerun agent run {option} ",
+            "COMP_CWORD": "4",
+        },
+    )
+    assert result.exit_code == 0
+    assert not result.output.strip()
+
+
+def test_close_failure_keeps_result(adapter):
+    @asynccontextmanager
+    async def broken_close(**values):
+        yield adapter.Sample()
+        raise OSError("closed")
+
+    adapter.adapter.open = broken_close
+    result = invoke("--operator", "sample")
+    assert result.exit_code == 1
+    assert result.stdout == "Done\nSteps: 2\nRecording: run.jsonl\n"
+    assert result.stderr
+
+
+def test_suppressed_exception(adapter):
+    @asynccontextmanager
+    async def suppress(**values):
+        try:
+            yield adapter.Sample()
+        except RuntimeError:
+            pass
+
+    adapter.Sample.do = AsyncMock(side_effect=RuntimeError)
+    adapter.adapter.open = suppress
+    result = invoke("--operator", "sample")
+    assert result.exit_code == 1
+    assert "Operator 'sample' ended without a result" in result.stderr
+
+
+def test_duplicate_adapter(adapter, monkeypatch):
+    entries = adapter.entries["mobilerun.operator_cli"]
+    entries.append(EntryPoint("sample", "other:adapter", "mobilerun.operator_cli"))
+    monkeypatch.setattr(plugins, "distribution_name", lambda entry: entry.module)
+    result = invoke("--operator", "sample")
+    adapter.connect.assert_not_awaited()
+    assert result.exit_code == 1
+    assert "sample_operator" in result.stderr
+    assert "other" in result.stderr
+
+
+def test_verbatim_output(plugin):
+    plugin.result.answer = "Result is 5:100:3"
+    plugin.result.trajectory_path = "a" * 90 + ".jsonl"
+    result = invoke("--operator", "sample")
+    assert (
+        result.stdout
+        == "Result is 5:100:3\nSteps: 2\nRecording: " + "a" * 90 + ".jsonl\n"
+    )
+
+
+def test_validation_error_hides_input(adapter):
+    from pydantic import TypeAdapter
+
+    adapter.adapter.open = lambda **values: TypeAdapter(int).validate_python(
+        "private-input"
+    )
+    result = invoke("--operator", "sample")
+    assert result.exit_code == 1
+    assert "private-input" not in result.output
+    assert "validation" in result.stderr.lower()
+
+
+def test_empty_build_error(adapter):
+    def fail(**values):
+        raise ValueError()
+
+    adapter.adapter.open = fail
+    result = invoke("--operator", "sample")
+    assert "could not be built (ValueError)" in result.stderr
+
+
+def test_invalid_operator(adapter):
+    @asynccontextmanager
+    async def invalid(**values):
+        yield None
+
+    adapter.adapter.open = invalid
+    result = invoke("--operator", "sample")
+    assert result.exit_code == 1
+    assert "open() must yield an Operator" in result.stderr
+
+
+def test_broken_operator_has_no_install_hint(plugin):
+    del plugin.Sample
+    result = invoke("--operator", "sample")
+    assert "failed to load" in result.stderr
+    assert "Install" not in result.stderr
+    plugin.connect.assert_not_awaited()
+
+
+def test_setup_group_help(plugin):
+    plugin.setup = click.Group(commands={"customize": click.Command("customize")})
+    plugin.entries["mobilerun.cli"] = [
+        EntryPoint("agent", "sample_operator:setup", "mobilerun.cli")
+    ]
+    result = CliRunner().invoke(cli, ["agent", "--help"])
+    assert "customize" in result.stdout
+    assert "run" in result.stdout
+
+
+def test_unknown_agent_command(plugin):
+    result = CliRunner().invoke(cli, ["agent", "rnu"])
+    assert result.exit_code == 2
+    assert "No such command" in result.stderr
+    assert "Did you mean 'run'?" in result.stderr

@@ -210,7 +210,7 @@ def test_missing_and_broken_plugins(monkeypatch, make_entry):
     broken = make_entry("agent", ValueError("secret-value"))
     monkeypatch.setattr(plugins.metadata, "entry_points", lambda *, group: [broken])
     assert CliRunner().invoke(cli, ["agent", "--help"]).exit_code == 0
-    assert broken.loads == 0
+    assert broken.loads == 1
     result = CliRunner().invoke(cli, ["agent", "configure"])
     assert result.exit_code != 0
     assert "secret-value" not in result.output
@@ -776,7 +776,10 @@ try:
         importlib.import_module(operation[7:])
 except ModuleNotFoundError as error:
     message = str(error)
-assert "Install the mobilerun-agents add-on (see README: Agent tasks)." in message, message
+if operation.startswith("cli:"):
+    assert "No such command" in message, message
+else:
+    assert "Install the mobilerun-agents add-on (see README: Agent tasks)." in message, message
 assert "pip install" not in message, message
 """
     result = subprocess.run(
@@ -833,3 +836,19 @@ def test_shared_config_round_trips_raw_optional_sections_without_mutating_input(
     for section in ("agent", "llm_profiles", "mcp", "credentials", "tools"):
         assert shared.to_dict()[section] == data[section]
     assert data == original
+
+
+def test_replay_options_allow_plugin_mask(tmp_path):
+    from mobilerun.macro.cli.replay import replay_options
+    from tests.support.macro import write_macro
+
+    @click.command()
+    @click.option("--mask", is_flag=True)
+    @replay_options
+    def custom(mask, **options):
+        click.echo(mask)
+
+    result = CliRunner().invoke(
+        custom, [str(write_macro(tmp_path)), "--dry-run", "--mask"]
+    )
+    assert result.stdout == "True\n"
