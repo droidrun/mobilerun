@@ -201,7 +201,7 @@ def phone_setup(monkeypatch):
     monkeypatch.setattr(phone_demo, "cloud_client", lambda: nullcontext(object()))
     number.wait_ready.return_value = SimpleNamespace(data=number)
     monkeypatch.setattr(phone_demo, "wait_for_code", number.wait_for_code)
-    monkeypatch.setattr(phone_demo.cloud, "wait_ready", number.wait_ready)
+    monkeypatch.setattr(phone_demo.telephony, "wait_ready", number.wait_ready)
     create = AsyncMock(
         return_value=SimpleNamespace(data=SimpleNamespace(number_id="number-1"))
     )

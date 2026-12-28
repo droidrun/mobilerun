@@ -17,7 +17,7 @@ from mobilerun.models.tool_call import ToolCallInfo
 from mobilerun.utils.cloud.errors import account_call
 from mobilerun.utils.tools.dispatch import authorize_tool
 
-logger = logging.getLogger("mobilerun.core.phone_number.cloud")
+logger = logging.getLogger(__name__)
 
 
 async def wait_ready(

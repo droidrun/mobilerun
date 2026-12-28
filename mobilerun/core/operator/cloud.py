@@ -267,7 +267,7 @@ class CloudAgentOperator(Operator):
             ) from exc
 
     async def _credentials(self, device: Device) -> list[Credential]:
-        """Group cloud credential names by package in first-seen order."""
+        """Group cloud credential names by package."""
 
         def is_operation(value: Any) -> bool:
             return inspect.isroutine(value) or isinstance(value, partial)
@@ -278,7 +278,7 @@ class CloudAgentOperator(Operator):
                 resources.extend(await selected.cloud_task_resources())
             else:
                 resources.append(selected)
-        references: dict[str, set[str]] = {}
+        names_by_package: dict[str, set[str]] = {}
         for item in resources:
             selection = inspect.unwrap(item, stop=is_operation)
             if is_operation(selection):
@@ -297,12 +297,12 @@ class CloudAgentOperator(Operator):
                 raise OperatorNotSupported(
                     "Cloud tasks only support credentials as selected resources"
                 )
-            references.setdefault(selection.package_name, set()).add(selection.id)
-        if references and ref(device).kind != "device":
+            names_by_package.setdefault(selection.package_name, set()).add(selection.id)
+        if names_by_package and ref(device).kind != "device":
             raise OperatorNotSupported("Invalid device reference")
         return [
             {"package_name": package, "credential_names": sorted(names)}
-            for package, names in references.items()
+            for package, names in names_by_package.items()
         ]
 
     def _warn(self, message: str) -> None:

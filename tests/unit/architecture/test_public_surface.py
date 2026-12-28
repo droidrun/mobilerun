@@ -291,3 +291,55 @@ def test_unknown_alias_suggests_current_command():
 def test_current_command_help(path):
     result = CliRunner().invoke(cli, [*path, "--help"])
     assert result.exit_code == 0, result.output
+
+
+@pytest.mark.parametrize(
+    "module, name",
+    [
+        ("core.credentials", "CredentialSource"),
+        ("core.credentials", "CredentialProvider"),
+        ("core.credentials", "DictCredentials"),
+        ("core.credentials", "EnvCredentials"),
+        ("core.credentials", "FileCredentials"),
+        ("core.credentials", "CloudCredentials"),
+        ("core.credentials", "Credential"),
+        ("core.credentials", "CredentialDeviceRequired"),
+        ("core.phone_number", "PhoneNumber"),
+        ("core.phone_number", "CloudPhoneNumber"),
+        ("core.proxy", "Proxy"),
+        ("core.proxy", "CloudFixedProxy"),
+        ("core.proxy", "CloudRotatingProxy"),
+        ("core.proxy", "CloudSocks5Proxy"),
+        ("core.extensions", "function"),
+        ("models", "CloudTaskInputs"),
+        ("models", "CloudCredentialReference"),
+        ("models", "Credential"),
+        ("models.credentials", "CredentialEntry"),
+        ("errors.credentials", "CredentialNotFoundError"),
+        ("errors.credentials", "CredentialFieldNotFound"),
+        ("errors.credentials", "CredentialDeviceRequired"),
+    ],
+)
+def test_removed_resource_exports(module, name):
+    assert not hasattr(importlib.import_module(f"mobilerun.{module}"), name)
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        "core.phone_number.cloud",
+        "core.credentials.source",
+        "models.cloud_task",
+    ],
+)
+def test_removed_resource_modules(module):
+    assert importlib.util.find_spec(f"mobilerun.{module}") is None
+
+
+@pytest.mark.parametrize("name", ["Mailbox", "CloudMailbox"])
+def test_removed_mailbox_exports(name):
+    # A stale cache directory may still form a namespace package.
+    spec = importlib.util.find_spec("mobilerun.core.mailbox")
+    assert spec is None or not hasattr(
+        importlib.import_module("mobilerun.core.mailbox"), name
+    )

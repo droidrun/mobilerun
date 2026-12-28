@@ -1,4 +1,4 @@
-"""Credential lookup, storage, and policy errors."""
+"""Errors for local credential files."""
 
 from mobilerun.errors.base import CredentialError
 

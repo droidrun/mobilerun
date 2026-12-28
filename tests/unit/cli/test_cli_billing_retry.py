@@ -228,7 +228,7 @@ def test_included_only_never_retries_with_rent(monkeypatch, command):
 def test_typed_sms_records_one_explicit_outcome(tmp_path, allowed):
     from contextlib import nullcontext
 
-    from mobilerun.core.phone_number import cloud
+    from mobilerun.core.phone_number import telephony
     from mobilerun.core.runs import ActionRecording
     from mobilerun.errors import CloudPermissionDenied
     from tests.support.devices import fake_device
@@ -264,7 +264,7 @@ def test_typed_sms_records_one_explicit_outcome(tmp_path, allowed):
                 async with rec.record_extension(
                     "sms.send", {"to": "5550100", "text": "hello"}
                 ):
-                    await cloud.send("number-id", "5550100", "hello", client=sdk)
+                    await telephony.send("number-id", "5550100", "hello", client=sdk)
         return rec.run_dir
 
     (row,) = read_run_steps(asyncio.run(run()))

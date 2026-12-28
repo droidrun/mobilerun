@@ -958,11 +958,3 @@ def test_mcp_format_is_owned_by_mcp_and_registry_override(monkeypatch):
     )
     assert isinstance(_agent_format("custom"), MCPFormat)
     assert _agent_format("custom").servers_key == "custom_servers"
-
-
-@pytest.mark.parametrize("name", ["send", "wait_ready"])
-def test_phone_cloud_reexports_telephony_functions(name):
-    from mobilerun.core.phone_number import cloud, telephony
-
-    assert name in cloud.__all__
-    assert getattr(cloud, name) is getattr(telephony, name)

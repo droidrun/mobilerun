@@ -10,6 +10,7 @@ This package holds framework service contracts and account resources, not device
 | Extensions | `Extension`, `@tool(name=…, description=…, to_atomic=…)` | [extensions/](extensions/) |
 | Credentials | Core credentials as `tools=`; local `EnvCredentials`, `FileCredentials`, `DictCredentials` | [credentials/](credentials/) |
 | Resources | Caller-selected mailboxes, credentials, phone numbers and Connect proxies as `tools=` | [extensions/](extensions/README.md#resources) |
+| Mailboxes | Core `Mailboxes` for existing inboxes and the account adapter for checkout | [Cloud resources](../clients/cloud/resources/README.md#mailbox-checkout) |
 | Phone numbers | Core `PhoneNumber` and `PhoneNumbers`, inbound SMS and verification codes | [phone_number/](phone_number/) |
 | Proxy products | Core `Proxy` and `Proxies`, account status and device application | [proxy/](proxy/) |
 | Prompt screens | `ScreenProvider(device).observe()`; formats native UI and maps model coordinates | [screen/](screen/) |

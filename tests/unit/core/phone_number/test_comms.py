@@ -16,7 +16,7 @@ import mobilerun.cli.phone_number as group
 from mobilerun.clients.cloud.resources import numbers
 from mobilerun.clients.cloud.transport.error_mapper import CloudErrorMapper
 from mobilerun.core.operator import Operator
-from mobilerun.core.phone_number import cloud, messages, wait_for_code
+from mobilerun.core.phone_number import messages, telephony, wait_for_code
 from mobilerun.errors import CloudConflict
 from mobilerun.errors.cloud import CloudAPIError
 from mobilerun.models import SmsMessage
@@ -204,7 +204,7 @@ def test_send_returns_sms_message(sdk):
     )
     sdk.numbers.messages.send.return_value = NS(data=item)
     assert run(
-        cloud.send("number-id", "destination", "hello", client=sdk)
+        telephony.send("number-id", "destination", "hello", client=sdk)
     ) == SmsMessage(
         id="m1",
         direction="outbound",
@@ -391,7 +391,7 @@ def test_send_returns_message_body_and_recipient(sdk):
         data=sms_item(direction="outbound", body=outbound_body, peer_number=recipient)
     )
 
-    result = run(cloud.send(number.id, "destination", text, client=sdk))
+    result = run(telephony.send(number.id, "destination", text, client=sdk))
     assert result.id == "m1" and result.body == outbound_body
     assert result.peer_number == recipient
 
@@ -404,7 +404,7 @@ def test_denied_send_never_calls_backend(sdk):
 
     with tool_dispatch_guard(deny):
         with pytest.raises(PermissionError, match="SMS disabled"):
-            run(cloud.send("number", recipient, body, client=sdk))
+            run(telephony.send("number", recipient, body, client=sdk))
     sdk.numbers.messages.send.assert_not_awaited()
 
 
@@ -422,7 +422,7 @@ def test_send_does_not_disclose_recipient_or_sms_body(sdk, caplog):
 
     sdk.numbers.messages.send.side_effect = error
     with pytest.raises(CloudAPIError) as caught:
-        run(cloud.send("number", target, body, client=sdk))
+        run(telephony.send("number", target, body, client=sdk))
     output = "".join(traceback.format_exception(caught.value))
     assert target not in output
     assert body not in output  # The provider may echo the body in its error.
@@ -679,5 +679,5 @@ def test_mixed_grant_denies_host_sms_before_dispatch(sdk):
         tool_dispatch_guard(guard),
         pytest.raises(PermissionError, match="SMS disabled"),
     ):
-        run(cloud.send("number", "recipient", "body", client=sdk))
+        run(telephony.send("number", "recipient", "body", client=sdk))
     sdk.numbers.messages.send.assert_not_awaited()

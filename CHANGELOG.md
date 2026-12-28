@@ -54,7 +54,10 @@
 ### Upgrading to 2.0
 
 Install Core 3 and check add-on requirements. The 1.x resource extensions
-and their import paths are gone. Use these imports in their place.
+and their import paths are gone. Run the calls below inside an async function.
+Purchases and SMS sends can incur charges. Supply your own number ID, recipient
+and message for SMS. Use an open phone and an operator with selected credentials
+for masked recording.
 
 | Removed name or call | Replacement |
 | --- | --- |
@@ -71,12 +74,15 @@ and their import paths are gone. Use these imports in their place.
 | `CredentialFieldNotFound` | `from mobilerun_core.domains import CredentialFieldMissing` |
 | `CredentialDeviceRequired` | `from mobilerun_core.domains import type_credential` takes the device explicitly |
 | `Mailbox` | `from mobilerun_core import Mailbox` |
-| `CloudMailbox` | `from mobilerun_core import Mailboxes` |
+| `CloudMailbox` purchase | `from mobilerun.clients.cloud.resources.mailboxes import Mailboxes` then `await Mailboxes().create()` |
 | `PhoneNumber` | `from mobilerun_core import PhoneNumber` |
-| `CloudPhoneNumber` | `from mobilerun_core import PhoneNumbers` |
+| `CloudPhoneNumber` purchase | `from mobilerun.clients.cloud.resources.numbers import Numbers` then `await Numbers().create(country="US")` |
+| `CloudPhoneNumber.send` | `from mobilerun.core.phone_number.telephony import send` then `await send(number_id, recipient, text)` |
+| `mobilerun.core.phone_number.cloud.send` and `wait_ready` | `from mobilerun.core.phone_number.telephony import send, wait_ready` |
 | `Proxy` | `from mobilerun_core import Proxy` |
-| `CloudFixedProxy` | `from mobilerun_core import Proxies` |
-| `CloudRotatingProxy` | `from mobilerun.core.proxy import select_rotating_proxy` |
+| `CloudFixedProxy` purchase | `from mobilerun.core.proxy import purchase_connect_proxy` then `await purchase_connect_proxy("US", proxy_type="dedicated_residential")` |
+| `CloudRotatingProxy` purchase | `from mobilerun.core.proxy import purchase_connect_proxy` then `await purchase_connect_proxy("US", proxy_type="residential")` |
+| `CloudRotatingProxy.select` | `from mobilerun.core.proxy import select_rotating_proxy` then `await select_rotating_proxy("US")` |
 | `CloudSocks5Proxy` | `from mobilerun.core.proxy import socks5_from_url` |
 | `CloudCredentialReference` | `from mobilerun_core import Credential` |
 | `CloudTaskInputs` | `from mobilerun.core.operator import CloudAgentOperator` accepts selected cloud credentials directly |
@@ -86,7 +92,7 @@ and their import paths are gone. Use these imports in their place.
 | `MacroOperator(extensions=...)` | `from mobilerun.macro import MacroOperator` then `MacroOperator(tools=[])` |
 | `CloudAgentOperator(extensions=...)` | `from mobilerun.core.operator import CloudAgentOperator` then `CloudAgentOperator(tools=None)` |
 | `create_operator` and plugin constructors using `extensions=` | `from mobilerun.core.operator import create_operator, Operator` then `create_operator(Operator, tools=[])` |
-| `ScreenProvider(extensions=...)` | `from mobilerun.core.screen import ScreenProvider` then pass selected handles in `resources=` |
+| `ScreenProvider(extensions=...)` | `from mobilerun.core.screen import ScreenProvider` then `ScreenProvider(phone, resources=operator.resources, mask=True)` |
 | `ScreenRecording(extensions=[vault], mask=True)` | `from mobilerun.core.runs import ScreenRecording` then `ScreenRecording(phone, extensions=operator.extensions, resources=operator.resources, mask=True)` |
 
 Omit `tools` for default actions. Empty selections disable defaults locally

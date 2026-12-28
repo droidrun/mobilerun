@@ -18,8 +18,6 @@ def create_operator(
     operator: Callable[..., T], tools: Sequence[object] | None, **options: object
 ) -> T:
     """Build an operator with the caller's selection."""
-    if "extensions" in options:
-        raise TypeError("Unexpected keyword argument 'extensions'")
     return operator(tools=tools, **options)
 
 

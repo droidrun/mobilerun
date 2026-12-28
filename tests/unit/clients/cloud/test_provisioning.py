@@ -12,7 +12,7 @@ from mobilerun_sdk import APIStatusError
 
 from mobilerun.clients.cloud.billing.checkout import PaymentFlow
 from mobilerun.clients.cloud.resources import numbers
-from mobilerun.core.phone_number import cloud
+from mobilerun.core.phone_number import telephony
 from mobilerun.errors import (
     CloudConflict,
     CloudError,
@@ -38,10 +38,10 @@ def test_direct_sms_send_honors_tool_dispatch_guard(guard):
     with tool_dispatch_guard(authorize) if guard else nullcontext():
         if guard == "deny":
             with pytest.raises(PermissionError, match="SMS disabled"):
-                asyncio.run(cloud.send("existing", "+123", "test", client=sdk))
+                asyncio.run(telephony.send("existing", "+123", "test", client=sdk))
             send.assert_not_awaited()
         else:
-            asyncio.run(cloud.send("existing", "+123", "test", client=sdk))
+            asyncio.run(telephony.send("existing", "+123", "test", client=sdk))
             send.assert_awaited_once_with("existing", to="+123", body="test")
     assert seen == (
         [ToolCallInfo("extensions.phone_number_send", "extensions.phone_number_send")]
@@ -63,8 +63,8 @@ def test_number_waits_for_active_with_configured_timeout(monkeypatch, caplog):
     monkeypatch.setattr(
         "mobilerun.core.phone_number.telephony.asyncio.sleep", AsyncMock()
     )
-    with caplog.at_level("DEBUG", logger="mobilerun.core.phone_number.cloud"):
-        number = asyncio.run(cloud.wait_ready("id")).data
+    with caplog.at_level("DEBUG", logger="mobilerun.core.phone_number.telephony"):
+        number = asyncio.run(telephony.wait_ready("id")).data
     assert number.phone_number == "example"
     assert "provisioning" in caplog.text and "active" in caplog.text
 
@@ -78,7 +78,7 @@ def test_number_wait_rejects_terminal_states(monkeypatch, state):
     )
     with pytest.raises(CloudError) as caught:
         asyncio.run(
-            cloud.wait_ready(
+            telephony.wait_ready(
                 "id",
             )
         )
@@ -88,7 +88,7 @@ def test_number_wait_rejects_terminal_states(monkeypatch, state):
 @pytest.mark.parametrize("timeout", [0, -1])
 def test_number_wait_rejects_invalid_timeout(timeout):
     with pytest.raises(ValueError, match="positive"):
-        asyncio.run(cloud.wait_ready("id", timeout=timeout))
+        asyncio.run(telephony.wait_ready("id", timeout=timeout))
 
 
 def test_number_wait_explicit_timeout_overrides_setting(monkeypatch):
@@ -99,7 +99,7 @@ def test_number_wait_explicit_timeout_overrides_setting(monkeypatch):
         AsyncMock(return_value=NS(data=NS(state="provisioning", checkout_url=None))),
     )
     with pytest.raises(TimeoutError, match="0.001s.*provisioning"):
-        asyncio.run(cloud.wait_ready("id", timeout=0.001))
+        asyncio.run(telephony.wait_ready("id", timeout=0.001))
 
 
 def test_number_wait_timeout_reports_last_state(monkeypatch):
@@ -111,7 +111,7 @@ def test_number_wait_timeout_reports_last_state(monkeypatch):
     )
     with pytest.raises(TimeoutError, match="provisioning"):
         asyncio.run(
-            cloud.wait_ready(
+            telephony.wait_ready(
                 "id",
             )
         )
@@ -205,7 +205,7 @@ def test_number_wait_ready_never_handles_payment(monkeypatch):
     )
     client = NS(numbers=NS(retrieve=retrieve))
     with pytest.raises(CloudError) as caught:
-        asyncio.run(cloud.wait_ready("existing", client=client))
+        asyncio.run(telephony.wait_ready("existing", client=client))
     assert caught.value.status == "awaiting_payment"
     assert "checkout.test" not in str(caught.value)
     retrieve.assert_awaited_once_with("existing", **REQUEST_DEFAULTS)

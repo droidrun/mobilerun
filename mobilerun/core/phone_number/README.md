@@ -32,6 +32,5 @@ For an authorized send, use `send(number_id, to, text)` from
 | --- | --- |
 | `messages.py` | Read inbound SDK pages and poll for a code |
 | `telephony.py` | Wait for activation and send SMS |
-| `cloud.py` | Host action exports |
 
 See [resource selection](../extensions/README.md#resources).
