@@ -235,7 +235,7 @@ mobilerun device screen ui DEVICE
 
 ### Upgrading from 1.0
 
-This development version requires Core 3. Check your add-ons and dependency pins before upgrading.
+See the [2.0 migration table](CHANGELOG.md#upgrading-to-20). This version requires Core 3. Check your add-ons and dependency pins before upgrading.
 Programs importing `AsyncMobilerun` or `AsyncDevice` from `mobilerun_core` still need Core 2.
 The recording example below shows how to open a cloud phone with Core 3.
 Cloud and macro results keep the device class name in `ExecutionResult.device`.
@@ -283,21 +283,7 @@ Review recorded actions before replaying or sharing. See [macros](mobilerun/macr
 
 ### Credentials
 
-With a [private credentials file](mobilerun/core/credentials/README.md), focus the password
-field in the intended app. The 1.0 vault supports lookup by name and masked capture.
-
-```python
-from mobilerun.core.credentials import FileCredentials
-from mobilerun.core.screen import ScreenProvider
-
-vault = FileCredentials("credentials.yaml", device=phone)
-await vault.type_secret("login")
-screen = ScreenProvider(phone, extensions=[vault], mask=True)
-snapshot = await screen.observe(screenshot=True)
-```
-
-To select one login by its full ID, use the Core collection instead.
-Core 3 applies stricter checks to the 1.0 vault as well. Both examples require a known
+Core requires a known
 foreground app and a focused editable field. For a package-scoped local credential,
 the foreground app must match its package. If a check fails, Core refuses to type.
 
@@ -313,9 +299,7 @@ see [credential vault](#credential-vault).
 
 ### Masking
 
-Framework vaults mask values they already hold. Pass them in `extensions=`.
-For individual Core credentials, use `resources=` as shown below. Masked capture
-rejects Core file handles and the framework's `CloudCredentials` before observation.
+Pass the selected Core credentials in `resources=`. Masked capture rejects file-backed handles.
 Core keeps cloud values private, so the framework cannot find them in ordinary text fields.
 Individual Core cloud handles rely on password-field detection alone.
 
@@ -485,15 +469,6 @@ mobilerun mailbox code MAILBOX_ID
 mobilerun mailbox release MAILBOX_ID  # only a mailbox created for this example
 ```
 
-The 1.0 extension can still borrow an existing mailbox by ID. Closing it leaves that mailbox intact.
-
-```python
-from mobilerun.core.mailbox import CloudMailbox
-
-async with CloudMailbox("MAILBOX_ID", client=sdk) as inbox:
-    messages = await inbox.messages()
-```
-
 For a local operator, select a mailbox or just its code lookup method.
 Use the operator while the collection is open.
 
@@ -601,28 +576,26 @@ Save a login to the cloud vault. Hosted agents receive a reference to it, never 
 mobilerun credentials save com.example.shop login
 ```
 
-```python
-from mobilerun.core.credentials import CloudCredentials
-from mobilerun.core.operator.cloud import CloudAgentOperator
+Hosted tasks can incur charges. Use one account for the cloud phone, the
+credential and the task. This example selects one login by its owner UUID.
 
-# Uses the configured account and exposes the vault's package-scoped references.
-# Hosted tasks can incur charges.
-vault = CloudCredentials()
-try:
-    agent = CloudAgentOperator(tools=[vault])
-    await agent.do(phone, "Sign in to the Shop app")
-finally:
-    await vault.close()
+```python
+from mobilerun_core import Credentials
+from mobilerun.core.operator import CloudAgentOperator
+
+async def sign_in(phone, credential_id):
+    async with Credentials() as credentials:
+        login = await credentials.get(credential_id)
+        agent = CloudAgentOperator(tools=[login])
+        return await agent.do(phone, "Sign in to the Shop app")
 ```
 
-The existing `credentials` field carries package and credential names.
-SDK 6.8.0 has no generic cloud task `extensions` field. Supplying individual
-handles fails before task submission. If you need only one credential, select
-that handle on a local operator. Passing a whole vault grants broader access.
+The request groups selected names by package in `credentials`. Local credentials,
+other resource kinds and operations fail before submission.
 
 | Source | Class / CLI | Works with | When to pick |
 | --- | --- | --- | --- |
-| Cloud vault | `tools=[vault]` / `credentials save` | Hosted tasks | Vault references. |
+| Cloud vault | `tools=[login]` / `credentials save` | Hosted tasks | Vault references. |
 | Private local file | `FileCredentials` / `credentials save --local` | Local typing via Android Portal | Credentials stored in a private file. |
 | Environment variables | `EnvCredentials` / `MOBILERUN_SECRET_` variables | Local typing via Android Portal | Credentials supplied by the environment. |
 
