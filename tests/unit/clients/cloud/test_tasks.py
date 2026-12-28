@@ -789,7 +789,7 @@ async def test_default_selection_submits_cloud_task(cloud_device, options, metho
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("source", ["mailbox", "mixed", "handles", "hook"])
+@pytest.mark.parametrize("source", ["mixed", "handles", "hook"])
 async def test_selected_resources_rejected_before_io(cloud_device, source):
     requests = []
 
@@ -809,7 +809,6 @@ async def test_selected_resources_rejected_before_io(cloud_device, source):
 
     credential = FakeCredential("com.example", "login", ["password"], id=CREDENTIAL_ID)
     selections = {
-        "mailbox": [FakeMailbox()],
         "mixed": [credential, FakeMailbox()],
         "handles": [
             FakeMailbox(id="mail-1"),

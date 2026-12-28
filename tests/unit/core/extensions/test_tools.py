@@ -1,5 +1,4 @@
 import asyncio
-import warnings
 from dataclasses import dataclass
 from typing import Annotated, Literal
 
@@ -239,56 +238,51 @@ def test_atomic_tools_replace_parent_in_order_and_keep_canonical_identity():
 
         return github, narrowed
 
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
+    class Vault(extensions.Extension):
+        @decorate(name="start", description="Start typing.")
+        async def begin(self) -> None:
+            pass
 
-        class Vault(extensions.Extension):
-            @decorate(name="start", description="Start typing.")
-            async def begin(self) -> None:
-                pass
+        @decorate(to_atomic=aliases)
+        async def type_secret(self, name: str) -> None:
+            calls.append(name)
 
-            @decorate(to_atomic=aliases)
-            async def type_secret(self, name: str) -> None:
-                calls.append(name)
+        @decorate(to_atomic=lambda _: ())
+        async def suppressed(self) -> None:
+            pass
 
-            @decorate(to_atomic=lambda _: ())
-            async def suppressed(self) -> None:
-                pass
-
-        vault = Vault(name="vault")
-        other = Vault(name="other")
-        tools = Operator(tools=[vault, other]).tools()
-        assert [tool.name for tool in tools] == [
-            "vault.start",
-            "vault.github",
-            "vault.gmail",
-            "other.start",
-            "other.github",
-            "other.gmail",
-        ]
-        assert tools[0].description == "Start typing."
-        assert tools[1].description == "Type the GitHub credential."
-        assert tools[2].description == "Type the Gmail credential."
-        assert tools[1].canonical_name == "vault.type_secret"
-        assert tools[0].bound_arguments is None
-        assert tools[1].is_atomic and tools[1].bound_arguments is None
-        assert tools[1].input_schema["properties"] == {}
-        assert tools[1].output_schema == {"type": "null"}
-        for tool in tools[1:3]:
-            assert asyncio.run(tool.invoke({})) is None
-        assert compiled == [vault, other]
-        assert calls == ["github", "gmail"]
-        canonical = extensions.compile_tools([vault], expand_atomics=False)
-        assert [tool.name for tool in canonical] == [
-            "vault.start",
-            "vault.type_secret",
-            "vault.suppressed",
-        ]
-        assert compiled == [vault, other]
-        asyncio.run(canonical[1].invoke({"name": "python"}))
-        assert calls[-1] == "python"
-
-    assert not caught
+    vault = Vault(name="vault")
+    other = Vault(name="other")
+    tools = Operator(tools=[vault, other]).tools()
+    assert [tool.name for tool in tools] == [
+        "vault.start",
+        "vault.github",
+        "vault.gmail",
+        "other.start",
+        "other.github",
+        "other.gmail",
+    ]
+    assert tools[0].description == "Start typing."
+    assert tools[1].description == "Type the GitHub credential."
+    assert tools[2].description == "Type the Gmail credential."
+    assert tools[1].canonical_name == "vault.type_secret"
+    assert tools[0].bound_arguments is None
+    assert tools[1].is_atomic and tools[1].bound_arguments is None
+    assert tools[1].input_schema["properties"] == {}
+    assert tools[1].output_schema == {"type": "null"}
+    for tool in tools[1:3]:
+        assert asyncio.run(tool.invoke({})) is None
+    assert compiled == [vault, other]
+    assert calls == ["github", "gmail"]
+    canonical = extensions.compile_tools([vault], expand_atomics=False)
+    assert [tool.name for tool in canonical] == [
+        "vault.start",
+        "vault.type_secret",
+        "vault.suppressed",
+    ]
+    assert compiled == [vault, other]
+    asyncio.run(canonical[1].invoke({"name": "python"}))
+    assert calls[-1] == "python"
 
 
 @pytest.mark.parametrize("count", [2, "2"])

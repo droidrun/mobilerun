@@ -64,3 +64,36 @@ def test_rotating_selects_active_matching_capacity(
         assert [call.kwargs["page"] for call in catalog.await_args_list] == [1, 2]
 
     asyncio.run(scenario())
+
+
+@pytest.mark.anyio
+async def test_proxy_resume_returns_purchased_product(monkeypatch):
+    from mobilerun.clients.cloud.resources.proxies import Proxies
+    from mobilerun.core.proxy import purchase_connect_proxy
+    from mobilerun.errors import PaymentRequired
+    from mobilerun.models import Checkout
+    from mobilerun.models.proxy import ProxyProduct
+
+    resume = AsyncMock(
+        return_value=SimpleNamespace(
+            id="proxy",
+            name="work",
+            country="us",
+            status="active",
+            type="residential",
+            billing_mode="rent",
+        )
+    )
+    pending = PaymentRequired(
+        Checkout("https://checkout.test", None, "proxy", "proxy"), resume
+    )
+    buy = AsyncMock(side_effect=pending)
+    monkeypatch.setattr(Proxies, "buy", buy)
+    with pytest.raises(PaymentRequired) as caught:
+        await purchase_connect_proxy("US")
+    product = await caught.value.wait_until_paid(timeout=5)
+    assert product == ProxyProduct(
+        ConnectProxyRef("proxy"), "work", "us", "active", "residential", "rent"
+    )
+    resume.assert_awaited_once_with(5)
+    buy.assert_awaited_once()

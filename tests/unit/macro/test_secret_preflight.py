@@ -532,3 +532,17 @@ async def test_credential_read_failure_is_private_and_only_occurs_at_dispatch(
     assert canary not in "".join(traceback.format_exception(caught.value))
     assert canary not in caplog.text
     assert all(name != "input_text" for name, *_ in driver.calls)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "step", [_secret(" "), _secret(unscoped="yes")], ids=["blank", "non-boolean"]
+)
+async def test_invalid_historical_selector_before_tap(step):
+    driver = FakeDriver()
+    async with fake_device(driver=driver) as phone:
+        operator = await _operator(phone, {"login": "fixture"})
+        player = MacroPlayer(phone, extensions=operator.extensions)
+        with pytest.raises(MacroSecretError, match="Invalid credential reference"):
+            await player.replay_macro([_tap(), step])
+    assert driver.calls == []
