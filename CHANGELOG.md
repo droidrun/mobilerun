@@ -22,7 +22,6 @@
   Select `apply_proxy(proxy)` separately to change routing on the preflight device.
 - Declare extension methods with `@tool`.
   Install `mobilerun[functions]` for optional Functions device bindings.
-- Operators and extensions expose `is_cloud` for hosted script eligibility.
 
 ### Changed
 
