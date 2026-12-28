@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import builtins
-from collections.abc import Callable
 from datetime import datetime
 from functools import partial
 from typing import Literal, Unpack, cast, get_args, get_type_hints
@@ -76,7 +75,6 @@ class Numbers(CloudResource):
         on_checkout: CheckoutCallback | None = None,
         checkout: CheckoutMode = "error",
         payment_timeout: float = 600,
-        _on_created: Callable[[str], None] | None = None,
         **params: Unpack[NumberCreateOptions],
     ) -> NumberCreateResponse:
         """Provision a number or expose checkout without buying a duplicate."""
@@ -105,8 +103,6 @@ class Numbers(CloudResource):
             try:
                 with self._errors("Numbers.create"):
                     response = await sdk.numbers.create(**purchase)
-                    if _on_created is not None:
-                        _on_created(response.data.number_id)
                     await self._wait_for_purchase(
                         sdk, response, on_checkout, payment_timeout
                     )

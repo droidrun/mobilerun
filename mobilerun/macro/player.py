@@ -9,11 +9,9 @@ from functools import partial
 
 from mobilerun_core import Device, DeviceDisconnectedError
 
-from mobilerun.core.credentials.masking import masking_providers
-from mobilerun.core.credentials.source import CredentialSource
 from mobilerun.core.extensions import Extension, Tool, compile_tools
 from mobilerun.core.screen import ScreenProvider
-from mobilerun.errors.operators import ExtensionBindError, ExtensionClosed
+from mobilerun.errors.operators import ExtensionBindError
 from mobilerun.errors.tools import ToolArgumentsError, ToolCompilationError
 from mobilerun.macro.errors import (
     MacroError,
@@ -90,9 +88,7 @@ class MacroPlayer:
         """Read the same structural guard as the screen recorder."""
         try:
             if self._screen is None:
-                self._screen = ScreenProvider(
-                    self.device, extensions=self.extensions, resources=self._resources
-                )
+                self._screen = ScreenProvider(self.device, resources=self._resources)
             return (await self._screen.observe(screenshot=False)).fingerprint
         except (DeviceDisconnectedError, OSError, NotImplementedError):
             return None
@@ -115,15 +111,6 @@ class MacroPlayer:
         self, steps: Sequence[MacroStep], *, defer_missing_extensions: bool = False
     ) -> list[_PreparedAction]:
         parsed = [(step, validate_action(step)) for step in steps]
-        # A later fingerprint guard uses every supplied vault, even on native-only runs.
-        try:
-            providers = masking_providers(
-                self.device, (*self.extensions, *self._resources), mask=False
-            )
-        except (ExtensionBindError, ExtensionClosed):
-            providers = None
-        if providers is None:
-            raise MacroSecretError("Credential provider unavailable for replay")
         tools: dict[str, Tool] = {}
         if any(isinstance(args, ExtensionCall) for _, args in parsed):
             try:
@@ -136,11 +123,6 @@ class MacroPlayer:
                     "Could not compile macro extensions"
                 ) from None
         namespace = next((e for e in self.extensions if e._credential_refs), None)
-        vaults = {
-            f"{ext.name}.type_secret": ext
-            for ext in self.extensions
-            if isinstance(ext, CredentialSource)
-        }
         extension_names = {extension.name for extension in self.extensions}
         prepared = []
         for step, args in parsed:
@@ -204,20 +186,6 @@ class MacroPlayer:
                 raise MacroPreflightError(
                     f"Invalid extension arguments at step {step.i}"
                 ) from None
-            vault = vaults.get(args.name)
-            if vault is not None:
-                failure = f"Could not resolve the credential at step {step.i}"
-                name = arguments.get("name")
-                valid_name = isinstance(name, str) and name.strip()
-                if vault.device is None or not valid_name:
-                    raise MacroSecretError(failure)
-                try:
-                    # A tool override cannot relax the persisted selector schema.
-                    validated = LegacyCredential.model_validate(arguments)
-                    vault.check_bind(self.device)
-                    await vault._resolve(**dict(validated))
-                except Exception:
-                    raise MacroSecretError(failure) from None
             prepared.append(_PreparedAction(step, arguments, tool))
         return prepared
 

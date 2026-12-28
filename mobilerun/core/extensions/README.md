@@ -69,16 +69,10 @@ consume device time and LLM tokens.
 
 ## Cloud task extensions
 
-A cloud-backed account resource can still be a local extension. The 1.0 mailbox,
-number, proxy and credential classes all default to `is_cloud=False`. Only
-`CloudCredentials` among those classes sets `cloud_native=True`. It supplies
-package and name references through the existing `cloud_task_inputs()` hook.
-
-SDK 6.8.0 supports the task's `credentials` field. A nonempty
-`cloud_task_resources()` result or a selected handle prevents submission.
-Keep the existing hook for hosted credential references. For local recording
-and replay, retain the original vault name for `vault.*` steps. New handle
-tools use the separate `extensions.*` namespace.
+Hosted tasks accept Core cloud credentials in `tools=` or from a cloud-native
+extension's `cloud_task_resources()`. Only package and name references are
+submitted. Other resource types and local operations fail before submission.
+See [hosted tasks](../credentials/README.md#hosted-tasks).
 
 ## Cloud connections
 
@@ -147,7 +141,7 @@ Pass the same extension to an operator with `tools=[labels]`; use
 `MacroPlayer(phone, extensions=[labels])` for direct replay. Recorders cover
 extension calls in the current task and its children. Pass `extensions=` to
 record only those instances. Supply credentials for screen masking with
-`resources=` or `extensions=` and enable `mask=True` on `ScreenRecording`.
+`resources=` and enable `mask=True` on `ScreenRecording`.
 
 Set `requires = frozenset({"tap"})` when an extension needs a native action;
 operator preflight checks it. Override async `context()` for public metadata.
@@ -191,7 +185,6 @@ assert await labels.lookup("archive") == "ARCHIVE"
 - `@tool` and `@tool(...)` preserve the typed Python call. `name` and
   `description` default to the method name and its first docstring paragraph
   (empty without a docstring).
-- `@function` remains a deprecated alias of `@tool`.
 - `get_function_declaration(method)` returns the `@tool` metadata, or `None`
   for an undeclared method, without invoking it.
 - Tool parameters must be typed and callable by keyword; the result must be

@@ -388,3 +388,40 @@ async def test_mailbox_sdk_pages_return_original_rows_in_order():
     assert all(isinstance(row, MailboxRow) for row in rows)
     assert [row.id for row in rows] == ["box-1", "box-2"]
     assert requests == [{"page": str(i), "pageSize": "100"} for i in (1, 2)]
+
+
+async def _pending_mailbox(retrieve):
+    from mobilerun.errors import PaymentRequired
+
+    pending = _data("awaiting_payment")
+    pending.data.id = "box"
+    pending.data.checkout_url = "https://checkout.test"
+    api = SimpleNamespace(
+        create=AsyncMock(return_value=pending), retrieve=retrieve, delete=AsyncMock()
+    )
+    with pytest.raises(PaymentRequired) as caught:
+        await Mailboxes(client=SimpleNamespace(mailboxes=api)).create()
+    return caught.value, api
+
+
+@pytest.mark.anyio
+async def test_resume_waits_for_active_address():
+    error, _ = await _pending_mailbox(
+        AsyncMock(
+            side_effect=[
+                _data("active"),
+                _data("active"),
+                _data("active", "ready@example.test"),
+            ]
+        )
+    )
+    response = await error.wait_until_paid(timeout=5)
+    assert response.data.address == "ready@example.test"
+
+
+@pytest.mark.anyio
+async def test_resume_timeout_keeps_mailbox():
+    error, api = await _pending_mailbox(AsyncMock(return_value=_data("active")))
+    with pytest.raises(TimeoutError, match="box"):
+        await error.wait_until_paid(timeout=0.05)
+    api.delete.assert_not_awaited()

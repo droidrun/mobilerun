@@ -85,7 +85,7 @@ children. A nested scope cannot lift an ancestor's veto. `recording_scope(by="ag
 overrides attribution. `rec.collect_steps()` collects committed row indices from
 the current context and children awaited within it.
 
-Screen views and recordings are raw by default. Set `mask=True` on `ScreenProvider` or `ScreenRecording` independently to replace password and held credential values in UI tree text, descriptions and hints with `***` and black out those regions in screenshots. Pass held credentials with `resources=` or `extensions=`.
+Screen views and recordings are raw by default. Set `mask=True` on `ScreenProvider` or `ScreenRecording` independently to replace password and held credential values in UI tree text, descriptions and hints with `***` and black out those regions in screenshots. Pass held credentials with `resources=`.
 When masking is enabled, screenshots are withheld if the tree is unavailable or a sensitive region has unusable bounds. The tree and screenshot are separate device reads, so other sensitive content can still appear. Raw tap targets (for example `snapshot.element(i).text`) are not masked.
 See [credential masking limits](../credentials/README.md#limits).
 

@@ -359,8 +359,7 @@ async def test_screen_and_recorder_preserve_supported_masking_modes(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("mask", [True, False])
-async def test_combined_vault_and_handle(mask):
-    from mobilerun.core.credentials import DictCredentials as Vault
+async def test_two_selected_credentials(mask):
 
     driver = FakeDriver()
     driver.ui_tree["a11y_tree"][0]["text"] = "old-canary"
@@ -374,41 +373,11 @@ async def test_combined_vault_and_handle(mask):
     async with fake_device(driver=driver) as phone:
         snapshot = await ScreenProvider(
             phone,
-            extensions=[Vault({"login": "old-canary"}, device=phone)],
-            resources=[await DictCredentials({"key": "new-canary"}).get("/key")],
+            resources=[
+                await DictCredentials({"login": "old-canary"}).get("/login"),
+                await DictCredentials({"key": "new-canary"}).get("/key"),
+            ],
             mask=mask,
         ).observe()
     for value in ("old-canary", "new-canary"):
         assert (value in snapshot.ui.formatted_text) is not mask
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("capture", [ScreenProvider, ScreenRecording])
-async def test_unmasked_capture_rejects_vault_bound_to_another_device(capture):
-    from mobilerun.core.credentials import DictCredentials as Vault
-    from mobilerun.errors.operators import ExtensionBindError
-
-    driver = FakeDriver()
-    async with fake_device(driver=driver) as phone, fake_device() as other:
-        vault = Vault({}, device=other)
-        with pytest.raises(ExtensionBindError, match="different device"):
-            capture(phone, extensions=[vault], mask=False)
-    assert not driver.calls
-
-
-@pytest.mark.anyio
-async def test_cloud_vault_refuses_mask_before_capture():
-    from mobilerun.core.credentials import CloudCredentials
-
-    driver = FakeDriver()
-    async with fake_device(driver=driver) as phone:
-        vault = CloudCredentials("synthetic", device=phone)
-        try:
-            for cls in (ScreenProvider, ScreenRecording):
-                with pytest.raises(
-                    ValueError, match="^Screen masking cannot cover cloud vault values$"
-                ):
-                    cls(phone, extensions=[vault], mask=True)
-        finally:
-            await vault.close()
-    assert not driver.calls

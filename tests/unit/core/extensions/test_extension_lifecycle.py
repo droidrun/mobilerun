@@ -3,14 +3,13 @@
 import asyncio
 from dataclasses import dataclass
 from enum import Enum
-from typing import Annotated, Literal, cast
+from typing import Annotated, Literal
 
 import pytest
 from mobilerun_core.domains import ResourceRef
 from pydantic import BaseModel, Field
 
 from mobilerun.core.extensions import Extension
-from mobilerun.models import CloudCredentialReference, CloudTaskInputs
 from tests.support.extensions import check_extension_contract
 
 
@@ -61,19 +60,6 @@ class SecretInput(BaseModel):
     kind: Literal["CONST-CANARY"] = "CONST-CANARY"
     choice: SecretChoice
     constrained: Annotated[str, Field(pattern="PATTERN-CANARY")]
-
-
-def test_cloud_task_reference_validation_checks_fields_not_concrete_class():
-    @dataclass(frozen=True)
-    class Reference:
-        package: str
-        name: str
-
-    reference = Reference("app", "work")
-    inputs = CloudTaskInputs((cast(CloudCredentialReference, reference),))
-    assert inputs.credential_references[0] is reference
-    with pytest.raises(TypeError):
-        CloudTaskInputs((cast(CloudCredentialReference, object()),))
 
 
 def test_extension_contract_rejects_extra_value_fields_in_task_resources(monkeypatch):

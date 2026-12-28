@@ -31,7 +31,6 @@ from mobilerun.models.results import (
 )
 
 from .base import Operator
-from .helpers.selection import select_tools
 
 T = TypeVar("T", bound=BaseModel)
 logger = logging.getLogger(__name__)
@@ -49,11 +48,10 @@ class CloudAgentOperator(Operator):
         api_key: str | None = None,
         base_url: str | None = None,
         tools: Sequence[object] | None = None,
-        extensions: Sequence[object] | None = None,
         on_task_started: Callable[[str], None] | None = None,
         on_task_warning: Callable[[str], None] | None = None,
     ) -> None:
-        super().__init__(tools=select_tools(tools, extensions, stacklevel=3))
+        super().__init__(tools=tools)
         self._on_task_started = on_task_started
         self._on_task_warning = on_task_warning
         self._tasks = Tasks(client=client, api_key=api_key, base_url=base_url)
@@ -302,10 +300,6 @@ class CloudAgentOperator(Operator):
             references.setdefault(selection.package_name, set()).add(selection.id)
         if references and ref(device).kind != "device":
             raise OperatorNotSupported("Invalid device reference")
-        for extension in self.extensions:
-            inputs = await extension.cloud_task_inputs()
-            for reference in inputs.credential_references:
-                references.setdefault(reference.package, set()).add(reference.name)
         return [
             {"package_name": package, "credential_names": sorted(names)}
             for package, names in references.items()

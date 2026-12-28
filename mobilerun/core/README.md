@@ -25,15 +25,7 @@ Core credentials via `tools=` to expose `credential_type_field`.
 
 ## Extension classes and Core handles
 
-For 1.0 plugins, subclass `CredentialProvider` from `mobilerun.core.credentials`,
-`Mailbox` from `mobilerun.core.mailbox`, `PhoneNumber` from `mobilerun.core.phone_number`
-or `Proxy` from `mobilerun.core.proxy`. The names `Credential`, `Mailbox`, `PhoneNumber`
-and `Proxy` directly under `mobilerun.core` describe Core domain objects.
-The framework credential value type remains in `mobilerun.core.credentials`.
-
-`CloudFixedProxy`, `CloudRotatingProxy` and `CloudSocks5Proxy` are available from
-`mobilerun`, `mobilerun.core` and `mobilerun.core.proxy`. Selecting a proxy handle
-for status leaves routing unchanged. See [proxy grants](proxy/) for explicit application.
+Use Core handles for credentials, mailboxes, numbers and proxies. Selecting a proxy grants cached status. See [proxy grants](proxy/) for routing.
 
 ## Operators and tools
 

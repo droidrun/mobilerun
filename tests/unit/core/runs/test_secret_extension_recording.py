@@ -69,7 +69,8 @@ async def test_file_vault_screen_record_and_replay(tmp_path, monkeypatch):
 
     from PIL import Image
 
-    from mobilerun.core.credentials import FileCredentials
+    from mobilerun.core.credentials.store import LocalCredentialStore
+    from mobilerun.core.operator import Operator
     from mobilerun.core.runs import ScreenRecording
     from mobilerun.core.screen import ScreenProvider
     from mobilerun.macro import MacroPlayer
@@ -85,17 +86,26 @@ async def test_file_vault_screen_record_and_replay(tmp_path, monkeypatch):
     path.write_text("login: held-canary")
     path.chmod(0o600)
     async with fake_device(driver=driver) as phone:
-        vault = FileCredentials(path, device=phone)
+        handle = await LocalCredentialStore(path).credentials().get("/login")
+        operator = Operator(tools=[handle])
+        operator.preflight(phone)
         path.unlink()
-        view = ScreenProvider(phone, extensions=[vault], mask=True)
+        view = ScreenProvider(phone, resources=operator.resources, mask=True)
         snapshot = await view.observe(screenshot=True)
         assert "held-canary" not in snapshot.ui.formatted_text
         async with ScreenRecording(
-            phone, extensions=[vault], runs_dir=tmp_path, mask=True
+            phone,
+            extensions=operator.extensions,
+            resources=operator.resources,
+            runs_dir=tmp_path,
+            mask=True,
         ) as rec:
-            await vault.type_secret("login")
+            await operator.tools()[0].invoke({"id": "/login", "field": "password"})
         steps = rec.run_dir / "steps.jsonl"
-        assert json.loads(steps.read_text())["args"]["name"] == "vault.type_secret"
+        assert (
+            json.loads(steps.read_text())["args"]["name"]
+            == "extensions.credential_type_field"
+        )
         for file in rec.run_dir.rglob("*.json*"):
             assert "held-canary" not in file.read_text()
         with Image.open(rec.run_dir / "screens/1.before.png") as pixels:
@@ -103,6 +113,8 @@ async def test_file_vault_screen_record_and_replay(tmp_path, monkeypatch):
         artifact = build_macro(steps, "vault-test")
         assert "held-canary" not in artifact.read_text()
         macro = load_macro(artifact)
-        await MacroPlayer(phone, extensions=[vault]).replay_macro(macro)
+        await MacroPlayer(
+            phone, extensions=operator.extensions, resources=operator.resources
+        ).replay_macro(macro)
     typed = [args[0] for verb, args, *_ in driver.calls if verb == "input_text"]
     assert typed == ["held-canary", "held-canary"]

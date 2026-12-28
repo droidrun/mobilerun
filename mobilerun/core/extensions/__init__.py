@@ -9,7 +9,7 @@ from mobilerun.models.tool_call import ToolCall, ToolCallInfo, ToolEvent
 from mobilerun.utils.tools.dispatch import run_tool, tool_dispatch_guard, tool_hooks
 
 from .base import Extension
-from .functions import bind_atomic, function, get_function_declaration
+from .functions import bind_atomic, get_function_declaration
 from .helpers.compiler import compile_tools
 from .tool import Tool
 
@@ -29,7 +29,6 @@ __all__ = [
     "ToolInvocationError",
     "bind_atomic",
     "compile_tools",
-    "function",
     "get_function_declaration",
     "is_resource",
     "run_tool",

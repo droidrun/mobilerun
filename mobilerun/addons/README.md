@@ -28,7 +28,7 @@ def hello():
 `mobilerun plugins list --check` imports plugin code, so check trusted plugins
 only. Install the package in the same environment as Mobilerun first.
 
-Declare `mobilerun>=1.0.0,<2` as a dependency. Define the literal integer
+Declare `mobilerun>=2.0.0.dev0,<3` as a dependency. Define the literal integer
 `PLUGIN_API_VERSION = 1` at module level in each module named before `:` in
 your entry points. Multiple entries in one module share that declaration.
 The framework imports the entry module before checking its version, so plugin
@@ -65,8 +65,7 @@ PLUGIN_API_VERSION = 1
   not when help is listed.
 - `mobilerun.operators`: each value resolves to a concrete `Operator` subclass
   constructible with `tools=` alone. Accept and forward that argument to
-  `Operator.__init__`, or inherit its constructor. Existing plugins with
-  `extensions=` keep working. See [operator plugins](../core/operator/README.md#installed-operators).
+  `Operator.__init__`, or inherit its constructor. See [operator plugins](../core/operator/README.md#installed-operators).
 - `mobilerun.operator_cli`: optionally [add Click options to an operator](#add-options-to-an-installed-operator).
 - `mobilerun.macro_handoff`: `agent_macro` resolves to a **plain callable**, not a
   Click-decorated callback. The base invokes it with keyword arguments
@@ -133,7 +132,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "example-echo-operator"
 version = "0.1.0"
-dependencies = ["mobilerun>=1.1.0.dev0,<2"]
+dependencies = ["mobilerun>=2.0.0.dev0,<3"]
 
 [tool.setuptools]
 py-modules = ["echo_plugin"]

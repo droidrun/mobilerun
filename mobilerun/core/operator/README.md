@@ -6,7 +6,6 @@
 Mobilerun scripts; it defaults to `False`. Extension `cloud_native` instead
 indicates whether it can be passed to `CloudAgentOperator`. Pass standalone
 extensions, domain objects and individual bound methods together in `tools=[...]`.
-Non-empty `extensions=` selections raise a deprecation warning.
 
 The read-only `selection` property preserves the original objects and order in
 a tuple. Omission and `None` give `None`. An empty list or tuple gives `()`.
@@ -41,7 +40,6 @@ Omit `tools` or pass `None` to use hosted defaults.
 | `cloud.py` | Server-side task operator. |
 | `bindings.py` | Native action grants, run facts and observations. |
 | `helpers/plugins.py` | Load installed operator classes and construct operators. |
-| `helpers/selection.py` | Combine current and legacy tool selections. |
 
 ## Start a local task
 
@@ -107,27 +105,28 @@ task failure codes and diagnostics, use the SDK task handle directly.
 
 ## Cloud operator
 
-```python
-from mobilerun.core.operator.cloud import CloudAgentOperator
+Hosted tasks can incur charges. Use one account for the cloud phone, the
+credential and the task. This example selects one login by its owner UUID.
 
-# Given a cloud phone, an open SDK client and a framework CloudCredentials vault:
-# Cloud tasks may incur pay-as-you-go charges.
-operator = CloudAgentOperator(client=client, tools=[vault])
-result = await operator.do(phone, "Open the inventory screen", max_steps=10)
-verdict = await operator.expect(phone, "Inventory is visible", timeout=30)
+```python
+from mobilerun_core import Credentials
+from mobilerun.core.operator import CloudAgentOperator
+
+async def sign_in(phone, credential_id):
+    async with Credentials() as credentials:
+        login = await credentials.get(credential_id)
+        agent = CloudAgentOperator(tools=[login])
+        return await agent.do(phone, "Sign in to the Shop app")
 ```
 
-Cloud task overage may incur pay-as-you-go charges; the API key controls access.
+The request groups selected names by package in `credentials`. Local credentials,
+other resource kinds and operations fail before submission.
+
 The operator borrows an explicitly supplied SDK client and extensions; the caller closes both.
 Without a client, it opens and closes SDK clients using the configured login or
 `api_key` and `base_url` constructor arguments. It streams progress,
 polls for the result and attempts to stop the task on cancellation or timeout
-through its bound `Tasks` adapter. Use the same account for the vault and the task.
-The existing `cloud_task_inputs()` hook supplies
-package and name references in `credentials`. SDK 6.8.0 has no task `extensions`
-field. Selected handles and nonempty `cloud_task_resources()` results cause
-submission to fail, including when mixed with a vault. The operator never
-silently discards a selected resource.
+through its bound `Tasks` adapter.
 
 Cloud and macro operators return the class name in `ExecutionResult.device`.
 Core 3 may use different class names. Use `phone.id` for the device identifier. An optional
@@ -183,7 +182,7 @@ class TapOperator(Operator):
 
     async def _execute(self, device, instruction, *, output=None, max_steps=None, timeout=None):
         screen = ScreenProvider(
-            device, extensions=self.extensions, resources=self.resources, mask=True
+            device, resources=self.resources, mask=True
         )
         await screen.observe()
         await device.tap(10, 20)
@@ -219,18 +218,13 @@ Register a concrete `Operator` subclass under `mobilerun.operators`. Inherit
 the base constructor or name the parameter `tools` with no other required
 arguments, as in `TapOperator` above. Forward the value unchanged with
 `super().__init__(tools=tools)` to preserve the distinction between an omitted
-and an empty selection. Existing plugins that accept `extensions=` keep working.
-
-The loader imports only the selected entry and checks whether its signature
-binds with `tools=None` or `extensions=None`.
-A plugin whose constructor names `tools` receives the whole selection in `tools=` when that call binds.
-Use `create_operator` to pass the selection under the keyword the plugin expects:
+and an empty selection. The loader checks that the constructor accepts `tools=None`.
 
 ```python
 from mobilerun.core.operator import create_operator, load_operator
 
 operator_type = load_operator("inventory")
-operator = create_operator(operator_type, [credential, mailbox])
+operator = create_operator(operator_type, tools=[])
 ```
 
 Unknown names, invalid entries, and failed imports raise `OperatorPluginError`

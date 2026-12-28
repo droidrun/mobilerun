@@ -7,7 +7,6 @@ from contextlib import asynccontextmanager
 from copy import copy
 from dataclasses import replace
 from functools import partial
-from pathlib import Path
 from types import SimpleNamespace
 from typing import TypeVar, cast
 from unittest.mock import Mock
@@ -42,7 +41,6 @@ from mobilerun.errors import (
 )
 from mobilerun.errors.operators import ExtensionBindError
 from mobilerun.macro import MacroOperator
-from mobilerun.models.cloud_task import CloudCredentialReference, CloudTaskInputs
 from mobilerun.models.results import (
     ExecutionResult,
     ExpectationResult,
@@ -59,57 +57,26 @@ def build_operator(request):
     return request.param
 
 
-def test_legacy_operator_selection_warns_at_construction(build_operator):
-    class Inbox(Extension):
-        @tool
-        async def read(self) -> str:
-            """Read the inbox."""
-            return "message"
-
-    item = Inbox(name="inbox")
-    with pytest.warns(
-        DeprecationWarning,
-        match=(
-            r"^extensions= is deprecated and will be removed in the next major version; "
-            r"pass the same items in tools=\.$"
-        ),
-    ) as caught:
-        legacy = build_operator(extensions=[item])
-    assert len(caught) == 1
-    assert Path(caught[0].filename) == Path(__file__)
-    current = build_operator(tools=[item])
-    assert legacy.selection == current.selection == (item,)
-    assert [tool.name for tool in legacy.tools()] == ["inbox.read"]
-    assert [tool.name for tool in current.tools()] == ["inbox.read"]
-
-
-def test_operator_combines_legacy_and_current_selections_in_order(build_operator):
-    first = Extension(name="first")
-    second = Extension(name="second")
-    with pytest.warns(DeprecationWarning, match="extensions= is deprecated"):
-        operator = build_operator(tools=[second], extensions=[first])
-    assert operator.selection == (first, second)
+def test_operator_rejects_extensions_keyword(build_operator):
+    with pytest.raises(TypeError, match="extensions"):
+        build_operator(extensions=[])
 
 
 @pytest.mark.parametrize(
     ("options", "expected"),
     [
         ({}, None),
-        ({"extensions": None, "tools": None}, None),
-        ({"extensions": []}, ()),
-        ({"extensions": ()}, ()),
+        ({"tools": None}, None),
         ({"tools": []}, ()),
         ({"tools": ()}, ()),
     ],
 )
-@pytest.mark.filterwarnings("error:extensions= is deprecated:DeprecationWarning")
 def test_operator_preserves_missing_and_empty_selections(
     build_operator, options, expected
 ):
     assert build_operator(**options).selection == expected
 
 
-@pytest.mark.filterwarnings("error:extensions= is deprecated:DeprecationWarning")
 def test_copy_with_device_selection_does_not_warn():
     phone = fake_device()
     operator = Operator(tools=[phone.tap])
@@ -525,16 +492,14 @@ async def test_expect_without_verdict_is_inconclusive(
 class NativeExtension(Extension):
     cloud_native = True
 
-    def __init__(
-        self, name: str, references: tuple[CloudCredentialReference, ...]
-    ) -> None:
+    def __init__(self, name: str, references: tuple[FakeCredential, ...]) -> None:
         super().__init__(name=name)
         self.references = references
         self.reads = 0
 
-    async def cloud_task_inputs(self) -> CloudTaskInputs:
+    async def cloud_task_resources(self):
         self.reads += 1
-        return CloudTaskInputs(self.references)
+        return self.references
 
     async def on_close(self) -> None:
         pytest.fail("operator must not close borrowed extensions")
@@ -633,13 +598,13 @@ async def test_cloud_do_submits_reference_inputs_without_deprecation(
             )
 
     client = cast(AsyncMobilerun, SimpleNamespace(tasks=Tasks()))
-    first = NativeExtension("first", (CloudCredentialReference("app", "work"),))
+    first = NativeExtension("first", (FakeCredential("app", "work", ["password"]),))
     second = NativeExtension(
         "second",
         (
-            CloudCredentialReference("app", "work"),
-            CloudCredentialReference("app", "home"),
-            CloudCredentialReference("other", "work"),
+            FakeCredential("app", "work", ["password"]),
+            FakeCredential("app", "home", ["password"]),
+            FakeCredential("other", "work", ["password"]),
         ),
     )
     operator = CloudAgentOperator(
@@ -715,7 +680,7 @@ async def test_cloud_do_rejects_mixed_resource_sources_before_submission(
 
 
 @pytest.mark.anyio
-async def test_cloud_do_rejects_all_thirty_three_selected_rows_before_submission(
+async def test_cloud_do_submits_selected_rows_across_pages(
     monkeypatch: pytest.MonkeyPatch, cloud_phone: Device
 ) -> None:
     from uuid import UUID
@@ -765,9 +730,12 @@ async def test_cloud_do_rejects_all_thirty_three_selected_rows_before_submission
     assert tool.name == "credential_type_field"
     assert tool.input_schema["properties"]["id"]["enum"] == ids
     assert "value-canary" not in repr(await operator.context())
-    with pytest.raises(OperatorNotSupported, match="selected resources"):
-        await operator.do(cloud_phone, "instruction", timeout=1)
-    assert tasks.submissions == []
+    await operator.do(cloud_phone, "instruction", timeout=1)
+    assert len(tasks.submissions[0]["credentials"]) == 33
+    assert tasks.submissions[0]["credentials"][-1] == {
+        "package_name": "com.app32",
+        "credential_names": ["login"],
+    }
 
 
 @pytest.mark.anyio

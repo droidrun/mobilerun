@@ -7,7 +7,7 @@ from pathlib import Path
 from mobilerun_core import ActionCall, ActionEvent, Device
 
 from mobilerun.config.settings import get_settings
-from mobilerun.core.credentials.masking import held_secrets, masking_providers
+from mobilerun.core.credentials.masking import held_secrets
 from mobilerun.core.extensions import Extension
 from mobilerun.models import Actor, RunKind
 from mobilerun.utils.screen.masking import masking_resources
@@ -39,9 +39,6 @@ class ScreenRecording(ActionRecording):
         mask: bool = False,
     ) -> None:
         self._resources = masking_resources(resources, mask=mask)
-        self._providers = masking_providers(
-            device, (*(extensions or ()), *self._resources), mask=mask
-        )
         super().__init__(
             device,
             runs_dir=runs_dir,
@@ -85,6 +82,6 @@ class ScreenRecording(ActionRecording):
             await asyncio.sleep(settle)
         return await ScreenSample.capture(
             self.device,
-            held_secrets(self._providers, self.resources),
+            held_secrets(self.resources),
             mask=self._mask,
         )

@@ -3,43 +3,9 @@
 For local execution, pass individual Core credentials to an operator. The caller
 owns the collection and the device. Only selected IDs appear in the tool schema.
 
-## Framework vaults
-
-The 1.0 vault extensions remain available alongside individual Core handles.
-A vault exposes its inventory. Use an individual Core handle to grant only that
-credential. A vault with no device can list metadata but cannot type.
-
-```python
-from mobilerun.core.credentials import FileCredentials
-from mobilerun.core.runs import ScreenRecording
-from mobilerun.core.screen import ScreenProvider
-
-vault = FileCredentials("private.yaml", device=phone)
-screen = ScreenProvider(phone, extensions=[vault], mask=True)
-async with ScreenRecording(phone, extensions=[vault], mask=True):
-    await vault.type_secret("login", package="example.app")
-    snapshot = await screen.observe()
-```
-
-Framework FileCredentials holds a private file snapshot and refreshes it after
-its own edits. DictCredentials and EnvCredentials also hold local values.
-Pass these providers in `extensions` alongside Core `resources` to mask both
-sets. Masking reads only held values. It cannot cover a value removed from
-the snapshot while still visible. MacroPlayer accepts the same vault through
-`extensions` and resolves recorded names before replay. Core checks the
-foreground app and focused input again when typing. A scoped credential
-cannot be typed into a different app. Core 3 reports missing focus as
-`SecretInputRejected`. Version 1.0 reported `NoFocusedInput`.
-
-CloudCredentials lists metadata and passes the selected handle to Core.
-Core never returns the typed value to the framework. In ordinary text fields
-the framework cannot identify that value or its screenshot bounds. With a
-CloudCredentials provider, both screen classes reject `mask=True` before
-observation. This remains a limitation for 1.0 masked cloud recordings.
-Raw capture can expose values. Individual Core cloud handles retain the
-password-field detection described below.
-
 ## Quick example
+
+Run inside an async function with an open device named `phone`.
 
 ```python
 from mobilerun_core.domains import EnvCredentials
@@ -77,24 +43,22 @@ A deleted cloud credential fails through Core without returning a value.
 
 ## Hosted tasks
 
-SDK 6.8.0 has no hosted `extensions` field for selected Core handles.
-For hosted tasks, use the 1.0 `CloudCredentials` extension. Its
-`cloud_task_inputs()` hook supplies package and credential names from the
-whole vault to the task's `credentials` field. It sends no field values.
-Use this only when the task should have access to the whole inventory.
+Hosted tasks can incur charges. Use one account for the cloud phone, the
+credential and the task. This example selects one login by its owner UUID.
 
 ```python
-from mobilerun.core.credentials import CloudCredentials
-from mobilerun.core.operator.cloud import CloudAgentOperator
+from mobilerun_core import Credentials
+from mobilerun.core.operator import CloudAgentOperator
 
-# Uses the configured account. Running a hosted task can incur charges.
-vault = CloudCredentials()
-try:
-    agent = CloudAgentOperator(tools=[vault])
-    # Run the task here while the vault is open.
-finally:
-    await vault.close()
+async def sign_in(phone, credential_id):
+    async with Credentials() as credentials:
+        login = await credentials.get(credential_id)
+        agent = CloudAgentOperator(tools=[login])
+        return await agent.do(phone, "Sign in to the Shop app")
 ```
+
+The request groups selected names by package in `credentials`. Local credentials,
+other resource kinds and operations fail before submission.
 
 ## Local files and replay
 
@@ -125,16 +89,6 @@ Anything your code reads from the screen yourself — screenshots, UI trees, ele
   Masking never opens the file. For masked sessions, use a trusted mapping
   already in memory and select the same held credential for typing and masking.
 
-  ```python
-  from mobilerun_core.domains import DictCredentials
-  from mobilerun.core.screen import ScreenProvider
-
-  credential = await DictCredentials(mapping).get("com.example.shop/login")
-  operator = Operator(tools=[credential])
-  operator.preflight(phone)
-  screen = ScreenProvider(phone, resources=[credential], mask=True)
-  ```
-
   Cloud credentials still support password-field detection without fetching
   a value for exact matching. With `mask=False`, screen content remains raw.
 - Matching uses the exact secret string. Partial or reformatted displays in
@@ -145,10 +99,7 @@ Anything your code reads from the screen yourself — screenshots, UI trees, ele
 
 | File | Purpose |
 | --- | --- |
-| [legacy/](legacy/README.md) | Framework 1.x vault providers |
-| `base.py`, `dict.py`, `env.py`, `file.py`, `cloud.py` | Original 1.x import paths |
 | `store.py` | LocalCredentialStore for private file edits and replay |
-| `source.py` | Device binding and capture contract for credential extensions |
 | `masking.py` | Capture checks and held values |
 
 See [credential models](../../models/credentials.py),

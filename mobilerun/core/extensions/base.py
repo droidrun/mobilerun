@@ -11,7 +11,6 @@ from mobilerun_core import ConnectProxyRef, Device
 from mobilerun_core.domains import Resource
 
 from mobilerun.errors.operators import ExtensionBindError, ExtensionClosed
-from mobilerun.models.cloud_task import CloudTaskInputs
 from mobilerun.models.context import ContextItem
 
 if TYPE_CHECKING:
@@ -81,12 +80,8 @@ class Extension:
         return ()
 
     async def cloud_task_resources(self) -> Sequence[Resource]:
-        """Contribute core resources to a cloud task; send only kind and owner ID."""
+        """Contribute Core cloud credentials by package and name."""
         return ()
-
-    async def cloud_task_inputs(self) -> CloudTaskInputs:
-        """Return cloud task credential references by package and name."""
-        return CloudTaskInputs()
 
     async def close(self) -> None:
         """Run cleanup once after a successful close."""
