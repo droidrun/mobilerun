@@ -11,6 +11,7 @@
 - `mobilerun account login` shows a QR code alongside the link and code on supported terminals.
 - `mobilerun account login` saves scoped API keys and `mobilerun account status` shows their permissions and expiry.
 - Extensions and operators expose `is_cloud` to identify eligibility for hosted Mobilerun scripts.
+  The 1.0 resource extensions remain local by default.
 
 - Start a local task with `Operator.run(device=..., task=...)` or use `Tasks(device=..., agent=...)` to retain runs.
 - Framework tool dispatch exposes task-local `tool_hooks(before=, after=)` for
@@ -22,8 +23,6 @@
   Select `apply_proxy(proxy)` separately to change routing on the preflight device.
 - Declare extension methods with `@tool`. Existing `@function` declarations work with a deprecation warning.
   Install `mobilerun[functions]` for optional Functions device bindings.
-- Operators and extensions expose `is_cloud` for hosted script eligibility.
-  The 1.0 resource extensions remain local by default.
 
 ### Changed
 
