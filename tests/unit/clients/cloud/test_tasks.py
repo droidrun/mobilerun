@@ -835,7 +835,7 @@ async def test_default_selection_submits_cloud_task(cloud_device, options, metho
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("source", ["credential", "mixed", "handles", "hook"])
+@pytest.mark.parametrize("source", ["mailbox", "mixed", "handles", "hook"])
 async def test_selected_resources_rejected_before_io(cloud_device, source):
     requests = []
 
@@ -861,8 +861,8 @@ async def test_selected_resources_rejected_before_io(cloud_device, source):
 
     credential = FakeCredential("com.example", "login", ["password"], id=CREDENTIAL_ID)
     selections = {
-        "credential": [credential],
-        "mixed": [References(), credential],
+        "mailbox": [FakeMailbox()],
+        "mixed": [References(), credential, FakeMailbox()],
         "handles": [
             FakeMailbox(id="mail-1"),
             AsyncPhoneNumber(None, "number-1"),
@@ -1033,3 +1033,39 @@ def test_task_boundary_does_not_probe_sdk_error_body():
         and node.args[1].value == "body"
         for node in ast.walk(tree)
     )
+
+
+@pytest.mark.anyio
+async def test_group_selected_cloud_credentials(monkeypatch, cloud_device):
+    from mobilerun_core import Credentials
+    from mobilerun.core.credentials import CloudCredentials
+
+    selected = [
+        FakeCredential("com.example", "second", ["password"]),
+        FakeCredential("com.example", "first", ["password"]),
+        FakeCredential("com.other", "second", ["password"]),
+    ]
+
+    async def inventory(self, *, package_name):
+        for handle in selected:
+            handle.source = "cloud"
+            yield handle
+
+    monkeypatch.setattr(Credentials, "list", inventory)
+    run = AsyncMock(return_value=SimpleNamespace(id="task-1"))
+    monkeypatch.setattr(TaskResource, "run", run)
+    client = cast(AsyncMobilerun, SimpleNamespace(tasks=Tasks()))
+    vault = CloudCredentials(api_key="offline")
+    try:
+        await CloudAgentOperator(client=client, tools=[vault]).do(cloud_device, "go")
+    finally:
+        await vault.close()
+    await CloudAgentOperator(client=client, tools=selected).do(cloud_device, "go")
+    assert (
+        run.await_args_list[0].kwargs["credentials"]
+        == run.await_args.kwargs["credentials"]
+    )
+    assert run.await_args.kwargs["credentials"] == [
+        {"package_name": "com.example", "credential_names": ["first", "second"]},
+        {"package_name": "com.other", "credential_names": ["second"]},
+    ]
