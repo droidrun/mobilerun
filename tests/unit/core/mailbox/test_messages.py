@@ -405,11 +405,22 @@ async def _pending_mailbox(retrieve):
 
 
 @pytest.mark.anyio
-async def test_resume_waits_for_active_address():
+async def test_resume_waits_for_active_address(monkeypatch):
+    from mobilerun.clients.cloud.billing.checkout import PaymentFlow
+
+    timeouts = []
+    wait = PaymentFlow.wait_until_active
+
+    async def record_wait(flow, *, timeout):
+        timeouts.append(timeout)
+        return await wait(flow, timeout=timeout)
+
+    monkeypatch.setattr(PaymentFlow, "wait_until_active", record_wait)
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
     error, _ = await _pending_mailbox(
         AsyncMock(
             side_effect=[
-                _data("active"),
+                _data("awaiting_payment"),
                 _data("active"),
                 _data("active", "ready@example.test"),
             ]
@@ -417,6 +428,17 @@ async def test_resume_waits_for_active_address():
     )
     response = await error.wait_until_paid(timeout=5)
     assert response.data.address == "ready@example.test"
+    assert timeouts == [5]
+
+
+@pytest.mark.anyio
+async def test_resume_rejects_archived_mailbox():
+    from mobilerun.errors import CloudError
+
+    error, _ = await _pending_mailbox(AsyncMock(return_value=_data("archived")))
+    with pytest.raises(CloudError) as caught:
+        await error.wait_until_paid(timeout=1)
+    assert caught.value.status == "archived"
 
 
 @pytest.mark.anyio
