@@ -79,11 +79,13 @@ Add `--project` to install for one project only. The server runs phones in [Mobi
 
 ### Agent skills for mobile use
 
-Install the agent skills for Mobilerun in Claude Code, Codex, OpenCode, or Cursor:
+Install the agent skills for Mobilerun in Claude Code, Codex, OpenCode, Cursor, or Rovo CLI:
 
 ```bash
 mobilerun skills install --all --agent claude-code
 ```
+
+For [Rovo CLI](https://community.atlassian.com/forums/discussion/3315222/introducing-rovo-cli-beta), use `mobilerun skills install --all --agent rovo` to install personal skills in `~/.rovo/skills`. This target supports user scope only.
 
 For mobile use straight from an editor, see the [mobile harness](https://github.com/droidrun/mobile-harness). More in [skills](mobilerun/skills/README.md).
 

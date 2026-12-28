@@ -52,6 +52,7 @@ class Settings(BaseSettings):
                 skills=(".cursor/skills", ".cursor/skills"),
                 mcp=(".cursor/mcp.json", ".cursor/mcp.json"),
             ),
+            "rovo": AgentPaths(skills=(".rovo/skills", None), mcp=None),
         }
 
     model_config = SettingsConfigDict(
