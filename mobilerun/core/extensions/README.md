@@ -4,7 +4,8 @@ Extensions provide reusable tools and context for operators.
 
 Use `is_resource(item)` from `mobilerun.core.extensions` to recognize
 extension instances, domain objects, bound domain methods, and proxy apply
-partials. The operator validates which methods and proxy grants can be selected.
+partials. Use `is_credential(item)` to identify a Core credential, credential
+collection or bound method of either without reading values. The operator validates which methods and proxy grants can be selected.
 
 `is_cloud` indicates eligibility for hosted Mobilerun scripts. `cloud_native`
 indicates whether an extension can be passed to `CloudAgentOperator`. Both default

@@ -87,6 +87,7 @@ and their import paths are gone. Use these imports in their place.
 | `CloudAgentOperator(extensions=...)` | `from mobilerun.core.operator import CloudAgentOperator` then `CloudAgentOperator(tools=None)` |
 | `create_operator` and plugin constructors using `extensions=` | `from mobilerun.core.operator import create_operator, Operator` then `create_operator(Operator, tools=[])` |
 | `ScreenProvider(extensions=...)` | `from mobilerun.core.screen import ScreenProvider` then pass selected handles in `resources=` |
+| `ScreenRecording(extensions=[vault], mask=True)` | `from mobilerun.core.runs import ScreenRecording` then `ScreenRecording(phone, extensions=operator.extensions, resources=operator.resources, mask=True)` |
 
 Omit `tools` for default actions. Empty selections disable defaults locally
 and are rejected for hosted tasks. Pass custom `Extension` instances in

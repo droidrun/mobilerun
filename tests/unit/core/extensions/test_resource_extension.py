@@ -932,3 +932,48 @@ def test_blocked_sends_include_inherited_aliases():
     blocked = operator.blocked_sends()
     assert {"hosted.deliver", "hosted.send"} <= blocked
     assert not any(name.startswith("local.") for name in blocked)
+
+
+@pytest.mark.anyio
+async def test_is_credential_recognizes_local_handles_and_collections(tmp_path):
+    from mobilerun_core.domains import DictCredentials, FileCredential, FileCredentials
+
+    from mobilerun.core.extensions import is_credential
+
+    held = DictCredentials({"login": "fixture"})
+    file = FileCredentials(tmp_path / "private.yaml")
+    assert is_credential(held)
+    assert is_credential(await held.get("/login"))
+    assert is_credential(held.get)
+    assert is_credential(file)
+    assert is_credential(file.list)
+    assert is_credential(
+        FileCredential(tmp_path / "private.yaml", "app", "login", ["password"])
+    )
+
+
+def test_is_credential_recognizes_cloud_handles_and_collections():
+    from mobilerun_core import Credentials
+    from mobilerun_sdk.sdk import AsyncCredential
+
+    from mobilerun.core.extensions import is_credential
+
+    collection = Credentials(client=object())
+    login = AsyncCredential(None, "app", "login")
+    assert is_credential(collection)
+    assert is_credential(collection.get)
+    assert is_credential(login)
+    assert is_credential(login.update)
+
+
+def test_is_credential_excludes_noncredential_grants():
+    from mobilerun_sdk import AsyncPhoneNumber
+
+    from mobilerun.core.extensions import is_credential
+
+    proxy = AsyncConnectProxy(None, "proxy")
+    assert not is_credential(fake_device().tap)
+    assert not is_credential(FakeMailbox())
+    assert not is_credential(AsyncPhoneNumber(None, "number"))
+    assert not is_credential(proxy)
+    assert not is_credential(apply_proxy(proxy))

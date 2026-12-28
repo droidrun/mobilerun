@@ -16,7 +16,7 @@ from .tool import Tool
 # isort: split
 # Bind the decorator after the `.tool` submodule and before resources uses it.
 from .functions import tool
-from .resources import is_resource
+from .resources import is_credential, is_resource
 
 __all__ = [
     "Extension",
@@ -30,6 +30,7 @@ __all__ = [
     "bind_atomic",
     "compile_tools",
     "get_function_declaration",
+    "is_credential",
     "is_resource",
     "run_tool",
     "tool",

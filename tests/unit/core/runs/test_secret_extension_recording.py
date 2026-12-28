@@ -92,6 +92,7 @@ async def test_file_vault_screen_record_and_replay(tmp_path, monkeypatch):
         path.unlink()
         view = ScreenProvider(phone, resources=operator.resources, mask=True)
         snapshot = await view.observe(screenshot=True)
+        assert "***" in snapshot.ui.formatted_text
         assert "held-canary" not in snapshot.ui.formatted_text
         async with ScreenRecording(
             phone,
@@ -106,6 +107,7 @@ async def test_file_vault_screen_record_and_replay(tmp_path, monkeypatch):
             json.loads(steps.read_text())["args"]["name"]
             == "extensions.credential_type_field"
         )
+        assert "***" in (rec.run_dir / "screens/1.before.json").read_text()
         for file in rec.run_dir.rglob("*.json*"):
             assert "held-canary" not in file.read_text()
         with Image.open(rec.run_dir / "screens/1.before.png") as pixels:

@@ -85,7 +85,7 @@ Anything your code reads from the screen yourself — screenshots, UI trees, ele
   intended for your own use; framework screen views and recordings mask separately.
 - Dict and environment credentials supply held secrets for exact matching.
   With `mask=True`, ScreenProvider and ScreenRecording raise `ValueError`
-  before capture if any supplied credential reads its value from a file.
+  before capture if any supplied credential reads its value from a file or you supply a file-backed collection.
   Masking never opens the file. For masked sessions, use a trusted mapping
   already in memory and select the same held credential for typing and masking.
 
@@ -100,7 +100,6 @@ Anything your code reads from the screen yourself — screenshots, UI trees, ele
 | File | Purpose |
 | --- | --- |
 | `store.py` | LocalCredentialStore for private file edits and replay |
-| `masking.py` | Capture checks and held values |
 
 See [credential models](../../models/credentials.py),
 [credential utilities](../../utils/credentials/README.md),

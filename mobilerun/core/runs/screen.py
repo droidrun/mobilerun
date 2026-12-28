@@ -7,10 +7,9 @@ from pathlib import Path
 from mobilerun_core import ActionCall, ActionEvent, Device
 
 from mobilerun.config.settings import get_settings
-from mobilerun.core.credentials.masking import held_secrets
 from mobilerun.core.extensions import Extension
 from mobilerun.models import Actor, RunKind
-from mobilerun.utils.screen.masking import masking_resources
+from mobilerun.utils.screen.masking import masking_resources, selected_secrets
 
 from .evidence import ScreenSample
 from .recording import ActionRecording
@@ -39,6 +38,16 @@ class ScreenRecording(ActionRecording):
         mask: bool = False,
     ) -> None:
         self._resources = masking_resources(resources, mask=mask)
+        if mask:
+            for extension in extensions or ():
+                if not isinstance(extension, Extension):
+                    raise ValueError(
+                        "Only extensions belong in extensions=. Pass credentials in resources=."
+                    )
+                if extension._credential_refs and not self._resources:
+                    raise ValueError(
+                        "Pass selected credentials in resources= for masked recording."
+                    )
         super().__init__(
             device,
             runs_dir=runs_dir,
@@ -82,6 +91,6 @@ class ScreenRecording(ActionRecording):
             await asyncio.sleep(settle)
         return await ScreenSample.capture(
             self.device,
-            held_secrets(self.resources),
+            selected_secrets(self.resources),
             mask=self._mask,
         )

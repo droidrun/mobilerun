@@ -381,3 +381,38 @@ async def test_two_selected_credentials(mask):
         ).observe()
     for value in ("old-canary", "new-canary"):
         assert (value in snapshot.ui.formatted_text) is not mask
+
+
+@pytest.mark.parametrize("capture", [ScreenProvider, ScreenRecording])
+def test_masking_refuses_file_collection_before_capture(capture, tmp_path):
+    from mobilerun_core.domains import FileCredentials
+
+    driver = FakeDriver()
+    with pytest.raises(ValueError, match="DictCredentials"):
+        capture(
+            fake_device(driver=driver),
+            resources=[FileCredentials(tmp_path / "private.yaml")],
+            mask=True,
+        )
+    assert driver.calls == []
+
+
+@pytest.mark.anyio
+async def test_masked_recording_rejects_misplaced_credential():
+    handle = await DictCredentials({"login": "fixture"}).get("/login")
+    driver = FakeDriver()
+    with pytest.raises(ValueError, match="resources"):
+        ScreenRecording(fake_device(driver=driver), extensions=[handle], mask=True)
+    assert driver.calls == []
+
+
+@pytest.mark.anyio
+async def test_masked_recording_requires_credential_resources():
+    handle = await DictCredentials({"login": "fixture"}).get("/login")
+    operator = Operator(tools=[handle])
+    driver = FakeDriver()
+    with pytest.raises(ValueError, match="resources"):
+        ScreenRecording(
+            fake_device(driver=driver), extensions=operator.extensions, mask=True
+        )
+    assert driver.calls == []

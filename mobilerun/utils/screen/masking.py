@@ -8,8 +8,13 @@ from math import ceil, floor, isfinite
 from typing import Any, cast
 
 from mobilerun_core import Element, Observation, Secret
-from mobilerun_core.domains import FileCredential, masking_secrets
+from mobilerun_core.domains import FileCredential, FileCredentials, masking_secrets
 from PIL import Image, ImageDraw
+
+
+def selected_secrets(resources: Sequence[object]) -> tuple[Secret, ...]:
+    """Collect values Core already holds for the selected resources."""
+    return tuple(secret for item in resources for secret in masking_secrets(item))
 
 
 def masking_resources(resources: Sequence[object], *, mask: bool) -> tuple[object, ...]:
@@ -19,7 +24,9 @@ def masking_resources(resources: Sequence[object], *, mask: bool) -> tuple[objec
         for resource in selected:
             # Functions bindings expose their underlying resource via __wrapped__.
             item = unwrap(cast(Any, resource))
-            if isinstance(item, FileCredential) and not masking_secrets(resource):
+            if isinstance(
+                item, (FileCredential, FileCredentials)
+            ) and not masking_secrets(resource):
                 raise ValueError(
                     "Screen masking cannot cover file-backed credentials. "
                     "Select a credential from DictCredentials instead."
