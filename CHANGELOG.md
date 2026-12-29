@@ -43,6 +43,12 @@
   `--yes`. Refusals report the reason, such as `Error: not approved`, and
   exit with status 1.
 
+### Fixed
+
+- Local credential commands identify missing credentials and fields without revealing their values.
+- Device file commands explain when the requested file does not exist on the phone.
+- The location command validates coordinates before opening a device connection.
+
 ### Removed
 
 - Removed the `mobilerun number bind` and `mobilerun number unbind` commands,

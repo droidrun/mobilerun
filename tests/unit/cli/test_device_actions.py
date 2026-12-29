@@ -13,10 +13,10 @@ from click.testing import CliRunner
 from mobilerun_core import DeviceInfo, UnsupportedOperation
 
 from mobilerun.cli.app import cli
+from mobilerun.cli.base import menu
 from mobilerun.cli.devices.base import device as device_base
 from mobilerun.cli.devices.group import device
 from mobilerun.cli.devices.utils.connection import device as connection
-from mobilerun.cli.devices.utils.prompts import pickers
 from mobilerun.clients.local.login_store import LoginStore
 from mobilerun.config.loader import ConfigLoader
 from mobilerun.config.user_config import MobileConfig
@@ -106,7 +106,7 @@ def test_portal_clipboard_uses_core_capabilities(
     core.close.assert_awaited_once()
 
 
-def test_location_prompts_for_device_before_coordinates(
+def test_location_prompts_for_coordinates_before_device(
     monkeypatch: pytest.MonkeyPatch, core: SimpleNamespace
 ) -> None:
     order = []
@@ -121,19 +121,19 @@ def test_location_prompts_for_device_before_coordinates(
         ),
     )
     monkeypatch.setattr(device_base, "is_interactive", lambda: True)
-    monkeypatch.setattr(pickers, "is_interactive", lambda: True)
+    monkeypatch.setattr(menu, "is_interactive", lambda: True)
 
     async def pick(label, choices) -> str:
         order.append("device")
         return choices[0].value
 
-    async def text(label: str) -> str:
-        core.connect.assert_awaited_once()
+    def text(label: str) -> str:
+        core.connect.assert_not_awaited()
         order.append(label)
         return "1"
 
     monkeypatch.setattr(connection, "select_prompt_async", pick)
-    monkeypatch.setattr(pickers, "text_prompt_async", text)
+    monkeypatch.setattr(menu, "text_prompt", text)
     phone = fake_device(driver=core.driver)
     # The operation itself is covered by the settings lane; this fake tests
     # how the CLI resolves the target and supplies prompted coordinates.
@@ -145,7 +145,7 @@ def test_location_prompts_for_device_before_coordinates(
     result = CliRunner().invoke(device, ["settings", "location", "set", "--yes"])
 
     assert result.exit_code == 0, (result.output, result.exception)
-    assert order == ["device", "Latitude", "Longitude"]
+    assert order == ["Latitude", "Longitude", "device"]
     assert core.connect.await_args.args == ("emulator-5554",)
     set_location.assert_awaited_once_with(1.0, 1.0)
 
@@ -314,6 +314,7 @@ from click.testing import CliRunner
 from mobilerun.addons.plugins import discover
 from mobilerun.addons.settings import CLI_ENTRY_POINT_GROUP
 from mobilerun.cli.app import cli
+from mobilerun.cli.base import menu
 r = CliRunner().invoke(cli, {args!r})
 if {args[:-1] in (["agent"], ["agent", "run"])} or "agent" in discover(CLI_ENTRY_POINT_GROUP):
     assert r.exit_code == 0, r.output
