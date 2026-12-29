@@ -336,6 +336,8 @@ def test_replay_config_reaches_device_connection(
     result = CliRunner().invoke(macro, ["replay", str(path), "-d", "serial"])
     assert result.exit_code == exit_code, repr(result.exception)
     assert report.call_count == reports
+    if reports:
+        report.assert_called_once_with(connect.return_value)
     connect.assert_awaited_once_with(
         "serial", backend="local-android-adb", use_tcp=True, portal_mode="auto"
     )

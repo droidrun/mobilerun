@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 _STARTUP_CAPACITY = 16
 
 
-def _enabled(value: str) -> bool:
+def _truthy(value: str) -> bool:
     return value.strip().lower() in {"true", "1", "yes", "y"}
 
 
@@ -58,7 +58,7 @@ class Telemetry:
             cls._disabled_after_fork
             or Settings.parse_do_not_track(os.environ.get("DO_NOT_TRACK", ""))
             or any(
-                (value := os.environ.get(name)) is not None and not _enabled(value)
+                (value := os.environ.get(name)) is not None and not _truthy(value)
                 for name in (
                     "MOBILERUN_TELEMETRY_ENABLED",
                     "DROIDRUN_TELEMETRY_ENABLED",
@@ -98,6 +98,13 @@ class Telemetry:
         except Exception:
             return False
 
+    def enabled(self) -> bool:
+        """Tell whether events may be sent. An opt-out discards pending events."""
+        if self._disabled():
+            self._discard()
+            return False
+        return True
+
     def capture(
         self,
         event: str,
@@ -105,13 +112,12 @@ class Telemetry:
     ) -> None:
         """Queue an event with JSON-serializable properties, unless disabled."""
         try:
-            if self._disabled():
-                self._discard()
+            if not self.enabled():
                 return
             payload: dict[str, JSONValue] = {
                 "run_id": self._run_id,
                 "mobilerun_version": __version__,
-                "ci": _enabled(os.environ.get("CI", "")),
+                "ci": _truthy(os.environ.get("CI", "")),
                 **deepcopy(dict(properties or {})),
             }
             if not self._lock.acquire(blocking=False):
@@ -119,11 +125,12 @@ class Telemetry:
             try:
                 client = self._client
                 identity = self._identity
-                if client is None or not self._ready.is_set():
+                starting = not self._ready.is_set()
+                if client is None or starting:
                     if len(self._pending) >= _STARTUP_CAPACITY:
                         return
                     self._pending.append((event, payload))
-                    if not self._ready.is_set():
+                    if starting:
                         return
                     self._cancel_initialization = False
                     self._ready.clear()
@@ -134,9 +141,7 @@ class Telemetry:
                     Thread(target=self._initialize, daemon=True).start()
                 except Exception:
                     self._discard(finish=True)
-            elif self._disabled():
-                self._discard()
-            else:
+            elif self.enabled():
                 client.capture(event, distinct_id=identity, properties=payload)
         except Exception:
             return
@@ -204,9 +209,7 @@ class Telemetry:
     def _request(
         self, client: Posthog, send: Callable[[list[Any]], None], batch: list[Any]
     ) -> None:
-        if self._disabled():
-            self._discard()
-        elif self._client is client:
+        if self.enabled() and self._client is client:
             try:
                 send(batch)
             except Exception:
@@ -228,8 +231,7 @@ class Telemetry:
     def flush(self, timeout: float) -> None:
         """Wait at most timeout seconds for queued events to flush."""
         try:
-            if self._disabled():
-                self._discard()
+            if not self.enabled():
                 return
             deadline = monotonic() + max(0.0, timeout)
             if not self._ready.wait(max(0.0, deadline - monotonic())):
@@ -293,15 +295,8 @@ class Telemetry:
             pass
 
 
-def tracking_enabled() -> bool:
-    """Apply any opt-out before recording state for the default tracker."""
-    if _default._disabled():
-        _default._discard()
-        return False
-    return True
-
-
 _default = Telemetry()
+tracking_enabled = _default.enabled
 capture = _default.capture
 flush = _default.flush
 atexit.register(Telemetry._flush_at_exit)

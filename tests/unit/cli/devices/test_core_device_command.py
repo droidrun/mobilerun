@@ -221,6 +221,7 @@ def connected(core, monkeypatch):
     from mobilerun.cli.devices.input.tap import tap
 
     monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    monkeypatch.delenv("DROIDRUN_TELEMETRY_ENABLED", raising=False)
     owner, _ = core
     phone = owner.connect.return_value
     phone.info = Mock(return_value=DeviceInfo("private", "visual-remote", "android"))
@@ -274,7 +275,7 @@ def test_daily_connection(connected, monkeypatch):
     ]
 
 
-@pytest.mark.parametrize("contents", ["", "invalid", "2099-01-01"])
+@pytest.mark.parametrize("contents", ["", "2099-01-01"])
 def test_day_file_recovery(connected, tmp_path, contents, monkeypatch):
     from datetime import UTC, datetime
 

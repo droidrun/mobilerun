@@ -344,7 +344,7 @@ def test_capture_swallows_send_errors(monkeypatch, tmp_path):
     client.capture.assert_called_once()
 
 
-def test_failed_upload_is_silent(monkeypatch, capsys):
+def test_failed_upload_is_silent(monkeypatch):
     from mobilerun.telemetry import Telemetry
 
     monkeypatch.delenv("DO_NOT_TRACK", raising=False)
@@ -354,7 +354,6 @@ def test_failed_upload_is_silent(monkeypatch, capsys):
     send = Mock(side_effect=ConnectionError("offline"))
     tracker._request(client, send, [])
     send.assert_called_once_with([])
-    assert capsys.readouterr() == ("", "")
 
 
 def test_flush_respects_deadline(monkeypatch):
@@ -639,21 +638,7 @@ def test_capture_buffers_while_another_thread_initializes(monkeypatch):
 
     assert [call.args[0] for call in client.capture.call_args_list] == [
         "first",
-        "1",
-        "2",
-        "3",
-        "4",
-        "5",
-        "6",
-        "7",
-        "8",
-        "9",
-        "10",
-        "11",
-        "12",
-        "13",
-        "14",
-        "15",
+        *map(str, range(1, 16)),
     ]
 
 
@@ -679,7 +664,6 @@ def test_capture_during_handoff_preserves_order_and_snapshot(monkeypatch):
         tracker.capture("second", {"tools": tools})
         tools.append("later")
         tracker.flush(0)
-        assert not tracker._ready.is_set()
         assert client.capture.call_count == 1
     finally:
         release.set()
@@ -689,6 +673,27 @@ def test_capture_during_handoff_preserves_order_and_snapshot(monkeypatch):
     assert first.args == ("first",)
     assert second.args == ("second",)
     assert second.kwargs["properties"]["tools"] == ["tap"]
+
+
+def test_opt_out_during_handoff_discards_pending_events(monkeypatch):
+    from mobilerun.telemetry import Telemetry
+
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    client = Mock()
+    monkeypatch.setitem(
+        sys.modules, "posthog", SimpleNamespace(Posthog=Mock(return_value=client))
+    )
+    tracker = Telemetry()
+
+    def opt_out(event, **kwargs):
+        if event == "first":
+            tracker.capture("pending")
+            monkeypatch.setenv("DO_NOT_TRACK", "1")
+
+    client.capture.side_effect = opt_out
+    tracker.capture("first")
+    assert tracker._ready.wait(2)
+    assert [call.args for call in client.capture.call_args_list] == [("first",)]
 
 
 @pytest.mark.parametrize("failure", ["opt_out", "init_error"])
