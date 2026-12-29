@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.0.dev0
+## 2.0.0
 
 ### Added
 
@@ -8,10 +8,10 @@
   Operators can register custom options under `mobilerun.operator_cli`.
   The CLI prints the answer or failure reason and available run details.
 - Use `--mask` and `--mask-recording` with `mobilerun macro replay --on-mismatch agent`.
-- `mobilerun account login` shows a QR code alongside the link and code on supported terminals.
-- `mobilerun account login` saves scoped API keys and `mobilerun account status` shows their permissions and expiry.
+- `mobilerun account login` saves scoped API keys and shows a QR code alongside
+  the link and code on supported terminals. `mobilerun account status` shows
+  the keys' permissions and expiry.
 - Extensions and operators expose `is_cloud` to identify eligibility for hosted Mobilerun scripts.
-
 - Start a local task with `Operator.run(device=..., task=...)` or use `Tasks(device=..., agent=...)` to retain runs.
 - Framework tool dispatch exposes task-local `tool_hooks(before=, after=)` for
   extension, bound native and local tools. Local tools can dispatch with `run_tool`.
@@ -60,8 +60,10 @@
 
 ### Upgrading to 2.0
 
-Install Core 3 and check add-on requirements. The 1.x resource extensions
-and their import paths are gone. Run the calls below inside an async function.
+Install Core 3 and check add-on requirements. Use Core's `Device` in place of
+`AsyncDevice` and `mobilerun_core.domains.cloud.CloudClient` for caller-owned
+cloud clients. The 1.x resource extensions and their import paths are gone.
+Run the calls below inside an async function.
 Purchases and SMS sends can incur charges. Supply your own number ID, recipient
 and message for SMS. Use an open phone and an operator whose selected credentials come from
 `DictCredentials` or `EnvCredentials` for masked recording.
@@ -101,6 +103,10 @@ and message for SMS. Use an open phone and an operator whose selected credential
 | `create_operator` and plugin constructors using `extensions=` | `from mobilerun.core.operator import create_operator, Operator` then `create_operator(Operator, tools=[])` |
 | `ScreenProvider(extensions=...)` | `from mobilerun.core.screen import ScreenProvider` then `ScreenProvider(phone, resources=operator.resources, mask=True)` |
 | `ScreenRecording(extensions=[vault], mask=True)` | `from mobilerun.core.runs import ScreenRecording` then `ScreenRecording(phone, extensions=operator.extensions, resources=operator.resources, mask=True)` |
+
+Drop `device=` from `DictCredentials`, `EnvCredentials`, and `FileCredentials`
+and select one credential for the operator, for example
+`credential = await DictCredentials({"login": "..."}).get("/login")`.
 
 Omit `tools` for default actions. Empty selections disable defaults locally
 and are rejected for hosted tasks. Pass custom `Extension` instances in
