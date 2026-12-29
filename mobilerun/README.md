@@ -23,7 +23,7 @@ share a caller-owned `mobilerun_core.domains.cloud.CloudClient` client.
 | [cli/](cli/) | Framework commands and shared CLI helpers. |
 | [macro/](macro/) | Build and replay schema-3 macros. |
 | [mcp/](mcp/) · [skills/](skills/) | MCP setup and coding-agent skills. |
-| [telemetry/](telemetry/) | Shared anonymous event plumbing; `DO_NOT_TRACK=1` disables capture. |
+| [telemetry/](telemetry/) | Shared event capture and daily CLI device connection reporting. Set `DO_NOT_TRACK=1` to opt out. |
 | [addons/](addons/) | Discover installed add-ons. |
 | `__main__.py`, `version.py` | Module CLI entry point and package/plugin version. |
 | `mobilerun-agents` (separate package) | Default LLM operator, integrations and setup commands. The Framework owns `agent run`. |

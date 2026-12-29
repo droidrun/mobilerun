@@ -1,5 +1,7 @@
 """Choose a ready device and attach core to the selected target."""
 
+from typing import get_args
+
 import click
 from mobilerun_core import BackendKind, Device, DeviceInfo, Devices, LocalDevices
 from mobilerun_core.domains.cloud import CloudClient
@@ -10,6 +12,8 @@ from mobilerun.cli.devices.utils.labels import display_label
 from mobilerun.cli.devices.utils.targets import classify_target
 from mobilerun.config.user_config import DeviceConfig
 from mobilerun.errors.cloud import CloudAuthRequired
+from mobilerun.telemetry import capture
+from mobilerun.telemetry.daily import claim_device_day
 
 _ANDROID = {"local-android-adb", "local-android-http"}
 
@@ -69,6 +73,34 @@ async def connect_device(
     discovered: BackendKind | None,
 ) -> Device:
     """Connect using the selected backend and applicable device config."""
+    device = await _open_device(run, identifier, kind, config, discovered)
+    try:
+        if claim_device_day():
+            info = device.info()
+            platform = info.platform.lower()
+            capture(
+                "cli_device_connected",
+                {
+                    "platform": (
+                        platform if platform in ("android", "ios") else "unknown"
+                    ),
+                    "backend": (
+                        info.backend if info.backend in get_args(BackendKind) else None
+                    ),
+                },
+            )
+    except Exception:
+        pass
+    return device
+
+
+async def _open_device(
+    run: CloudClient | None,
+    identifier: str,
+    kind: str | None,
+    config: DeviceConfig,
+    discovered: BackendKind | None,
+) -> Device:
     target_kind = classify_target(identifier)
     is_url = target_kind == "http"
     if kind is None and discovered is None and is_url and identifier == config.serial:

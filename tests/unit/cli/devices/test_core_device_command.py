@@ -1,5 +1,6 @@
 """Device selection and lifetime through Click and a fake core owner."""
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -214,3 +215,63 @@ def test_run_command_does_not_discover_or_connect(core):
     owner.connect.assert_not_awaited()
     owner.list_devices.assert_not_awaited()
     assert events == ["setup"]
+
+
+@pytest.fixture
+def connected(core, monkeypatch):
+    from unittest.mock import Mock
+
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    owner, _ = core
+    phone = owner.connect.return_value
+    phone.info = Mock(return_value=DeviceInfo("private", "local-ios-http", "iOS"))
+    capture = Mock()
+    monkeypatch.setattr(connection, "capture", capture)
+    return phone, capture
+
+
+def test_daily_connection(connected, monkeypatch):
+    from datetime import UTC, datetime
+    from unittest.mock import Mock, call
+
+    phone, capture = connected
+    clock = Mock()
+    monkeypatch.setattr("mobilerun.telemetry.daily.datetime", clock)
+    clock.now.return_value = datetime(2026, 1, 1, 23, 59, tzinfo=UTC)
+    args = (None, "private", "ios", DeviceConfig(), None)
+    assert asyncio.run(connection.connect_device(*args)) is phone
+    assert asyncio.run(connection.connect_device(*args)) is phone
+    clock.now.assert_called_with(UTC)
+    clock.now.return_value = datetime(2026, 1, 2, tzinfo=UTC)
+    phone.info.return_value = SimpleNamespace(platform="private", backend="private")
+    assert asyncio.run(connection.connect_device(*args)) is phone
+    assert capture.call_args_list == [
+        call("cli_device_connected", {"platform": "ios", "backend": "local-ios-http"}),
+        call("cli_device_connected", {"platform": "unknown", "backend": None}),
+    ]
+
+
+def test_connection_opt_out_skips_files(connected, monkeypatch, tmp_path):
+    phone, capture = connected
+    monkeypatch.setenv("DO_NOT_TRACK", "1")
+    monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path / "unused"))
+    assert (
+        asyncio.run(connection.connect_device(None, "id", "ios", DeviceConfig(), None))
+        is phone
+    )
+    assert not (tmp_path / "unused").exists()
+    capture.assert_not_called()
+
+
+def test_connection_survives_day_file_errors(connected, tmp_path):
+    from filelock import FileLock
+
+    phone, capture = connected
+    path = tmp_path / "config" / "cli_device_connected.day"
+    path.parent.mkdir(exist_ok=True)
+    args = (None, "id", "ios", DeviceConfig(), None)
+    with FileLock(str(path) + ".lock", timeout=0):
+        assert asyncio.run(connection.connect_device(*args)) is phone
+    path.mkdir()
+    assert asyncio.run(connection.connect_device(*args)) is phone
+    capture.assert_not_called()
