@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.0.dev0
+## 2.0.0rc1
 
 ### Added
 
@@ -95,6 +95,10 @@ and message for SMS. Use an open phone and an operator whose selected credential
 | `create_operator` and plugin constructors using `extensions=` | `from mobilerun.core.operator import create_operator, Operator` then `create_operator(Operator, tools=[])` |
 | `ScreenProvider(extensions=...)` | `from mobilerun.core.screen import ScreenProvider` then `ScreenProvider(phone, resources=operator.resources, mask=True)` |
 | `ScreenRecording(extensions=[vault], mask=True)` | `from mobilerun.core.runs import ScreenRecording` then `ScreenRecording(phone, extensions=operator.extensions, resources=operator.resources, mask=True)` |
+
+Core's `DictCredentials`, `EnvCredentials`, and `FileCredentials` omit the 1.x
+`device=` argument, so select a single credential for the operator with, for example,
+`credential = await DictCredentials({"login": "..."}).get("/login")`.
 
 Omit `tools` for default actions. Empty selections disable defaults locally
 and are rejected for hosted tasks. Pass custom `Extension` instances in
