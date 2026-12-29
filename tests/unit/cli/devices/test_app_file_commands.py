@@ -541,3 +541,62 @@ def test_noninteractive_install_refuses_without_yes(driver, tmp_path):
     assert result.exit_code == 1, result.output
     assert "--yes" in result.stderr
     assert not any(call[0] == "install_app" for call in driver.calls)
+
+
+def test_pull_reports_missing_phone_file(driver, monkeypatch, tmp_path):
+    from async_adbutils.errors import AdbError
+
+    monkeypatch.setattr(
+        driver,
+        "pull_file",
+        AsyncMock(side_effect=AdbError("open failed: No such file or directory")),
+    )
+    result = CliRunner().invoke(
+        device, ["file", "pull", "/sdcard/nope.txt", str(tmp_path), "serial"]
+    )
+
+    assert result.exit_code == 1
+    assert result.stderr == (
+        "Pulling from serial…\nError: File '/sdcard/nope.txt' does not exist on the phone.\n"
+    )
+    assert not (tmp_path / "nope.txt").exists()
+
+
+def test_rm_reports_missing_phone_file(driver, monkeypatch):
+    from mobilerun.cli.devices.utils.connection import device as routes
+
+    connect = routes.LocalDevices.get
+
+    async def open_with_missing_file(self, *args, **kwargs):
+        phone = await connect(self, *args, **kwargs)
+        monkeypatch.setattr(
+            phone, "delete_file", AsyncMock(side_effect=FileNotFoundError())
+        )
+        return phone
+
+    monkeypatch.setattr(routes.LocalDevices, "get", open_with_missing_file)
+    result = CliRunner().invoke(
+        device, ["file", "rm", "/sdcard/nope.txt", "serial", "--yes"]
+    )
+
+    assert result.exit_code == 1
+    assert (
+        result.stderr == "Error: File '/sdcard/nope.txt' does not exist on the phone.\n"
+    )
+
+
+def test_pull_keeps_unexpected_failure_generic(driver, monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        driver,
+        "pull_file",
+        AsyncMock(side_effect=RuntimeError("open failed: No such file or directory")),
+    )
+
+    result = CliRunner().invoke(
+        device, ["file", "pull", "/sdcard/file.txt", str(tmp_path), "serial"]
+    )
+
+    assert result.exit_code == 1
+    assert result.stderr == (
+        "Pulling from serial…\nError: unexpected failure (use --debug for details)\n"
+    )
