@@ -5,7 +5,7 @@ from __future__ import annotations
 import mimetypes
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from mobilerun.clients.cloud.resources.identity import Identity
 from mobilerun.errors.base import InvalidParameter
@@ -13,10 +13,12 @@ from mobilerun.models import App, WorkspaceFile
 from mobilerun.utils.validation import validate_id
 
 if TYPE_CHECKING:
-    from mobilerun_core import AsyncDevice
-    from mobilerun_sdk import AsyncMobilerun
-    from mobilerun_sdk.types.file_confirm_response import FileConfirmResponse
-    from mobilerun_sdk.types.file_list_response import File
+    from mobilerun_core import Device
+    from mobilerun_core.domains.cloud import (
+        CloudClient,
+        FileConfirmResponse,
+    )
+    from mobilerun_core.domains.cloud import WorkspaceFile as File
 
 
 class Workspace(Identity):
@@ -41,15 +43,15 @@ class Workspace(Identity):
             item.created_at,
         )
 
-    async def _list_files(self, client: AsyncMobilerun) -> list[WorkspaceFile]:
-        result = await client.files.list(zone="user")
+    async def _list_files(self, client: CloudClient) -> list[WorkspaceFile]:
+        result = await client.agents.files.list_all(zone="user")
         return [self._file(item) for item in result.files]
 
-    async def _download_file(self, client: AsyncMobilerun, file_id: str) -> bytes:
+    async def _download_file(self, client: CloudClient, file_id: str) -> bytes:
         from mobilerun.utils.network.quiet import quiet_transport_logs
 
         with quiet_transport_logs("mobilerun_sdk._base_client"):
-            response = await client.files.with_raw_response.download(file_id)
+            response = await client.files.with_raw_response.contents(file_id)
             return await response.read()
 
     async def upload_file(self, path: str | Path) -> WorkspaceFile:
@@ -63,7 +65,7 @@ class Workspace(Identity):
         content = path.read_bytes()
         mime_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         async with self._request("Workspace.upload_file") as client:
-            signed = await client.files.upload_url(
+            signed = await client.agents.files.upload_url(
                 filename=path.name,
                 mime_type=mime_type,
                 size_bytes=len(content),
@@ -79,10 +81,10 @@ class Workspace(Identity):
                             timeout=None,
                         )
                         response.raise_for_status()
-                    return self._file(await client.files.confirm(signed.file_id))
+                    return self._file(await client.agents.files.confirm(signed.file_id))
                 except BaseException:
                     try:
-                        await client.files.cancel_pending(signed.file_id)
+                        await client.agents.files.cancel_pending(signed.file_id)
                     except Exception:
                         pass
                     raise
@@ -123,7 +125,7 @@ class Workspace(Identity):
     async def push_file(
         self,
         file: WorkspaceFile,
-        device: AsyncDevice,
+        device: Device,
         device_path: str,
         *,
         scan_media: bool = False,
@@ -144,7 +146,7 @@ class Workspace(Identity):
 
     async def pull_file(
         self,
-        device: AsyncDevice,
+        device: Device,
         device_path: str,
     ) -> WorkspaceFile:
         """Read a device file and upload it to the workspace using its basename."""
@@ -170,35 +172,35 @@ class Workspace(Identity):
         self._validate_path(path, "path")
         from dataclasses import replace
 
-        from mobilerun_core import AsyncMobilerun
-        from mobilerun_core.errors import AppOperationError, CloudRequestError
+        from mobilerun_core import inspect_apk
+        from mobilerun_core.domains import CloudApps
+        from mobilerun_core.domains.cloud import UploadError
 
         from mobilerun.clients.cloud.transport.error_mapper import CloudErrorMapper
         from mobilerun.utils.network.quiet import quiet_transport_logs
 
+        apk = await inspect_apk(Path(path))
+        identity = apk.identity
         try:
-            async with (
-                self._request("Workspace.upload_app") as client,
-                AsyncMobilerun() as core,
-            ):
+            async with self._request("Workspace.upload_app") as client:
                 with quiet_transport_logs("mobilerun_sdk._base_client"):
-                    uploaded = await core.upload_app(path, client=client)
-        except CloudRequestError as exc:
-            failure = CloudErrorMapper.from_exception(exc, label="Upload cloud app")
-        except AppOperationError as exc:
-            if not isinstance(exc.__cause__, CloudRequestError):
-                raise
+                    uploaded = await CloudApps(client).upload(
+                        files=[Path(path)],
+                        bundle_id=identity.app_id,
+                        display_name=apk.name,
+                        version_code=cast(int, identity.version_code),
+                        version_name=identity.version_name or "",
+                        platform="android",
+                    )
+        except UploadError as exc:
             failure = CloudErrorMapper.from_exception(
-                exc.__cause__, label="Upload cloud app"
+                exc.__cause__ or exc, label="Upload cloud app"
             )
         else:
             return App(
-                replace(
-                    uploaded.identity,
-                    version_name=uploaded.identity.version_name or None,
-                ),
-                uploaded.name,
-                resource_id=uploaded.resource_id,
+                replace(identity, version_name=identity.version_name or None),
+                uploaded.display_name or apk.name,
+                resource_id=uploaded.id,
                 path=Path(path),
             )
         raise failure from None
@@ -206,13 +208,14 @@ class Workspace(Identity):
     async def list_apps(self) -> list[App]:
         """List all workspace apps."""
         from mobilerun_core import AppIdentity
+        from mobilerun_core.domains import CloudApps
+        from mobilerun_core.domains.cloud import AppItem
 
-        apps: list[App] = []
         async with self._request("Workspace.list_apps") as client:
-            page = 1
-            while True:
-                result = await client.apps.list(page=page, page_size=100)
-                apps.extend(
+            apps = []
+            async for app in CloudApps(client).list(page=1, page_size=100):
+                item = cast(AppItem, app.info)
+                apps.append(
                     App(
                         AppIdentity(
                             item.bundle_id,
@@ -222,11 +225,8 @@ class Workspace(Identity):
                         item.display_name,
                         resource_id=item.id,
                     )
-                    for item in result.items
                 )
-                if not result.pagination.has_next:
-                    return apps
-                page += 1
+            return apps
 
     async def get_app(self, resource_id: str) -> App:
         """Look up a workspace app by its resource ID."""

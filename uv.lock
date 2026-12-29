@@ -624,7 +624,7 @@ wheels = [
 
 [[package]]
 name = "mobilerun"
-version = "1.0.1"
+version = "1.1.0.dev0"
 source = { editable = "." }
 dependencies = [
     { name = "aiofiles" },
@@ -636,7 +636,6 @@ dependencies = [
     { name = "inquirerpy" },
     { name = "jinja2" },
     { name = "mobilerun-core", extra = ["local"] },
-    { name = "mobilerun-sdk" },
     { name = "pillow" },
     { name = "platformdirs" },
     { name = "posthog" },
@@ -662,6 +661,9 @@ dev = [
     { name = "ruff" },
     { name = "safety" },
 ]
+functions = [
+    { name = "mobilerun-functions", extra = ["device"] },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -684,8 +686,8 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.27.0" },
     { name = "inquirerpy", specifier = ">=0.3.4" },
     { name = "jinja2", specifier = ">=3.1.6" },
-    { name = "mobilerun-core", extras = ["local"], specifier = ">=2.0.0,<3" },
-    { name = "mobilerun-sdk", specifier = ">=6.4.0,<7" },
+    { name = "mobilerun-core", extras = ["local"], specifier = ">=3.0.0,<4" },
+    { name = "mobilerun-functions", extras = ["device"], marker = "extra == 'functions'", specifier = ">=0.3.0,<0.4" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.0.0" },
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "platformdirs", specifier = ">=4" },
@@ -704,7 +706,7 @@ requires-dist = [
     { name = "typing-extensions", specifier = ">=4" },
     { name = "urllib3", specifier = ">=2.8.0" },
 ]
-provides-extras = ["dev"]
+provides-extras = ["functions", "dev"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -716,15 +718,15 @@ dev = [
 
 [[package]]
 name = "mobilerun-core"
-version = "2.0.0"
+version = "3.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "mobilerun-sdk" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/dc/00/ec899bf7578017d444226f04bef2b07b63e614a5ab878b0ddcd7eb68d1e1/mobilerun_core-2.0.0.tar.gz", hash = "sha256:749c64d2afd276956de8b62855d27255633cc07b2c65e5e5b7d4b73853c77131", size = 334405, upload-time = "2026-12-08T12:45:25.677Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/66/78/4fd80f139d672ff583bf49eda7aa62522e176d827c99567d948184aace04/mobilerun_core-3.0.0.tar.gz", hash = "sha256:427311f743b0f9f79c806d9ed8c3f8c3fb352a3cc02652e2dfa8824b5b3d1deb", size = 376590, upload-time = "2026-12-24T21:39:11.489Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ec/78/3e2589c7fca77d6842606fc4dd44fb168fbb2683abc54c622a84ecd2b0fd/mobilerun_core-2.0.0-py3-none-any.whl", hash = "sha256:41d94325233011fe51696b8acf93b15d0e890313f57e777a7590237afae8206e", size = 190977, upload-time = "2026-12-08T12:45:24.289Z" },
+    { url = "https://files.pythonhosted.org/packages/fa/73/bead8862ed06d88e020c0c2060f624c065e09242e29734abd966e5980849/mobilerun_core-3.0.0-py3-none-any.whl", hash = "sha256:6223bbb2fa263ba1fbd873ea60d557eab1bfb3ef8ac00222037d761cba749b8a", size = 206099, upload-time = "2026-12-24T21:39:10.122Z" },
 ]
 
 [package.optional-dependencies]
@@ -734,7 +736,7 @@ local = [
 
 [[package]]
 name = "mobilerun-core-local"
-version = "0.7.3"
+version = "0.8.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "async-adbutils" },
@@ -742,14 +744,33 @@ dependencies = [
     { name = "requests" },
     { name = "rich" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/20/f3/ff1b8502aa9d0eb9ee11dc82e57980fe2a93e86f24cf4e8b6c6cc03fe3cc/mobilerun_core_local-0.7.3.tar.gz", hash = "sha256:35afb599cbc476df9cd3e39cfbe20e18cd4c060838e24bd47ba3b1807b59b254", size = 88644, upload-time = "2026-11-27T11:59:46.83Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/55/70/591d52beb7945c62f06674b27a6415a3d94b3f32632ec9f1464538757376/mobilerun_core_local-0.8.0.tar.gz", hash = "sha256:c28bedf43a8c2b6cecca677b4762a49284175e12c1a162bf69dd6c850ba147e3", size = 91244, upload-time = "2026-12-14T18:14:40.729Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c6/26/79074c5363ab6400941ea51e3e67872fb8dc35eeb8bb270a9e4d8c7cf3df/mobilerun_core_local-0.7.3-py3-none-any.whl", hash = "sha256:b2a5931ea8fe65feee5b63b5e91e47ead867f816d8ecedca64cdbdb726a31cad", size = 64765, upload-time = "2026-11-27T11:59:45.638Z" },
+    { url = "https://files.pythonhosted.org/packages/59/6d/c111b0251bc4a919d0dc137971c1988c1074a8a0e3f979ea0dc9b794ada9/mobilerun_core_local-0.8.0-py3-none-any.whl", hash = "sha256:1230d746dca72761d7ed54226785e02f73b5d39524f60e915b11a085680e8bf6", size = 65783, upload-time = "2026-12-14T18:14:39.447Z" },
+]
+
+[[package]]
+name = "mobilerun-functions"
+version = "0.3.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "mobilerun-core" },
+    { name = "pydantic" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/e8/20/39f3c3e3fdf284934511cfa1fe50ad68cc902270e7941168445f3328aa49/mobilerun_functions-0.3.0.tar.gz", hash = "sha256:4298b9676010fecc39b73e7e1ad669899393883fd07c6e812937f00c9c95574c", size = 205953, upload-time = "2026-12-28T20:50:48.471Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/15/10/5d31a0c618b7109766ab8e8ebca5a535e1604683a4b8d7cf1c2dba34523d/mobilerun_functions-0.3.0-py3-none-any.whl", hash = "sha256:44917a9c76691629c513a232817c5e9dd8a93759921e3046040542f7698c2ad1", size = 80977, upload-time = "2026-12-28T20:50:47.151Z" },
+]
+
+[package.optional-dependencies]
+device = [
+    { name = "mobilerun-core", extra = ["local"] },
+    { name = "pyyaml" },
 ]
 
 [[package]]
 name = "mobilerun-sdk"
-version = "6.4.0"
+version = "6.8.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
@@ -759,9 +780,9 @@ dependencies = [
     { name = "sniffio" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/38/b8/bbae700d7405718fcce80a3020ac008009f9b79a97dc9c610bbf19cba53b/mobilerun_sdk-6.4.0.tar.gz", hash = "sha256:1a96c20450a10d21fdd6d7a04e098ad8c0e3cbcbe20d3283adc353a256d87e7c", size = 551600, upload-time = "2026-11-25T07:19:48.752Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e7/a3/59e9fb326c6ea2435f7780893af84e325e3b87857d2e9598c018f178d6d9/mobilerun_sdk-6.8.2.tar.gz", hash = "sha256:2564a4e4687fd43f6d7e7fb51526656a9f51c6e6c4dee6a8c0b5fedc3f1b8702", size = 679750, upload-time = "2026-12-22T15:16:21.453Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2b/67/40df0cce90145ebbcc9566307cb01d80a34abfc66ce1c6b8acc77ee36828/mobilerun_sdk-6.4.0-py3-none-any.whl", hash = "sha256:e494fed39ca6b03f5b1a71fe80024c1252fff1c75748b3686dabf4a14d7c665a", size = 831259, upload-time = "2026-11-25T07:19:47.463Z" },
+    { url = "https://files.pythonhosted.org/packages/73/ed/99b948f40e78e7787b617564a95b4a70ea95e429b6895de57ac7db3db10c/mobilerun_sdk-6.8.2-py3-none-any.whl", hash = "sha256:da524f2a78dfc5bafad14e2b40ad1792f0f2c7b33572b6679218730846aacc04", size = 1059775, upload-time = "2026-12-22T15:16:19.965Z" },
 ]
 
 [[package]]

@@ -15,7 +15,7 @@ if __package__ in (None, ""):
 import click  # noqa: E402
 from mobilerun_core import (
     Action,
-    AsyncDevice,
+    Device,
     DeviceDisconnectedError,
     PortalUnavailable,
 )  # noqa: E402
@@ -38,7 +38,7 @@ from mobilerun.models.screen import ScreenView  # noqa: E402
 from tests.support.devices import fake_device  # noqa: E402
 
 
-async def main(phone: AsyncDevice) -> None:
+async def main(phone: Device) -> None:
     """Record and replay a short Settings workflow on the supplied phone."""
     # ScreenProvider projects the native Observation into a ScreenView.
     view: ScreenView = (await ScreenProvider(phone).observe(screenshot=False)).ui
@@ -94,7 +94,7 @@ async def offline() -> None:
 
 @click.command()
 @device_command
-async def live(device: AsyncDevice) -> None:
+async def live(device: Device) -> None:
     """Record and replay on a connected Android device with Settings installed."""
     await main(device)
 

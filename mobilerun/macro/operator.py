@@ -5,11 +5,11 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TypedDict, TypeVar, Unpack
 
-from mobilerun_core import AsyncDevice
+from mobilerun_core import Device
 from pydantic import BaseModel
 
-from mobilerun.core.extensions import Extension
 from mobilerun.core.operator import Operator
+from mobilerun.core.operator.helpers.selection import select_tools
 from mobilerun.macro.builder import load_macro
 from mobilerun.macro.player import MacroPlayer
 from mobilerun.models.results import ExecutionResult
@@ -22,6 +22,7 @@ class PlayerOptions(TypedDict, total=False):
     state_timeout: float
     state_threshold: float
     state_poll_interval: float
+    legacy_credential_namespace: str
 
 
 class MacroOperator(Operator):
@@ -30,17 +31,20 @@ class MacroOperator(Operator):
         macro_file: str | Path | None = None,
         *,
         start_from_step: int = 0,
-        extensions: Sequence[Extension] = (),
+        tools: Sequence[object] | None = None,
+        extensions: Sequence[object] | None = None,
         **player_options: Unpack[PlayerOptions],
     ) -> None:
-        super().__init__(extensions=extensions)
+        if "resources" in player_options:
+            raise TypeError("Use tools instead of resources")
+        super().__init__(tools=select_tools(tools, extensions, stacklevel=3))
         self.macro_file = macro_file
         self.start_from_step = start_from_step
         self.player_options = player_options
 
     async def _execute(
         self,
-        device: AsyncDevice,
+        device: Device,
         instruction: str,
         *,
         output: type[T] | None = None,
@@ -49,7 +53,12 @@ class MacroOperator(Operator):
     ) -> ExecutionResult[T]:
         if output is not None:
             raise ValueError("Strict macro replay does not produce structured output")
-        player = MacroPlayer(device, extensions=self.extensions, **self.player_options)
+        player = MacroPlayer(
+            device,
+            extensions=self.extensions,
+            resources=self._resources,
+            **self.player_options,
+        )
         steps = load_macro(self.macro_file or instruction)
         async with asyncio.timeout(timeout):
             success = await player.replay_macro(

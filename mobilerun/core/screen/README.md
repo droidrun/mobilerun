@@ -3,7 +3,7 @@
 `ScreenProvider` turns a core phone's native observation into a model prompt,
 optional resized screenshot, and observation-relative action targets. Keep one
 view per run. It leaves `device.state_provider` installed as-is; core still
-selects the provider, validates targets, and asks for approval. Reads never
+selects the provider and validates targets. Reads never
 perform Portal recovery.
 
 ```python
@@ -23,7 +23,7 @@ Pass the snapshot the model actually saw, not `screen.current` after another
 read. Indices start at 1 for Portal-style trees and 0 for legacy XCTest, as
 before. `state.element(index)` returns a native target for core;
 `state.ui.element(index)` returns only a [prompt row](../../models/screen/README.md).
-Screen views and recordings are raw by default. Set `mask=True` on `ScreenProvider` or `ScreenRecording` independently to replace password and held credential values in UI tree text, descriptions and hints with `***` and black out those regions in screenshots. Pass credential providers in `extensions=`.
+Screen views and recordings are raw by default. Set `mask=True` on `ScreenProvider` or `ScreenRecording` independently to replace password and held credential values in UI tree text, descriptions and hints with `***` and black out those regions in screenshots. Pass held credentials in `resources=[credential]`.
 When masking is enabled, screenshots are withheld if the tree is unavailable or a sensitive region has unusable bounds. The tree and screenshot are separate device reads, so other sensitive content can still appear. Raw tap targets (for example `snapshot.element(i).text`) are not masked.
 Direct core `observe()` and `screenshot_bytes()` calls are not masked.
 See [credential masking limits](../credentials/README.md#limits).

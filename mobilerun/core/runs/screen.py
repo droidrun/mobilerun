@@ -4,12 +4,13 @@ import asyncio
 from collections.abc import Sequence
 from pathlib import Path
 
-from mobilerun_core import ActionCall, ActionEvent, AsyncDevice
+from mobilerun_core import ActionCall, ActionEvent, Device
 
 from mobilerun.config.settings import get_settings
-from mobilerun.core.credentials.base import CredentialProvider
+from mobilerun.core.credentials.masking import held_secrets, masking_providers
 from mobilerun.core.extensions import Extension
 from mobilerun.models import Actor, RunKind
+from mobilerun.utils.screen.masking import masking_resources
 
 from .evidence import ScreenSample
 from .recording import ActionRecording
@@ -27,15 +28,20 @@ class ScreenRecording(ActionRecording):
 
     def __init__(
         self,
-        device: AsyncDevice,
+        device: Device,
         *,
         runs_dir: Path | None = None,
         kind: RunKind = "recording",
         source_macro: str | None = None,
         by: Actor = "script",
-        extensions: Sequence[Extension] = (),
+        extensions: Sequence[Extension] | None = None,
+        resources: Sequence[object] = (),
         mask: bool = False,
     ) -> None:
+        self._resources = masking_resources(resources, mask=mask)
+        self._providers = masking_providers(
+            device, (*(extensions or ()), *self._resources), mask=mask
+        )
         super().__init__(
             device,
             runs_dir=runs_dir,
@@ -47,18 +53,23 @@ class ScreenRecording(ActionRecording):
         self._mask = mask
 
     @property
+    def resources(self) -> tuple[object, ...]:
+        """Borrowed inputs for masking and replay fingerprints."""
+        return self._resources
+
+    @property
     def mask(self) -> bool:
         """Whether this recorder masks UI tree fields and screenshot regions."""
         return self._mask
 
-    async def before_action(self, device: AsyncDevice, call: ActionCall) -> None:
+    async def before_action(self, device: Device, call: ActionCall) -> None:
         """Read pre-action evidence from the same device outside its transport lock."""
         await super().before_action(device, call)
         self._before = None
-        if self._allowed() and not self._in_extension():
+        if self._allowed() and not self._in_tool():
             self._before = await self._sample()
 
-    async def after_action(self, device: AsyncDevice, event: ActionEvent) -> None:
+    async def after_action(self, device: Device, event: ActionEvent) -> None:
         """Read and save post-action evidence unless dispatch was cancelled."""
         try:
             await super().after_action(device, event)
@@ -74,11 +85,6 @@ class ScreenRecording(ActionRecording):
             await asyncio.sleep(settle)
         return await ScreenSample.capture(
             self.device,
-            tuple(
-                secret
-                for provider in self._extensions
-                if isinstance(provider, CredentialProvider)
-                for secret in provider.secrets()
-            ),
+            held_secrets(self._providers, self.resources),
             mask=self._mask,
         )

@@ -13,9 +13,42 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from mobilerun.core.mailbox import CloudMailbox
-from mobilerun.errors import PaymentRequired
-from tests.support.demo_cli import add_mode, run_live
+from mobilerun_core import Mailbox, Mailboxes  # noqa: E402
+from mobilerun_core.domains.cloud import CloudClient  # noqa: E402
+
+from mobilerun.cli.mailbox import _wait_until_ready  # noqa: E402
+from mobilerun.clients.cloud.resources.mailboxes import (
+    Mailboxes as MailboxResource,
+)  # noqa: E402
+from mobilerun.clients.cloud.transport.client import cloud_client  # noqa: E402
+from mobilerun.errors import PaymentRequired  # noqa: E402
+from tests.support.demo_cli import add_mode, run_live  # noqa: E402
+
+
+async def rent_mailbox(client: CloudClient, payment_timeout: float) -> str:
+    """Rent through the SDK adapter and return the ID at once, before any other read."""
+    created = await MailboxResource(client=client).create(
+        checkout="print", payment_timeout=payment_timeout
+    )
+    return created.data.id
+
+
+async def open_mailbox(mailboxes: Mailboxes, mailbox_id: str) -> Mailbox:
+    """Wait until the rented mailbox is ready, then read it by ID through core."""
+    await _wait_until_ready(mailbox_id)
+    return await mailboxes.get(mailbox_id)
+
+
+async def release_mailbox(client: CloudClient, mailbox_id: str, keep: bool) -> None:
+    if keep:
+        print(f"Kept mailbox {mailbox_id}; it may continue to incur charges.")
+        return
+    try:
+        await MailboxResource(client=client).delete(mailbox_id)
+    except BaseException:
+        print(f"Could not release mailbox {mailbox_id}; it may still incur charges.")
+        raise
+    print(f"Released mailbox {mailbox_id}.")
 
 
 async def main(args: argparse.Namespace) -> None:
@@ -26,45 +59,24 @@ async def main(args: argparse.Namespace) -> None:
             answer = ""
         if answer.strip().lower() not in {"y", "yes"}:
             return
-    created_id = None
-
-    def remember_created(resource_id: str) -> None:
-        nonlocal created_id
-        created_id = resource_id
-
-    try:
-        mailbox = await CloudMailbox.create(
-            checkout="print",
-            payment_timeout=args.payment_timeout,
-            _on_created=remember_created,
-        )
-    except PaymentRequired as exc:
-        print(str(exc))
-        print(f"Checkout: {exc.checkout.url}")
-        return
-    except BaseException:
-        if created_id and not args.keep:
-            await CloudMailbox(created_id).release()
-        raise
-    try:
-        # Capture the start before displaying the address so fast messages count.
-        after = datetime.now(timezone.utc)
-        print(f"Mailbox ID: {mailbox.id}")
-        print(f"Send an email containing a code to {mailbox.address} now…")
-        code = await mailbox.wait_for_code(timeout=args.timeout, after=after)
-        print(f"Received code: {code}")
-    finally:
+    async with cloud_client() as client, Mailboxes(client=client) as mailboxes:
         try:
-            await mailbox.close()
+            mailbox_id = await rent_mailbox(client, args.payment_timeout)
+        except PaymentRequired as exc:
+            print(str(exc))
+            print(f"Checkout: {exc.checkout.url}")
+            return
+        # Cleanup is bound to the ID before anything else is awaited.
+        try:
+            mailbox = await open_mailbox(mailboxes, mailbox_id)
+            # Capture the start before displaying the address so fast messages count.
+            after = datetime.now(timezone.utc)
+            print(f"Mailbox ID: {mailbox.id}")
+            print(f"Send an email containing a code to {mailbox.address} now…")
+            code = (await mailbox.wait_for_otp(timeout=args.timeout, after=after)).code
+            print(f"Received code: {code}")
         finally:
-            if created_id and not args.keep:
-                await CloudMailbox(created_id).release()
-        if not created_id:
-            print(f"Preserved existing mailbox {mailbox.id}.")
-        elif not args.keep:
-            print(f"Released mailbox {mailbox.id}.")
-        else:
-            print(f"Kept mailbox {mailbox.id}; it may continue to incur charges.")
+            await release_mailbox(client, mailbox_id, args.keep)
 
 
 def parse_args() -> argparse.Namespace:

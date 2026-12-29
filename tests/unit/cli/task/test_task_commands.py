@@ -6,12 +6,13 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 from click.testing import CliRunner
-from mobilerun_sdk import AuthenticationError, NotFoundError
+from mobilerun_sdk import AsyncMobilerun, AuthenticationError, NotFoundError
 from mobilerun_sdk.types import TaskGetStatusResponse, TaskStopResponse
 
 from mobilerun.cli.base import menu, safety
 from mobilerun.clients.cloud.transport import client as connection
 from mobilerun.errors.cloud import CloudAuthRequired
+from tests.support.cloud import REQUEST_DEFAULTS
 
 
 @pytest.fixture
@@ -19,6 +20,13 @@ def cli(monkeypatch):
     import mobilerun.cli.task as group
 
     monkeypatch.setattr(menu, "is_interactive", lambda: False)
+
+    async def get(collection, id):
+        phone = await collection._client.get(id)
+        phone.aclose = AsyncMock()
+        return phone
+
+    monkeypatch.setattr(group.Devices, "get", get)
     return group
 
 
@@ -48,7 +56,7 @@ def test_status_shows_available_results(cli, remote):
     assert result.exit_code == 0, result.output
     assert "running" in result.output
     assert "Opening Settings" in result.output
-    remote[0].get_status.assert_awaited_once_with("abc")
+    remote[0].get_status.assert_awaited_once_with("abc", **REQUEST_DEFAULTS)
 
 
 def test_status_json_preserves_result_fields(cli, remote):
@@ -70,7 +78,7 @@ def test_status_prompts_for_missing_task_id(cli, remote, monkeypatch):
     monkeypatch.setattr(menu, "text_prompt", lambda label: "prompted-id")
     result = CliRunner().invoke(cli.task, ["status"])
     assert result.exit_code == 0, result.output
-    remote[0].get_status.assert_awaited_once_with("prompted-id")
+    remote[0].get_status.assert_awaited_once_with("prompted-id", **REQUEST_DEFAULTS)
 
 
 def test_run_json_missing_instruction_prompt_does_not_write_stdout(cli, monkeypatch):
@@ -140,8 +148,10 @@ def test_stop_requires_consent_before_opening_client(
     assert result.exit_code == exit_code, result.output
     assert prompt.await_count == int(interactive and not yes)
     if allowed:
-        service.get_status.assert_awaited_once_with("abc")
-        service.stop.assert_awaited_once_with("abc")
+        service.get_status.assert_awaited_once_with("abc", **REQUEST_DEFAULTS)
+        service.stop.assert_awaited_once_with(
+            "abc", idempotency_key=None, **REQUEST_DEFAULTS
+        )
         assert "Stop requested for task abc" in result.output
     else:
         assert not opened
@@ -193,11 +203,11 @@ def test_run_forwards_options_and_keeps_json_stdout_clean(cli, monkeypatch):
     @asynccontextmanager
     async def open_client(**kwargs):
         yield SimpleNamespace(
-            connect=AsyncMock(return_value=SimpleNamespace(device_id="phone"))
+            get=AsyncMock(return_value=SimpleNamespace(id="phone", device_id="phone"))
         )
 
     class Operator:
-        def __init__(self, *, base_url, on_task_started, on_task_warning):
+        def __init__(self, *, client, base_url, on_task_started, on_task_warning):
             self.started = on_task_started
 
         async def do(self, device, instruction, **kwargs):
@@ -253,7 +263,7 @@ def test_run_omitted_options_and_picker(cli, monkeypatch):
     @asynccontextmanager
     async def open_client(**kwargs):
         yield SimpleNamespace(
-            connect=AsyncMock(return_value=SimpleNamespace(device_id="picked"))
+            get=AsyncMock(return_value=SimpleNamespace(id="picked", device_id="picked"))
         )
 
     class Operator:
@@ -268,7 +278,9 @@ def test_run_omitted_options_and_picker(cli, monkeypatch):
     monkeypatch.setattr(cli, "CloudAgentOperator", Operator)
     monkeypatch.setattr(cli, "is_interactive", lambda: True)
     monkeypatch.setattr(
-        cli, "pick_device", AsyncMock(return_value=SimpleNamespace(device_id="picked"))
+        cli,
+        "pick_device",
+        AsyncMock(return_value=SimpleNamespace(id="picked", device_id="picked")),
     )
     result = CliRunner().invoke(cli.task, ["run", "open", "settings", "--yes"])
     assert result.exit_code == 0, result.output
@@ -287,6 +299,29 @@ def test_run_omitted_options_and_picker(cli, monkeypatch):
     ]
 
 
+def test_run_reports_missing_device(monkeypatch):
+    from mobilerun.cli.task import task
+
+    transport = httpx.MockTransport(
+        lambda _: httpx.Response(404, json={"message": "raw-body-canary"})
+    )
+
+    @asynccontextmanager
+    async def open_client(**kwargs):
+        async with AsyncMobilerun(
+            api_key="fixture",
+            base_url="https://sdk-fixture.invalid",
+            http_client=httpx.AsyncClient(transport=transport),
+        ) as sdk:
+            yield sdk
+
+    monkeypatch.setattr("mobilerun.cli.task.open_client", open_client)
+    device_id = "11111111-1111-1111-1111-111111111111"
+    result = CliRunner().invoke(task, ["run", "--device", device_id, "go", "--yes"])
+    assert result.exit_code == 1
+    assert result.stderr == f"Error: Device not found: {device_id}\n"
+
+
 def test_run_requires_confirmation_noninteractively(cli, monkeypatch):
     monkeypatch.setattr(safety, "can_prompt", lambda stream: False)
     result = CliRunner().invoke(cli.task, ["run", "--device", "phone", "go"])
@@ -298,7 +333,7 @@ def test_run_requires_confirmation_noninteractively(cli, monkeypatch):
 def test_run_unsuccessful_task_exits_one_after_output(cli, monkeypatch, as_json):
     @asynccontextmanager
     async def open_client(**kwargs):
-        yield SimpleNamespace(connect=AsyncMock(return_value=object()))
+        yield SimpleNamespace(get=AsyncMock(return_value=SimpleNamespace()))
 
     class Operator:
         def __init__(self, **kwargs):
@@ -341,12 +376,12 @@ def test_json_picker_uses_stderr_for_interactivity_and_prompt(cli, monkeypatch):
     @asynccontextmanager
     async def open_client(**kwargs):
         yield SimpleNamespace(
-            connect=AsyncMock(return_value=SimpleNamespace(device_id="picked"))
+            get=AsyncMock(return_value=SimpleNamespace(id="picked", device_id="picked"))
         )
 
     async def picker(*args):
         click.echo("Pick a phone")
-        return SimpleNamespace(device_id="picked")
+        return SimpleNamespace(id="picked", device_id="picked")
 
     class Operator:
         def __init__(self, **kwargs):
@@ -371,15 +406,15 @@ def test_json_picker_uses_stderr_for_interactivity_and_prompt(cli, monkeypatch):
 def test_run_real_operator_with_fake_sdk(cli, monkeypatch, stage):
     import asyncio
 
-    from mobilerun_core import DeviceDescriptor
+    from mobilerun_core import DeviceInfo
 
     phone = SimpleNamespace(
-        device_id="phone", info=lambda: DeviceDescriptor("phone", "cloud")
+        id="phone", device_id="phone", info=lambda: DeviceInfo("phone", "cloud")
     )
 
     @asynccontextmanager
     async def open_client(**kwargs):
-        yield SimpleNamespace(connect=AsyncMock(return_value=phone))
+        yield SimpleNamespace(get=AsyncMock(return_value=phone), tasks=service)
 
     @asynccontextmanager
     async def attach(*args, **kwargs):
@@ -443,6 +478,7 @@ def test_task_list_table_and_json(cli, remote):
             "llmModel": "model",
             "ownerId": "owner",
             "status": "running",
+            "terminal": False,
             "task": "Open settings",
             "tmpDevice": False,
             "userId": "user",
@@ -489,7 +525,9 @@ def test_run_prompts_for_instruction_once(cli, monkeypatch, args):
     monkeypatch.setattr(safety, "can_prompt", lambda _: True)
     monkeypatch.setattr(safety, "confirm_prompt_async", AsyncMock(return_value=True))
     monkeypatch.setattr(
-        cli, "pick_device", AsyncMock(return_value=SimpleNamespace(device_id="phone"))
+        cli,
+        "pick_device",
+        AsyncMock(return_value=SimpleNamespace(id="phone", device_id="phone")),
     )
     do = AsyncMock(return_value=SimpleNamespace(success=True, answer="done"))
     monkeypatch.setattr(
@@ -498,7 +536,7 @@ def test_run_prompts_for_instruction_once(cli, monkeypatch, args):
 
     @asynccontextmanager
     async def open_client(**kwargs):
-        yield SimpleNamespace(connect=AsyncMock(return_value=object()))
+        yield SimpleNamespace(get=AsyncMock(return_value=SimpleNamespace()))
 
     monkeypatch.setattr(cli, "open_client", open_client)
     result = CliRunner().invoke(cli.task, args)

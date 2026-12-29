@@ -5,7 +5,7 @@ URL's origin without its credentials, path, query, or fragment.
 
 | File or folder | Purpose |
 | --- | --- |
-| `approval.py` | Ask for core mutation approval, or deny non-interactively without `--yes` |
+| `approval.py` | Ask for approval before changing a device, or deny non-interactively without `--yes` |
 | `coordinates.py` | Prompt for a coordinate when omitted |
 | `labels.py` | Format a device ID safely for display |
 | `targets.py` | Classify device targets and validate ADB addresses |

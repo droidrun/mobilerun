@@ -3,11 +3,13 @@
 import ast
 import asyncio
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from mobilerun_core import ActionEvent, AsyncDevice, Secret
+from mobilerun_core import ActionEvent, Device, Secret
 
 from mobilerun.config.user_config import LoggingConfig
 from mobilerun.core.operator.cloud import CloudAgentOperator
@@ -17,6 +19,18 @@ from tests.support.devices import fake_device
 from tests.support.paths import REPO_ROOT
 
 PACKAGE = REPO_ROOT / "mobilerun"
+
+
+@contextmanager
+def capture_actions(caplog: pytest.LogCaptureFixture) -> Iterator[None]:
+    # The CLI logger and root can both have pytest's capture handlers.
+    # Route through root only and restore handlers before pytest detaches them.
+    logger = logging.getLogger("mobilerun")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(logger, "handlers", [])
+        patch.setattr(logger, "propagate", True)
+        with caplog.at_level(logging.INFO, logger="mobilerun.actions"):
+            yield
 
 
 @pytest.mark.parametrize(
@@ -43,9 +57,7 @@ PACKAGE = REPO_ROOT / "mobilerun"
         ),
     ],
 )
-def test_cloud_progress_reports_only_safe_actions(
-    device_id, lines, expected, caplog, monkeypatch
-):
+def test_cloud_progress_reports_only_safe_actions(device_id, lines, expected, caplog):
     class Stream:
         async def __aenter__(self):
             return self
@@ -72,10 +84,9 @@ def test_cloud_progress_reports_only_safe_actions(
             ),
         )
     )
-    # CLI setup can route records to stderr instead of pytest's root handler.
-    monkeypatch.setattr(logging.getLogger("mobilerun"), "propagate", True)
-    with caplog.at_level(logging.INFO, logger="mobilerun.actions"):
+    with capture_actions(caplog):
         phone = SimpleNamespace(
+            id=device_id,
             device_id=device_id,
             info=lambda: SimpleNamespace(backend="cloud"),
         )
@@ -87,7 +98,7 @@ def test_cloud_progress_reports_only_safe_actions(
 def test_core_hook_uses_bound_public_argument_names() -> None:
     summaries: list[str | None] = []
 
-    async def record(_phone: AsyncDevice, event: ActionEvent) -> None:
+    async def record(_phone: Device, event: ActionEvent) -> None:
         summaries.append(format_action(event.action.name, event.action.arguments))
 
     async def run() -> None:
@@ -99,19 +110,18 @@ def test_core_hook_uses_bound_public_argument_names() -> None:
     assert summaries == ["tap (1, 2)", "button home"]
 
 
-def test_core_hook_never_logs_secret_input(caplog, monkeypatch) -> None:
+def test_core_hook_never_logs_secret_input(caplog) -> None:
     logger = logging.getLogger("mobilerun.actions")
-    monkeypatch.setattr(logging.getLogger("mobilerun"), "propagate", True)
     canary = "SECRET-INPUT-CANARY"
 
-    async def report(_phone: AsyncDevice, event: ActionEvent) -> None:
+    async def report(_phone: Device, event: ActionEvent) -> None:
         logger.info("%s", format_action(event.action.name, event.action.arguments))
 
     async def run() -> None:
         async with fake_device() as phone, phone.use_action_hooks(after=report):
             await phone.type_secret(Secret(canary), clear=True)
 
-    with caplog.at_level(logging.INFO, logger=logger.name):
+    with capture_actions(caplog):
         asyncio.run(run())
     assert caplog.messages == ["type"]
     assert canary not in caplog.text

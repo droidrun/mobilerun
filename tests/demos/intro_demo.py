@@ -12,29 +12,34 @@ from uuid import uuid4
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from mobilerun_core import AsyncDevice, AsyncMobilerun  # noqa: E402
+
+from mobilerun_core import (  # noqa: E402
+    Device,
+    Devices,
+    LocalDevices,
+    LocalSetup,
+)
+from mobilerun_core.domains import (  # noqa: E402
+    DictCredentials,
+    type_credential,
+)
+from mobilerun_core.domains.cloud import CloudClient  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
 from mobilerun import Workspace  # noqa: E402
-from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
+from mobilerun.cli.base.vault_store import VaultStore  # noqa: E402
 from mobilerun.clients.cloud.transport.client import (
     cloud_client,
-    core_session,
 )  # noqa: E402
 from mobilerun.config.settings import get_settings  # noqa: E402
-from mobilerun.core.credentials import (
-    CloudCredentials,
-    DictCredentials,  # noqa: E402
-)
 from mobilerun.core.operator.cloud import CloudAgentOperator  # noqa: E402
-from mobilerun.core.proxy import CloudRotatingProxy
-
-# noqa: E402
+from mobilerun.core.proxy import select_rotating_proxy  # noqa: E402
 from mobilerun.core.runs import ActionRecording  # noqa: E402
 from mobilerun.macro import MacroOperator, build_macro  # noqa: E402
 from mobilerun.skills import list_skills  # noqa: E402
 from tests.support.demo_cli import add_mode, choose_cloud, run_live  # noqa: E402
 from tests.support.devices import fake_device  # noqa: E402
+from tests.support.smoke_phone import open_smoke_phone  # noqa: E402
 
 if TYPE_CHECKING:
     from mobilerun.core.operator.base import Operator
@@ -50,21 +55,21 @@ class AndroidVersion(BaseModel):
     version: str
 
 
-def AgentOperator() -> "Operator":
+def _local_agent() -> "Operator":
     """Load the optional operator only when the agent demo is enabled."""
-    from mobilerun_agents import AgentOperator as operator
+    from mobilerun_agents import MobilerunAgent
 
-    return operator()
+    return MobilerunAgent()
 
 
-async def local_basics(device: AsyncDevice) -> None:
+async def local_basics(device: Device) -> None:
     # Take a screenshot, count apps, and go home.
     Path("local-screenshot.png").write_bytes(await device.screenshot_bytes())
     print("local apps:", len(await device.list_apps()))
     await device.key("home")
 
 
-async def cloud_basics(cloud: AsyncDevice) -> None:
+async def cloud_basics(cloud: Device) -> None:
     Path("cloud-screenshot.png").write_bytes(await cloud.screenshot_bytes())
     print("cloud apps:", len(await cloud.list_apps()))
     await cloud.key("home")
@@ -75,7 +80,7 @@ async def cloud_basics(cloud: AsyncDevice) -> None:
 # ════════════════════════════════════════════════════════════════════════════
 
 
-async def macro_demo(device: AsyncDevice) -> None:
+async def macro_demo(device: Device) -> None:
     print("── macro demo: start ──")
 
     # Step 1: record actions while they happen on the device.
@@ -103,41 +108,38 @@ async def macro_demo(device: AsyncDevice) -> None:
 # ════════════════════════════════════════════════════════════════════════════
 
 
-async def credentials_demo(device: AsyncDevice) -> None:
+async def credentials_demo(device: Device) -> None:
     print("── credentials demo: start ──")
 
-    vault = DictCredentials({"demo_password": "not-a-real-secret"}, device=device)
-    try:
-        # Open Settings and focus its search field.
-        await device.start_app("com.android.settings")
-        await device.wait(2)
-        state = await device.observe()
-        if state.focused_input is None:
-            search = next(
-                (
-                    item
-                    for item in state.elements or ()
-                    if any(
-                        "search" in (value or "").lower()
-                        for value in (
-                            item.text,
-                            item.content_description,
-                            item.resource_id,
-                        )
+    vault = DictCredentials({"demo_password": "not-a-real-secret"})
+    # Open Settings and focus its search field.
+    await device.start_app("com.android.settings")
+    await device.wait(2)
+    state = await device.observe()
+    if state.focused_input is None:
+        search = next(
+            (
+                item
+                for item in state.elements or ()
+                if any(
+                    "search" in (value or "").lower()
+                    for value in (
+                        item.text,
+                        item.content_description,
+                        item.resource_id,
                     )
-                ),
-                None,
-            )
-            if search is None:
-                raise RuntimeError("Settings search entry not found")
-            await device.tap_element(search)
-            await device.wait(1)
+                )
+            ),
+            None,
+        )
+        if search is None:
+            raise RuntimeError("Settings search entry not found")
+        await device.tap_element(search)
+        await device.wait(1)
 
-        # Type directly; the value is never logged or sent to the model.
-        await vault.type_secret("demo_password")
-        await device.key("home")
-    finally:
-        await vault.close()
+    # Type directly; the value is never logged or sent to the model.
+    await type_credential(device, await vault.get("/demo_password"), "password")
+    await device.key("home")
     print("── credentials demo: done ──")
 
 
@@ -149,25 +151,17 @@ async def credentials_demo(device: AsyncDevice) -> None:
 async def vault_demo() -> None:
     print("── vault demo: start ──")
 
+    # Step 1: cloud tasks only accept vault credentials, not local providers.
+    vault = VaultStore()
     package = "ai.mobilerun.demo"
     name = f"demo-{uuid4().hex}"
     try:
-        provider = await CloudCredentials.create(
-            package, name, {"password": "not-a-real-secret"}
-        )
-        await provider.close()
+        await vault.save(package, name, {"password": "not-a-real-secret"})
         # Step 2: list names without printing values.
-        print(
-            "vault names:",
-            [item["name"] async for item in CloudCredentials.list(package)],
-        )
+        print("vault names:", [item["name"] for item in await vault.list(package)])
     finally:
         # Step 3: delete the throwaway credential even if listing fails.
-        cleanup = CloudCredentials(package)
-        try:
-            await cleanup.delete(name)
-        finally:
-            await cleanup.close()
+        await vault.delete(package, name)
     print("── vault demo: done ──")
 
 
@@ -176,7 +170,7 @@ async def vault_demo() -> None:
 # ════════════════════════════════════════════════════════════════════════════
 
 
-async def local_app_install_demo(device: AsyncDevice) -> None:
+async def local_app_install_demo(device: Device) -> None:
     print("── local app install demo: start ──")
     # Step 1: keep the local Counter app installed for later use.
     if Path(APK).is_file():
@@ -186,7 +180,7 @@ async def local_app_install_demo(device: AsyncDevice) -> None:
     print("── local app install demo: done ──")
 
 
-async def cloud_app_install_demo(cloud: AsyncDevice) -> None:
+async def cloud_app_install_demo(cloud: Device) -> None:
     print("── cloud app install demo: start ──")
     if Path(APK).is_file():
         # Step 1: upload or reuse the APK in the cloud app library.
@@ -207,18 +201,18 @@ async def cloud_app_install_demo(cloud: AsyncDevice) -> None:
 # ════════════════════════════════════════════════════════════════════════════
 
 
-async def new_cloud_device_demo(run: AsyncMobilerun) -> None:
+async def new_cloud_device_demo(run: CloudClient) -> None:
     print("── new cloud device demo: start ──")
     if NEW_CLOUD_DEVICE:
         # Step 1: the phone is automatically terminated when the context ends.
         settings = get_settings()
-        proxy = await CloudRotatingProxy.create(settings.MOBILERUN_CLOUD_PROXY_COUNTRY)
-        async with await run.create_cloud(
-            plan="minute",
-            keep=False,
-            proxy=proxy.as_device_proxy(),
+        proxy = await select_rotating_proxy(settings.MOBILERUN_CLOUD_PROXY_COUNTRY)
+        async with open_smoke_phone(
+            run,
+            name="intro-demo",
+            proxy=proxy,
         ) as fresh:
-            print("new cloud device:", fresh.device_id)
+            print("new cloud device:", fresh.id)
             Path("fresh-cloud-screenshot.png").write_bytes(
                 await fresh.screenshot_bytes()
             )
@@ -232,11 +226,11 @@ async def new_cloud_device_demo(run: AsyncMobilerun) -> None:
 # ════════════════════════════════════════════════════════════════════════════
 
 
-async def emulator_demo(run: AsyncMobilerun) -> None:
+async def emulator_demo(setup: LocalSetup) -> None:
     print("── emulator demo: start ──")
     if ANDROID_AVD:
         # Step 1: a running AVD is reused; otherwise the configured AVD starts.
-        async with await run.start_emulator(ANDROID_AVD) as emulator:
+        async with await setup.start_emulator(ANDROID_AVD) as emulator:
             Path("emulator-screenshot.png").write_bytes(
                 await emulator.screenshot_bytes()
             )
@@ -245,7 +239,7 @@ async def emulator_demo(run: AsyncMobilerun) -> None:
     print("── emulator demo: done ──")
 
 
-async def agent_demo(cloud: AsyncDevice, operator: "Operator") -> None:
+async def agent_demo(cloud: Device, operator: "Operator") -> None:
     # Ask the cloud agent to act, check the result, and return typed output.
     opened: ExecutionResult[BaseModel] = await operator.do(
         cloud, "Open the Battery settings"
@@ -266,7 +260,7 @@ async def agent_demo(cloud: AsyncDevice, operator: "Operator") -> None:
 
 
 async def multiple_devices_demo(
-    devices: tuple[tuple[AsyncDevice, "Operator | None"], ...],
+    devices: tuple[tuple[Device, "Operator | None"], ...],
 ) -> None:
     print("── multi-device demo: start ──")
     images = []
@@ -287,14 +281,14 @@ def print_skills() -> None:
     print("skills:", [skill.name for skill in list_skills()])
 
 
-async def local_demos(device: AsyncDevice) -> None:
+async def local_demos(device: Device) -> None:
     await local_basics(device)
     await macro_demo(device)
     await credentials_demo(device)
     await local_app_install_demo(device)
 
 
-async def cloud_demos(cloud: AsyncDevice, operator: "Operator | None") -> None:
+async def cloud_demos(cloud: Device, operator: "Operator | None") -> None:
     await cloud_basics(cloud)
     if operator is not None:
         await agent_demo(cloud, operator)
@@ -310,21 +304,19 @@ async def offline() -> None:
 
 async def main(*, serial: str | None = None, cloud_device: str | None = None) -> None:
     async with AsyncExitStack() as stack:
-        run = await stack.enter_async_context(
-            core_session(
-                hitl_gate=cli_hitl_gate(yes=True),  # The demo prompt already approved.
-            )
+        run = await stack.enter_async_context(cloud_client())
+        local = LocalDevices()
+        setup = LocalSetup()
+        device = await stack.enter_async_context(
+            await local.get(await setup.select_android(serial))
         )
-        device = await run.connect(
-            await run.local.select_android(serial), backend="local-android-adb"
-        )
-        cloud = await run.connect(
-            await choose_cloud(run, cloud_device), backend="cloud"
+        cloud = await stack.enter_async_context(
+            await Devices(client=run).get(await choose_cloud(run, cloud_device))
         )
         local_operator = cloud_operator = None
         if AGENT:
-            sdk = await stack.enter_async_context(cloud_client())
-            local_operator = AgentOperator()
+            sdk = run
+            local_operator = _local_agent()
             cloud_operator = CloudAgentOperator(client=sdk)
         print_skills()
 
@@ -335,7 +327,7 @@ async def main(*, serial: str | None = None, cloud_device: str | None = None) ->
 
         await multiple_devices_demo(((device, local_operator), (cloud, cloud_operator)))
         await new_cloud_device_demo(run)
-        await emulator_demo(run)
+        await emulator_demo(setup)
 
 
 def cli(argv: list[str] | None = None) -> int:

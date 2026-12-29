@@ -2,15 +2,15 @@
 
 from typing import assert_type
 
-from mobilerun.core.extensions import Extension, function
+from mobilerun.core.extensions import Extension, tool
 
 
 class TypedTools(Extension):
-    @function
+    @tool
     async def list_packages(self, package: str) -> str:
         return package
 
-    @function(name="count")
+    @tool(name="count")
     async def configured(self, value: int = 1) -> int:
         return value
 

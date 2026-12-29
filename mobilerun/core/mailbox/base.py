@@ -1,25 +1,5 @@
-"""Framework implementation base for mailbox extensions."""
+"""Framework 1.x compatibility import for Mailbox."""
 
-from abc import ABC, abstractmethod
-from datetime import datetime
+from .legacy.base import Mailbox
 
-from mobilerun.core.extensions import Extension
-
-
-class Mailbox(Extension, ABC):
-    """Base extension for a mailbox that receives verification codes."""
-
-    default_name = "email"
-
-    @property
-    @abstractmethod
-    def address(self) -> str | None: ...
-
-    @abstractmethod
-    async def wait_for_code(
-        self,
-        *,
-        sender: str | None = None,
-        timeout: float = 60,
-        after: datetime | None = None,
-    ) -> str: ...
+__all__ = ["Mailbox"]

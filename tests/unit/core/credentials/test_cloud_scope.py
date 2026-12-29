@@ -1,123 +1,15 @@
-"""One provider can never read or type another vault package's credentials."""
+"""Package-scoped vault reads ignore foreign rows."""
 
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from mobilerun_core import Secret
-from mobilerun_sdk import NotFoundError
+from mobilerun_sdk import AsyncMobilerun, NotFoundError, PermissionDeniedError
 
+from mobilerun.cli.base.vault_store import VaultStore
+from mobilerun.clients.cloud.resources.secrets import Vault
 from mobilerun.core.credentials import CloudCredentials
-from mobilerun.errors.cloud import CloudResourceNotFound
-from mobilerun.errors.tools import ToolInvocationError
-from mobilerun.models.cloud_task import CloudCredentialReference
-
-
-@pytest.mark.anyio
-async def test_account_get_returns_matching_package_metadata():
-    package_read = AsyncMock(
-        return_value=NS(
-            data=[
-                NS(package_name="app-one", credential_name="other", fields=[]),
-                NS(
-                    package_name="app-one",
-                    credential_name="login",
-                    fields=[NS(field_type="password", value="private-value")],
-                ),
-                NS(package_name="app-two", credential_name="foreign", fields=[]),
-            ]
-        )
-    )
-    client = NS(credentials=NS(packages=NS(list=package_read)))
-    assert await CloudCredentials.get("app.one", "login", client=client) == {
-        "package": "app.one",
-        "name": "login",
-        "fields": ["password"],
-    }
-    package_read.assert_awaited_once_with("app.one")
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("missing_package", [False, True])
-async def test_account_get_missing_raises_not_found(missing_package):
-    package_read = AsyncMock(return_value=NS(data=[]))
-    if missing_package:
-        package_read.side_effect = NotFoundError(
-            "Package not found",
-            response=httpx.Response(
-                404, request=httpx.Request("GET", "https://fake.invalid")
-            ),
-            body={"code": "credential_not_found"},
-        )
-    client = NS(credentials=NS(packages=NS(list=package_read)))
-    with pytest.raises(CloudResourceNotFound) as error:
-        await CloudCredentials.get("app.one", "missing", client=client)
-    if not missing_package:
-        assert "Retrieve credential" in str(error.value)
-
-
-@pytest.mark.anyio
-async def test_account_included_available_is_unlimited_without_network():
-    assert await CloudCredentials.included_available(client=object()) is None
-
-
-@pytest.mark.anyio
-async def test_package_scope_applies_to_typing_listing_masking_and_task_references():
-    package_read = AsyncMock(
-        return_value=NS(
-            data=[
-                NS(
-                    package_name="app-one",
-                    credential_name="login",
-                    fields=[
-                        NS(field_type="password", value="only-this"),
-                        NS(field_type="email", value=""),
-                    ],
-                    source="onepassword",
-                ),
-                NS(
-                    package_name="app-two",
-                    credential_name="other",
-                    fields=[
-                        NS(field_type="password", value="never-use-this"),
-                    ],
-                ),
-            ]
-        )
-    )
-    account_read = AsyncMock(side_effect=AssertionError("whole vault read"))
-    client = NS(credentials=NS(list=account_read, packages=NS(list=package_read)))
-    device = NS(type_secret=AsyncMock())
-    vault = CloudCredentials("app.one", client=client, device=device)
-    try:
-        for package in ("app.two", "app-one"):
-            with pytest.raises(ToolInvocationError) as wrong_list:
-                await vault.list_metadata(package)
-            assert wrong_list.value.code == "CredentialFieldNotFound"
-            with pytest.raises(ToolInvocationError) as wrong:
-                await vault.type_secret("login", package=package)
-            assert wrong.value.code == "CredentialFieldNotFound"
-        package_read.assert_not_awaited()
-
-        assert await vault.list_metadata() == [
-            {
-                "package": "app.one",
-                "name": "login",
-                "fields": ["password"],
-                "source": "1password",
-            }
-        ]
-        await vault.type_secret("login", package="app.one")
-        device.type_secret.assert_awaited_once_with(Secret("only-this"))
-        assert vault.secrets() == (Secret("only-this"),)
-        assert (await vault.cloud_task_inputs()).credential_references == (
-            CloudCredentialReference("app.one", "login"),
-        )
-    finally:
-        await vault.close()
-    package_read.assert_awaited_once_with("app.one")
-    account_read.assert_not_awaited()
 
 
 @pytest.mark.anyio
@@ -131,46 +23,197 @@ async def test_account_package_list_does_not_relabel_foreign_rows():
         )
     )
     client = NS(credentials=NS(packages=NS(list=package_read)))
-    assert [row async for row in CloudCredentials.list("app.one", client=client)] == [
+    vault = Vault(client=client)
+    assert [entry.credential_name for entry in await vault.list_package("app.one")] == [
+        "mine"
+    ]
+    store = VaultStore()
+    store._vault._sdk = client
+    assert await store.list("app.one") == [
         {"package": "app.one", "name": "mine", "fields": []},
     ]
+    package_read.assert_awaited_with("app.one", extra_query={"values": "false"})
 
 
 @pytest.mark.anyio
-async def test_account_writes_leave_the_injected_client_open():
-    row = NS(package_name="app-one", credential_name="mine", fields=[])
-    response = NS(data=row, message="ok", success=True)
-    create = AsyncMock(return_value=response)
-    update = AsyncMock(return_value=response)
-    delete = AsyncMock()
-    client = NS(
-        close=AsyncMock(),
-        __aexit__=AsyncMock(),
-        credentials=NS(
-            packages=NS(
-                list=AsyncMock(return_value=NS(data=[])),
-                credentials=NS(create=create, delete=delete, fields=NS(update=update)),
+@pytest.mark.parametrize("save", [False, True])
+async def test_missing_vault_package(monkeypatch, save):
+    requests = []
+
+    def respond(request):
+        requests.append((request.method, request.url.path))
+        if request.method == "GET":
+            return httpx.Response(404, json={"message": "Package missing"})
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "packageName": "example.app",
+                    "credentialName": "login",
+                    "fields": [],
+                },
+                "success": True,
+                "message": "ok",
+            },
+        )
+
+    async with AsyncMobilerun(
+        api_key="fixture",
+        base_url="https://sdk-fixture.invalid",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+    ) as sdk:
+        monkeypatch.setattr(
+            "mobilerun.core.credentials.legacy.cloud.cloud_client", lambda *_: sdk
+        )
+        vault = CloudCredentials()
+        if save:
+            await vault.save("example.app", "login", {"password": "fixture"})
+        else:
+            assert await vault.list("example.app") == []
+
+    assert requests == [("GET", "/credentials/packages/example.app")] + (
+        [
+            ("POST", "/credentials/packages"),
+            ("POST", "/credentials/packages/example.app"),
+        ]
+        if save
+        else []
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "package,status,error",
+    [(None, 404, NotFoundError), ("example.app", 403, PermissionDeniedError)],
+)
+async def test_other_vault_list_failures_propagate(monkeypatch, package, status, error):
+    transport = httpx.MockTransport(lambda _: httpx.Response(status, json={}))
+    async with AsyncMobilerun(
+        api_key="fixture",
+        base_url="https://sdk-fixture.invalid",
+        http_client=httpx.AsyncClient(transport=transport),
+    ) as sdk:
+        monkeypatch.setattr(
+            "mobilerun.core.credentials.legacy.cloud.cloud_client", lambda *_: sdk
+        )
+        vault = CloudCredentials()
+        with pytest.raises(error):
+            await vault._credential_metadata(package)
+
+
+@pytest.mark.anyio
+async def test_legacy_cloud_uses_metadata_then_one_protected_read(monkeypatch):
+    from mobilerun.core.extensions import compile_tools
+    from tests.support.devices import FakeDriver, fake_device
+
+    calls = []
+    identifier = "ae1f0a3b-8120-47a4-a019-85fb21de6994"
+
+    def respond(request):
+        calls.append((request.method, request.url.path, dict(request.url.params)))
+        row = {
+            "id": identifier,
+            "packageName": "example.app",
+            "credentialName": "login",
+            "source": "onepassword",
+            "fields": [{"fieldType": "password", "value": "synthetic-only"}],
+        }
+        if "app" in request.url.params:
+            return httpx.Response(200, json={"data": row})
+        if request.url.path.endswith("/credentials"):
+            return httpx.Response(
+                200,
+                json={
+                    "items": [row],
+                    "pagination": {"page": 1, "pages": 1, "hasNext": False},
+                },
             )
-        ),
+        return httpx.Response(200, json={"data": [row]})
+
+    sdk = AsyncMobilerun(
+        api_key="synthetic",
+        base_url="https://example.invalid",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
     )
-    provider = await CloudCredentials.create(
-        "app.one", "mine", {"password": "fake"}, client=client
+    monkeypatch.setattr(
+        "mobilerun.core.credentials.legacy.cloud.cloud_client", lambda *_: sdk
     )
-    assert isinstance(provider, CloudCredentials)
-    assert provider.package == "app.one"
-    await provider.close()
-    await CloudCredentials("app.one", client=client).update(
-        "mine", "password", "replacement"
-    )
-    await CloudCredentials("app.one", client=client).delete("mine")
-    create.assert_awaited_once()
-    update.assert_awaited_once()
-    delete.assert_awaited_once()
-    client.close.assert_not_awaited()
-    client.__aexit__.assert_not_awaited()
+    driver = FakeDriver()
+    async with fake_device(driver=driver) as phone:
+        vault = CloudCredentials(device=phone)
+        try:
+            assert await vault.list("example.app") == [
+                {
+                    "package": "example.app",
+                    "name": "login",
+                    "fields": ["password"],
+                    "source": "1password",
+                }
+            ]
+            _, alias = compile_tools([vault])
+            assert alias.name == "vault.type_secret_login"
+            await alias.invoke({})
+            inputs = await vault.cloud_task_inputs()
+            assert [
+                (ref.package, ref.name) for ref in inputs.credential_references
+            ] == [("example.app", "login")]
+            assert "synthetic-only" not in repr(inputs)
+            assert vault.secrets() == ()
+        finally:
+            await vault.close()
+    assert [query for _, _, query in calls] == [
+        {"values": "false"},
+        {"values": "false"},
+        {"app": "example.app"},
+        {"page": "1", "values": "false"},
+    ]
+    assert identifier in calls[2][1]
+    assert calls[0][1] == calls[1][1]
+    assert sum(call[0] == "input_text" for call in driver.calls) == 1
+    assert sdk.is_closed()
 
 
-@pytest.mark.parametrize("package", ["", "   "])
-def test_empty_package_is_rejected_before_credentials_are_resolved(package):
-    with pytest.raises(ValueError):
-        CloudCredentials(package)
+@pytest.mark.anyio
+async def test_cloud_save_merges_fields_and_deletes_without_reading_values(monkeypatch):
+    requests = []
+    row = {
+        "id": "ae1f0a3b-8120-47a4-a019-85fb21de6994",
+        "packageName": "example.app",
+        "credentialName": "login",
+        "fields": [{"fieldType": "password"}],
+    }
+
+    def respond(request):
+        requests.append((request.method, dict(request.url.params)))
+        data = [row] if request.method == "GET" else row
+        return httpx.Response(
+            200, json={"data": data, "success": True, "message": "ok"}
+        )
+
+    sdk = AsyncMobilerun(
+        api_key="synthetic",
+        base_url="https://example.invalid",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+    )
+    monkeypatch.setattr(
+        "mobilerun.core.credentials.legacy.cloud.cloud_client", lambda *_: sdk
+    )
+    vault = CloudCredentials()
+    try:
+        await vault.save(
+            "example.app", "login", {"password": "fixture", "email": "example"}
+        )
+        await vault.update("example.app", "login", "email", "changed")
+        await vault.delete("example.app", "login", "email")
+        await vault.delete("example.app", "login")
+        assert vault.secrets() == ()
+    finally:
+        await vault.close()
+    assert requests == [
+        ("GET", {"values": "false"}),
+        ("PATCH", {}),
+        ("POST", {}),
+        ("PATCH", {}),
+        ("DELETE", {}),
+        ("DELETE", {}),
+    ]

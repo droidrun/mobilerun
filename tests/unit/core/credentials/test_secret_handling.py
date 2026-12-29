@@ -3,30 +3,29 @@
 import asyncio
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 from mobilerun_core import Secret
+from mobilerun_core.domains import DictCredentials, masking_secrets
 
-from mobilerun.core.credentials import (
-    CloudCredentials,
-    DictCredentials,
-    FileCredentials,
-)
-from mobilerun.models.credentials import Credential
+from mobilerun.cli.base.vault_store import VaultStore
+from mobilerun.core.credentials.store import LocalCredentialStore
 
 
-def test_credential_mapping_copies_nested_fields_and_keeps_scopes():
+@pytest.mark.anyio
+async def test_credential_mapping_copies_nested_fields_and_keeps_scopes():
     fields = {"username": "fixture-user"}
-    records = Credential.from_mapping(
+    vault = DictCredentials(
         {"flat": "fixture-password", None: {"general": fields}, "pkg": {"app": fields}}
     )
     fields["username"] = "changed"
-    assert records == [
-        Credential(None, "flat", {"password": "fixture-password"}),
-        Credential(None, "general", {"username": "fixture-user"}),
-        Credential("pkg", "app", {"username": "fixture-user"}),
-    ]
+    records = [item async for item in vault.list()]
+    assert [item.id for item in records] == ["/flat", "/general", "pkg/app"]
+    assert masking_secrets(vault) == (
+        Secret("fixture-password"),
+        Secret("fixture-user"),
+        Secret("fixture-user"),
+    )
 
 
 @pytest.mark.parametrize("kind", ["dict", "file"])
@@ -35,22 +34,37 @@ def test_local_fields_are_not_plain_strings(kind, tmp_path):
         path = tmp_path / "credentials.json"
         path.write_text(json.dumps({"login": "password-canary"}))
         path.chmod(0o600)
-        vault = FileCredentials(path)
+        vault = LocalCredentialStore(path).credentials()
     else:
         vault = DictCredentials({"login": "password-canary"})
-    (record,) = asyncio.run(vault._list_credentials())
-    assert record.fields == {"password": Secret("password-canary")}
-    assert "password-canary" not in str(record.fields["password"])
-    assert "password-canary" not in repr(record.fields)
+    record = asyncio.run(vault.get("/login"))
+    assert masking_secrets(record) == (Secret("password-canary"),)
+    assert "password-canary" not in repr(record.info)
+    assert "password-canary" not in repr(record)
     with pytest.raises(TypeError):
-        json.dumps(record.fields)
+        json.dumps(masking_secrets(record))
 
 
-def test_cloud_package_cached_and_login_key(monkeypatch):
+def test_cloud_listing_paginates_and_uses_the_login_key(monkeypatch):
     calls = []
 
-    async def list_package(package):
-        calls.append(package)
+    async def list_page(*, page, extra_query):
+        calls.append(page)
+        return SimpleNamespace(
+            items=[
+                SimpleNamespace(
+                    package_name=f"com.app{page}",
+                    credential_name="work",
+                    fields=[
+                        SimpleNamespace(field_type="password", value="private-value")
+                    ],
+                    source="mobilerun" if page == 1 else "onepassword",
+                )
+            ],
+            pagination=SimpleNamespace(has_next=page < 2),
+        )
+
+    async def list_package(package, extra_query):
         return SimpleNamespace(
             data=[
                 SimpleNamespace(
@@ -63,9 +77,17 @@ def test_cloud_package_cached_and_login_key(monkeypatch):
             ]
         )
 
-    client = SimpleNamespace(
-        credentials=SimpleNamespace(packages=SimpleNamespace(list=list_package)),
-        close=AsyncMock(),
+    class Client(SimpleNamespace):
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return None
+
+    client = Client(
+        credentials=SimpleNamespace(
+            list=list_page, packages=SimpleNamespace(list=list_package)
+        )
     )
     constructor = []
 
@@ -80,54 +102,20 @@ def test_cloud_package_cached_and_login_key(monkeypatch):
         transport.LoginStore, "resolve_api_key", lambda self: "fake-login-key"
     )
     monkeypatch.setenv("MOBILERUN_CLOUD_BASE_URL", "https://fake.invalid")
-    provider = CloudCredentials("com.app2")
+    store = VaultStore()
 
     async def run():
-        assert len(await provider.list_metadata()) == 1
-        assert (await provider.list_metadata("com.app2"))[0]["name"] == "work"
-        for package in (None, "com.app2"):
-            for record in await provider._list_credentials(package):
-                assert record.fields == {"password": Secret("private-value")}
-        assert provider.secrets() == (Secret("private-value"),)
-        await provider.close()
+        rows = await store.list()
+        assert [row["package"] for row in rows] == ["com.app1", "com.app2"]
+        assert [row.get("source") for row in rows] == [None, "1password"]
+        assert (await store.list("com.app2"))[0]["name"] == "work"
+        assert all(
+            "private-value" not in repr(row) for row in [*rows, *await store.list()]
+        )
 
     asyncio.run(run())
-    assert calls == ["com.app2"]
-    assert constructor == [
-        {"api_key": "fake-login-key", "base_url": "https://fake.invalid"}
-    ]
-
-
-def test_account_list_exposes_metadata_only_and_hides_empty_fields():
-    async def run():
-
-        async def list_page(*, page):
-            return SimpleNamespace(
-                items=[
-                    SimpleNamespace(
-                        package_name=f"app-{page}",
-                        credential_name="work",
-                        fields=[
-                            SimpleNamespace(field_type="email", value=""),
-                            SimpleNamespace(
-                                field_type="password", value="vault-canary"
-                            ),
-                        ],
-                        source="onepassword" if page == 2 else "mobilerun",
-                    )
-                ],
-                pagination=SimpleNamespace(has_next=page == 1),
-            )
-
-        client = SimpleNamespace(credentials=SimpleNamespace(list=list_page))
-        assert [row async for row in CloudCredentials.list(client=client)] == [
-            {"package": "app-1", "name": "work", "fields": ["password"]},
-            {
-                "package": "app-2",
-                "name": "work",
-                "fields": ["password"],
-                "source": "1password",
-            },
-        ]
-
-    asyncio.run(run())
+    assert calls == [1, 2, 1, 2]
+    assert (
+        constructor
+        == [{"api_key": "fake-login-key", "base_url": "https://fake.invalid"}] * 3
+    )

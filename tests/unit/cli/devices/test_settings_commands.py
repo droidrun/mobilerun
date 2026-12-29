@@ -7,10 +7,9 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 from click.testing import CliRunner, Result
-from mobilerun_core import AsyncDevice
+from mobilerun_core import Device
 
 from mobilerun.cli.devices import device
-from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.utils import approval
 from mobilerun.cli.devices.utils.prompts import pickers
 from mobilerun.clients.cloud.transport import client as cloud_transport
@@ -154,7 +153,7 @@ def test_reads_preserve_output(
         (False, True, False, None),
     ],
 )
-def test_writes_use_one_core_consent_gate(
+def test_writes_use_one_cli_confirmation(
     cloud_trace: Callable[..., Trace],
     monkeypatch: pytest.MonkeyPatch,
     setting: str,
@@ -220,9 +219,11 @@ def test_set_prompts_for_missing_operands_after_connecting(
 ) -> None:
     calls = cloud_trace()
     connected = False
-    connect = selection.AsyncMobilerun.connect
+    from mobilerun_core.domains import CloudDevices
 
-    async def track_connect(run: selection.AsyncMobilerun, *args, **kwargs):
+    connect = CloudDevices.get
+
+    async def track_connect(run: CloudDevices, *args, **kwargs):
         nonlocal connected
         phone = await connect(run, *args, **kwargs)
         connected = True
@@ -233,7 +234,7 @@ def test_set_prompts_for_missing_operands_after_connecting(
         assert not calls
         return answers[label]
 
-    monkeypatch.setattr(selection.AsyncMobilerun, "connect", track_connect)
+    monkeypatch.setattr(CloudDevices, "get", track_connect)
     monkeypatch.setattr(pickers, "is_interactive", lambda: True)
     monkeypatch.setattr(pickers, "text_prompt_async", answer)
 
@@ -260,8 +261,8 @@ def test_unsupported_backend_is_a_cli_error(
     driver = FakeDriver(device_id="serial")
 
     class Factory:
-        def __init__(self, *, hitl_gate: Callable, **kwargs: object) -> None:
-            self.phone = fake_device(driver=driver, hitl_gate=hitl_gate)
+        def __init__(self, **kwargs: object) -> None:
+            self.phone = fake_device(driver=driver)
 
         async def __aenter__(self) -> "Factory":
             return self
@@ -269,20 +270,22 @@ def test_unsupported_backend_is_a_cli_error(
         async def __aexit__(self, *exc_info: object) -> None:
             await self.phone.aclose()
 
-        async def connect(
+        async def get(
             self, identifier: str, *, backend: str, **kwargs: object
-        ) -> AsyncDevice:
+        ) -> Device:
             assert (identifier, backend) == ("serial", "local-android-adb")
             return self.phone
 
-    monkeypatch.setattr(selection, "AsyncMobilerun", Factory)
+    from mobilerun.cli.devices.utils.connection import device as routes
 
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", Factory)
+    monkeypatch.setattr(routes, "LocalDevices", Factory)
+    monkeypatch.setattr(routes, "Devices", Factory)
+    monkeypatch.setenv("MOBILERUN_API_KEY", "test")
     monkeypatch.setattr(approval, "is_interactive", lambda: True)
     prompt = AsyncMock(return_value=True)
     monkeypatch.setattr(approval, "confirm_prompt_async", prompt)
 
-    result = invoke(*args, "serial", "--android")
+    result = invoke(*args, "serial", "--android", "--yes")
     assert result.exit_code == 1, (result.output, result.exception)
     assert result.stdout == ""
     assert result.stderr.startswith(f"Error: {verb!r} is not supported")

@@ -8,11 +8,11 @@ from typing import Any
 
 import click
 from mobilerun_core import (
-    AsyncMobilerun,
     CloudLifecycleError,
     DeviceDisconnectedError,
     PortalError,
 )
+from mobilerun_sdk import AsyncMobilerun
 
 from mobilerun.cli.base.errors import safe_error_message
 from mobilerun.cli.base.menu import is_interactive
@@ -74,4 +74,4 @@ async def choose_cloud(run: AsyncMobilerun, explicit: str | None) -> str:
         raise click.ClickException(
             "Pass --cloud-device or save a cloud phone with `mobilerun device set-default`."
         )
-    return (await pick_device(run, "cloud")).device_id
+    return (await pick_device(run, "cloud")).id

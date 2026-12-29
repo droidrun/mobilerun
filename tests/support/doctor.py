@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from mobilerun_core import DiagnosticResult, LocalDevices, SetupResult
+from mobilerun_core import DiagnosticResult, LocalSetup, SetupResult
 
 from mobilerun.diagnostics.results import CheckResult, Status
 
@@ -13,9 +13,6 @@ from mobilerun.diagnostics.results import CheckResult, Status
 @pytest.fixture
 def checks(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     module = importlib.import_module("mobilerun.cli.doctor")
-    monkeypatch.setattr(
-        LocalDevices, "list_android_devices", AsyncMock(return_value=[])
-    )
     ok = CheckResult("test", Status.PASS, "ready")
     monkeypatch.setattr(module, "check_sdk_version", AsyncMock(return_value=ok))
     monkeypatch.setattr(module, "check_config", AsyncMock(return_value=ok))
@@ -60,10 +57,10 @@ def checks(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     setup = AsyncMock(return_value=SetupResult(True, "serial", "setup_portal"))
     accessibility = AsyncMock(return_value=True)
     release = AsyncMock(side_effect=AssertionError("unexpected Portal release lookup"))
-    monkeypatch.setattr(LocalDevices, "diagnose_android", diagnostic)
-    monkeypatch.setattr(LocalDevices, "setup_portal", setup)
-    monkeypatch.setattr(LocalDevices, "enable_portal_accessibility", accessibility)
-    monkeypatch.setattr(LocalDevices, "latest_portal_release", release)
+    monkeypatch.setattr(LocalSetup, "diagnose_android", diagnostic)
+    monkeypatch.setattr(LocalSetup, "setup_portal", setup)
+    monkeypatch.setattr(LocalSetup, "enable_portal_accessibility", accessibility)
+    monkeypatch.setattr(LocalSetup, "latest_portal_release", release)
     return SimpleNamespace(
         module=module,
         normal=normal,

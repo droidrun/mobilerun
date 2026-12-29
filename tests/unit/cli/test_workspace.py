@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -15,7 +14,6 @@ from mobilerun_core import AppIdentity, InstalledApp
 import mobilerun.cli.workspace as group
 from mobilerun.cli.app import cli
 from mobilerun.cli.devices import device
-from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.utils import approval
 from mobilerun.cli.devices.utils.prompts import source
 from mobilerun.clients.cloud.transport import client as cloud_transport
@@ -77,24 +75,11 @@ def test_workspace_current_requires_login(monkeypatch):
 def core_owner(monkeypatch):
     connect = AsyncMock(side_effect=AssertionError("unexpected device connection"))
 
-    @asynccontextmanager
-    async def owner(*, hitl_gate, **kwargs):
-        phones = []
+    async def get(collection, *args, **kwargs):
+        return await connect(*args, **kwargs)
 
-        async def attach(*args, **kwargs):
-            phone = await connect(hitl_gate, *args, **kwargs)
-            phones.append(phone)
-            return phone
-
-        try:
-            yield SimpleNamespace(connect=attach)
-        finally:
-            for phone in phones:
-                await phone.aclose()
-
-    monkeypatch.setattr(selection, "AsyncMobilerun", owner)
-
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", owner)
+    monkeypatch.setattr("mobilerun_core.LocalDevices.get", get)
+    monkeypatch.setattr("mobilerun_core.domains.CloudDevices.get", get)
     monkeypatch.setattr(
         cloud_transport.LoginStore, "resolve_api_key", lambda self: "test"
     )
@@ -237,16 +222,12 @@ def test_install_passes_options_and_closes_device(monkeypatch, tmp_path, core_ow
         return_value=InstalledApp(AppIdentity("org.example", 1, "1.0"), "Example")
     )
 
-    async def connect(gate, *args, **kwargs):
+    async def connect(*args, **kwargs):
         phone = fake_device()
         close.side_effect = phone.aclose
         monkeypatch.setattr(phone, "aclose", close)
 
         async def install(source, **options):
-            assert await gate(
-                "device.install_app",
-                {"device_id": phone.device_id, "source": source, **options},
-            )
             return await write(source, **options)
 
         monkeypatch.setattr(phone, "install_app", install)
@@ -277,8 +258,8 @@ def test_uninstall_closes_device_even_on_failure(monkeypatch, core_owner):
     driver = FakeDriver(failures={"uninstall_app": RuntimeError("private detail")})
     close = AsyncMock()
 
-    async def connect(gate, *args, **kwargs):
-        phone = fake_device(driver=driver, hitl_gate=gate)
+    async def connect(*args, **kwargs):
+        phone = fake_device(driver=driver)
         close.side_effect = phone.aclose
         monkeypatch.setattr(phone, "aclose", close)
         return phone

@@ -1,7 +1,7 @@
 """Read Android Portal reachability through core."""
 
 import click
-from mobilerun_core import AsyncMobilerun, PortalError, PortalUnavailable
+from mobilerun_core import LocalSetup, PortalError, PortalUnavailable
 
 from mobilerun.cli.base import render
 from mobilerun.cli.base.errors import render_error
@@ -19,7 +19,7 @@ from mobilerun.config.loader import ConfigLoader
 @click.option("--debug/--no-debug", default=None, help="Enable verbose debug logging")
 @run_command
 async def ping(
-    run: AsyncMobilerun,
+    local: LocalSetup,
     serial: str | None,
     device_option: str | None,
     tcp: bool | None,
@@ -47,9 +47,9 @@ async def ping(
     target = display_label(serial)
     try:
         if http:
-            status = await run.local.ping_portal(url=serial, token=token)
+            status = await local.ping_portal(url=serial, token=token)
         else:
-            status = await run.local.ping_portal(
+            status = await local.ping_portal(
                 serial, tcp=settings.use_tcp if tcp is None else tcp
             )
     except PortalUnavailable:

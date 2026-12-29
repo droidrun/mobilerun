@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock
 import click
 import pytest
 from click.testing import CliRunner
-from mobilerun_core import LocalDevices, PortalStatus, PortalUnavailable
+from mobilerun_core import LocalSetup, PortalStatus, PortalUnavailable
 
 from mobilerun.addons import plugins
 from mobilerun.cli.app import cli
@@ -297,7 +297,7 @@ def test_cli_log_handler_writes_to_stderr():
 def test_ping_missing_device_fails_on_stderr(monkeypatch):
     module = importlib.import_module("mobilerun.cli.devices.ping")
     ping = AsyncMock(side_effect=PortalUnavailable("sensitive transport payload"))
-    monkeypatch.setattr(LocalDevices, "ping_portal", ping)
+    monkeypatch.setattr(LocalSetup, "ping_portal", ping)
     result = CliRunner().invoke(module.ping, ["missing-device"])
     ping.assert_awaited_once_with("missing-device", tcp=False)
     assert result.exit_code == 1
@@ -309,7 +309,7 @@ def test_ping_http_failure_uses_only_safe_target_label(monkeypatch):
     module = importlib.import_module("mobilerun.cli.devices.ping")
     monkeypatch.setenv("MOBILERUN_DEVICE_TOKEN", "token-canary")
     ping = AsyncMock(side_effect=PortalUnavailable("transport-canary"))
-    monkeypatch.setattr(LocalDevices, "ping_portal", ping)
+    monkeypatch.setattr(LocalSetup, "ping_portal", ping)
     url = "https://user:password@example.test/path?query=canary"
     result = CliRunner().invoke(module.ping, [url, "--debug"])
     ping.assert_awaited_once_with(url=url, token="token-canary")
@@ -323,7 +323,7 @@ def test_ping_http_failure_uses_only_safe_target_label(monkeypatch):
 def test_ping_success_names_device(monkeypatch):
     module = importlib.import_module("mobilerun.cli.devices.ping")
     ping = AsyncMock(return_value=PortalStatus("content", True))
-    monkeypatch.setattr(LocalDevices, "ping_portal", ping)
+    monkeypatch.setattr(LocalSetup, "ping_portal", ping)
     result = CliRunner().invoke(module.ping, ["test-device"])
     ping.assert_awaited_once_with("test-device", tcp=False)
     assert result.exit_code == 0

@@ -4,9 +4,10 @@ from io import BytesIO
 
 import pytest
 from mobilerun_core import Element, FocusEvidence, Observation, ScreenGeometry, Secret
+from mobilerun_core.domains import DictCredentials
 from PIL import Image
 
-from mobilerun.core.credentials import DictCredentials
+from mobilerun.core.operator import Operator
 from mobilerun.core.runs import ScreenRecording
 from mobilerun.core.screen import ScreenProvider
 from mobilerun.utils.screen.masking import mask_observation
@@ -144,7 +145,7 @@ async def test_screen_masks_held_secret_and_pixels():
     driver.ui_tree["a11y_tree"][0]["text"] = "secret-value"
     async with fake_device(driver=driver) as phone:
         snapshot = await ScreenProvider(
-            phone, extensions=[DictCredentials({"login": "secret-value"})], mask=True
+            phone, resources=[DictCredentials({"login": "secret-value"})], mask=True
         ).observe(screenshot=True)
     assert "secret-value" not in snapshot.ui.formatted_text
     assert "***" in snapshot.ui.formatted_text
@@ -190,7 +191,7 @@ async def test_screen_masks_password_and_vault_value_only_when_requested(mask):
     )
     async with fake_device(driver=driver) as phone:
         snapshot = await ScreenProvider(
-            phone, extensions=[DictCredentials({"login": "vault-value"})], mask=mask
+            phone, resources=[DictCredentials({"login": "vault-value"})], mask=mask
         ).observe(screenshot=True)
     if mask:
         assert "private" not in snapshot.ui.formatted_text
@@ -206,10 +207,7 @@ async def test_masked_password_remains_a_native_action_target():
     driver = FakeDriver()
     driver.ui_tree["a11y_tree"][0].update(text="private", isPassword=True)
 
-    async def approve(action, args):
-        return action == "device.tap_element"
-
-    async with fake_device(driver=driver, hitl_gate=approve) as phone:
+    async with fake_device(driver=driver) as phone:
         snapshot = await ScreenProvider(phone, mask=True).observe()
         await phone.tap_element(snapshot.element(1))
     assert any(call[0] == "tap" for call in driver.calls)
@@ -241,11 +239,19 @@ async def test_recording_masks_tree_and_screenshot(tmp_path, monkeypatch):
     driver = FakeDriver(screenshot_bytes=image.getvalue())
     driver.ui_tree["a11y_tree"][0]["text"] = "secret-value"
     async with fake_device(driver=driver) as phone:
-        vault = DictCredentials({"login": "secret-value"}, device=phone)
+        vault = DictCredentials({"login": "secret-value"})
+        operator = Operator(tools=[await vault.get("/login")])
+        operator.preflight(phone)
         async with ScreenRecording(
-            phone, runs_dir=tmp_path, extensions=[vault], mask=True
+            phone,
+            runs_dir=tmp_path,
+            resources=operator._resources,
+            extensions=operator.extensions,
+            mask=True,
         ) as rec:
-            await vault.type_secret("login")
+            assert rec.resources == operator._resources
+            (tool,) = operator.tools()
+            await tool.invoke({"id": "/login", "field": "password"})
     screens = rec.run_dir / "screens"
     assert rec.step_index == 1
     assert "secret-value" not in (screens / "1.before.json").read_text()
@@ -265,9 +271,144 @@ async def test_bad_masked_screenshot_does_not_abort_recorded_action(
     async with fake_device(driver=driver) as phone:
         vault = DictCredentials({"login": "secret-value"})
         async with ScreenRecording(
-            phone, runs_dir=tmp_path, extensions=[vault], mask=True
+            phone, runs_dir=tmp_path, resources=[vault], mask=True
         ) as rec:
             await phone.tap(50, 50)
     assert any(call[0] == "tap" for call in driver.calls)
     assert "***" in (rec.run_dir / "screens" / "1.before.json").read_text()
     assert not list((rec.run_dir / "screens").glob("*.png"))
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("capture", [ScreenProvider, ScreenRecording])
+@pytest.mark.parametrize(
+    "wrapped", [False, pytest.param(True, marks=pytest.mark.functions)]
+)
+async def test_masking_refuses_file_credential_before_capture(
+    capture, wrapped, tmp_path, monkeypatch
+):
+    from unittest.mock import AsyncMock
+
+    from mobilerun_core.domains import FileCredential
+
+    file = FileCredential(tmp_path / "private.yaml", "app", "login", ["password"])
+    read = AsyncMock(side_effect=AssertionError("Masking must not fetch a field"))
+    monkeypatch.setattr(file, "_read_value", read)
+    held = await DictCredentials({"held": "synthetic-value"}).get("/held")
+    selected = file
+    if wrapped:
+        from mobilerun_functions._internal.bindings import bind
+        from mobilerun_functions._internal.common import LoopOwner
+
+        selected = bind(file, LoopOwner())
+    resources = [held, selected]
+    async with fake_device() as phone:
+        observe = AsyncMock()
+        monkeypatch.setattr(phone, "observe", observe)
+        runs = tmp_path / "runs"
+        options = {"runs_dir": runs} if capture is ScreenRecording else {}
+        with pytest.raises(ValueError, match="DictCredentials") as error:
+            capture(phone, resources=resources, mask=True, **options)
+        assert "private.yaml" not in str(error.value)
+        observe.assert_not_awaited()
+        read.assert_not_awaited()
+        assert not runs.exists()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("kind", ["file", "held", "cloud"])
+async def test_screen_and_recorder_preserve_supported_masking_modes(
+    kind, tmp_path, monkeypatch
+):
+    from unittest.mock import AsyncMock
+
+    from mobilerun_core.domains import FileCredential
+    from mobilerun_sdk import AsyncMobilerun
+    from mobilerun_sdk.sdk import AsyncCredential
+
+    monkeypatch.setenv("MOBILERUN_RUN_SETTLE_SECONDS", "0")
+    client = AsyncMock(spec=AsyncMobilerun)
+    if kind == "file":
+        credential = FileCredential(
+            tmp_path / "missing.yaml", "app", "login", ["password"]
+        )
+    elif kind == "cloud":
+        credential = AsyncCredential(client, "app", "login")
+    else:
+        credential = await DictCredentials({"login": "held-fixture"}).get("/login")
+    mask = kind != "file"
+    driver = FakeDriver()
+    driver.ui_tree["a11y_tree"][0].update(
+        text="held-fixture", isPassword=kind != "held"
+    )
+    async with fake_device(driver=driver) as phone:
+        snapshot = await ScreenProvider(
+            phone, resources=[credential], mask=mask
+        ).observe()
+        async with ScreenRecording(
+            phone, resources=[credential], mask=mask, runs_dir=tmp_path
+        ) as recorder:
+            await phone.tap(50, 50)
+    evidence = (recorder.run_dir / "screens" / "1.before.json").read_text()
+    for output in (snapshot.ui.formatted_text, evidence):
+        assert ("held-fixture" in output) is (not mask)
+        if mask:
+            assert "***" in output
+    assert not client.mock_calls
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mask", [True, False])
+async def test_combined_vault_and_handle(mask):
+    from mobilerun.core.credentials import DictCredentials as Vault
+
+    driver = FakeDriver()
+    driver.ui_tree["a11y_tree"][0]["text"] = "old-canary"
+    driver.ui_tree["a11y_tree"].append(
+        {
+            "className": "TextView",
+            "text": "new-canary",
+            "boundsInScreen": {"left": 40, "top": 20, "right": 70, "bottom": 40},
+        }
+    )
+    async with fake_device(driver=driver) as phone:
+        snapshot = await ScreenProvider(
+            phone,
+            extensions=[Vault({"login": "old-canary"}, device=phone)],
+            resources=[await DictCredentials({"key": "new-canary"}).get("/key")],
+            mask=mask,
+        ).observe()
+    for value in ("old-canary", "new-canary"):
+        assert (value in snapshot.ui.formatted_text) is not mask
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("capture", [ScreenProvider, ScreenRecording])
+async def test_unmasked_capture_rejects_vault_bound_to_another_device(capture):
+    from mobilerun.core.credentials import DictCredentials as Vault
+    from mobilerun.errors.operators import ExtensionBindError
+
+    driver = FakeDriver()
+    async with fake_device(driver=driver) as phone, fake_device() as other:
+        vault = Vault({}, device=other)
+        with pytest.raises(ExtensionBindError, match="different device"):
+            capture(phone, extensions=[vault], mask=False)
+    assert not driver.calls
+
+
+@pytest.mark.anyio
+async def test_cloud_vault_refuses_mask_before_capture():
+    from mobilerun.core.credentials import CloudCredentials
+
+    driver = FakeDriver()
+    async with fake_device(driver=driver) as phone:
+        vault = CloudCredentials("synthetic", device=phone)
+        try:
+            for cls in (ScreenProvider, ScreenRecording):
+                with pytest.raises(
+                    ValueError, match="^Screen masking cannot cover cloud vault values$"
+                ):
+                    cls(phone, extensions=[vault], mask=True)
+        finally:
+            await vault.close()
+    assert not driver.calls

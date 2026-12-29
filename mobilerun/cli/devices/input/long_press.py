@@ -1,5 +1,5 @@
 import click
-from mobilerun_core import AsyncDevice, UnsupportedOperation
+from mobilerun_core import Device, UnsupportedOperation
 
 from mobilerun.cli.base import render
 from mobilerun.cli.devices.base.device import device_command
@@ -11,15 +11,15 @@ from mobilerun.cli.devices.utils.labels import display_label
 @click.argument("x", type=int, required=False)
 @click.argument("y", type=int, required=False)
 @device_command
-async def long_press(x: int | None, y: int | None, device: AsyncDevice) -> None:
+async def long_press(x: int | None, y: int | None, device: Device) -> None:
     """Long press at screen coordinates."""
     if not device.supports("swipe"):
         raise UnsupportedOperation(
             verb="swipe",
-            backend=device.info().backend,
+            backend=device.info().backend or "caller",
             reason="long-press requires a swipe in place",
         )
     x = await require_coordinate(x, "X coordinate")
     y = await require_coordinate(y, "Y coordinate")
     await device.swipe(x, y, x, y, ms=1000)
-    render.success(f"{display_label(device.device_id)}: Long pressed ({x}, {y})")
+    render.success(f"{display_label(device.id)}: Long pressed ({x}, {y})")

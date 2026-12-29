@@ -1,33 +1,22 @@
 """Check the public service contracts without calling devices or cloud APIs."""
 
-import ast
 import inspect
 from abc import ABC, abstractmethod
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import TypeVar, get_type_hints
 
 import pytest
-from mobilerun_core import AsyncDevice
-from pydantic import BaseModel, TypeAdapter
-
-from mobilerun.core.credentials import (
-    CloudCredentials,
-    CredentialProvider,
+from mobilerun_core import Device
+from mobilerun_core.domains import (
     DictCredentials,
     EnvCredentials,
     FileCredentials,
 )
+from pydantic import BaseModel, TypeAdapter
+
 from mobilerun.core.extensions import Extension
-from mobilerun.core.mailbox import CloudMailbox, Mailbox
 from mobilerun.core.operator import Operator
 from mobilerun.core.operator.cloud import CloudAgentOperator
-from mobilerun.core.phone_number import CloudPhoneNumber, PhoneNumber
-from mobilerun.core.proxy import (
-    CloudFixedProxy,
-    CloudRotatingProxy,
-    CloudSocks5Proxy,
-    Proxy,
-)
 from mobilerun.core.webhooks import CloudWebhooks, Webhooks
 from mobilerun.macro.operator import MacroOperator
 from mobilerun.models import CredentialMetadata, ExecutionResult
@@ -137,8 +126,6 @@ def differences(contract, implementation, *, shared_members=()):
 @pytest.mark.parametrize(
     ("contract", "implementation"),
     [
-        (Mailbox, CloudMailbox),
-        (PhoneNumber, CloudPhoneNumber),
         (Webhooks, CloudWebhooks),
     ],
 )
@@ -149,27 +136,17 @@ def test_implementation_conforms(contract, implementation):
 
 @pytest.mark.parametrize(
     "implementation",
-    [DictCredentials, EnvCredentials, FileCredentials, CloudCredentials],
+    [DictCredentials, EnvCredentials, FileCredentials],
 )
-def test_credential_provider_conformance(implementation):
-    assert issubclass(implementation, CredentialProvider)
-    assert not (
-        drift := differences(
-            CredentialProvider,
-            implementation,
-            shared_members={"list_metadata", "type_secret"},
-        )
-    ), drift
-
-
-@pytest.mark.parametrize(
-    "implementation", [CloudFixedProxy, CloudRotatingProxy, CloudSocks5Proxy]
-)
-def test_proxy_conformance(implementation):
-    assert issubclass(implementation, Proxy)
-    assert not (
-        drift := differences(Proxy, implementation, shared_members={"status"})
-    ), drift
+def test_credential_collection_conformance(implementation):
+    assert not issubclass(implementation, Extension)
+    for name in ("list", "get"):
+        assert callable(getattr(implementation, name))
+    assert inspect.isasyncgenfunction(implementation.list)
+    assert inspect.iscoroutinefunction(implementation.get)
+    assert list(inspect.signature(implementation.get).parameters) == ["self", "id"]
+    package = inspect.signature(implementation.list).parameters["package_name"]
+    assert package.kind == inspect.Parameter.KEYWORD_ONLY and package.default is None
 
 
 @pytest.mark.parametrize("implementation", [CloudAgentOperator, MacroOperator])
@@ -191,18 +168,27 @@ def test_webhook_contract_members():
     }
 
 
+class Poller(ABC):
+    @abstractmethod
+    async def wait_for_code(
+        self,
+        *,
+        sender: str | None = None,
+        timeout: float = 60,
+        after: datetime | None = None,
+    ) -> str: ...
+
+
 def test_conformance_detects_renamed_member():
-    class RenamedProxy:
-        async def proxy_status(self):
+    class Renamed:
+        async def poll(self):
             pass
 
-    assert differences(Proxy, RenamedProxy, shared_members={"status"}) == {
-        "status: missing"
-    }
+    assert differences(Poller, Renamed) == {"wait_for_code: missing"}
 
 
 def test_conformance_detects_parameter_and_async_drift():
-    class WrongMailbox(CloudMailbox):
+    class WrongPoller(Poller):
         def wait_for_code(
             self,
             sender: str | None = None,
@@ -211,7 +197,7 @@ def test_conformance_detects_parameter_and_async_drift():
             after: datetime | None = None,
         ) -> str: ...
 
-    drift = differences(Mailbox, WrongMailbox)
+    drift = differences(Poller, WrongPoller)
     assert "wait_for_code: async-ness" in drift
     assert any(entry.startswith("wait_for_code: signature") for entry in drift)
 
@@ -229,7 +215,7 @@ def test_conformance_allows_extra_keyword_only_defaults():
 
 
 def test_conformance_rejects_equal_defaults_of_different_types():
-    class WrongMailbox(CloudMailbox):
+    class WrongPoller(Poller):
         async def wait_for_code(
             self,
             *,
@@ -238,7 +224,7 @@ def test_conformance_rejects_equal_defaults_of_different_types():
             after: datetime | None = None,
         ) -> str: ...
 
-    drift = differences(Mailbox, WrongMailbox)
+    drift = differences(Poller, WrongPoller)
     assert len(drift) == 1 and next(iter(drift)).startswith(
         "wait_for_code: signature"
     ), drift
@@ -279,30 +265,13 @@ def test_conformance_rejects_extra_positional_or_changed_return(
     assert entry.startswith("send: signature")
 
 
-def test_conformance_detects_sms_return_type_from_implementation_globals():
-    class WrongResponse:
-        pass
-
-    namespace = {
-        "CloudPhoneNumber": CloudPhoneNumber,
-        "SmsMessage": WrongResponse,
-    }
-    exec(
-        "class WrongPhoneNumber(CloudPhoneNumber):\n"
-        '    async def send(self, to: str, text: str) -> "SmsMessage": ...',
-        namespace,
-    )
-    drift = differences(PhoneNumber, namespace["WrongPhoneNumber"])
-    assert any(entry.startswith("send: signature") for entry in drift), drift
-
-
 def test_conformance_detects_tasks_typevar_bound_drift():
     T = TypeVar("T", bound=str)
 
     class WrongTasks:
         async def do(
             self,
-            device: AsyncDevice,
+            device: Device,
             instruction: str,
             *,
             output: type[T] | None = None,
@@ -321,7 +290,7 @@ def test_conformance_detects_unrelated_tasks_output_typevar():
     class WrongTasks:
         async def do(
             self,
-            device: AsyncDevice,
+            device: Device,
             instruction: str,
             *,
             output: type[T] | None = None,
@@ -333,121 +302,6 @@ def test_conformance_detects_unrelated_tasks_output_typevar():
         entry.startswith("do: signature")
         for entry in differences(Operator, WrongTasks, shared_members={"do"})
     )
-
-
-@pytest.mark.parametrize(
-    ("base", "default_name", "members"),
-    [
-        (Mailbox, "email", {"address", "wait_for_code"}),
-        (PhoneNumber, "sms", {"phone_number", "messages", "send", "wait_for_code"}),
-    ],
-)
-def test_comms_bases_declare_only_default_name_and_abstract_members(
-    base, default_name, members
-):
-    assert issubclass(base, Extension)
-    assert base.__abstractmethods__ == members
-    (definition,) = ast.parse(inspect.getsource(base)).body
-    assert isinstance(definition, ast.ClassDef)
-    body = (
-        definition.body[1:]
-        if ast.get_docstring(definition) is not None
-        else definition.body
-    )
-    assignment, *declarations = body
-    assert ast.dump(assignment) == ast.dump(
-        ast.parse(f"default_name = {default_name!r}").body[0]
-    )
-    assert len(declarations) == len(members)
-    for node in declarations:
-        assert isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        assert node.name in members
-        assert ast.dump(node.body[0]) == ast.dump(ast.parse("...").body[0])
-        assert len(node.body) == 1
-
-
-@pytest.mark.parametrize(
-    ("base", "implementation"),
-    [(Mailbox, CloudMailbox), (PhoneNumber, CloudPhoneNumber)],
-)
-def test_base_subclass_missing_member_cannot_instantiate(base, implementation):
-    incomplete = type(
-        "MissingWaitForCode",
-        (base,),
-        {
-            name: inspect.getattr_static(implementation, name)
-            for name in base.__abstractmethods__ - {"wait_for_code"}
-        },
-    )
-    assert differences(base, incomplete) == {"wait_for_code: abstract member"}
-    with pytest.raises(TypeError, match="wait_for_code"):
-        incomplete()
-
-
-@pytest.mark.anyio
-async def test_third_party_phone_number_without_sdk():
-    from mobilerun.core.extensions import function
-    from mobilerun.models import SmsMessage
-    from tests.support.devices import fake_device
-
-    class SimPhoneNumber(PhoneNumber):
-        @property
-        def phone_number(self) -> str | None:
-            return "+15550100"
-
-        @function
-        async def messages(self, *, after: datetime | None = None) -> list[SmsMessage]:
-            occurred_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
-            if after is not None and after >= occurred_at:
-                return []
-            return [
-                SmsMessage(
-                    id="sim-1",
-                    direction="inbound",
-                    status="received",
-                    occurred_at=occurred_at,
-                    body="Hello",
-                )
-            ]
-
-        async def send(self, to: str, text: str) -> SmsMessage:
-            return SmsMessage(
-                id="sim-2",
-                direction="outbound",
-                status="sent",
-                occurred_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
-                body=text,
-                peer_number=to,
-            )
-
-        async def wait_for_code(
-            self,
-            *,
-            sender: str | None = None,
-            timeout: float = 60,
-            after: datetime | None = None,
-        ) -> str:
-            return "012345"
-
-    number = SimPhoneNumber()
-    assert not (drift := differences(PhoneNumber, SimPhoneNumber)), drift
-    assert not hasattr(number, "id") and not hasattr(number, "device_id")
-    operator = Operator(extensions=[number])
-    async with fake_device() as device:
-        operator.preflight(device)
-        (tool,) = operator.tools()
-        assert tool.name == "sms.messages"
-        assert await tool.invoke({}) == [
-            {
-                "id": "sim-1",
-                "direction": "inbound",
-                "status": "received",
-                "occurred_at": "2026-01-01T00:00:00Z",
-                "body": "Hello",
-                "peer_number": None,
-                "detected_sender": None,
-            }
-        ]
 
 
 def test_credentials_metadata_supports_pydantic_action_schema():

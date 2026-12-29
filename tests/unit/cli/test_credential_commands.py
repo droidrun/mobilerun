@@ -1,14 +1,11 @@
 """Account login, credential commands and private file storage."""
 
 import asyncio
-import importlib
-import importlib.util
 import json
 import os
 import stat
 import subprocess
 import sys
-from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -26,38 +23,19 @@ from mobilerun.clients.cloud.transport.device_flow import (
     DeviceToken,
 )
 from mobilerun.clients.local.login_store import LoginStore
-from mobilerun.core.credentials import file as credential_file
-from mobilerun.core.credentials.file import FileCredentials
+from mobilerun.core.credentials import store as credential_store
+from mobilerun.core.credentials.store import LocalCredentialStore
 from mobilerun.errors import CloudAPIError, InvalidAPIKeyError
 from tests.support.devices import FakeDriver, fake_device
 from tests.unit.clients.cloud.test_sessions import _mock_auth_http
 
 
-def mock_vault_account(monkeypatch, store):
-    async def list_credentials(package=None):
-        for item in await store.list(package):
-            yield item
+class FakeVault:
+    def __init__(self, **kwargs):
+        pass
 
-    if hasattr(store, "list"):
-        monkeypatch.setattr(group.CloudCredentials, "list", list_credentials)
-    if hasattr(store, "save"):
-
-        async def create_credential(*args):
-            await store.save(*args)
-            return SimpleNamespace(close=AsyncMock())
-
-        monkeypatch.setattr(group.CloudCredentials, "create", create_credential)
-    for action in ("update", "delete"):
-        if method := getattr(store, action, None):
-            monkeypatch.setattr(
-                group.CloudCredentials,
-                action,
-                lambda vault, *args, _method=method: _method(vault.package, *args),
-            )
-    monkeypatch.setattr(
-        "mobilerun.core.credentials.cloud.cloud_client",
-        lambda: SimpleNamespace(close=AsyncMock()),
-    )
+    async def close(self):
+        pass
 
 
 def test_account_help_and_commands():
@@ -68,21 +46,12 @@ def test_account_help_and_commands():
     root = runner.invoke(cli, ["--help"])
     assert root.exit_code == 0
     assert all(name in root.output for name in ("account", "device", "macro", "doctor"))
-    assert ("  agent " in root.output) == (
-        importlib.util.find_spec("mobilerun_agents") is not None
-    )
+    assert "  agent " in root.output
     assert "llm" not in root.output
     assert runner.invoke(cli, ["llm", "--help"]).exit_code == 2
     agent = runner.invoke(cli, ["agent", "--help"])
-    if importlib.util.find_spec("mobilerun_agents") is None:
-        assert agent.exit_code != 0
-        assert (
-            "Install the mobilerun-agents add-on (see README: Agent tasks)."
-            in agent.output
-        )
-        return
     assert agent.exit_code == 0
-    assert "llm" in agent.output and "run" in agent.output
+    assert "  run " in agent.output
 
 
 def _device_login(monkeypatch, tmp_path, metadata, complete=""):
@@ -536,13 +505,11 @@ def test_root_menu_matches_help_without_loading_agent():
 import sys
 import click
 from mobilerun.cli.app import cli
-from mobilerun.addons.plugins import discover
-from mobilerun.addons.settings import CLI_ENTRY_POINT_GROUP
 ctx = click.Context(cli)
 names = [choice.value for choice in cli.menu_choices(ctx)]
 assert names == cli.list_commands(ctx)
 assert {"account", "credentials"} <= set(names)
-assert ("agent" in names) == ("agent" in discover(CLI_ENTRY_POINT_GROUP))
+assert "agent" in names
 assert not any(x.startswith(("mobilerun.agents", "mobilerun_agents")) for x in sys.modules)
 """
     result = subprocess.run(
@@ -552,46 +519,27 @@ assert not any(x.startswith(("mobilerun.agents", "mobilerun_agents")) for x in s
 
 
 def test_vault_list_json_never_outputs_values(monkeypatch):
-    from mobilerun.clients.cloud.transport import client as transport
+    class Vault(FakeVault):
+        async def list(self, package=None):
+            return [{"package": "app", "name": "work", "fields": ["password"]}]
 
-    listed = AsyncMock(
-        return_value=SimpleNamespace(
-            items=[
-                SimpleNamespace(
-                    package_name="app",
-                    credential_name="work",
-                    fields=[
-                        SimpleNamespace(field_type="password", value="private"),
-                        SimpleNamespace(field_type="email", value=""),
-                    ],
-                )
-            ],
-            pagination=SimpleNamespace(has_next=False),
-        )
-    )
-
-    @asynccontextmanager
-    async def client(*args, **kwargs):
-        yield SimpleNamespace(credentials=SimpleNamespace(list=listed))
-
-    monkeypatch.setattr(transport, "cloud_client", client)
-    result = CliRunner().invoke(cli, ["credentials", "list", "--json", "--vault"])
+    monkeypatch.setattr(group, "VaultStore", Vault)
+    result = CliRunner().invoke(cli, ["credentials", "list", "--json"])
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)[0]["fields"] == ["password"]
-    assert "private" not in result.output
 
 
 def test_save_json_stdin_and_overwrite_confirmation(monkeypatch):
     calls = []
 
-    class Vault:
+    class Vault(FakeVault):
         async def list(self, package=None):
             return [{"package": "app", "name": "work", "fields": ["password"]}]
 
         async def save(self, package, name, fields):
             calls.append(fields)
 
-    mock_vault_account(monkeypatch, Vault())
+    monkeypatch.setattr(group, "VaultStore", Vault)
     runner = CliRunner()
     result = runner.invoke(
         cli,
@@ -605,7 +553,7 @@ def test_save_json_stdin_and_overwrite_confirmation(monkeypatch):
 def test_save_prompts_hidden_and_delete_confirmation(monkeypatch):
     calls = []
 
-    class Vault:
+    class Vault(FakeVault):
         async def list(self, package=None):
             return []
 
@@ -615,7 +563,7 @@ def test_save_prompts_hidden_and_delete_confirmation(monkeypatch):
         async def delete(self, *args):
             calls.append(args)
 
-    mock_vault_account(monkeypatch, Vault())
+    monkeypatch.setattr(group, "VaultStore", Vault)
 
     def prompt(*args, **kwargs):
         calls.append(kwargs)
@@ -636,7 +584,7 @@ def test_save_prompts_hidden_and_delete_confirmation(monkeypatch):
 def test_json_stdin_and_interactive_update_pickers(monkeypatch):
     calls = []
 
-    class Vault:
+    class Vault(FakeVault):
         async def list(self, package=None):
             return [{"package": "app", "name": "work", "fields": ["password"]}]
 
@@ -646,7 +594,7 @@ def test_json_stdin_and_interactive_update_pickers(monkeypatch):
         async def update(self, *args):
             calls.append(args)
 
-    mock_vault_account(monkeypatch, Vault())
+    monkeypatch.setattr(group, "VaultStore", Vault)
     monkeypatch.setattr(group, "is_interactive", lambda: True)
     monkeypatch.setattr(group, "select_prompt", lambda label, choices: choices[0].value)
     monkeypatch.setattr(group.click, "prompt", lambda *args, **kwargs: "hidden-value")
@@ -668,14 +616,14 @@ def test_json_stdin_and_interactive_update_pickers(monkeypatch):
 def test_interactive_delete_offers_field_picker(monkeypatch):
     calls = []
 
-    class Vault:
+    class Vault(FakeVault):
         async def list(self, package=None):
             return [{"package": "app", "name": "work", "fields": ["password"]}]
 
         async def delete(self, *args):
             calls.append(args)
 
-    mock_vault_account(monkeypatch, Vault())
+    monkeypatch.setattr(group, "VaultStore", Vault)
     monkeypatch.setattr(group, "is_interactive", lambda: True)
     monkeypatch.setattr(
         group,
@@ -691,11 +639,11 @@ def test_interactive_delete_offers_field_picker(monkeypatch):
 def test_update_stdin_never_echoes_value(monkeypatch):
     calls = []
 
-    class Vault:
+    class Vault(FakeVault):
         async def update(self, *args):
             calls.append(args)
 
-    mock_vault_account(monkeypatch, Vault())
+    monkeypatch.setattr(group, "VaultStore", Vault)
     result = CliRunner().invoke(
         cli,
         ["credentials", "update", "app", "work", "password", "--stdin"],
@@ -710,7 +658,7 @@ def test_credential_confirmations_default_abort_and_yes(monkeypatch):
     calls = []
     prompts = []
 
-    class Vault:
+    class Vault(FakeVault):
         async def list(self, package=None):
             return [{"package": "app", "name": "work", "fields": ["password"]}]
 
@@ -720,7 +668,7 @@ def test_credential_confirmations_default_abort_and_yes(monkeypatch):
         async def delete(self, *args):
             calls.append(("delete", args))
 
-    mock_vault_account(monkeypatch, Vault())
+    monkeypatch.setattr(group, "VaultStore", Vault)
     monkeypatch.setattr(group, "is_interactive", lambda: True)
     monkeypatch.setattr(
         group,
@@ -764,7 +712,7 @@ def test_credential_delete_noninteractive_does_not_read_stdin(monkeypatch):
 def test_mixed_tty_rejects_credential_overwrite_and_delete(monkeypatch):
     calls = []
 
-    class Vault:
+    class Vault(FakeVault):
         async def list(self, package=None):
             return [{"package": "app", "name": "work", "fields": ["password"]}]
 
@@ -775,7 +723,7 @@ def test_mixed_tty_rejects_credential_overwrite_and_delete(monkeypatch):
             calls.append("delete")
 
     prompts = []
-    mock_vault_account(monkeypatch, Vault())
+    monkeypatch.setattr(group, "VaultStore", Vault)
     monkeypatch.setattr(group, "is_interactive", lambda: sys.stdout is sys.stderr)
     monkeypatch.setattr(
         group, "confirm_prompt", lambda *args, **kwargs: prompts.append(True) or True
@@ -795,15 +743,15 @@ def test_mixed_tty_rejects_credential_overwrite_and_delete(monkeypatch):
 
 def test_local_file_create_save_preserve_and_restrict(tmp_path):
     path = tmp_path / "private" / "credentials.yaml"
-    vault = FileCredentials(path)
+    vault = LocalCredentialStore(path)
     asyncio.run(vault.save("app", "work", {"password": "secret"}))
     asyncio.run(vault.save("other", "home", {"username": "user"}))
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
-    assert len(asyncio.run(FileCredentials(path).list_metadata())) == 2
+    assert len(asyncio.run(LocalCredentialStore(path).list())) == 2
     asyncio.run(vault.update("app", "work", "password", "new"))
     asyncio.run(vault.delete("other", "home"))
-    assert asyncio.run(FileCredentials(path).list_metadata()) == [
+    assert asyncio.run(LocalCredentialStore(path).list()) == [
         {"package": "app", "name": "work", "fields": ["password"]}
     ]
 
@@ -813,7 +761,7 @@ def test_local_file_rejects_loose_permissions(tmp_path):
     path.write_text("{}")
     path.chmod(0o644)
     with pytest.raises(PermissionError, match="chmod 600"):
-        FileCredentials(path)
+        LocalCredentialStore(path).credentials()
 
 
 def test_local_cli_and_merged_list(tmp_path, monkeypatch):
@@ -826,11 +774,11 @@ def test_local_cli_and_merged_list(tmp_path, monkeypatch):
         ),
     )
 
-    class Vault:
+    class Vault(FakeVault):
         async def list(self, package=None):
             return [{"package": "cloud.app", "name": "cloud", "fields": ["password"]}]
 
-    mock_vault_account(monkeypatch, Vault())
+    monkeypatch.setattr(group, "VaultStore", Vault)
     runner = CliRunner()
     result = runner.invoke(
         cli,
@@ -871,7 +819,7 @@ def test_credential_table_sorted_and_sources(tmp_path, monkeypatch):
         lambda: SimpleNamespace(local_credentials_path=tmp_path / "missing"),
     )
 
-    class Vault:
+    class Vault(FakeVault):
         async def list(self, package=None):
             return [
                 {
@@ -883,7 +831,7 @@ def test_credential_table_sorted_and_sources(tmp_path, monkeypatch):
                 {"package": "a.app", "name": "a", "fields": ["email"]},
             ]
 
-    mock_vault_account(monkeypatch, Vault())
+    monkeypatch.setattr(group, "VaultStore", Vault)
     result = CliRunner().invoke(cli, ["credentials", "list", "--vault"])
     assert result.exit_code == 0, result.output
     assert "Credentials · 2" in result.output
@@ -892,17 +840,47 @@ def test_credential_table_sorted_and_sources(tmp_path, monkeypatch):
     assert "1password" in result.output
 
 
+def test_vault_store_lists_names_with_provenance_and_given_package(monkeypatch):
+    from mobilerun.cli.base.vault_store import VaultStore, _MetadataVault
+    from mobilerun.models.credentials import VaultEntry, VaultField
+
+    item = VaultEntry(
+        "com-ubercab",
+        "main",
+        [VaultField("password", "private")],
+        source="onepassword",
+    )
+
+    async def listed(*args, **kwargs):
+        return [item]
+
+    monkeypatch.setattr(_MetadataVault, "metadata", listed)
+    monkeypatch.setattr(_MetadataVault, "package_metadata", listed)
+    store = VaultStore()
+    assert asyncio.run(store.list()) == [
+        {
+            "package": "com-ubercab",
+            "name": "main",
+            "fields": ["password"],
+            "source": "1password",
+        }
+    ]
+    (named,) = asyncio.run(store.list("com.ubercab"))
+    assert named["package"] == "com.ubercab"
+    assert "private" not in repr(named)
+
+
 def test_local_flat_general_update_and_delete(tmp_path):
     path = tmp_path / "credentials.yaml"
     path.write_text("legacy: example\n")
     path.chmod(0o600)
-    store = FileCredentials(path)
+    store = LocalCredentialStore(path)
     asyncio.run(store.update(None, "legacy", "password", "new"))
-    assert asyncio.run(store.list_metadata()) == [
+    assert asyncio.run(store.list()) == [
         {"package": None, "name": "legacy", "fields": ["password"]}
     ]
     asyncio.run(store.delete(None, "legacy"))
-    assert asyncio.run(store.list_metadata()) == []
+    assert asyncio.run(store.list()) == []
 
 
 def test_interactive_save_picks_store_package_fields_and_default(tmp_path, monkeypatch):
@@ -922,7 +900,7 @@ def test_interactive_save_picks_store_package_fields_and_default(tmp_path, monke
     result = CliRunner().invoke(cli, ["credentials", "save"])
     assert result.exit_code == 0, result.output
     assert "hidden" not in result.output
-    assert asyncio.run(FileCredentials(path).list_metadata()) == [
+    assert asyncio.run(LocalCredentialStore(path).list()) == [
         {"package": "com.device.app", "name": "default", "fields": ["password"]}
     ]
 
@@ -944,7 +922,7 @@ def test_atomic_write_failure_preserves_original(tmp_path, monkeypatch):
     from mobilerun.utils.credentials import private as private_files
 
     path = tmp_path / "credentials.yaml"
-    store = FileCredentials(path)
+    store = LocalCredentialStore(path)
     asyncio.run(store.save("app", "work", {"password": "first"}))
     original = path.read_bytes()
 
@@ -995,22 +973,22 @@ def test_concurrent_file_saves_do_not_lose_entries(tmp_path, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
 
     path = tmp_path / "credentials.yaml"
-    original = FileCredentials._read
+    original = LocalCredentialStore._read
 
     def slow_read(self):
         data = original(self)
         time.sleep(0.05)
         return data
 
-    stores = [FileCredentials(path), FileCredentials(path)]
-    monkeypatch.setattr(FileCredentials, "_read", slow_read)
+    stores = [LocalCredentialStore(path), LocalCredentialStore(path)]
+    monkeypatch.setattr(LocalCredentialStore, "_read", slow_read)
 
     def save(index):
         asyncio.run(stores[index].save("pkg", f"name{index}", {"password": "secret"}))
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         list(executor.map(save, range(2)))
-    assert len(asyncio.run(FileCredentials(path).list_metadata())) == 2
+    assert len(asyncio.run(LocalCredentialStore(path).list())) == 2
 
 
 @pytest.mark.parametrize("private_temp", [False, True])
@@ -1020,7 +998,7 @@ def test_windows_credentials_require_private_temp(tmp_path, monkeypatch, private
     windows = SimpleNamespace(**vars(os))
     windows.name = "nt"
     vars(windows).pop("fchmod", None)
-    monkeypatch.setattr(credential_file, "os", windows)
+    monkeypatch.setattr(credential_store, "os", windows)
     monkeypatch.setattr(private_files, "os", windows)
     created = []
 
@@ -1032,7 +1010,7 @@ def test_windows_credentials_require_private_temp(tmp_path, monkeypatch, private
 
     monkeypatch.setattr(private_files, "_windows_private_temp", private_file)
     path = tmp_path / "credentials.yaml"
-    store = credential_file.FileCredentials(path)
+    store = LocalCredentialStore(path)
     if not private_temp:
         with pytest.raises(PermissionError, match="DACL"):
             asyncio.run(store.save("pkg", "login", {"password": "first"}))
@@ -1088,17 +1066,10 @@ def test_installed_package_picker_uses_cli_connection_seam(monkeypatch):
             serial="test-serial", use_tcp=True, portal_mode="disabled"
         )
     )
-    client_exits = []
-
-    @asynccontextmanager
-    async def core():
-        try:
-            yield SimpleNamespace(connect=connect)
-        finally:
-            client_exits.append(True)
-
+    close = AsyncMock(wraps=device.aclose)
+    monkeypatch.setattr(device, "aclose", close)
     monkeypatch.setattr(ConfigLoader, "load", lambda _: config)
-    monkeypatch.setattr("mobilerun_core.AsyncMobilerun", core)
+    monkeypatch.setattr("mobilerun_core.LocalDevices.get", connect)
     assert group._installed_packages() == ["com.device.app"]
     connect.assert_awaited_once_with(
         "test-serial",
@@ -1106,4 +1077,4 @@ def test_installed_package_picker_uses_cli_connection_seam(monkeypatch):
         use_tcp=True,
         portal_mode="disabled",
     )
-    assert client_exits == [True]
+    close.assert_awaited_once()

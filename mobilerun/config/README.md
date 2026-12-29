@@ -46,7 +46,7 @@ The `mobilerun-agents` add-on owns its own settings file and legacy import.
 `device.serial` stores the default target: an Android serial, a cloud phone ID,
 or a URL. An explicit CLI target takes precedence. For a saved URL, `device.platform`
 helps select Android or iOS Portal; `device.control_backend: visual-remote`
-selects the visual backend and `device.device_id` supplies its ID (default `auto`).
+selects the visual backend and `device.id` supplies its ID (default `auto`).
 
 For Android ADB, `device.use_tcp` defaults to `false`, `device.portal_mode`
 defaults to `auto` (`required` and `disabled` are also accepted), and
@@ -138,7 +138,7 @@ they do not configure shared authenticated clients.
 
 Choose `ActionRecording` for actions only or `ScreenRecording` for actions with
 UI state and screenshots, raw by default. Set `mask=True` and pass
-`extensions=[vault]` to replace password and held credential values in UI tree
+`resources=[credential]` to replace password and held credential values in UI tree
 text, descriptions and hints with `***` and black out those regions in screenshots.
 See [masking limits](../core/credentials/README.md#limits).
 

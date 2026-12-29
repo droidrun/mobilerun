@@ -6,27 +6,15 @@ from contextlib import contextmanager
 from typing import Literal, cast
 
 from mobilerun_core import Secret
-from mobilerun_sdk.types.credential_list_response import Item as ListedCredential
-from mobilerun_sdk.types.credentials.package_create_response import (
-    PackageCreateResponse,
-)
-from mobilerun_sdk.types.credentials.package_list_response import (
-    Data as PackageCredential,
-)
-from mobilerun_sdk.types.credentials.packages.credential_create_response import (
-    Data as CreatedCredential,
-)
-from mobilerun_sdk.types.credentials.packages.credential_delete_response import (
+from mobilerun_core.domains.cloud import (
+    CreatedCredential,
+    CreatedFieldCredential,
     CredentialDeleteResponse,
-)
-from mobilerun_sdk.types.credentials.packages.credentials.field_create_response import (
-    Data as CreatedFieldCredential,
-)
-from mobilerun_sdk.types.credentials.packages.credentials.field_delete_response import (
     FieldDeleteResponse,
-)
-from mobilerun_sdk.types.credentials.packages.credentials.field_update_response import (
-    Data as UpdatedFieldCredential,
+    ListedCredential,
+    PackageCreateResponse,
+    PackageCredential,
+    UpdatedFieldCredential,
 )
 
 from mobilerun.clients.cloud.resources.base import CloudResource
@@ -83,14 +71,17 @@ class Vault(CloudResource):
     async def list_package(self, package: str) -> builtins.list[VaultEntry]:
         """List credentials in one package."""
         validate_id(package, "package")
+        async with self._request("Vault.list_package") as sdk:
+            response = await sdk.credentials.packages.list(package)
+            return self._package_entries(package, response.data)
+
+    @classmethod
+    def _package_entries(
+        cls, package: str, rows: builtins.list[PackageCredential]
+    ) -> builtins.list[VaultEntry]:
         # A package response may use its storage slug rather than its app ID.
         allowed = {package, package.replace(".", "-")}
-        async with self._request("Vault.list_package") as sdk:
-            return [
-                self._entry(item)
-                for item in (await sdk.credentials.packages.list(package)).data
-                if item.package_name in allowed
-            ]
+        return [cls._entry(item) for item in rows if item.package_name in allowed]
 
     async def create_package(self, package: str) -> PackageCreateResponse:
         """Create a vault package."""

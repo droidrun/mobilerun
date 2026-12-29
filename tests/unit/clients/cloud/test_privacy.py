@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import traceback
-from contextlib import nullcontext
+from contextlib import asynccontextmanager, nullcontext
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
@@ -12,19 +12,27 @@ import pytest
 from mobilerun_core import Secret
 from mobilerun_sdk import APIStatusError, AsyncMobilerun, BadRequestError, NotFoundError
 
+from mobilerun.cli.base.vault_store import VaultStore
 from mobilerun.clients.cloud.resources.base import CloudResource
 from mobilerun.clients.cloud.resources.numbers import Numbers
 from mobilerun.clients.cloud.resources.secrets import Vault
 from mobilerun.clients.cloud.transport import client as cloud_connection
 from mobilerun.clients.cloud.transport.error_mapper import CloudErrorMapper
-from mobilerun.core.credentials.cloud import CloudCredentials
 from mobilerun.core.workspace import Workspace
 from mobilerun.errors import (
     CloudAPIError,
     CloudPermissionDenied,
     CloudValidationError,
 )
-from tests.support.devices import FakeDriver, fake_device
+from tests.support.cloud import REQUEST_DEFAULTS
+
+
+def use_sdk(monkeypatch, sdk):
+    @asynccontextmanager
+    async def borrow(*args, **kwargs):
+        yield sdk
+
+    monkeypatch.setattr(cloud_connection, "use_cloud_client", borrow)
 
 
 def test_unguarded_sdk_emits_debug_logs(caplog):
@@ -88,7 +96,7 @@ def test_borrowed_client_is_guarded_without_being_closed(caplog):
 
     async def run():
         async with cloud_connection.use_cloud_client(sdk, None, None) as borrowed:
-            await borrowed.devices.number.retrieve(
+            await borrowed.numbers.retrieve(
                 "id", extra_headers={"Authorization": "Bearer borrowed-canary"}
             )
         assert not sdk.is_closed()
@@ -127,10 +135,10 @@ def test_factory_client_hides_explicit_authorization_for_all_resources(
                 )
                 await sdk.webhooks.list()
             else:
-                await sdk.devices.number.retrieve(
+                await sdk.numbers.retrieve(
                     "id", extra_headers={"Authorization": "Bearer explicit-canary"}
                 )
-                await sdk.devices.number.retrieve("id")
+                await sdk.numbers.retrieve("id")
 
     asyncio.run(run())
     assert seen == ["Bearer explicit-canary", "Bearer default-key-canary"]
@@ -146,7 +154,7 @@ def test_number_retrieve_forwards_id():
         await Numbers(client=sdk).retrieve("number-id")
 
     asyncio.run(run())
-    retrieve.assert_awaited_once_with("number-id")
+    retrieve.assert_awaited_once_with("number-id", **REQUEST_DEFAULTS)
 
 
 @pytest.mark.parametrize("operation", ["save", "create_field", "update"])
@@ -220,8 +228,8 @@ def test_signed_file_upload_hides_query(status, monkeypatch, caplog, tmp_path):
     monkeypatch.setattr(
         cloud_connection, "cloud_client", lambda *a, **kw: nullcontext(sdk)
     )
-    sdk.files.upload_url.return_value = NS(put_url=url, file_id="file")
-    sdk.files.confirm.return_value = NS(
+    sdk.agents.files.upload_url.return_value = NS(put_url=url, file_id="file")
+    sdk.agents.files.confirm.return_value = NS(
         file_id="file",
         filename=path.name,
         mime_type="application/octet-stream",
@@ -289,7 +297,7 @@ def test_resource_error_traceback_cannot_print_sdk_secret():
 
 
 @pytest.mark.parametrize("action", ["save", "create_field", "update"])
-def test_credentials_writes_preserve_typed_status(action):
+def test_credentials_writes_preserve_typed_status(monkeypatch, action):
     sdk = AsyncMock()
     packages = sdk.credentials.packages
     packages.list.return_value = NS(
@@ -305,19 +313,13 @@ def test_credentials_writes_preserve_typed_status(action):
         "update": packages.credentials.fields.update,
     }[action]
     method.side_effect = rejection(403, {"echo": "vault-canary"})
+    use_sdk(monkeypatch, sdk)
+    vault = VaultStore()
     with pytest.raises(CloudPermissionDenied) as err:
         if action == "update":
-            asyncio.run(
-                CloudCredentials("pkg", client=sdk).update(
-                    "name", "password", "vault-canary"
-                )
-            )
+            asyncio.run(vault.update("pkg", "name", "password", "vault-canary"))
         else:
-            asyncio.run(
-                CloudCredentials.create(
-                    "pkg", "name", {"password": "vault-canary"}, client=sdk
-                )
-            )
+            asyncio.run(vault.save("pkg", "name", {"password": "vault-canary"}))
     assert (err.value.status, err.value.request_id) == (403, None)
     assert err.value.__context__ is None and err.value.__cause__ is None
 
@@ -330,6 +332,7 @@ def test_validation_with_null_location_is_still_a_cloud_error():
 class FakeVault:
     def __init__(self):
         self.data = {}
+        self.queries = []
         self.credentials = self
         self.packages = self
         self.fields = Fields(self)
@@ -337,11 +340,13 @@ class FakeVault:
     async def list_all(self):
         return NS(data=[NS(package_name=p) for p in self.data])
 
-    async def list(self, package_name=None, page=None):
+    async def list(self, package_name=None, page=None, extra_query=None):
+        self.queries.append(extra_query)
+        values = extra_query != {"values": "false"}
         if page is not None:
             return NS(
                 items=[
-                    self.item(p, n, f)
+                    self.item(p, n, f, values)
                     for p, names in self.data.items()
                     for n, f in names.items()
                 ],
@@ -358,16 +363,18 @@ class FakeVault:
             )
         return NS(
             data=[
-                self.item(package_name, n, f)
+                self.item(package_name, n, f, values)
                 for n, f in self.data[package_name].items()
             ]
         )
 
-    def item(self, package, name, fields):
+    def item(self, package, name, fields, values=True):
         return NS(
             package_name=package,
             credential_name=name,
-            fields=[NS(field_type=k, value=v) for k, v in fields.items()],
+            fields=[
+                NS(field_type=k, value=v if values else None) for k, v in fields.items()
+            ],
         )
 
     async def create(self, package_name, credential_name=None, fields=None):
@@ -432,130 +439,97 @@ class Fields:
         del self.vault.data[package_name][credential_name][field_type]
 
 
-def test_empty_credential_values_reach_sdk():
+def test_empty_credential_values_reach_sdk(monkeypatch):
     async def run():
         fake = FakeVault()
-        client = NS(credentials=fake)
-        await CloudCredentials.create(
-            "app.test", "work", {"password": ""}, client=client
-        )
+        use_sdk(monkeypatch, NS(credentials=fake))
+        vault = VaultStore()
+        await vault.save("app.test", "work", {"password": ""})
         assert fake.data["app-test"]["work"]["password"] == ""
-        await CloudCredentials.create("app.test", "work", {"email": ""}, client=client)
+        await vault.save("app.test", "work", {"email": ""})
         assert fake.data["app-test"]["work"]["email"] == ""
-        await CloudCredentials("app.test", client=client).update("work", "password", "")
+        await vault.update("app.test", "work", "password", "")
         assert fake.data["app-test"]["work"]["password"] == ""
 
     asyncio.run(run())
 
 
-def test_empty_vault_field_does_not_break_list_or_type_secret():
+def test_listing_names_every_field_type_without_reading_values(monkeypatch):
     async def run():
         fake = FakeVault()
-        client = NS(credentials=fake)
-        driver = FakeDriver()
-        async with fake_device(driver=driver) as device:
-            vault = CloudCredentials("app.test", device=device, client=client)
-            await CloudCredentials.create(
-                "app.test", "work", {"email": "", "password": "canary"}, client=client
-            )
-            assert await vault.list_metadata() == [
-                {"package": "app.test", "name": "work", "fields": ["password"]}
-            ]
-            assert len(vault.secrets()) == 1
-            await vault.type_secret("work", package="app.test")
-            assert any(
-                call[0] == "input_text" and call[1] == ("canary",)
-                for call in driver.calls
-            )
+        use_sdk(monkeypatch, NS(credentials=fake))
+        vault = VaultStore()
+        await vault.save("app.test", "work", {"email": "", "password": "canary"})
+        assert await vault.list() == [
+            {"package": "app-test", "name": "work", "fields": ["email", "password"]}
+        ]
 
     asyncio.run(run())
 
 
-def test_account_writes_create_update_delete(caplog):
+def test_writes_create_update_delete(caplog, monkeypatch):
     async def run():
         fake = FakeVault()
-        client = NS(credentials=fake)
-
-        async def list_package():
-            return [
-                row async for row in CloudCredentials.list("app.test", client=client)
-            ]
-
-        assert await list_package() == []
-        await CloudCredentials.create(
-            "app.test", "work", {"password": Secret("hidden-value")}, client=client
-        )
-        assert (await list_package())[0] == {
-            "package": "app.test",
+        use_sdk(monkeypatch, NS(credentials=fake))
+        vault = VaultStore()
+        assert await vault.list() == []
+        await vault.save("app.test", "work", {"password": Secret("hidden-value")})
+        assert (await vault.list())[0] == {
+            "package": "app-test",
             "name": "work",
             "fields": ["password"],
         }
-        await CloudCredentials.create(
+        await vault.save(
             "app.test",
             "work",
             {
                 "password": Secret("changed-value"),
                 "email": Secret("a@example.com"),
             },
-            client=client,
         )
-        await CloudCredentials("app.test", client=client).update(
-            "work", "password", "last-value"
-        )
-        item = (await list_package())[0]
+        await vault.update("app.test", "work", "password", "last-value")
+        item = (await vault.list())[0]
         assert set(item["fields"]) == {"password", "email"}
         assert fake.data["app-test"]["work"] == {
             "password": "last-value",
             "email": "a@example.com",
         }
         assert "last-value" not in repr(item)
-        await CloudCredentials("app.test", client=client).delete("work", "email")
-        assert (await list_package())[0]["fields"] == ["password"]
-        await CloudCredentials("app.test", client=client).delete("work")
-        assert await list_package() == []
+        await vault.delete("app.test", "work", "email")
+        assert (await vault.list())[0]["fields"] == ["password"]
+        await vault.delete("app.test", "work")
+        assert await vault.list() == []
         assert "hidden-value" not in caplog.text and "last-value" not in caplog.text
 
     asyncio.run(run())
 
 
-def test_save_reuses_initialized_empty_package():
+def test_save_reuses_initialized_empty_package(monkeypatch):
     async def run():
         fake = FakeVault()
         fake.data["ai-mobilerun-smoke-test"] = {}
-        client = NS(credentials=fake)
-        await CloudCredentials.create(
-            "ai.mobilerun.smoke.test",
-            "work",
-            {"password": "dummy-value"},
-            client=client,
-        )
-        assert fake.data["ai-mobilerun-smoke-test"] == {
-            "work": {"password": "dummy-value"}
-        }
+        use_sdk(monkeypatch, NS(credentials=fake))
+        vault = VaultStore()
+        await vault.save("ai.mobilerun.smoke.test", "work", {"password": "dummy-value"})
+        assert [
+            item["name"] for item in await vault.list("ai.mobilerun.smoke.test")
+        ] == ["work"]
+        await vault.delete("ai.mobilerun.smoke.test", "work")
+        assert await vault.list("ai.mobilerun.smoke.test") == []
 
     asyncio.run(run())
 
 
-def test_package_read_uses_package_endpoint_after_save():
+def test_invalid_field_rejected_before_any_write(monkeypatch):
     async def run():
         fake = FakeVault()
-        client = NS(credentials=fake)
-        await CloudCredentials.create(
-            "app.test", "work", {"password": "dummy-value"}, client=client
-        )
-        original_list = fake.list
-
-        async def inconsistent_list(package_name=None, page=None):
-            if page is not None:
-                return NS(items=[], pagination=NS(has_next=False))
-            return await original_list(package_name=package_name)
-
-        fake.list = inconsistent_list
-
-        assert [
-            item["name"]
-            async for item in CloudCredentials.list("app.test", client=client)
-        ] == ["work"]
+        use_sdk(monkeypatch, NS(credentials=fake))
+        vault = VaultStore()
+        with pytest.raises(ValueError):
+            await vault.save("app.test", "work", {"invalid": None})
+        with pytest.raises(ValueError):
+            await vault.update("app.test", "work", "invalid", None)
+        assert fake.data == {}
 
     asyncio.run(run())
 
@@ -574,3 +548,53 @@ def test_account_error_uses_detached_core_facts_without_original_sdk_response():
         "unsupported_number_country",
     )
     assert "account-canary" not in str(error)
+
+
+def test_vault_store_reads_metadata_only_on_both_routes(monkeypatch):
+    requests = []
+
+    def respond(request):
+        requests.append((request.url.path, dict(request.url.params)))
+        field = {"fieldType": "password"}
+        if request.url.path == "/credentials":
+            item = {
+                "packageName": "com-ubercab",
+                "credentialName": "work",
+                "fields": [field],
+                "source": "onepassword",
+            }
+            return httpx.Response(
+                200, json={"items": [item], "pagination": {"hasNext": False}}
+            )
+        item = {
+            "packageName": "com-ubercab",
+            "credentialName": "work",
+            "fields": [field],
+        }
+        return httpx.Response(200, json={"data": [item]})
+
+    async def run():
+        async with AsyncMobilerun(
+            api_key="key",
+            base_url="https://example.test",
+            max_retries=0,
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+        ) as sdk:
+            use_sdk(monkeypatch, sdk)
+            vault = VaultStore()
+            return await vault.list(), await vault.list("com.ubercab")
+
+    everything, one_package = asyncio.run(run())
+    assert requests == [
+        ("/credentials", {"page": "1", "values": "false"}),
+        ("/credentials/packages/com.ubercab", {"values": "false"}),
+    ]
+    assert everything == [
+        {
+            "package": "com-ubercab",
+            "name": "work",
+            "fields": ["password"],
+            "source": "1password",
+        }
+    ]
+    assert one_package[0]["fields"] == ["password"]

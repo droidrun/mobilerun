@@ -10,77 +10,82 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
-from mobilerun.clients.cloud.transport.client import core_session  # noqa: E402
-from mobilerun.core.credentials import CloudCredentials  # noqa: E402
-from mobilerun.macro import MacroPlayer, load_macro  # noqa: E402
+from contextlib import AsyncExitStack  # noqa: E402
+
+from mobilerun_core import Credentials, LocalDevices  # noqa: E402
+from mobilerun_core.domains import ref  # noqa: E402
+
+from mobilerun.clients.cloud.transport.client import (  # noqa: E402
+    cloud_client,
+)
+from mobilerun.core.operator import Operator  # noqa: E402
 
 DEVICE_SERIAL: str | None = None  # None selects the first ready local Android device.
-CREDENTIAL_NAME = "googleuberaccount"  # Also update the name in the macro.
-PACKAGE = "com-ubercab"  # Set this to the vault package containing the credential.
+CREDENTIAL_NAME = "googleuberaccount"
 FIELD = "password"
-MACRO_PATH = Path(__file__).parent / "macros" / "vault_local_macro.jsonl"
+URL_BAR = (500, 235)  # The address bar of Chrome on the demo device.
 
 
 async def main() -> None:
     """Use a cloud vault entry on an existing local Android device."""
     print("Opening cloud session (log in with `mobilerun account login` if needed).")
-    async with core_session(hitl_gate=cli_hitl_gate(yes=True)) as run:
-        vault = CloudCredentials(PACKAGE)
+    async with cloud_client() as client, AsyncExitStack() as stack:
+        rows = [item async for item in Credentials(client=client).list()]
+        entry = next(
+            (
+                row
+                for row in rows
+                if row.info and row.info.credential_name == CREDENTIAL_NAME
+            ),
+            None,
+        )
+        fields = [f.field_type for f in entry.info.fields] if entry else []
+        if FIELD not in fields:
+            raise RuntimeError(
+                f"Vault credential {CREDENTIAL_NAME!r} with field {FIELD!r} not found."
+            )
+        print(f"Loaded {entry.info.credential_name}: {', '.join(fields)}")
+        local = LocalDevices()
         try:
-            entries = await vault.list_metadata()
-            entry = next(
-                (entry for entry in entries if entry["name"] == CREDENTIAL_NAME), None
+            devices = [d.info() async for d in local.list()]
+            serial = next(
+                device.id
+                for device in devices
+                if device.state == "device"
+                and (DEVICE_SERIAL is None or device.id == DEVICE_SERIAL)
             )
-            if entry is None or FIELD not in entry["fields"]:
-                raise RuntimeError(
-                    f"Vault credential {CREDENTIAL_NAME!r} with field {FIELD!r} not found."
-                )
-            print(f"Loaded {entry['name']}: {', '.join(entry['fields'])}")
-            try:
-                devices = await run.local.list_android_devices()
-                serial = next(
-                    device.device_id
-                    for device in devices
-                    if device.state == "device"
-                    and (DEVICE_SERIAL is None or device.device_id == DEVICE_SERIAL)
-                )
-            except Exception as exc:
-                raise RuntimeError(
-                    "No local Android device found; connect USB debugging or run `mobilerun device setup` once."
-                ) from exc
-            print(f"Using local Android device: {serial}")
-            device = await run.connect(serial, backend="local-android-adb")
-            try:
-                await device.start_app("com.android.chrome")
-            except Exception:
-                raise RuntimeError(
-                    "Could not open Chrome; install Chrome on the device first."
-                ) from None
-            await device.wait(1)
-            steps = load_macro(MACRO_PATH)
-            observation = await device.observe()
-            if observation.focused_app != "com.android.chrome" or not any(
-                item.resource_id == "com.android.chrome:id/url_bar"
-                and item.bounds
-                and item.bounds[0] <= 500 < item.bounds[2]
-                and item.bounds[1] <= 235 < item.bounds[3]
-                for item in observation.elements or ()
-            ):
-                raise RuntimeError(
-                    "Chrome address bar not found at the recorded position; dismiss dialogs or update the macro tap."
-                )
-            typing_vault = CloudCredentials(PACKAGE, device=device)
-            try:
-                player = MacroPlayer(device, extensions=[typing_vault])
-                await player.replay_macro(steps)
-            finally:
-                await typing_vault.close()
-            print(
-                f"Replayed {player.executed_steps} macro steps; no form was submitted."
+        except Exception as exc:
+            raise RuntimeError(
+                "No local Android device found; connect USB debugging or run `mobilerun device setup` once."
+            ) from exc
+        print(f"Using local Android device: {serial}")
+        device = await stack.enter_async_context(await local.get(serial))
+        try:
+            await device.start_app("com.android.chrome")
+        except Exception:
+            raise RuntimeError(
+                "Could not open Chrome; install Chrome on the device first."
+            ) from None
+        await device.wait(1)
+        observation = await device.observe()
+        if observation.focused_app != "com.android.chrome" or not any(
+            item.resource_id == "com.android.chrome:id/url_bar"
+            and item.bounds
+            and item.bounds[0] <= 500 < item.bounds[2]
+            and item.bounds[1] <= 235 < item.bounds[3]
+            for item in observation.elements or ()
+        ):
+            raise RuntimeError(
+                "Chrome address bar not found at the recorded position; dismiss dialogs or update the macro tap."
             )
-        finally:
-            await vault.close()
+        operator = Operator(tools=[entry])
+        operator.preflight(device)
+        tools = {tool.name: tool for tool in operator.tools()}
+        await device.tap(*URL_BAR)
+        await tools["credential_type_field"].invoke(
+            {"id": ref(entry).id, "field": FIELD}
+        )
+        print("Typed the password into the address bar; no form was submitted.")
 
 
 if __name__ == "__main__":

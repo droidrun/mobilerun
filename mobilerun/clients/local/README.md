@@ -15,4 +15,4 @@ signed_in = login.resolve_api_key() is not None
 | `__init__.py` | Package marker |
 | `login_store.py` | Login persistence and credential lookup |
 
-Devices are provided by `AsyncDevice` / `AsyncMobilerun` from `mobilerun_core`. See [clients](../README.md).
+Devices are provided by `Device`, `LocalDevices` and `LocalSetup` from `mobilerun_core`. See [clients](../README.md).

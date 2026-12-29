@@ -69,7 +69,11 @@ class RecordedAction(_RunValue):
         else:
             raise ValueError("Expected an Action or flat schema-3 action and args")
         name = _ACTION_NAME.validate_python(name)
-        scope = "extension" if name == "extension_call" else "device"
+        scope: Literal["extension", "device", "tool"] = "device"
+        if name == "extension_call":
+            scope = "extension"
+        elif name == "tool_call":
+            scope = "tool"
         if isinstance(raw, Action) and raw.scope != scope:
             raise ValueError("Action scope cannot be represented in schema 3")
         fields["action"] = Action(

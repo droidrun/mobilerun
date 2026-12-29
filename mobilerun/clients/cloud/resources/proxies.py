@@ -6,11 +6,14 @@ from collections.abc import Callable
 from functools import partial
 from typing import TypedDict, Unpack
 
-from mobilerun_sdk import AsyncMobilerun
-from mobilerun_sdk.types.connect.country_list_response import Item as Country
-from mobilerun_sdk.types.connect.proxy_buy_response import ProxyBuyResponse
-from mobilerun_sdk.types.connect.proxy_list_response import ProxyListResponse
-from mobilerun_sdk.types.connect.proxy_retrieve_response import ProxyRetrieveResponse
+from mobilerun_core import Proxies as CoreProxies
+from mobilerun_core.domains.cloud import (
+    CloudClient,
+    ProxyBuyResponse,
+    ProxyCountry,
+    ProxyListResponse,
+    ProxyRetrieveResponse,
+)
 
 from mobilerun.clients.cloud.billing.checkout import PaymentFlow
 from mobilerun.clients.cloud.resources.base import CloudResource
@@ -39,11 +42,13 @@ class ProxyListOptions(RequestOptions, total=False):
 class Proxies(CloudResource):
     """Operate on the Connect proxies of one cloud account."""
 
-    async def countries(self, type: ProxyProductType | None = None) -> list[Country]:
+    async def countries(
+        self, type: ProxyProductType | None = None
+    ) -> list[ProxyCountry]:
         """Read all pages of the Connect coverage catalogue."""
         if type is not None and not isinstance(type, str):
             raise InvalidParameter("type", "use a string")
-        items: list[Country] = []
+        items: list[ProxyCountry] = []
         async with self._request("Proxies.countries") as sdk:
             page = 1
             while True:
@@ -98,13 +103,13 @@ class Proxies(CloudResource):
         """Retrieve a proxy."""
         validate_id(id, "id")
         async with self._request("Proxies.retrieve") as sdk:
-            return await sdk.connect.proxies.retrieve(id)
+            return await CoreProxies(client=sdk).from_id(id).refresh()
 
     async def cancel(self, id: str) -> None:
         """Cancel a Connect proxy and release its provisioning."""
         validate_id(id, "id")
         async with self._request("Proxies.cancel") as sdk:
-            await sdk.connect.proxies.cancel(id)
+            await CoreProxies(client=sdk).from_id(id).cancel()
 
     async def buy(
         self,
@@ -154,7 +159,7 @@ class Proxies(CloudResource):
     ) -> ProxyRetrieveResponse:
         async with self._request("Proxies.resume_checkout") as sdk:
             await self._payment_flow(sdk, proxy_id).wait_until_active(timeout=timeout)
-            return await sdk.connect.proxies.retrieve(proxy_id)
+            return await CoreProxies(client=sdk).from_id(proxy_id).refresh()
 
     @staticmethod
     def _country(value: object) -> None:
@@ -163,12 +168,14 @@ class Proxies(CloudResource):
 
     @staticmethod
     def _payment_flow(
-        sdk: AsyncMobilerun,
+        sdk: CloudClient,
         proxy_id: str,
         observed: list[ProxyRetrieveResponse] | None = None,
     ) -> PaymentFlow:
+        proxy = CoreProxies(client=sdk).from_id(proxy_id)
+
         async def fetch() -> PaymentSnapshot:
-            data = await sdk.connect.proxies.retrieve(proxy_id)
+            data = await proxy.refresh()
             if observed is not None:
                 observed[:] = [data]
             return PaymentSnapshot(data.status, data.payment_url)

@@ -14,6 +14,7 @@ from mobilerun.clients.cloud.resources import mailboxes, numbers
 from mobilerun.errors import (
     CloudConflict,
     CloudServiceUnavailable,
+    CredentialNotFoundError,
     ExpectationInconclusive,
     IncludedCapacityUnavailable,
 )
@@ -36,6 +37,12 @@ from tests.support.paths import REPO_ROOT
 )
 def test_errors_share_root(module, name):
     assert issubclass(getattr(importlib.import_module(module), name), MobilerunError)
+
+
+def test_missing_credential_message_has_no_added_quotes():
+    assert str(CredentialNotFoundError("Credential 'example' is missing")) == (
+        "Credential 'example' is missing"
+    )
 
 
 def test_invalid_values_raise_typed_errors():

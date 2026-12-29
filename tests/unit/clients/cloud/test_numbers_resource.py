@@ -10,6 +10,7 @@ import pytest
 from mobilerun.clients.cloud.resources.mailboxes import Mailboxes
 from mobilerun.clients.cloud.resources.numbers import Numbers
 from mobilerun.errors import InvalidParameter, PaymentRequired
+from tests.support.cloud import REQUEST_DEFAULTS
 
 
 def test_sms_and_country_values_are_forwarded_to_server():
@@ -21,7 +22,7 @@ def test_sms_and_country_values_are_forwarded_to_server():
     assert asyncio.run(adapter.send("n", "+123", message)) == "sent"
     send.assert_awaited_once_with("n", to="+123", body=message)
     assert asyncio.run(adapter.capacity("NEW")) == "capacity"
-    capacity.assert_awaited_once_with(country="NEW")
+    capacity.assert_awaited_once_with(country="NEW", **REQUEST_DEFAULTS)
 
 
 @pytest.mark.parametrize("country", [None, 1])
@@ -88,7 +89,7 @@ def test_payment_resume_opens_a_fresh_owned_client(monkeypatch, adapter_type):
     )
     delete = AsyncMock()
 
-    async def retrieve(number_id):
+    async def retrieve(number_id, **kwargs):
         events.append(("retrieve", number_id))
         return NS(
             data=NS(

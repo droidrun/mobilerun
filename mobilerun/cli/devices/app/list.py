@@ -1,7 +1,7 @@
 import json
 
 import click
-from mobilerun_core import AsyncDevice
+from mobilerun_core import Device
 
 from mobilerun.cli.base import render
 from mobilerun.cli.devices.base.device import device_command
@@ -14,7 +14,7 @@ from mobilerun.cli.devices.base.device import device_command
 async def apps(
     system: bool,
     as_json: bool,
-    device: AsyncDevice,
+    device: Device,
 ) -> None:
     """List installed apps."""
     app_list = await device.list_apps(include_system_apps=system)

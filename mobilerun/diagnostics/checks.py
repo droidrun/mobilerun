@@ -2,7 +2,7 @@
 
 import asyncio
 
-from mobilerun_core import DiagnosticResult, LocalDevices, PortalError, PortalRelease
+from mobilerun_core import DiagnosticResult, LocalSetup, PortalError, PortalRelease
 
 from mobilerun.config.loader import ConfigLoader
 from mobilerun.diagnostics.results import CheckResult, Status
@@ -62,7 +62,7 @@ async def check_config() -> CheckResult:
 
 
 async def portal_version_result(
-    local: LocalDevices, result: DiagnosticResult
+    local: LocalSetup, result: DiagnosticResult
 ) -> tuple[CheckResult, bool]:
     """Render compatibility and return whether a known older install needs repair."""
     name = result.check
@@ -86,8 +86,11 @@ async def portal_version_result(
             False,
         )
 
-    pinned = isinstance(expected, str) and bool(result.facts.get("mapping_fetched"))
-    older = pinned and PortalRelease(expected, None).update_available(installed) is True
+    older = (
+        isinstance(expected, str)
+        and bool(result.facts.get("mapping_fetched"))
+        and PortalRelease(expected, None).update_available(installed) is True
+    )
     hints = [f"expected {expected}"] if older else []
     try:
         release = await local.latest_portal_release()
@@ -176,13 +179,17 @@ def device_result(result: DiagnosticResult, serial: str | None) -> CheckResult:
         missing = facts.get("missing_keys", ())
         if passed:
             message = f"a11y_tree, phone_state, device_context (via {method})"
-        elif missing:
+        elif isinstance(missing, (list, tuple)) and missing:
             message = f"missing: {', '.join(missing)}"
         else:
             message = "invalid response"
     elif name.startswith("Screenshot ("):
         size = facts.get("bytes", 0)
-        message = f"ok ({size / 1024:.0f} KB)" if passed else "capture failed"
+        message = (
+            f"ok ({size / 1024:.0f} KB)"
+            if passed and isinstance(size, (int, float))
+            else "capture failed"
+        )
     elif name == "Keyboard":
         message = (
             "available"

@@ -49,14 +49,6 @@ class NumberNotCancellable(CloudConflict):
     )
 
 
-class NumberAttachmentConflict(CloudConflict):
-    """The target cloud phone already has a different number."""
-
-    _hint: ClassVar[str] = (
-        "This cloud phone already has a number; detach it or pass replace=True."
-    )
-
-
 class CloudValidationError(CloudAPIError):
     """The cloud rejected invalid parameters."""
 

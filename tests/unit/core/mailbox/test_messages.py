@@ -3,7 +3,7 @@
 import asyncio
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -14,70 +14,11 @@ from mobilerun_sdk.types.mailboxes.message_list_response import (
     MessageListResponse,
 )
 
+from mobilerun.cli import mailbox as mailbox_cli
 from mobilerun.cli.app import cli
 from mobilerun.clients.cloud.resources import numbers
 from mobilerun.clients.cloud.resources.mailboxes import Mailboxes
-from mobilerun.core.extensions import ToolInvocationError, compile_tools
-from mobilerun.core.mailbox import CloudMailbox, Mailbox
-from mobilerun.core.phone_number import CloudPhoneNumber
-from mobilerun.errors import CloudAPIError, PaymentRequired, PurchaseInProgress
-from mobilerun.models.checkout import Checkout
-
-
-@pytest.mark.parametrize("kind", ["mailbox", "number"])
-def test_checkout_timeout_preserves_created_resource_for_retry(kind):
-    async def timeout_checkout(_checkout):
-        raise TimeoutError("checkout timed out")
-
-    pending = SimpleNamespace(
-        id="resource-1",
-        number_id="resource-1",
-        status="pending_payment",
-        state="pending_payment",
-        checkout_url="https://example.test/pay",
-        checkout_expires_at=None,
-        address=None,
-    )
-    active = SimpleNamespace(
-        id="resource-1",
-        number_id="resource-1",
-        status="active",
-        state="active",
-        checkout_url=None,
-        checkout_expires_at=None,
-        address="a@example.test",
-        phone_number="+123",
-        device_binding=None,
-        country_code=None,
-        label=None,
-    )
-    create = AsyncMock(return_value=SimpleNamespace(data=pending))
-    retrieve = AsyncMock(return_value=SimpleNamespace(data=active))
-    client = SimpleNamespace(
-        **{
-            ("mailboxes" if kind == "mailbox" else "numbers"): SimpleNamespace(
-                create=create, retrieve=retrieve
-            )
-        }
-    )
-
-    async def run():
-        with pytest.raises(TimeoutError, match="resource-1"):
-            if kind == "mailbox":
-                await CloudMailbox.create(client=client, on_checkout=timeout_checkout)
-            else:
-                await CloudPhoneNumber.create(
-                    client=client, on_checkout=timeout_checkout
-                )
-        if kind != "mailbox":
-            assert (
-                await CloudPhoneNumber.get("resource-1", client=client)
-            ).phone_number == "+123"
-
-    asyncio.run(run())
-    create.assert_awaited_once()
-    if kind != "mailbox":
-        retrieve.assert_awaited()
+from mobilerun.errors import PurchaseInProgress
 
 
 def message(id="msg-1"):
@@ -92,30 +33,6 @@ def message(id="msg-1"):
     )
 
 
-def test_local_mailbox_has_no_default_context_and_can_be_closed_explicitly():
-    class LocalMailbox(Mailbox):
-        @property
-        def address(self):
-            return "local@example.test"
-
-        async def wait_for_code(self, *, sender=None, timeout=60, after=None):
-            return "123456"
-
-        async def on_close(self):
-            closed.append(True)
-
-    closed = []
-
-    async def run():
-        mailbox = LocalMailbox()
-        assert await mailbox.context() == ()
-        assert not hasattr(mailbox, "__aexit__")
-        await mailbox.close()
-
-    asyncio.run(run())
-    assert closed == [True]
-
-
 def test_mailbox_messages_paginates_and_uses_existing_client():
     listing = AsyncMock(
         side_effect=[
@@ -128,7 +45,7 @@ def test_mailbox_messages_paginates_and_uses_existing_client():
     )
     result = asyncio.run(Mailboxes(client=client).messages("box-1"))
     assert [item.id for item in result] == ["msg-1", "msg-2"]
-    assert listing.await_args_list[1].kwargs["cursor"] == "next"
+    assert listing.await_args_list[1].kwargs["extra_query"]["cursor"] == "next"
 
 
 @pytest.mark.parametrize("populated", [True, False], ids=["populated", "empty"])
@@ -156,146 +73,86 @@ def test_mailbox_messages_cli_json_and_text(monkeypatch, populated):
         assert "messages" in result.output.lower()
 
 
-def test_standalone_mailbox_tools_return_code_only_to_caller(caplog):
-    async def run():
-        mailbox = CloudMailbox("id")
-        mailbox._address = "test@example.com"
-        tools = {tool.name: tool for tool in compile_tools([mailbox])}
-        assert set(tools) == {"email.messages", "email.wait_for_code"}
-        with patch(
-            "mobilerun.clients.cloud.resources.mailboxes.Mailboxes.otp",
-            AsyncMock(
-                return_value=SimpleNamespace(data=SimpleNamespace(code="482913"))
-            ),
-        ):
-            assert await mailbox.wait_for_code() == "482913"
-            assert await tools["email.wait_for_code"].invoke({}) == "482913"
-        with patch.object(Mailboxes, "messages", AsyncMock(return_value=[message()])):
-            history = await tools["email.messages"].invoke({})
-        assert isinstance(history, list) and history[0]["id"] == "msg-1"
-        assert "test@example.com" in repr(await mailbox.context())
-        assert "482913" not in repr(await mailbox.context()) + caplog.text
-        await mailbox.close()
-
-    asyncio.run(run())
-
-
-def test_mailbox_tool_error_does_not_expose_provider_code(caplog):
-    async def run():
-        mailbox = CloudMailbox("id", name="inbox")
-        tool = next(
-            t for t in compile_tools([mailbox]) if t.name == "inbox.wait_for_code"
-        )
-        with patch.object(
-            Mailboxes, "otp", AsyncMock(side_effect=RuntimeError("482913"))
-        ):
-            with pytest.raises(ToolInvocationError) as caught:
-                await tool.invoke({})
-        assert caught.value.__context__ is None
-        assert "482913" not in str(caught.value) + caplog.text
-
-    asyncio.run(run())
-
-
-def test_closed_mailbox_rejects_precompiled_tools():
-    async def run():
-        mailbox = CloudMailbox("id")
-        tools = {tool.name: tool for tool in compile_tools([mailbox])}
-        await mailbox.close()
-        with patch.object(
-            Mailboxes, "otp", AsyncMock(return_value=SimpleNamespace(data=None))
-        ) as otp:
-            with pytest.raises(ToolInvocationError):
-                await tools["email.wait_for_code"].invoke({"timeout": 0.01})
-            otp.assert_not_awaited()
-
-    asyncio.run(run())
-
-
 def _data(status, address=None):
     return SimpleNamespace(
         data=SimpleNamespace(
-            id="mailbox-id",
-            status=status,
-            address=address,
-            checkout_url=None,
-            checkout_expires_at=None,
+            status=status, address=address, checkout_url=None, checkout_expires_at=None
         )
     )
 
 
-async def _payment_error(monkeypatch):
-    checkout = Checkout("https://checkout.test", None, "mailbox", "mailbox-id")
-    monkeypatch.setattr(
-        Mailboxes,
-        "create",
-        AsyncMock(side_effect=PaymentRequired(checkout, AsyncMock())),
-    )
-    with pytest.raises(PaymentRequired) as caught:
-        await CloudMailbox.create()
-    return caught.value
-
-
-def test_resume_waits_for_active_address(monkeypatch):
+def test_wait_until_ready_waits_for_active_address(monkeypatch):
     async def run():
-        error = await _payment_error(monkeypatch)
         retrieve = AsyncMock(
-            side_effect=[_data("active"), _data("active", "ready@example.test")]
+            side_effect=[_data("provisioning"), _data("active", "ready@example.test")]
         )
         monkeypatch.setattr(Mailboxes, "retrieve", retrieve)
-        result = await error.wait_until_paid(timeout=2)
-        assert result.address == "ready@example.test"
+        monkeypatch.setattr(mailbox_cli, "READY_POLL_SECONDS", 0)
+        await mailbox_cli._wait_until_ready("mailbox")
         assert retrieve.await_count == 2
 
     asyncio.run(run())
 
 
-def test_resume_timeout_keeps_mailbox(monkeypatch):
+def test_wait_until_ready_timeout_keeps_the_mailbox(monkeypatch):
     async def run():
-        error = await _payment_error(monkeypatch)
         monkeypatch.setattr(
             Mailboxes, "retrieve", AsyncMock(return_value=_data("active"))
         )
+        monkeypatch.setattr(mailbox_cli, "READY_TIMEOUT", 0.01)
+        monkeypatch.setattr(mailbox_cli, "READY_POLL_SECONDS", 0.001)
         delete = AsyncMock()
         monkeypatch.setattr(Mailboxes, "delete", delete)
         with pytest.raises(TimeoutError, match="mailbox-id"):
-            await error.wait_until_paid(timeout=0.01)
+            await mailbox_cli._wait_until_ready("mailbox-id")
         delete.assert_not_awaited()
 
     asyncio.run(run())
 
 
-def test_resume_terminal_state_is_clear(monkeypatch):
+@pytest.mark.parametrize("status", ["failed", "archived"])
+def test_terminal_mailbox_does_not_wait(monkeypatch, status):
     async def run():
-        error = await _payment_error(monkeypatch)
-        monkeypatch.setattr(
-            Mailboxes, "retrieve", AsyncMock(return_value=_data("archived"))
-        )
-        with pytest.raises(CloudAPIError) as caught:
-            await error.wait_until_paid(timeout=1)
-        assert caught.value.code == "payment_failed"
-        assert caught.value.status == "archived"
-
-    asyncio.run(run())
-
-
-def test_resume_payment_and_address_share_one_timeout(monkeypatch):
-    async def run():
-        error = await _payment_error(monkeypatch)
-        states = iter([_data("awaiting_payment"), _data("active")])
-
-        async def retrieve_mailbox(mailbox_id):
-            return next(states, _data("active"))
-
-        retrieve = AsyncMock(side_effect=retrieve_mailbox)
+        retrieve = AsyncMock(return_value=_data(status))
         monkeypatch.setattr(Mailboxes, "retrieve", retrieve)
-        started = asyncio.get_running_loop().time()
-        with pytest.raises(TimeoutError, match="mailbox-id"):
-            await error.wait_until_paid(timeout=2.1)
-        assert retrieve.await_count >= 2
-        assert asyncio.get_running_loop().time() - started < 2.8
+        with pytest.raises(RuntimeError, match=status):
+            await mailbox_cli._wait_until_ready("mailbox")
+        retrieve.assert_awaited_once()
 
     asyncio.run(run())
+
+
+def test_buy_mailbox_pays_in_the_browser_then_waits_for_the_address(monkeypatch):
+    async def run():
+        create = AsyncMock(return_value=SimpleNamespace(data=SimpleNamespace(id="box")))
+        ready = AsyncMock()
+        monkeypatch.setattr(Mailboxes, "create", create)
+        monkeypatch.setattr(mailbox_cli, "_wait_until_ready", ready)
+        assert await mailbox_cli._buy_mailbox("rent", 30) == "box"
+        create.assert_awaited_once_with(
+            billing_preference="rent", checkout="browser", payment_timeout=30
+        )
+        ready.assert_awaited_once_with("box")
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("capacity", "expected"),
+    [
+        (SimpleNamespace(status="included", remaining=2), 2),
+        (SimpleNamespace(status="unlimited", remaining=None), None),
+        (SimpleNamespace(status="not_included", remaining=7), 0),
+    ],
+    ids=["limited", "unlimited", "not-included"],
+)
+def test_included_remaining_reads_capacity_without_reserving(
+    monkeypatch, capacity, expected
+):
+    monkeypatch.setattr(
+        Mailboxes, "capacity", AsyncMock(return_value=SimpleNamespace(data=capacity))
+    )
+    assert asyncio.run(mailbox_cli._included_remaining()) == expected
 
 
 def test_conflicting_number_purchase_reports_pending_checkout():
@@ -331,124 +188,44 @@ def test_conflicting_number_purchase_reports_pending_checkout():
     asyncio.run(run())
 
 
-def test_new_mailbox_waits_for_active_address(monkeypatch):
-    async def run():
-        monkeypatch.setattr(
-            Mailboxes,
-            "create",
-            AsyncMock(
-                return_value=SimpleNamespace(
-                    data=SimpleNamespace(
-                        id="mailbox",
-                        status="provisioning",
-                        address=None,
-                        checkout_url=None,
-                    )
-                )
-            ),
-        )
-        monkeypatch.setattr(
-            Mailboxes,
-            "retrieve",
-            AsyncMock(
-                return_value=SimpleNamespace(
-                    data=SimpleNamespace(
-                        id="mailbox",
-                        status="active",
-                        address="test@example.com",
-                        checkout_url=None,
-                        checkout_expires_at=None,
-                    )
-                )
-            ),
-        )
-        box = await CloudMailbox.create()
-        assert box.address == "test@example.com"
+def _bound_mailbox(monkeypatch, wait):
+    from mobilerun_sdk.sdk import AsyncMailboxManager
 
-    asyncio.run(run())
+    opened = AsyncMock(return_value=SimpleNamespace(wait_for_otp=wait))
+    monkeypatch.setenv("MOBILERUN_API_KEY", "test")
+    monkeypatch.setattr(AsyncMailboxManager, "get", opened)
+    return opened
 
 
-def test_number_resumes_existing_purchase_without_deleting(monkeypatch):
-    async def run():
-        checkout = Checkout(
-            "https://checkout.test/pay", None, "phone number", "pending-id"
-        )
-        monkeypatch.setattr(
-            numbers.Numbers,
-            "create",
-            AsyncMock(side_effect=PurchaseInProgress("pending-id", checkout)),
-        )
-        data = SimpleNamespace(
-            id="pending-id",
-            state="active",
-            checkout_url=None,
-            phone_number="+15550000000",
-            device_binding=None,
-            label=None,
-            country_code="US",
-        )
-        monkeypatch.setattr(
-            numbers.Numbers,
-            "retrieve",
-            AsyncMock(return_value=SimpleNamespace(data=data)),
-        )
-        delete = AsyncMock()
-        monkeypatch.setattr(numbers.Numbers, "delete", delete)
-        callback = AsyncMock()
-        number = await CloudPhoneNumber.create(on_checkout=callback)
-        assert number.id == "pending-id"
-        callback.assert_awaited_once_with(checkout)
-        delete.assert_not_awaited()
+def test_cli_code_waits_on_the_mailbox_bound_by_id(monkeypatch):
+    from mobilerun_sdk.types.mailbox_otp_response import Data
 
-    asyncio.run(run())
+    wait = AsyncMock(return_value=Data.model_construct(code="012345"))
+    opened = _bound_mailbox(monkeypatch, wait)
+    code = asyncio.run(Mailboxes().wait_for_otp("box-1", "Example", 7))
+    assert code == "012345"
+    opened.assert_awaited_once_with("box-1")
+    wait.assert_awaited_once_with(sender="Example", timeout=7)
 
 
-def test_resumed_number_timeout_does_not_delete(monkeypatch):
-    async def run():
-        checkout = Checkout(
-            "https://checkout.test/pay", None, "phone number", "pending-id"
-        )
-        monkeypatch.setattr(
-            numbers.Numbers,
-            "create",
-            AsyncMock(side_effect=PurchaseInProgress("pending-id", checkout)),
-        )
-        delete = AsyncMock()
-        monkeypatch.setattr(numbers.Numbers, "delete", delete)
+def test_cli_code_reports_a_missing_mailbox(monkeypatch):
+    from mobilerun_sdk import NotFoundError
 
-        async def slow(_checkout):
-            await asyncio.sleep(1)
-
-        with pytest.raises(TimeoutError):
-            await CloudPhoneNumber.create(on_checkout=slow, payment_timeout=0.001)
-        delete.assert_not_awaited()
-
-    asyncio.run(run())
+    opened = _bound_mailbox(monkeypatch, AsyncMock())
+    opened.side_effect = NotFoundError(
+        "missing",
+        response=httpx.Response(
+            404, request=httpx.Request("GET", "https://example.invalid")
+        ),
+        body=None,
+    )
+    result = CliRunner().invoke(cli, ["mailbox", "code", "box-1"])
+    assert result.exit_code == 1
+    assert "Mailbox box-1 not found" in result.output
 
 
-def test_mailbox_readiness_timeout_preserves_resource(monkeypatch):
-    async def run():
-        data = SimpleNamespace(
-            id="mailbox", status="provisioning", address=None, checkout_url=None
-        )
-        monkeypatch.setattr(
-            Mailboxes, "create", AsyncMock(return_value=SimpleNamespace(data=data))
-        )
-        monkeypatch.setattr(
-            Mailboxes, "retrieve", AsyncMock(return_value=SimpleNamespace(data=data))
-        )
-        delete = AsyncMock()
-        monkeypatch.setattr(Mailboxes, "delete", delete)
-        with pytest.raises(TimeoutError, match="mailbox"):
-            await CloudMailbox.create(payment_timeout=0.001)
-        delete.assert_not_awaited()
-
-    asyncio.run(run())
-
-
-def test_sdk_shaped_mailbox_waits_then_reads_otp():
+def test_sdk_shaped_mailbox_is_bought_then_waits_until_ready(monkeypatch):
     from mobilerun_sdk.types.mailbox_create_response import MailboxCreateResponse
-    from mobilerun_sdk.types.mailbox_otp_response import MailboxOtpResponse
     from mobilerun_sdk.types.mailbox_retrieve_response import MailboxRetrieveResponse
 
     async def run():
@@ -463,82 +240,23 @@ def test_sdk_shaped_mailbox_waits_then_reads_otp():
             "status": "provisioning",
         }
         created = MailboxCreateResponse.model_validate({"data": data})
+        provisioning = MailboxRetrieveResponse.model_validate({"data": data})
         ready = MailboxRetrieveResponse.model_validate(
             {"data": {**data, "status": "active", "address": "test@example.com"}}
-        )
-        otp = MailboxOtpResponse.model_validate(
-            {
-                "data": {
-                    "code": "012345",
-                    "confidence": "high",
-                    "messageId": "msg",
-                    "receivedAt": "2026-01-01T00:00:01Z",
-                }
-            }
         )
         sdk = SimpleNamespace(
             mailboxes=SimpleNamespace(
                 create=AsyncMock(return_value=created),
-                retrieve=AsyncMock(return_value=ready),
-                otp=AsyncMock(return_value=otp),
+                retrieve=AsyncMock(side_effect=[provisioning, ready]),
             )
         )
-        product = await CloudMailbox.create(client=sdk, payment_timeout=1)
-        mailbox = await CloudMailbox(product.id, client=sdk)
-        assert await mailbox.wait_for_code(timeout=1) == "012345"
-
-    asyncio.run(run())
-
-
-@pytest.mark.parametrize("status", ["failed", "archived"])
-def test_terminal_mailbox_does_not_wait(monkeypatch, status):
-    async def run():
-        data = SimpleNamespace(
-            id="mailbox", status=status, address=None, checkout_url=None
-        )
+        monkeypatch.setattr(mailbox_cli, "READY_POLL_SECONDS", 0)
         monkeypatch.setattr(
-            Mailboxes, "create", AsyncMock(return_value=SimpleNamespace(data=data))
+            mailbox_cli, "Mailboxes", lambda: Mailboxes(client=sdk), raising=True
         )
-        monkeypatch.setattr(
-            Mailboxes, "retrieve", AsyncMock(return_value=SimpleNamespace(data=data))
-        )
-        with pytest.raises(CloudAPIError) as caught:
-            await CloudMailbox.create(payment_timeout=1)
-        assert caught.value.code == "payment_failed"
-        assert caught.value.status == status
-
-    asyncio.run(run())
-
-
-def test_terminal_number_without_checkout_raises_payment_failure(monkeypatch):
-    async def run():
-        monkeypatch.setattr(
-            numbers.Numbers,
-            "create",
-            AsyncMock(side_effect=PurchaseInProgress("pending", None)),
-        )
-        monkeypatch.setattr(
-            numbers.Numbers,
-            "retrieve",
-            AsyncMock(
-                return_value=SimpleNamespace(
-                    data=SimpleNamespace(
-                        id="pending",
-                        state="failed",
-                        checkout_url=None,
-                        phone_number=None,
-                        country_code=None,
-                        label=None,
-                        device_binding=None,
-                    )
-                )
-            ),
-        )
-        from mobilerun.errors import CloudAPIError
-
-        with pytest.raises(CloudAPIError) as caught:
-            await CloudPhoneNumber.create(checkout="print")
-        assert caught.value.code == "payment_failed"
+        mailbox_id = await mailbox_cli._buy_mailbox(None, 5)
+        assert mailbox_id == "box"
+        assert sdk.mailboxes.retrieve.await_count == 2
 
     asyncio.run(run())
 
@@ -589,24 +307,6 @@ def test_pending_lookup_paginates_and_rejects_ambiguity(ambiguous):
     asyncio.run(run())
 
 
-def test_cancelled_resume_does_not_delete(monkeypatch):
-    async def run():
-        checkout = Checkout("https://checkout.test", None, "phone number", "pending")
-        monkeypatch.setattr(
-            numbers.Numbers,
-            "create",
-            AsyncMock(side_effect=PurchaseInProgress("pending", checkout)),
-        )
-        delete = AsyncMock()
-        monkeypatch.setattr(numbers.Numbers, "delete", delete)
-        callback = AsyncMock(side_effect=asyncio.CancelledError())
-        with pytest.raises(asyncio.CancelledError):
-            await CloudPhoneNumber.create(on_checkout=callback)
-        delete.assert_not_awaited()
-
-    asyncio.run(run())
-
-
 def test_payment_failure_does_not_disclose_server_text():
     from mobilerun.clients.cloud.billing.checkout import PaymentFlow
     from mobilerun.errors import CloudError
@@ -642,3 +342,49 @@ def test_cloud_error_drops_server_request_id_and_shows_server_reason():
     error = CloudErrorMapper.from_exception(sdk_error, "Numbers.create")
     assert error.request_id is None and "support-request-id" not in str(error)
     assert error.server_reason == "server-secret-canary"
+
+
+def test_invalid_mailbox_id_never_reaches_sdk(monkeypatch):
+    from mobilerun.errors.base import InvalidParameter
+
+    opened = _bound_mailbox(monkeypatch, AsyncMock())
+    with pytest.raises(InvalidParameter):
+        asyncio.run(Mailboxes().wait_for_otp(" ", None, 1))
+    opened.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_mailbox_sdk_pages_return_original_rows_in_order():
+    from mobilerun_sdk import AsyncMobilerun
+    from mobilerun_sdk.types.mailbox_list_response import Item as MailboxRow
+
+    requests = []
+
+    def respond(request):
+        requests.append(dict(request.url.params))
+        page = int(request.url.params["page"])
+        return httpx.Response(
+            200,
+            json={
+                "items": [{"id": f"box-{page}", "address": f"box{page}@example.test"}],
+                "pagination": {
+                    "page": page,
+                    "pages": 2,
+                    "hasNext": page == 1,
+                    "pageSize": 100,
+                    "total": 2,
+                    "hasPrev": page == 2,
+                },
+            },
+        )
+
+    async with AsyncMobilerun(
+        api_key="offline",
+        base_url="https://example.test/v1",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+    ) as client:
+        rows = await Mailboxes(client=client).list()
+        assert not client.is_closed()
+    assert all(isinstance(row, MailboxRow) for row in rows)
+    assert [row.id for row in rows] == ["box-1", "box-2"]
+    assert requests == [{"page": str(i), "pageSize": "100"} for i in (1, 2)]

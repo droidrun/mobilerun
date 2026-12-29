@@ -4,7 +4,7 @@ from collections.abc import Awaitable
 from typing import TypeVar
 
 import httpx
-from mobilerun_sdk import APIError
+from mobilerun_core.domains.cloud import APIError
 
 from mobilerun.clients.cloud.transport.error_mapper import CloudErrorMapper
 

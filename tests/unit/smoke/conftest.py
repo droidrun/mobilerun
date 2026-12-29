@@ -3,26 +3,18 @@
 import asyncio
 import json
 import os
-import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import Protocol
 
 import pytest
-from mobilerun_core import AsyncMobilerun, ConnectProxyRef, HitlGate
-from mobilerun_sdk.resources.connect.proxies import AsyncProxiesResource
-from mobilerun_sdk.resources.mailboxes.mailboxes import AsyncMailboxesResource
-from mobilerun_sdk.resources.numbers.numbers import AsyncNumbersResource
+from mobilerun_core import ConnectProxyRef, LocalDevices
+from mobilerun_core.domains import CloudDevices
+from mobilerun_sdk import AsyncMobilerun
 
-from mobilerun.config.settings import get_settings
-from mobilerun.core.mailbox import CloudMailbox
-from mobilerun.core.phone_number import CloudPhoneNumber
-from mobilerun.core.proxy import CloudFixedProxy
-from mobilerun.errors import CloudResourceNotFound
+from mobilerun.clients.cloud.transport.client import cloud_client
 from tests.support.smoke_settings import CLOUD_ID, PROVIDER, SERIAL
 
-
-class CloudRunFactory(Protocol):
-    def __call__(self, *, hitl_gate: HitlGate | None = None) -> AsyncMobilerun: ...
+CloudRunFactory = Callable[[], AsyncMobilerun]
 
 
 @pytest.fixture(autouse=True)
@@ -39,12 +31,7 @@ def pytest_collection_modifyitems(items):
 
 @pytest.fixture
 def cloud_run() -> CloudRunFactory:
-    def open_run(*, hitl_gate: HitlGate | None = None) -> AsyncMobilerun:
-        return AsyncMobilerun(
-            base_url=get_settings().MOBILERUN_CLOUD_BASE_URL, hitl_gate=hitl_gate
-        )
-
-    return open_run
+    return cloud_client
 
 
 def cloud_key_present() -> bool:
@@ -55,58 +42,6 @@ def cloud_key_present() -> bool:
 def cloud_key(real_env) -> None:
     if not cloud_key_present():
         pytest.skip("MOBILERUN_API_KEY is not set")
-
-
-@pytest.fixture
-def created_resource(monkeypatch, record_property, cloud_key):
-    """Capture new response IDs before checkout or readiness can fail."""
-    created = []
-    for cls, method, kind in (
-        (AsyncMailboxesResource, "create", "mailbox"),
-        (AsyncNumbersResource, "create", "number"),
-        (AsyncProxiesResource, "buy", "proxy"),
-    ):
-        original = getattr(cls, method)
-
-        async def capture(self, *args, _original=original, _kind=kind, **kwargs):
-            response = await _original(self, *args, **kwargs)
-            resource_id = (
-                response.id
-                if _kind == "proxy"
-                else response.data.number_id if _kind == "number" else response.data.id
-            )
-            created.append((_kind, resource_id))
-            record_property(f"created_{_kind}", resource_id)
-            print(f"Created {_kind} ID: {resource_id}", file=sys.stderr, flush=True)
-            return response
-
-        monkeypatch.setattr(cls, method, capture)
-
-    yield created
-
-    async def cleanup():
-        resources = {
-            "mailbox": CloudMailbox,
-            "number": CloudPhoneNumber,
-            "proxy": CloudFixedProxy,
-        }
-        failures = []
-        for kind, resource_id in reversed(created):
-            try:
-                async with asyncio.timeout(60):
-                    await resources[kind](resource_id).release()
-            except CloudResourceNotFound:
-                pass
-            except Exception as error:
-                error.add_note(f"Smoke cleanup failed for {kind} {resource_id}.")
-                failures.append(error)
-                continue
-            print(f"Released {kind} ID: {resource_id}", flush=True)
-            record_property(f"released_{kind}", resource_id)
-        if failures:
-            raise ExceptionGroup("Smoke resource cleanup failed", failures)
-
-    asyncio.run(cleanup())
 
 
 @pytest.fixture
@@ -131,9 +66,9 @@ def cloud_requirements(real_env, cloud_run: CloudRunFactory) -> dict[str, bool]:
     async def lookup() -> None:
         async with cloud_run() as run:
             async with asyncio.timeout(15):
-                devices = await run.list_cloud_devices()
+                devices = [d.info() async for d in CloudDevices(client=run).list()]
         checks["Cloud API key accepted"] = True
-        device = next((item for item in devices if item.device_id == CLOUD_ID), None)
+        device = next((item for item in devices if item.id == CLOUD_ID), None)
         checks["Cloud device exists"] = device is not None
         checks["Cloud device ready"] = device is not None and device.state == "ready"
 
@@ -148,13 +83,12 @@ def cloud_requirements(real_env, cloud_run: CloudRunFactory) -> dict[str, bool]:
 @pytest.fixture
 def local_android_ids() -> list[str]:
     async def lookup() -> list[str]:
-        async with AsyncMobilerun() as run:
-            async with asyncio.timeout(10):
-                return [
-                    device.device_id
-                    for device in await run.list_devices(scope="local")
-                    if device.info().backend == "local-android-adb"
-                ]
+        async with asyncio.timeout(10):
+            return [
+                device.id
+                async for device in LocalDevices().list()
+                if device.info().ready
+            ]
 
     try:
         return asyncio.run(lookup())
