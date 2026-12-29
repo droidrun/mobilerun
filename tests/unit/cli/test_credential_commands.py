@@ -1078,3 +1078,94 @@ def test_installed_package_picker_uses_cli_connection_seam(monkeypatch):
         portal_mode="disabled",
     )
     close.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "args,expected",
+    [
+        (
+            ["update", "com.example.app", "missing", "password", "--stdin"],
+            "Credential 'missing' in package 'com.example.app' was not found.",
+        ),
+        (
+            ["update", "com.example.app", "login", "username", "--stdin"],
+            "Field 'username' was not found in credential 'login' in package 'com.example.app'.",
+        ),
+        (
+            ["delete", "com.example.app", "missing", "--yes"],
+            "Credential 'missing' in package 'com.example.app' was not found.",
+        ),
+        (
+            ["delete", "com.example.app", "login", "username", "--yes"],
+            "Field 'username' was not found in credential 'login' in package 'com.example.app'.",
+        ),
+    ],
+)
+def test_local_missing_credential_or_field(tmp_path, monkeypatch, args, expected):
+    path = tmp_path / "credentials.yaml"
+    path.write_text("com.example.app: {login: {password: stored-test-value}}\n")
+    path.chmod(0o600)
+    monkeypatch.setattr(
+        group, "get_settings", lambda: SimpleNamespace(local_credentials_path=path)
+    )
+
+    result = CliRunner().invoke(
+        cli, ["credentials", *args, "--local"], input="supplied-test-value\n"
+    )
+
+    assert result.exit_code == 1
+    assert result.stderr == f"Error: {expected}\n"
+    assert "stored-test-value" not in result.output
+    assert "supplied-test-value" not in result.output
+
+
+@pytest.mark.parametrize(
+    "contents,expected",
+    [
+        ("[stored-test-value]", "Credentials file must contain a mapping"),
+        ("[stored-test-value", "Invalid credentials file format"),
+    ],
+)
+def test_local_invalid_file_hides_contents(tmp_path, monkeypatch, contents, expected):
+    path = tmp_path / "credentials.yaml"
+    path.write_text(contents)
+    path.chmod(0o600)
+    monkeypatch.setattr(
+        group, "get_settings", lambda: SimpleNamespace(local_credentials_path=path)
+    )
+
+    result = CliRunner().invoke(cli, ["credentials", "list", "--local"])
+
+    assert result.exit_code == 1
+    assert result.stderr == f"Error: {expected}\n"
+    assert "stored-test-value" not in result.output
+
+
+def test_local_save_explains_flat_credential_conflict(tmp_path, monkeypatch):
+    path = tmp_path / "credentials.yaml"
+    path.write_text("com.example.app: stored-test-value")
+    path.chmod(0o600)
+    monkeypatch.setattr(
+        group, "get_settings", lambda: SimpleNamespace(local_credentials_path=path)
+    )
+
+    result = CliRunner().invoke(
+        cli,
+        [
+            "credentials",
+            "save",
+            "com.example.app",
+            "login",
+            "--local",
+            "--from-json",
+            "-",
+        ],
+        input='{"password": "supplied-test-value"}',
+    )
+
+    assert result.exit_code == 1
+    assert result.stderr == (
+        "Error: Package 'com.example.app' conflicts with a flat credential of the same name.\n"
+    )
+    assert "stored-test-value" not in result.output
+    assert "supplied-test-value" not in result.output

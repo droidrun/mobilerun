@@ -12,6 +12,11 @@ from typing import Any
 import yaml  # type: ignore[import-untyped, unused-ignore]
 from mobilerun_core.domains import DictCredentials as CoreDictCredentials
 
+from mobilerun.errors.credentials import (
+    CredentialFormatError,
+    LocalCredentialConflict,
+    LocalCredentialMissing,
+)
 from mobilerun.models.credentials import CredentialMetadata
 from mobilerun.utils.credentials.private import private_credential_writer
 
@@ -63,9 +68,11 @@ class LocalCredentialStore:
                 pass
             else:
                 if not isinstance(data, dict):
-                    raise ValueError("Credentials file must contain a mapping")
+                    raise CredentialFormatError(
+                        "Credentials file must contain a mapping"
+                    )
                 return data
-        raise ValueError("Invalid credentials file format") from None
+        raise CredentialFormatError("Invalid credentials file format") from None
 
     def _read_for_edit(self, package: str | None, name: str) -> dict[str | None, Any]:
         data = self._read()
@@ -102,7 +109,9 @@ class LocalCredentialStore:
             data = self._read_for_edit(package, name)
             entries = data.setdefault(package, {})
             if not isinstance(entries, dict):
-                raise ValueError("Package conflicts with a flat credential")
+                raise LocalCredentialConflict(
+                    f"Package {package!r} conflicts with a flat credential of the same name."
+                )
             entries.setdefault(name, {}).update(fields)
             self._write(data)
 
@@ -111,12 +120,10 @@ class LocalCredentialStore:
     ) -> None:
         with self._locked():
             data = self._read_for_edit(package, name)
-            if (
-                package not in data
-                or name not in data[package]
-                or field not in data[package][name]
-            ):
-                raise ValueError("Credential field not found")
+            if package not in data or name not in data[package]:
+                raise LocalCredentialMissing(package, name)
+            if field not in data[package][name]:
+                raise LocalCredentialMissing(package, name, field)
             data[package][name][field] = value
             self._write(data)
 
@@ -126,12 +133,12 @@ class LocalCredentialStore:
         with self._locked():
             data = self._read_for_edit(package, name)
             if package not in data or name not in data[package]:
-                raise ValueError("Credential not found")
+                raise LocalCredentialMissing(package, name)
             if field is None:
                 del data[package][name]
             else:
                 if field not in data[package][name]:
-                    raise ValueError("Credential field not found")
+                    raise LocalCredentialMissing(package, name, field)
                 del data[package][name][field]
             if not data[package]:
                 del data[package]
