@@ -1,10 +1,19 @@
 from dataclasses import replace
 from datetime import UTC, datetime
 from io import BytesIO
+from pathlib import Path
 
 import pytest
-from mobilerun_core import Element, FocusEvidence, Observation, ScreenGeometry, Secret
-from mobilerun_core.domains import DictCredentials
+from mobilerun_core import (
+    Credentials,
+    Element,
+    FocusEvidence,
+    Observation,
+    ScreenGeometry,
+    Secret,
+)
+from mobilerun_core.domains import DictCredentials, FileCredential, FileCredentials
+from mobilerun_sdk.sdk import AsyncCredential
 from PIL import Image
 
 from mobilerun.core.operator import Operator
@@ -336,7 +345,7 @@ async def test_screen_and_recorder_preserve_supported_masking_modes(
         credential = AsyncCredential(client, "app", "login")
     else:
         credential = await DictCredentials({"login": "held-fixture"}).get("/login")
-    mask = kind != "file"
+    mask = kind == "held"
     driver = FakeDriver()
     driver.ui_tree["a11y_tree"][0].update(
         text="held-fixture", isPassword=kind != "held"
@@ -384,17 +393,51 @@ async def test_two_selected_credentials(mask):
 
 
 @pytest.mark.parametrize("capture", [ScreenProvider, ScreenRecording])
-def test_masking_refuses_file_collection_before_capture(capture, tmp_path):
-    from mobilerun_core.domains import FileCredentials
-
+@pytest.mark.parametrize(
+    "resource",
+    [
+        FileCredentials(Path("private.yaml")),
+        FileCredentials(Path("private.yaml")).list,
+        FileCredential(Path("private.yaml"), "app", "login", ["password"]),
+        Credentials(client=object()),
+        Credentials(client=object()).get,
+        AsyncCredential(None, "app", "login"),
+        AsyncCredential(None, "app", "login").update,
+    ],
+    ids=[
+        "file",
+        "file-method",
+        "file-login",
+        "cloud",
+        "cloud-method",
+        "login",
+        "login-method",
+    ],
+)
+def test_masking_refuses_unheld_credentials_before_capture(capture, resource):
     driver = FakeDriver()
     with pytest.raises(ValueError, match="DictCredentials"):
-        capture(
-            fake_device(driver=driver),
-            resources=[FileCredentials(tmp_path / "private.yaml")],
-            mask=True,
-        )
+        capture(fake_device(driver=driver), resources=[resource], mask=True)
     assert driver.calls == []
+
+
+@pytest.mark.anyio
+async def test_masking_accepts_empty_in_memory_collection():
+    async with fake_device() as phone:
+        snapshot = await ScreenProvider(
+            phone, resources=[DictCredentials({})], mask=True
+        ).observe()
+        assert snapshot.ui.formatted_text
+
+
+@pytest.mark.anyio
+async def test_borrowed_masked_recorder_refuses_cloud_credential(tmp_path):
+    from mobilerun.core.operator.recording import check_recorder
+
+    async with fake_device() as phone:
+        async with ScreenRecording(phone, runs_dir=tmp_path, mask=True) as recorder:
+            with pytest.raises(ValueError, match="DictCredentials"):
+                check_recorder(phone, recorder, [AsyncCredential(None, "app", "login")])
 
 
 @pytest.mark.anyio

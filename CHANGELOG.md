@@ -25,6 +25,7 @@
 
 ### Changed
 
+- Masked views, recordings and macro replay reject file and cloud credentials before capture. Use `DictCredentials` or turn masking off.
 - Pass operator selections in `tools=`.
   Operator plugins must accept `tools=` alone.
 - `credential_type_field` lists known field names and rejects fields missing from the selected credential.
@@ -56,8 +57,8 @@
 Install Core 3 and check add-on requirements. The 1.x resource extensions
 and their import paths are gone. Run the calls below inside an async function.
 Purchases and SMS sends can incur charges. Supply your own number ID, recipient
-and message for SMS. Use an open phone and an operator with selected credentials
-for masked recording.
+and message for SMS. Use an open phone and an operator whose selected credentials come from
+`DictCredentials` or `EnvCredentials` for masked recording.
 
 | Removed name or call | Replacement |
 | --- | --- |

@@ -8,11 +8,9 @@ from functools import partial
 from types import MappingProxyType
 from typing import Annotated, Any, Literal, cast
 
-from mobilerun_core import ConnectProxyRef, Credentials, Device
+from mobilerun_core import ConnectProxyRef, Device
 from mobilerun_core.domains import (
     Credential,
-    DictCredentials,
-    FileCredentials,
     Mailbox,
     NotCloudResolvable,
     PhoneNumber,
@@ -151,19 +149,6 @@ def _operation(
         "return": method.returns
     }
     return tool(name=name, description=method.description)(call)
-
-
-def is_credential(resource: object) -> bool:
-    """Recognize Core credential handles, collections and their bound methods without I/O."""
-    item = inspect.unwrap(cast(Any, resource))
-    if inspect.ismethod(item):
-        item = inspect.unwrap(cast(Any, item.__self__))
-    if isinstance(item, (Credentials, DictCredentials, FileCredentials)):
-        return True
-    try:
-        return interface_of(item).cls is Credential
-    except TypeError:
-        return False
 
 
 def is_resource(item: object) -> bool:

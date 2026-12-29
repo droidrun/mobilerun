@@ -6,6 +6,7 @@ from mobilerun.errors.tools import (
     ToolInvocationError,
 )
 from mobilerun.models.tool_call import ToolCall, ToolCallInfo, ToolEvent
+from mobilerun.utils.credentials.resources import is_credential
 from mobilerun.utils.tools.dispatch import run_tool, tool_dispatch_guard, tool_hooks
 
 from .base import Extension
@@ -16,7 +17,7 @@ from .tool import Tool
 # isort: split
 # Bind the decorator after the `.tool` submodule and before resources uses it.
 from .functions import tool
-from .resources import is_credential, is_resource
+from .resources import is_resource
 
 __all__ = [
     "Extension",

@@ -1,6 +1,6 @@
 # Credential utilities
 
-Private file helpers, independent of credential providers and devices.
+Private file helpers and credential selection checks.
 
 ```python
 from pathlib import Path
@@ -14,6 +14,7 @@ with private_credential_writer(Path("credentials.json")) as stream:
 | File | Purpose |
 | --- | --- |
 | `__init__.py` | Package marker |
+| `resources.py` | Identify credential handles, collections and bound methods without I/O |
 | `private.py` | Atomic credential file replacement with owner-only permissions |
 
 See [credential providers](../../core/credentials/README.md).

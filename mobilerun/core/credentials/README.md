@@ -83,14 +83,12 @@ Anything your code reads from the screen yourself — screenshots, UI trees, ele
 - Tool arguments are recorded. Take vault references or `Secret`, never raw passwords; a `Secret` argument is never written, and that call is left out of the macro.
 - Direct core `observe()` and `screenshot_bytes()` calls are not masked. This is
   intended for your own use; framework screen views and recordings mask separately.
-- Dict and environment credentials supply held secrets for exact matching.
-  With `mask=True`, ScreenProvider and ScreenRecording raise `ValueError`
-  before capture if any supplied credential reads its value from a file or you supply a file-backed collection.
-  Masking never opens the file. For masked sessions, use a trusted mapping
-  already in memory and select the same held credential for typing and masking.
-
-  Cloud credentials still support password-field detection without fetching
-  a value for exact matching. With `mask=False`, screen content remains raw.
+- With `mask=True`, `ScreenProvider` and `ScreenRecording` need credential
+  values in memory for exact matching. They reject file and cloud credentials
+  before capture, including collections and bound methods. Masking never reads
+  a file or fetches a cloud value. Use the same held credential from
+  `DictCredentials` or `EnvCredentials` for typing and masking. With
+  `mask=False`, file and cloud credentials work and screen content stays raw.
 - Matching uses the exact secret string. Partial or reformatted displays in
   non-password fields are not caught.
 - When masking is enabled, screenshots are withheld if the tree is unavailable or a sensitive region has unusable bounds. The tree and screenshot are separate device reads, so other sensitive content can still appear. Raw tap targets (for example `snapshot.element(i).text`) are not masked.
