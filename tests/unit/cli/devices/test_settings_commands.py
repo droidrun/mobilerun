@@ -325,3 +325,22 @@ def test_location_rejects_bad_prompted_coordinate_before_connecting(monkeypatch)
     assert "999.0 is not in the range -90<=x<=90" in result.stderr
     assert "Traceback" not in result.stderr
     connect.assert_not_awaited()
+
+
+def test_location_accepts_negative_coordinates_without_separator(cloud_trace):
+    calls = cloud_trace()
+
+    result = invoke(
+        "location",
+        "set",
+        "-33.86",
+        "-151.21",
+        "--device",
+        CLOUD_ID,
+        "--base-url",
+        BASE_URL,
+        "--yes",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert calls == [("POST", "location", {"latitude": -33.86, "longitude": -151.21})]
