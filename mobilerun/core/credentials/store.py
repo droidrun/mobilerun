@@ -14,7 +14,6 @@ from mobilerun_core.domains import DictCredentials as CoreDictCredentials
 
 from mobilerun.errors.credentials import (
     CredentialFormatError,
-    LocalCredentialConflict,
     LocalCredentialMissing,
 )
 from mobilerun.models.credentials import CredentialMetadata
@@ -109,7 +108,7 @@ class LocalCredentialStore:
             data = self._read_for_edit(package, name)
             entries = data.setdefault(package, {})
             if not isinstance(entries, dict):
-                raise LocalCredentialConflict(
+                raise CredentialFormatError(
                     f"Package {package!r} conflicts with a flat credential of the same name."
                 )
             entries.setdefault(name, {}).update(fields)
@@ -120,11 +119,12 @@ class LocalCredentialStore:
     ) -> None:
         with self._locked():
             data = self._read_for_edit(package, name)
-            if package not in data or name not in data[package]:
+            entries = data.get(package)
+            if not isinstance(entries, dict) or name not in entries:
                 raise LocalCredentialMissing(package, name)
-            if field not in data[package][name]:
+            if field not in entries[name]:
                 raise LocalCredentialMissing(package, name, field)
-            data[package][name][field] = value
+            entries[name][field] = value
             self._write(data)
 
     async def delete(
@@ -132,14 +132,15 @@ class LocalCredentialStore:
     ) -> None:
         with self._locked():
             data = self._read_for_edit(package, name)
-            if package not in data or name not in data[package]:
+            entries = data.get(package)
+            if not isinstance(entries, dict) or name not in entries:
                 raise LocalCredentialMissing(package, name)
             if field is None:
-                del data[package][name]
+                del entries[name]
             else:
-                if field not in data[package][name]:
+                if field not in entries[name]:
                     raise LocalCredentialMissing(package, name, field)
-                del data[package][name][field]
-            if not data[package]:
+                del entries[name][field]
+            if not entries:
                 del data[package]
             self._write(data)

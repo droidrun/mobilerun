@@ -190,7 +190,7 @@ After terminating the phone, release the proxy only if it was created for this e
 
 ## Features
 
-The examples use a connected cloud phone. `DEVICE` is its cloud phone ID. Capabilities vary by device and backend; Android-specific examples are labeled below.
+The examples use a connected cloud phone unless noted. `DEVICE` is its cloud phone ID. Capabilities vary by device and backend; Android-specific examples are labeled below.
 
 | Feature | What it does |
 | --- | --- |

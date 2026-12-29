@@ -26,7 +26,3 @@ class LocalCredentialMissing(CredentialError, ValueError):
             super().__init__(
                 f"Field {field!r} was not found in credential {name!r} {scope}."
             )
-
-
-class LocalCredentialConflict(CredentialError, ValueError):
-    """A package name conflicts with a flat credential."""

@@ -1169,3 +1169,31 @@ def test_local_save_explains_flat_credential_conflict(tmp_path, monkeypatch):
     )
     assert "stored-test-value" not in result.output
     assert "supplied-test-value" not in result.output
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["update", "com.example.app", "login", "password", "--stdin"],
+        ["delete", "com.example.app", "login", "--yes"],
+    ],
+)
+def test_local_edit_treats_flat_credential_as_missing_package(
+    tmp_path, monkeypatch, args
+):
+    path = tmp_path / "credentials.yaml"
+    path.write_text("com.example.app: stored-login-secret\n")
+    path.chmod(0o600)
+    monkeypatch.setattr(
+        group, "get_settings", lambda: SimpleNamespace(local_credentials_path=path)
+    )
+
+    result = CliRunner().invoke(
+        cli, ["credentials", *args, "--local"], input="supplied-test-value\n"
+    )
+
+    assert result.exit_code == 1
+    assert result.stderr == (
+        "Error: Credential 'login' in package 'com.example.app' was not found.\n"
+    )
+    assert path.read_text() == "com.example.app: stored-login-secret\n"
