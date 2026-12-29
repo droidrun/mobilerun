@@ -624,7 +624,7 @@ wheels = [
 
 [[package]]
 name = "mobilerun"
-version = "2.0.0rc1"
+version = "2.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "aiofiles" },
