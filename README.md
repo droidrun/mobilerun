@@ -190,7 +190,7 @@ After terminating the phone, release the proxy only if it was created for this e
 
 ## Features
 
-The examples use a connected cloud phone. `DEVICE` is its cloud phone ID. Capabilities vary by device and backend; Android-specific examples are labeled below.
+The examples use a connected cloud phone unless noted. `DEVICE` is its cloud phone ID. Capabilities vary by device and backend; Android-specific examples are labeled below.
 
 | Feature | What it does |
 | --- | --- |
@@ -208,18 +208,24 @@ The examples use a connected cloud phone. `DEVICE` is its cloud phone ID. Capabi
 
 ### Control
 
-The settings package below is Android-specific:
+This example uses an Android emulator with Portal enabled. Replace `emulator-5554`
+with your phone's serial if needed.
 
 ```python
-phone.start_app("com.android.settings")
-phone.tap_text("Network")
-phone.type("hello")
-phone.scroll("down")
-phone.key("back")
-image = phone.screenshot()
+from mobilerun_core import Mobilerun
+
+with Mobilerun() as run:
+    phone = run.connect("emulator-5554")
+    phone.start_app("com.android.settings")
+    if not phone.wait_for_text("Network"):
+        raise SystemExit("Network did not appear in Android Settings.")
+    phone.tap_text("Network")
+    phone.scroll("down")
+    phone.key("back")
+    image = phone.screenshot()
 ```
 
-Every action is also a CLI command:
+The CLI also supports direct device actions.
 
 ```bash
 mobilerun device app start com.android.settings DEVICE
