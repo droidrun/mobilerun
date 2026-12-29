@@ -549,7 +549,11 @@ def test_pull_reports_missing_phone_file(driver, monkeypatch, tmp_path):
     monkeypatch.setattr(
         driver,
         "pull_file",
-        AsyncMock(side_effect=AdbError("open failed: No such file or directory")),
+        AsyncMock(
+            side_effect=AdbError(
+                "open failed: No such file or directory", "/sdcard/nope.txt"
+            )
+        ),
     )
     result = CliRunner().invoke(
         device, ["file", "pull", "/sdcard/nope.txt", str(tmp_path), "serial"]

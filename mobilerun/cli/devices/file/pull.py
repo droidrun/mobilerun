@@ -25,7 +25,8 @@ async def pull(remote: str | None, local: Path, device: Device) -> None:
         if (
             type(exc).__module__ == "async_adbutils.errors"
             and type(exc).__name__ == "AdbError"
-            and exc.args == ("open failed: No such file or directory",)
+            and exc.args
+            and exc.args[0] == "open failed: No such file or directory"
         ):
             raise click.ClickException(
                 f"File {remote!r} does not exist on the phone."
