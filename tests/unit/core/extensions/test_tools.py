@@ -1,5 +1,4 @@
 import asyncio
-import warnings
 from dataclasses import dataclass
 from typing import Annotated, Literal
 
@@ -221,11 +220,8 @@ def test_validate_arguments_returns_typed_values_without_dispatch():
     assert values == {"payload": Payload(value=4), "multiplier": 2}
 
 
-@pytest.mark.parametrize("decorator", ["tool", "function"])
-def test_atomic_tools_replace_parent_in_order_and_keep_canonical_identity(
-    decorator,
-):
-    decorate = getattr(extensions, decorator)
+def test_atomic_tools_replace_parent_in_order_and_keep_canonical_identity():
+    decorate = extensions.tool
     calls = []
     compiled = []
 
@@ -242,61 +238,51 @@ def test_atomic_tools_replace_parent_in_order_and_keep_canonical_identity(
 
         return github, narrowed
 
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
+    class Vault(extensions.Extension):
+        @decorate(name="start", description="Start typing.")
+        async def begin(self) -> None:
+            pass
 
-        class Vault(extensions.Extension):
-            @decorate(name="start", description="Start typing.")
-            async def begin(self) -> None:
-                pass
+        @decorate(to_atomic=aliases)
+        async def type_secret(self, name: str) -> None:
+            calls.append(name)
 
-            @decorate(to_atomic=aliases)
-            async def type_secret(self, name: str) -> None:
-                calls.append(name)
+        @decorate(to_atomic=lambda _: ())
+        async def suppressed(self) -> None:
+            pass
 
-            @decorate(to_atomic=lambda _: ())
-            async def suppressed(self) -> None:
-                pass
-
-        vault = Vault(name="vault")
-        other = Vault(name="other")
-        tools = Operator(tools=[vault, other]).tools()
-        assert [tool.name for tool in tools] == [
-            "vault.start",
-            "vault.github",
-            "vault.gmail",
-            "other.start",
-            "other.github",
-            "other.gmail",
-        ]
-        assert tools[0].description == "Start typing."
-        assert tools[1].description == "Type the GitHub credential."
-        assert tools[2].description == "Type the Gmail credential."
-        assert tools[1].canonical_name == "vault.type_secret"
-        assert tools[0].bound_arguments is None
-        assert tools[1].is_atomic and tools[1].bound_arguments is None
-        assert tools[1].input_schema["properties"] == {}
-        assert tools[1].output_schema == {"type": "null"}
-        for tool in tools[1:3]:
-            assert asyncio.run(tool.invoke({})) is None
-        assert compiled == [vault, other]
-        assert calls == ["github", "gmail"]
-        canonical = extensions.compile_tools([vault], expand_atomics=False)
-        assert [tool.name for tool in canonical] == [
-            "vault.start",
-            "vault.type_secret",
-            "vault.suppressed",
-        ]
-        assert compiled == [vault, other]
-        asyncio.run(canonical[1].invoke({"name": "python"}))
-        assert calls[-1] == "python"
-
-    messages = {str(item.message) for item in caught}
-    assert messages == (
-        {"use @tool; @function is removed in mobilerun 2.0"}
-        if decorator == "function"
-        else set()
-    )
+    vault = Vault(name="vault")
+    other = Vault(name="other")
+    tools = Operator(tools=[vault, other]).tools()
+    assert [tool.name for tool in tools] == [
+        "vault.start",
+        "vault.github",
+        "vault.gmail",
+        "other.start",
+        "other.github",
+        "other.gmail",
+    ]
+    assert tools[0].description == "Start typing."
+    assert tools[1].description == "Type the GitHub credential."
+    assert tools[2].description == "Type the Gmail credential."
+    assert tools[1].canonical_name == "vault.type_secret"
+    assert tools[0].bound_arguments is None
+    assert tools[1].is_atomic and tools[1].bound_arguments is None
+    assert tools[1].input_schema["properties"] == {}
+    assert tools[1].output_schema == {"type": "null"}
+    for tool in tools[1:3]:
+        assert asyncio.run(tool.invoke({})) is None
+    assert compiled == [vault, other]
+    assert calls == ["github", "gmail"]
+    canonical = extensions.compile_tools([vault], expand_atomics=False)
+    assert [tool.name for tool in canonical] == [
+        "vault.start",
+        "vault.type_secret",
+        "vault.suppressed",
+    ]
+    assert compiled == [vault, other]
+    asyncio.run(canonical[1].invoke({"name": "python"}))
+    assert calls[-1] == "python"
 
 
 @pytest.mark.parametrize("count", [2, "2"])
@@ -566,40 +552,3 @@ def test_tool_is_exported_next_to_the_tool_descriptor_class():
     assert "tool" in extensions.__all__
     assert extensions.Tool.__name__ == "Tool"
     assert extensions.tool.__name__ == "tool"
-
-
-def test_deprecated_function_alias_declares_the_same_tool():
-    class Current(extensions.Extension):
-        @extensions.tool(name="summary", description="Summarize.")
-        async def current(self, folder: str) -> int:
-            return len(folder)
-
-    with pytest.warns(DeprecationWarning, match="use @tool; @function is removed"):
-
-        class Legacy(extensions.Extension):
-            @extensions.function(name="summary", description="Summarize.")
-            async def legacy(self, folder: str) -> int:
-                return len(folder)
-
-    (current,) = extensions.compile_tools([Current()])
-    (legacy,) = extensions.compile_tools([Legacy()])
-    assert (legacy.name, legacy.description) == ("extension.summary", "Summarize.")
-    assert legacy.input_schema == current.input_schema
-    assert legacy.output_schema == current.output_schema
-    assert asyncio.run(legacy.invoke({"folder": "inbox"})) == 5
-
-
-def test_deprecated_bare_function_alias_warns_once_per_decoration_site():
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("default")
-        for _ in range(2):
-
-            @extensions.function
-            async def legacy() -> str:
-                return "label"
-
-    assert [str(item.message) for item in caught] == [
-        "use @tool; @function is removed in mobilerun 2.0"
-    ]
-    assert caught[0].category is DeprecationWarning
-    assert extensions.get_function_declaration(legacy) is not None

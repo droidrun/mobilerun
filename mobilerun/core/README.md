@@ -10,6 +10,7 @@ This package holds framework service contracts and account resources, not device
 | Extensions | `Extension`, `@tool(name=…, description=…, to_atomic=…)` | [extensions/](extensions/) |
 | Credentials | Core credentials as `tools=`; local `EnvCredentials`, `FileCredentials`, `DictCredentials` | [credentials/](credentials/) |
 | Resources | Caller-selected mailboxes, credentials, phone numbers and Connect proxies as `tools=` | [extensions/](extensions/README.md#resources) |
+| Mailboxes | Core `Mailboxes` for existing inboxes and the account adapter for checkout | [Cloud resources](../clients/cloud/resources/README.md#mailbox-checkout) |
 | Phone numbers | Core `PhoneNumber` and `PhoneNumbers`, inbound SMS and verification codes | [phone_number/](phone_number/) |
 | Proxy products | Core `Proxy` and `Proxies`, account status and device application | [proxy/](proxy/) |
 | Prompt screens | `ScreenProvider(device).observe()`; formats native UI and maps model coordinates | [screen/](screen/) |
@@ -25,15 +26,7 @@ Core credentials via `tools=` to expose `credential_type_field`.
 
 ## Extension classes and Core handles
 
-For 1.0 plugins, subclass `CredentialProvider` from `mobilerun.core.credentials`,
-`Mailbox` from `mobilerun.core.mailbox`, `PhoneNumber` from `mobilerun.core.phone_number`
-or `Proxy` from `mobilerun.core.proxy`. The names `Credential`, `Mailbox`, `PhoneNumber`
-and `Proxy` directly under `mobilerun.core` describe Core domain objects.
-The framework credential value type remains in `mobilerun.core.credentials`.
-
-`CloudFixedProxy`, `CloudRotatingProxy` and `CloudSocks5Proxy` are available from
-`mobilerun`, `mobilerun.core` and `mobilerun.core.proxy`. Selecting a proxy handle
-for status leaves routing unchanged. See [proxy grants](proxy/) for explicit application.
+Use Core handles for credentials, mailboxes, numbers and proxies. Selecting a proxy grants cached status. See [proxy grants](proxy/) for routing.
 
 ## Operators and tools
 

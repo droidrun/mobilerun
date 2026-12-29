@@ -207,6 +207,25 @@ def test_delayed_checkout_is_reported_without_cancel(monkeypatch):
     endpoint.delete.assert_not_awaited()
 
 
+def _mailbox_read(status, address=None):
+    from mobilerun_sdk.types.mailbox_retrieve_response import MailboxRetrieveResponse
+
+    return MailboxRetrieveResponse.model_validate(
+        {
+            "data": {
+                "id": "box",
+                "address": address,
+                "billingMode": "rent",
+                "cancelAtPeriodEnd": False,
+                "createdAt": "2026-01-01T00:00:00Z",
+                "inboundMessages": {"exhausted": False, "included": 10, "used": 0},
+                "provider": "matix",
+                "status": status,
+            }
+        }
+    )
+
+
 def test_interactive_checkout_waits_until_active(monkeypatch, capsys):
     monkeypatch.setattr(asyncio, "sleep", AsyncMock())
     monkeypatch.setattr("webbrowser.open", lambda url: True)
@@ -223,28 +242,21 @@ def test_interactive_checkout_waits_until_active(monkeypatch, capsys):
         ),
         retrieve=AsyncMock(
             side_effect=[
-                NS(
-                    data=NS(
-                        status="provisioning",
-                        checkout_url=None,
-                        checkout_expires_at=None,
-                    )
-                ),
-                NS(
-                    data=NS(
-                        status="active", checkout_url=None, checkout_expires_at=None
-                    )
-                ),
+                _mailbox_read("provisioning"),
+                _mailbox_read("active"),
+                _mailbox_read("active", "ready@example.test"),
             ]
         ),
         delete=AsyncMock(),
     )
     callback = AsyncMock()
-    asyncio.run(
+    result = asyncio.run(
         mailboxes.Mailboxes(
             client=cast(AsyncMobilerun, NS(mailboxes=endpoint)),
         ).create(on_checkout=callback)
     )
+    assert result.data.status == "active"
+    assert result.data.address == "ready@example.test"
     callback.assert_awaited_once()
     assert not capsys.readouterr().out
     endpoint.delete.assert_not_awaited()
@@ -446,11 +458,7 @@ def test_checkout_callback_is_typed_and_library_is_silent(monkeypatch, capsys):
                 )
             )
         ),
-        retrieve=AsyncMock(
-            return_value=NS(
-                data=NS(status="active", checkout_url=None, checkout_expires_at=None)
-            )
-        ),
+        retrieve=AsyncMock(return_value=_mailbox_read("active", "ready@example.test")),
         delete=AsyncMock(),
     )
     asyncio.run(

@@ -127,8 +127,7 @@ foreground = "my_loop.operator:ForegroundOperator"
 ```
 
 Install the package in the same environment, then replace `--operator agent`
-with `--operator foreground`. Name the parameter `tools`. Existing plugins
-with `extensions=` keep working. See the
+with `--operator foreground`. Name the parameter `tools`. See the
 [operator contract](../../mobilerun/core/operator/README.md#installed-operators).
 
 ## Waiting and stopping

@@ -11,7 +11,7 @@ Feature packages keep their own models. Get phone values such as `Element`,
 | --- | --- |
 | `apps.py`, `files.py` | Account library apps and files, not phone-side values. |
 | `checkout.py` | Checkout state. For cloud phone plans use `mobilerun_core.CloudPlan`. |
-| `cloud_task.py`, `context.py`, `results.py` | Cloud task inputs and references, extension context and typed results. |
+| `context.py`, `results.py` | Extension context and typed results. |
 | `credentials.py` | Credential records and public metadata. |
 | `proxy.py` | Account proxy product metadata. |
 | `recording.py` | [Run metadata, actions and evidence](../core/runs/README.md) using schema 3. |

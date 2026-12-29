@@ -32,6 +32,7 @@ from mobilerun.macro.replay_actions import validate_action
 from mobilerun.macro.settings import get_macro_settings
 from mobilerun.macro.utils import configure_macro_logging
 from mobilerun.models.results import ExecutionResult
+from mobilerun.utils.screen.masking import masking_resources
 from mobilerun.version import __version__
 
 F = TypeVar("F", bound=Callable[..., Any])
@@ -358,6 +359,13 @@ def run_replay(
             if credentials is not None:
                 configured_logins = [c async for c in credentials.list()]
                 selections = [*(extensions or ()), *configured_logins]
+            context = click.get_current_context(silent=True)
+            params = context.params if context else operator_options
+            if params.get("mask") or params.get("mask_recording"):
+                try:
+                    masking_resources(selections or (), mask=True)
+                except ValueError as error:
+                    raise click.ClickException(str(error)) from None
             operator = create_operator(
                 operator_type,
                 selections,

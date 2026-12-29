@@ -16,36 +16,6 @@ def test_cloud_defaults_and_local_classes():
         assert cls.is_cloud is False
 
 
-def test_only_the_vault_provides_legacy_cloud_task_inputs() -> None:
-    from mobilerun.core.credentials import (
-        CloudCredentials,
-        DictCredentials,
-        EnvCredentials,
-        FileCredentials,
-    )
-    from mobilerun.core.mailbox import CloudMailbox
-    from mobilerun.core.phone_number import CloudPhoneNumber
-    from mobilerun.core.proxy import (
-        CloudFixedProxy,
-        CloudRotatingProxy,
-        CloudSocks5Proxy,
-    )
-
-    for cls in (
-        CloudCredentials,
-        DictCredentials,
-        EnvCredentials,
-        FileCredentials,
-        CloudMailbox,
-        CloudPhoneNumber,
-        CloudFixedProxy,
-        CloudRotatingProxy,
-        CloudSocks5Proxy,
-    ):
-        assert cls.is_cloud is False, cls.__name__
-        assert cls.cloud_native is (cls is CloudCredentials), cls.__name__
-
-
 def test_only_the_cloud_operator_is_eligible_for_hosted_scripts() -> None:
     hosted = set()
     for module_info in pkgutil.walk_packages(

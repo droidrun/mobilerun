@@ -19,7 +19,7 @@ from mobilerun_sdk import APIStatusError, AsyncMobilerun, AsyncPhoneNumber
 from mobilerun.cli.mailbox import _wait_until_ready
 from mobilerun.clients.cloud.resources import mailboxes, numbers
 from mobilerun.clients.cloud.transport.client import cloud_client
-from mobilerun.core.phone_number import cloud, wait_for_code
+from mobilerun.core.phone_number import telephony, wait_for_code
 from mobilerun.core.proxy import list_connect_proxies, select_rotating_proxy
 from tests.support.smoke_phone import open_smoke_phone
 from tests.support.smoke_settings import CLOUD_ID, SERIAL
@@ -147,7 +147,7 @@ def test_paid_number_create_release_and_sms(real_env, record_property):
             else:
                 after = datetime.now(timezone.utc)
                 code = str(secrets.randbelow(900000) + 100000)
-                await cloud.send(
+                await telephony.send(
                     number_id, info.phone_number, "Mobilerun test verification: " + code
                 )
                 async with cloud_client() as client:
@@ -276,7 +276,7 @@ def test_paid_number_readiness_and_release_with_proxy_switch(real_env, record_pr
                 started = time.monotonic()
                 try:
                     record_property("created_number", number_id)
-                    await cloud.wait_ready(number_id)
+                    await telephony.wait_ready(number_id)
                     record_property("number_ready_seconds", time.monotonic() - started)
                 finally:
                     await numbers.Numbers().delete(number_id)

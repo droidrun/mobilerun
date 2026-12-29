@@ -1,48 +1,9 @@
 """Credential metadata, scoping, and cloud pagination."""
 
 import asyncio
-import json
 from types import SimpleNamespace
 
-import pytest
-from mobilerun_core import Secret
-from mobilerun_core.domains import DictCredentials, masking_secrets
-
 from mobilerun.cli.base.vault_store import VaultStore
-from mobilerun.core.credentials.store import LocalCredentialStore
-
-
-@pytest.mark.anyio
-async def test_credential_mapping_copies_nested_fields_and_keeps_scopes():
-    fields = {"username": "fixture-user"}
-    vault = DictCredentials(
-        {"flat": "fixture-password", None: {"general": fields}, "pkg": {"app": fields}}
-    )
-    fields["username"] = "changed"
-    records = [item async for item in vault.list()]
-    assert [item.id for item in records] == ["/flat", "/general", "pkg/app"]
-    assert masking_secrets(vault) == (
-        Secret("fixture-password"),
-        Secret("fixture-user"),
-        Secret("fixture-user"),
-    )
-
-
-@pytest.mark.parametrize("kind", ["dict", "file"])
-def test_local_fields_are_not_plain_strings(kind, tmp_path):
-    if kind == "file":
-        path = tmp_path / "credentials.json"
-        path.write_text(json.dumps({"login": "password-canary"}))
-        path.chmod(0o600)
-        vault = LocalCredentialStore(path).credentials()
-    else:
-        vault = DictCredentials({"login": "password-canary"})
-    record = asyncio.run(vault.get("/login"))
-    assert masking_secrets(record) == (Secret("password-canary"),)
-    assert "password-canary" not in repr(record.info)
-    assert "password-canary" not in repr(record)
-    with pytest.raises(TypeError):
-        json.dumps(masking_secrets(record))
 
 
 def test_cloud_listing_paginates_and_uses_the_login_key(monkeypatch):

@@ -7,7 +7,7 @@ import logging
 import traceback
 from contextlib import asynccontextmanager
 from copy import copy
-from dataclasses import FrozenInstanceError, asdict, replace
+from dataclasses import replace
 from functools import update_wrapper
 from http import HTTPStatus
 from types import SimpleNamespace
@@ -46,7 +46,6 @@ from mobilerun.errors import (
 )
 from mobilerun.errors.base import InvalidParameter
 from mobilerun.errors.tools import ToolInvocationError
-from mobilerun.models import CloudCredentialReference, CloudTaskInputs
 from mobilerun.models.results import (
     ExecutionResult,
     ExpectationResult,
@@ -100,17 +99,6 @@ def test_default_cloud_task_contract_and_reference_only_models():
     (namespace,) = CloudAgentOperator(tools=[login]).extensions
     assert namespace.name == "extensions"
     assert asyncio.run(namespace.cloud_task_resources()) == ()
-    assert asyncio.run(Extension().cloud_task_inputs()) == CloudTaskInputs()
-    inputs = CloudTaskInputs((CloudCredentialReference("app", "login"),))
-    assert json.loads(json.dumps(asdict(inputs))) == {
-        "credential_references": [{"package": "app", "name": "login"}]
-    }
-    with pytest.raises(FrozenInstanceError):
-        inputs.credential_references = ()
-    with pytest.raises(TypeError):
-        CloudCredentialReference("app", "login", values={"password": "secret"})
-    with pytest.raises(TypeError):
-        CloudCredentialReference("app", {"password": "secret"})
 
 
 def test_task_status_forwards_id():
@@ -143,35 +131,6 @@ def test_task_progress_streams():
         return [line async for line in resource.progress("task")]
 
     assert asyncio.run(consume()) == ["data: {}"]
-
-
-@pytest.mark.filterwarnings("error::DeprecationWarning")
-def test_cloud_operator_merges_only_opted_in_extensions(monkeypatch, cloud_phone):
-    class Contribution(Extension):
-        cloud_native = True
-
-        async def cloud_task_inputs(self) -> CloudTaskInputs:
-            return CloudTaskInputs(
-                (
-                    CloudCredentialReference("app", self.name),
-                    CloudCredentialReference("app", "shared"),
-                )
-            )
-
-    run = AsyncMock(return_value=SimpleNamespace(id="task-1"))
-    monkeypatch.setattr(TaskResource, "run", run)
-    service = Tasks()
-    client = cast(AsyncMobilerun, SimpleNamespace(tasks=service))
-    operator = CloudAgentOperator(
-        client=client,
-        tools=[Contribution(name="first"), Contribution(name="second")],
-    )
-    asyncio.run(operator.do(cloud_phone, "sign in"))
-    assert service.closed
-    assert run.await_args.kwargs["device_id"] == "phone"
-    assert run.await_args.kwargs["credentials"] == [
-        {"package_name": "app", "credential_names": ["first", "second", "shared"]}
-    ]
 
 
 def test_tool_errors_stay_wrapped_without_backend_details():
@@ -742,21 +701,16 @@ def test_real_sdk_stream_and_wire_credentials(cloud_device):
             },
         )
 
-    class References(Extension):
-        cloud_native = True
-
-        async def cloud_task_inputs(self):
-            return CloudTaskInputs((CloudCredentialReference("com.example", "login"),))
-
     async def run():
         async with AsyncMobilerun(
             api_key="test",
             base_url="https://sdk.test/v1",
             http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
         ) as client:
-            result = await CloudAgentOperator(client=client, tools=[References()]).do(
-                cloud_device, "go", output=Output
-            )
+            result = await CloudAgentOperator(
+                client=client,
+                tools=[FakeCredential("com.example", "login", ["password"])],
+            ).do(cloud_device, "go", output=Output)
             assert result.output is not None
             assert result.success and result.output.ok
 
@@ -798,7 +752,7 @@ async def test_empty_selection_fails_before_io(cloud_device, extensions, method)
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("options", [{}, {"extensions": None}])
+@pytest.mark.parametrize("options", [{}, {"tools": None}])
 @pytest.mark.parametrize("method", ["do", "expect"])
 async def test_default_selection_submits_cloud_task(cloud_device, options, method):
     bodies = []
@@ -835,19 +789,13 @@ async def test_default_selection_submits_cloud_task(cloud_device, options, metho
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("source", ["credential", "mixed", "handles", "hook"])
+@pytest.mark.parametrize("source", ["mixed", "handles", "hook"])
 async def test_selected_resources_rejected_before_io(cloud_device, source):
     requests = []
 
     def reject(request):
         requests.append(request.url.path)
         return httpx.Response(422, json={"detail": "Unsupported resource"})
-
-    class References(Extension):
-        cloud_native = True
-
-        async def cloud_task_inputs(self):
-            pytest.fail("A mixed request must fail before reading legacy inputs")
 
     class Selected(Extension):
         cloud_native = True
@@ -861,8 +809,7 @@ async def test_selected_resources_rejected_before_io(cloud_device, source):
 
     credential = FakeCredential("com.example", "login", ["password"], id=CREDENTIAL_ID)
     selections = {
-        "credential": [credential],
-        "mixed": [References(), credential],
+        "mixed": [credential, FakeMailbox()],
         "handles": [
             FakeMailbox(id="mail-1"),
             AsyncPhoneNumber(None, "number-1"),
@@ -1033,3 +980,21 @@ def test_task_boundary_does_not_probe_sdk_error_body():
         and node.args[1].value == "body"
         for node in ast.walk(tree)
     )
+
+
+@pytest.mark.anyio
+async def test_group_selected_cloud_credentials(monkeypatch, cloud_device):
+    selected = [
+        FakeCredential("com.example", "second", ["password"]),
+        FakeCredential("com.example", "first", ["password"]),
+        FakeCredential("com.other", "second", ["password"]),
+    ]
+
+    run = AsyncMock(return_value=SimpleNamespace(id="task-1"))
+    monkeypatch.setattr(TaskResource, "run", run)
+    client = cast(AsyncMobilerun, SimpleNamespace(tasks=Tasks()))
+    await CloudAgentOperator(client=client, tools=selected).do(cloud_device, "go")
+    assert run.await_args.kwargs["credentials"] == [
+        {"package_name": "com.example", "credential_names": ["first", "second"]},
+        {"package_name": "com.other", "credential_names": ["second"]},
+    ]

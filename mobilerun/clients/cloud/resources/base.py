@@ -5,7 +5,7 @@ from __future__ import annotations
 import warnings
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from mobilerun_core.domains.cloud import CloudClient
@@ -33,12 +33,6 @@ class CloudResource:
         self._sdk = client
         self._api_key = api_key
         self._base_url = base_url
-
-    def listed_connection(self, connection: dict[str, Any]) -> dict[str, Any]:
-        """Forward only effective options to handles built from a listing."""
-        if self._sdk is not None:
-            return {"client": self._sdk}
-        return connection
 
     @staticmethod
     @contextmanager

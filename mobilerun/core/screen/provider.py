@@ -10,8 +10,6 @@ from mobilerun_core import Device, Observation, Secret
 from pydantic import JsonValue
 
 from mobilerun.config.settings import get_settings
-from mobilerun.core.credentials.masking import held_secrets, masking_providers
-from mobilerun.core.extensions import Extension
 from mobilerun.models.screen import ModelGeometry, ProjectedElement, ScreenView
 from mobilerun.utils.images import fit_dimensions_to_max_side
 from mobilerun.utils.prompts import load_prompt_text
@@ -21,6 +19,7 @@ from mobilerun.utils.screen.masking import (
     is_password_field,
     mask_observation,
     masking_resources,
+    selected_secrets,
 )
 
 from .filters import filter_elements, legacy_elements
@@ -46,16 +45,12 @@ class ScreenProvider:
         device: Device,
         *,
         options: ScreenOptions | None = None,
-        extensions: Sequence[Extension] = (),
         resources: Sequence[object] = (),
         mask: bool = False,
     ) -> None:
         self._device = device
         self._mask = mask
         self._resources = masking_resources(resources, mask=mask)
-        self._providers = masking_providers(
-            device, (*extensions, *self._resources), mask=mask
-        )
         self._options = options if options is not None else ScreenOptions()
         self._current: ScreenSnapshot | None = None
 
@@ -69,7 +64,7 @@ class ScreenProvider:
         if screenshot is None:
             screenshot = not self._device.state_provider.tree_supported
         native_observation = await self._device.observe(screenshot=screenshot)
-        secrets = held_secrets(self._providers, self._resources)
+        secrets = selected_secrets(self._resources)
         observation = native_observation
         if self._mask:
             observation = await asyncio.to_thread(

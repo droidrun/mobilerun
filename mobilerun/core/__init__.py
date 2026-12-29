@@ -15,17 +15,9 @@ if TYPE_CHECKING:
     )
 
     from mobilerun.core.operator.tasks import Tasks
-    from mobilerun.core.proxy import (
-        CloudFixedProxy,
-        CloudRotatingProxy,
-        CloudSocks5Proxy,
-    )
     from mobilerun.core.workspace import Workspace
 
 __all__ = [
-    "CloudFixedProxy",
-    "CloudRotatingProxy",
-    "CloudSocks5Proxy",
     "Tasks",
     "Workspace",
     "PhoneNumber",
@@ -38,9 +30,6 @@ __all__ = [
 ]
 
 _EXPORT_MODULES = {
-    "CloudFixedProxy": "mobilerun.core.proxy",
-    "CloudRotatingProxy": "mobilerun.core.proxy",
-    "CloudSocks5Proxy": "mobilerun.core.proxy",
     "Tasks": "mobilerun.core.operator.tasks",
     "Workspace": "mobilerun.core.workspace",
     # Core's domain types, re-exported so extension authors import from one place.

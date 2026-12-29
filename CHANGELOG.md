@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.0.0.dev0
 
 ### Added
 
@@ -11,7 +11,6 @@
 - `mobilerun account login` shows a QR code alongside the link and code on supported terminals.
 - `mobilerun account login` saves scoped API keys and `mobilerun account status` shows their permissions and expiry.
 - Extensions and operators expose `is_cloud` to identify eligibility for hosted Mobilerun scripts.
-  The 1.0 resource extensions remain local by default.
 
 - Start a local task with `Operator.run(device=..., task=...)` or use `Tasks(device=..., agent=...)` to retain runs.
 - Framework tool dispatch exposes task-local `tool_hooks(before=, after=)` for
@@ -21,13 +20,14 @@
 - Local operators accept standalone extensions, domain handles and bound methods together.
   A number handle grants inbound reads. A proxy handle grants cached status.
   Select `apply_proxy(proxy)` separately to change routing on the preflight device.
-- Declare extension methods with `@tool`. Existing `@function` declarations work with a deprecation warning.
+- Declare extension methods with `@tool`.
   Install `mobilerun[functions]` for optional Functions device bindings.
 
 ### Changed
 
-- Pass operator selections in `tools=`. The old `extensions=` parameter warns when non-empty.
-  A plugin whose constructor names `tools` receives the whole selection in `tools=` when that call binds.
+- Masked views, recordings and macro replay reject file and cloud credentials before capture. Use `DictCredentials` or turn masking off.
+- Pass operator selections in `tools=`.
+  Operator plugins must accept `tools=` alone.
 - `credential_type_field` lists known field names and rejects fields missing from the selected credential.
 - Map Core cloud collection SDK errors to CLI status hints and preserve missing
   device and vault package handling.
@@ -52,74 +52,65 @@
   `mobilerun.core.phone_number.cloud` and
   `mobilerun.errors.cloud.NumberAttachmentConflict`.
 
-### Compatibility with 1.0
+### Upgrading to 2.0
 
-- Keep existing vault, mailbox, number and proxy imports and subclasses,
-  except for the number binding names listed under Removed.
-  The three cloud proxy classes remain available at the package root.
-  A supplied SDK client takes precedence over `api_key` and `base_url`. Combining them
-  emits a `DeprecationWarning` even for empty strings. The caller still owns the client.
-- Cloud and macro results keep the device class name in `ExecutionResult.device`.
-  Class names may change with Core 3. Use `device.id` to read the identifier.
-- Cloud tasks still accept package and name references in `credentials` through the
-  `cloud_task_inputs()` hook. SDK 6.8.0 lacks generic task `extensions` support.
-  `CloudAgentOperator` rejects `tools=[]` and `tools=()` before submission.
-  Omit `tools` or pass `None` for hosted defaults.
-  Selected handles fail before submission. Use them with local operators.
-- Device discovery and attachment use Core 3 collections. Cloud lifecycle commands use Core’s cloud client.
-  Workspace inspects APKs with Core before uploading.
+Install Core 3 and check add-on requirements. The 1.x resource extensions
+and their import paths are gone. Run the calls below inside an async function.
+Purchases and SMS sends can incur charges. Supply your own number ID, recipient
+and message for SMS. Use an open phone and an operator whose selected credentials come from
+`DictCredentials` or `EnvCredentials` for masked recording.
 
-### Framework 2.0 removal candidates
+| Removed name or call | Replacement |
+| --- | --- |
+| `CredentialSource` | `from mobilerun_core.domains import masking_secrets` |
+| `CredentialProvider` | `from mobilerun_core.domains import Credentials` |
+| `Credential` from Framework models or credentials | `from mobilerun_core import Credential` |
+| `CredentialEntry` | `from mobilerun.models import CredentialMetadata` |
+| `DictCredentials` | `from mobilerun_core.domains import DictCredentials` |
+| `EnvCredentials` | `from mobilerun_core.domains import EnvCredentials` |
+| `FileCredentials` | `from mobilerun_core.domains import FileCredentials` |
+| `CloudCredentials` | `from mobilerun_core import Credentials` |
+| `credentials.file.LocalCredentialStore` | `from mobilerun.core.credentials.store import LocalCredentialStore` |
+| `CredentialNotFoundError` | `from mobilerun_core.domains import ResourceNotFound` |
+| `CredentialFieldNotFound` | `from mobilerun_core.domains import CredentialFieldMissing` |
+| `CredentialDeviceRequired` | `from mobilerun_core.domains import type_credential` takes the device explicitly |
+| `Mailbox` | `from mobilerun_core import Mailbox` |
+| `CloudMailbox` purchase | `from mobilerun.clients.cloud.resources.mailboxes import Mailboxes` then `await Mailboxes().create()` |
+| `PhoneNumber` | `from mobilerun_core import PhoneNumber` |
+| `CloudPhoneNumber` purchase | `from mobilerun.clients.cloud.resources.numbers import Numbers` then `await Numbers().create(country="US")` |
+| `CloudPhoneNumber.send` | `from mobilerun.core.phone_number.telephony import send` then `await send(number_id, recipient, text)` |
+| `mobilerun.core.phone_number.cloud.send` and `wait_ready` | `from mobilerun.core.phone_number.telephony import send, wait_ready` |
+| `Proxy` | `from mobilerun_core import Proxy` |
+| `CloudFixedProxy` purchase | `from mobilerun.core.proxy import purchase_connect_proxy` then `await purchase_connect_proxy("US", proxy_type="dedicated_residential")` |
+| `CloudRotatingProxy` purchase | `from mobilerun.core.proxy import purchase_connect_proxy` then `await purchase_connect_proxy("US", proxy_type="residential")` |
+| `CloudRotatingProxy.select` | `from mobilerun.core.proxy import select_rotating_proxy` then `await select_rotating_proxy("US")` |
+| `CloudSocks5Proxy` | `from mobilerun.core.proxy import socks5_from_url` |
+| `CloudCredentialReference` | `from mobilerun_core import Credential` |
+| `CloudTaskInputs` | `from mobilerun.core.operator import CloudAgentOperator` accepts selected cloud credentials directly |
+| `Extension.cloud_task_inputs` | `from mobilerun.core.extensions import Extension` and implement `cloud_task_resources` |
+| `@function` | `from mobilerun.core.extensions import tool` and use `@tool` |
+| `Operator(extensions=...)` | `from mobilerun.core.operator import Operator` then `Operator(tools=[])` |
+| `MacroOperator(extensions=...)` | `from mobilerun.macro import MacroOperator` then `MacroOperator(tools=[])` |
+| `CloudAgentOperator(extensions=...)` | `from mobilerun.core.operator import CloudAgentOperator` then `CloudAgentOperator(tools=None)` |
+| `create_operator` and plugin constructors using `extensions=` | `from mobilerun.core.operator import create_operator, Operator` then `create_operator(Operator, tools=[])` |
+| `ScreenProvider(extensions=...)` | `from mobilerun.core.screen import ScreenProvider` then `ScreenProvider(phone, resources=operator.resources, mask=True)` |
+| `ScreenRecording(extensions=[vault], mask=True)` | `from mobilerun.core.runs import ScreenRecording` then `ScreenRecording(phone, extensions=operator.extensions, resources=operator.resources, mask=True)` |
 
-- Replace `@function` with `@tool` from `mobilerun.core.extensions`. This build
-  already warns on `@function` and schedules its removal for 2.0.
-- The following 1.x extension classes and their re-exports remain supported.
-  Removal depends on released replacements for the behavior callers use.
-  The local alternatives below are available in this development build with
-  Core 3 and SDK 6.8.0. They do not replace custom subclasses or manage the
-  lifetime of resources for you.
+Omit `tools` for default actions. Empty selections disable defaults locally
+and are rejected for hosted tasks. Pass custom `Extension` instances in
+`tools`. [Hosted tasks](mobilerun/core/credentials/README.md#hosted-tasks)
+send only the selected cloud credential names grouped by package.
 
-Under `mobilerun.core`, the candidates are grouped by package.
+Use `async with` for Core collections. Closing a collection closes its owned
+client. Release purchases explicitly when finished, and leave borrowed IDs
+alone. The release-on-exit and `keep=` options are gone. Resuming a mailbox
+checkout waits for active status and an address within one timeout. A timeout
+leaves the mailbox intact. Sending SMS and creating resources can cost money.
 
-- `credentials` includes `CredentialProvider`, `DictCredentials`, `EnvCredentials`,
-  `FileCredentials` and `CloudCredentials`. Grant individual Core `Credential`
-  handles for typing. A handle does not expose a vault inventory.
-- `mailbox` includes `Mailbox` and `CloudMailbox`. Pass
-  `mobilerun_core.Mailbox` for message metadata and OTP waits.
-- `phone_number` includes `PhoneNumber` and `CloudPhoneNumber`. Pass
-  `mobilerun_core.PhoneNumber` for inbound reads.
-- `proxy` includes `Proxy`, `CloudFixedProxy`, `CloudRotatingProxy` and
-  `CloudSocks5Proxy`. Pass `mobilerun_core.Proxy` for cached status and
-  grant `apply_proxy(proxy)` separately for routing. This does not cover local SOCKS5.
-
-The proxy candidates include the three cloud aliases in `mobilerun` and `mobilerun.core`.
-Keep `CloudCredentials.cloud_task_inputs()` for hosted package and name references
-until the SDK and service support an equivalent grant.
-
-Once the last 1.x vault is gone, remove `mobilerun/core/credentials/source.py`
-and the provider-only branches in `credentials/masking.py` and `macro/player.py`.
-Keep masking for selected Core credentials and replay of historical `vault.*`
-selectors against selected credentials. Keep the Core domain types,
-`LocalCredentialStore`, phone operations and proxy account helpers.
-
-### Changed
-
-- Core 3 applies stricter protected input checks to 1.0 vaults. Typing requires a known
-  foreground app and a focused editable field. Package-scoped local credentials require
-  a matching foreground package. Cloud credential access remains under the vault service’s control.
-
-### Open upgrade issues
-
-- This development build requires `mobilerun-core>=3.0.0,<4`. Core supplies the cloud SDK.
-  Core 2 pins and programs importing Core's old `AsyncMobilerun` or `AsyncDevice` need a
-  compatible device API before upgrading. Check add-on requirements too.
-- Local operators keep default native actions when you omit `extensions`.
-  Passing `[]` or `()` disables those actions. Plugins that want the defaults should omit the argument.
-- In 1.0, `ScreenProvider` and `ScreenRecording` accepted `mask=True` with `CloudCredentials`
-  and masked values the vault had already fetched. Core 3 keeps cloud values private, so both
-  constructors now raise `ValueError` before observation. Keep screen capture out of cloud vault
-  steps. Turning off masking can expose credentials. See the
-  [masking limits](mobilerun/core/credentials/README.md#limits).
+For [masked capture](mobilerun/core/credentials/README.md#limits), supply the
+same in-memory credentials to views and recorders in `resources=`. Recorders
+still accept `extensions=` to filter recorded calls. Existing `vault.type_secret`
+rows replay against selected credentials, including custom namespaces.
 
 ## 1.0.1
 

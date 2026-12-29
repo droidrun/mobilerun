@@ -217,3 +217,13 @@ async def test_lookup_failure_discards_unsafe_exception(monkeypatch):
         assert CANARY not in str(caught.value)
         assert CANARY not in repr(caught.value)
         assert caught.value.__context__ is None
+
+
+def test_invalid_private_file_does_not_echo_content(tmp_path):
+    path = tmp_path / "private.yaml"
+    path.write_text("login: [fixture")
+    path.chmod(0o600)
+    with pytest.raises(ValueError) as caught:
+        LocalCredentialStore(path).credentials()
+    assert "fixture" not in repr(caught.value)
+    assert caught.value.__context__ is None

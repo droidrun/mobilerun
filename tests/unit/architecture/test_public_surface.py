@@ -14,9 +14,6 @@ from mobilerun.cli.app import cli
 CORE_EXPORTS = {
     "Tasks": "operator.tasks",
     "Workspace": "workspace",
-    "CloudFixedProxy": "proxy",
-    "CloudRotatingProxy": "proxy",
-    "CloudSocks5Proxy": "proxy",
 }
 
 # Only on `mobilerun.core`: core's domain types.
@@ -42,85 +39,12 @@ def test_core_exports_the_adapters_and_domain_types_by_identity(name, module):
     assert not hasattr(mobilerun, name)
 
 
-@pytest.mark.parametrize(
-    ("package", "base", "domain", "implementations"),
-    [
-        ("mailbox", "Mailbox", "Mailbox", ("CloudMailbox",)),
-        ("phone_number", "PhoneNumber", "PhoneNumber", ("CloudPhoneNumber",)),
-        (
-            "proxy",
-            "Proxy",
-            "Proxy",
-            ("CloudFixedProxy", "CloudRotatingProxy", "CloudSocks5Proxy"),
-        ),
-        (
-            "credentials",
-            "CredentialProvider",
-            "Credential",
-            (
-                "CloudCredentials",
-                "DictCredentials",
-                "EnvCredentials",
-                "FileCredentials",
-            ),
-        ),
-    ],
-)
-def test_framework_extension_bases_are_distinct_from_core_domains(
-    package: str, base: str, domain: str, implementations: tuple[str, ...]
-) -> None:
-    import mobilerun.core
-    from mobilerun.core.extensions import Extension
-
-    module = importlib.import_module(f"mobilerun.core.{package}")
-    contract = getattr(module, base)
-    assert contract is getattr(importlib.import_module(f"{module.__name__}.base"), base)
-    assert contract is not getattr(mobilerun.core, domain)
-    assert issubclass(contract, Extension)
-    assert {base, *implementations} <= set(module.__all__)
-    for name in implementations:
-        assert issubclass(getattr(module, name), contract)
-
-
 def test_framework_value_error_and_purchase_exports() -> None:
-    from mobilerun.core import credentials, proxy
+    from mobilerun.core import proxy
     from mobilerun.core.proxy.account import purchase_connect_proxy
-    from mobilerun.errors.credentials import CredentialDeviceRequired
-    from mobilerun.models.credentials import Credential
 
-    assert {"Credential", "CredentialDeviceRequired"} <= set(credentials.__all__)
-    assert credentials.Credential is Credential
-    assert credentials.CredentialDeviceRequired is CredentialDeviceRequired
     assert "purchase_connect_proxy" in proxy.__all__
     assert proxy.purchase_connect_proxy is purchase_connect_proxy
-
-
-def test_minimal_1x_extension_subclasses_compile_without_device() -> None:
-    from datetime import datetime
-
-    from mobilerun.core.credentials import CredentialProvider
-    from mobilerun.core.extensions import compile_tools
-    from mobilerun.core.mailbox import Mailbox
-
-    class Vault(CredentialProvider):
-        pass
-
-    class Inbox(Mailbox):
-        @property
-        def address(self) -> str | None:
-            return None
-
-        async def wait_for_code(
-            self,
-            *,
-            sender: str | None = None,
-            timeout: float = 60,
-            after: datetime | None = None,
-        ) -> str:
-            return "123456"
-
-    assert [tool.name for tool in compile_tools([Vault()])] == ["vault.list"]
-    assert not compile_tools([Inbox()])
 
 
 def test_webhook_contract_is_exported_from_its_package():
@@ -369,30 +293,53 @@ def test_current_command_help(path):
     assert result.exit_code == 0, result.output
 
 
-def test_1x_providers_do_not_warn_on_import_or_construction():
-    run_python("""
-import warnings
-from pathlib import Path
-from tempfile import TemporaryDirectory
-from unittest.mock import patch
+@pytest.mark.parametrize(
+    "module, name",
+    [
+        ("core.credentials", "CredentialSource"),
+        ("core.credentials", "CredentialProvider"),
+        ("core.credentials", "DictCredentials"),
+        ("core.credentials", "EnvCredentials"),
+        ("core.credentials", "FileCredentials"),
+        ("core.credentials", "CloudCredentials"),
+        ("core.credentials", "Credential"),
+        ("core.credentials", "CredentialDeviceRequired"),
+        ("core.phone_number", "PhoneNumber"),
+        ("core.phone_number", "CloudPhoneNumber"),
+        ("core.proxy", "Proxy"),
+        ("core.proxy", "CloudFixedProxy"),
+        ("core.proxy", "CloudRotatingProxy"),
+        ("core.proxy", "CloudSocks5Proxy"),
+        ("core.extensions", "function"),
+        ("models", "CloudTaskInputs"),
+        ("models", "CloudCredentialReference"),
+        ("models", "Credential"),
+        ("models.credentials", "CredentialEntry"),
+        ("errors.credentials", "CredentialNotFoundError"),
+        ("errors.credentials", "CredentialFieldNotFound"),
+        ("errors.credentials", "CredentialDeviceRequired"),
+    ],
+)
+def test_removed_resource_exports(module, name):
+    assert not hasattr(importlib.import_module(f"mobilerun.{module}"), name)
 
-warnings.simplefilter("error", DeprecationWarning)
-with patch("mobilerun.clients.cloud.transport.client.cloud_client"):
-    from mobilerun.core.credentials import CloudCredentials, CredentialProvider
-    CloudCredentials()
-from mobilerun.core.credentials import DictCredentials, EnvCredentials, FileCredentials
-from mobilerun.core.mailbox import CloudMailbox
-from mobilerun.core.phone_number import CloudPhoneNumber
-from mobilerun import CloudFixedProxy, CloudRotatingProxy, CloudSocks5Proxy
 
-CredentialProvider()
-with TemporaryDirectory() as folder:
-    FileCredentials(Path(folder) / "empty.yml")
-DictCredentials({})
-EnvCredentials(prefix="TEST_EMPTY_VAULT_")
-CloudMailbox("existing")
-CloudPhoneNumber("existing")
-CloudFixedProxy("existing")
-CloudRotatingProxy("existing")
-CloudSocks5Proxy("localhost", 1080)
-""")
+@pytest.mark.parametrize(
+    "module",
+    [
+        "core.phone_number.cloud",
+        "core.credentials.source",
+        "models.cloud_task",
+    ],
+)
+def test_removed_resource_modules(module):
+    assert importlib.util.find_spec(f"mobilerun.{module}") is None
+
+
+@pytest.mark.parametrize("name", ["Mailbox", "CloudMailbox"])
+def test_removed_mailbox_exports(name):
+    # A stale cache directory may still form a namespace package.
+    spec = importlib.util.find_spec("mobilerun.core.mailbox")
+    assert spec is None or not hasattr(
+        importlib.import_module("mobilerun.core.mailbox"), name
+    )

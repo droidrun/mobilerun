@@ -4,8 +4,7 @@ from typing import TYPE_CHECKING
 
 from .apps import App
 from .checkout import Checkout, PaymentSnapshot
-from .cloud_task import CloudCredentialReference, CloudTaskInputs
-from .credentials import Credential, CredentialMetadata
+from .credentials import CredentialMetadata
 from .files import WorkspaceFile
 from .results import ExecutionResult, ExpectationResult, ExpectationVerdict
 from .sms import SmsMessage
@@ -43,10 +42,7 @@ def __getattr__(name: str) -> object:
 
 __all__ = [
     "App",
-    "Credential",
     "Checkout",
-    "CloudCredentialReference",
-    "CloudTaskInputs",
     "WorkspaceFile",
     "WorkspaceInfo",
     "Actor",

@@ -1,6 +1,6 @@
 [project]
 name = "mobilerun"
-version = "1.1.0.dev0"
+version = "2.0.0.dev0"
 description = "A framework for controlling mobile devices through LLM agents"
 authors = [{ name = "Niels Schmidt", email = "niels@droidrun.ai" }]
 dependencies = [
@@ -134,9 +134,6 @@ module = [
     "mobilerun.config.loader",
     "mobilerun.config.settings",
     "mobilerun.config.user_config",
-    "mobilerun.core.credentials.cloud",
-    "mobilerun.core.credentials.file",
-    "mobilerun.core.mailbox.cloud",
     "mobilerun.diagnostics.versions",
     "mobilerun.errors.base",
     "mobilerun.mcp.settings",

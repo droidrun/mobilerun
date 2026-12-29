@@ -140,6 +140,35 @@ def test_macro_cli_replays_on_selected_device(monkeypatch, tmp_path):
     assert targets == ["serial"]
 
 
+@pytest.mark.parametrize("flag", ["--mask", "--mask-recording"])
+def test_replay_refuses_unheld_credential_before_tap(monkeypatch, tmp_path, flag):
+    from mobilerun_sdk.sdk import AsyncCredential
+
+    driver, _ = fake_device_factory(monkeypatch)
+
+    def handoff(*, provider, model, mask=False, mask_recording=False, **options):
+        replay_module.run_replay(
+            MacroOperator, extensions=[AsyncCredential(None, "app", "login")], **options
+        )
+
+    monkeypatch.setattr("mobilerun.cli.app._run_agent_macro", handoff)
+    result = CliRunner().invoke(
+        cli,
+        [
+            "macro",
+            "replay",
+            str(write_macro(tmp_path)),
+            "serial",
+            "--on-mismatch",
+            "agent",
+            flag,
+        ],
+    )
+    assert result.exit_code == 1
+    assert "Error:" in result.output and "DictCredentials" in result.output
+    assert driver.calls == []
+
+
 def test_macro_cli_mismatch_exits_nonzero_without_action(monkeypatch, tmp_path):
 
     device, _ = fake_device_factory(monkeypatch)

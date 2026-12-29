@@ -1,6 +1,6 @@
 """Account-level Connect catalogue and commerce; no phone operations."""
 
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from typing import TypedDict
 
 from mobilerun_core import ConnectProxyRef
@@ -98,7 +98,6 @@ async def purchase_connect_proxy(
     checkout: CheckoutMode = "error",
     payment_timeout: float = 600,
     on_checkout: CheckoutCallback | None = None,
-    _on_created: Callable[[str], None] | None = None,
 ) -> ProxyProduct:
     """Buy a persistent account proxy (may charge); release it explicitly."""
     if product_name is not None and "://" in product_name:
@@ -114,7 +113,6 @@ async def purchase_connect_proxy(
                 checkout=checkout,
                 payment_timeout=payment_timeout,
                 on_checkout=on_checkout,
-                _on_created=_on_created,
                 **params,
             )
         )

@@ -1,6 +1,7 @@
 # Connect proxies
 
 Use `Proxies` to open an existing `Proxy` for `tools=`.
+In an async function with an open device named `phone`, replace `PROXY_ID` with an existing ID.
 Saved proxy configurations and a device's current routing are separate.
 
 ```python
@@ -28,43 +29,20 @@ device proxy support. Use `tools=[apply_proxy(proxy)]` to grant only
 `set_proxy` and accept Connect references. Reusing the operator with another
 handle fails for apply grants. Preflight a shallow copy on the new
 device. Copying fails if the granted resource IDs have changed since operator
-construction. Cloud tasks reject apply grants before submission. Whole proxy
-references reach the server, which currently rejects them with HTTP 422.
+construction. Cloud tasks reject proxy handles and apply grants before submission.
 
 For explicit host actions use `await phone.proxy_status()`,
 `await phone.set_proxy(value, replace=True)` or `await phone.clear_proxy()`
 where supported. Core also provides `HttpProxy` and `Socks5Proxy`.
 These SDK grants do not permit replacement, clearing, purchase or release.
 
-## 1.x proxy extensions
-
-```python
-from mobilerun.core.proxy import CloudFixedProxy, CloudRotatingProxy
-
-selected = CloudFixedProxy("proxy-id", device=phone)
-await selected.apply(replace=True)
-status = await selected.status()
-rotating = await CloudRotatingProxy.select("de")
-```
-
-Selecting existing capacity never buys a proxy. Bind a proxy extension to
-the same phone before giving it to a local operator. The extension exposes
-`proxy.apply`, `proxy.clear` and `proxy.status` for that phone. A borrowed
-ID stays on the account after close. Closing never clears the phone route.
-
-Awaiting a fixed or rotating extension with `country=` **may incur charges**.
-Call `await proxy.close()` to release newly created capacity, or set
-`keep=True` to retain it. On `PaymentRequired`, resume the same purchase with
-`await error.wait_until_paid()`. For a persistent purchase,
-`await purchase_connect_proxy("de")` **may incur charges** and returns a
-credential-free product. Release it explicitly with `release_connect_proxy`.
+Use `select_rotating_proxy` to select existing capacity. Creating new capacity
+with `purchase_connect_proxy` may incur charges. Release purchases explicitly
+with `release_connect_proxy` when finished.
 
 | File | Purpose |
 | --- | --- |
 | `account.py` | Catalogue, selection, purchase and release |
-| `legacy/base.py` | Generic proxy extension and device tools |
-| `legacy/cloud_fixed.py`, `legacy/cloud_rotating.py` | Connect capacity and ownership |
-| `legacy/cloud_socks5.py` | `CloudSocks5Proxy.from_url(url)` with opaque credentials |
 | `grants.py` | Select proxy application for a single account ID. |
 | `local.py` | `socks5_from_url(url)` parses a SOCKS5 URL into a Core value with opaque credentials. |
 

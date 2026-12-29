@@ -2,27 +2,38 @@
 
 from collections.abc import Sequence
 from dataclasses import replace
-from inspect import unwrap
 from io import BytesIO
 from math import ceil, floor, isfinite
-from typing import Any, cast
+from typing import Any
 
 from mobilerun_core import Element, Observation, Secret
-from mobilerun_core.domains import FileCredential, masking_secrets
+from mobilerun_core.domains import DictCredentials, masking_secrets
 from PIL import Image, ImageDraw
+
+from mobilerun.utils.credentials.resources import is_credential, resource_owner
+
+
+def selected_secrets(resources: Sequence[object]) -> tuple[Secret, ...]:
+    """Collect values Core already holds for the selected resources."""
+    return tuple(
+        secret for item in resources for secret in masking_secrets(resource_owner(item))
+    )
 
 
 def masking_resources(resources: Sequence[object], *, mask: bool) -> tuple[object, ...]:
-    """Freeze the capture inputs and reject file-backed rows before observation."""
+    """Freeze the capture inputs and reject unavailable credential values before observation."""
     selected = tuple(resources)
     if mask:
         for resource in selected:
-            # Functions bindings expose their underlying resource via __wrapped__.
-            item = unwrap(cast(Any, resource))
-            if isinstance(item, FileCredential) and not masking_secrets(resource):
+            item = resource_owner(resource)
+            if (
+                not isinstance(item, DictCredentials)
+                and is_credential(item)
+                and not masking_secrets(item)
+            ):
                 raise ValueError(
-                    "Screen masking cannot cover file-backed credentials. "
-                    "Select a credential from DictCredentials instead."
+                    "Screen masking requires credential values held in memory. "
+                    "Store the value in DictCredentials or turn masking off."
                 )
     return selected
 

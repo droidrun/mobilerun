@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from functools import partial
 from typing import TypedDict, Unpack
 
@@ -119,7 +118,6 @@ class Proxies(CloudResource):
         on_checkout: CheckoutCallback | None = None,
         checkout: CheckoutMode = "error",
         payment_timeout: float = 600,
-        _on_created: Callable[[str], None] | None = None,
         **params: Unpack[BuyParams],
     ) -> ProxyBuyResponse:
         """Purchase Connect proxy capacity or hand off checkout for the new proxy."""
@@ -137,8 +135,6 @@ class Proxies(CloudResource):
             response = await sdk.connect.proxies.buy(
                 country=country, type=type, **params
             )
-            if _on_created is not None:
-                _on_created(response.id)
             observed: list[ProxyRetrieveResponse] = []
             state = await self._payment_flow(
                 sdk, response.id, observed

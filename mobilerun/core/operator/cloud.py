@@ -13,7 +13,7 @@ from functools import partial
 from typing import Any, TypeVar, cast
 
 from mobilerun_core import Device
-from mobilerun_core.domains import NotCloudResolvable, ResourceRef, ref
+from mobilerun_core.domains import NotCloudResolvable, ref
 from mobilerun_core.domains.cloud import CloudClient
 from pydantic import BaseModel, ValidationError
 
@@ -31,7 +31,6 @@ from mobilerun.models.results import (
 )
 
 from .base import Operator
-from .helpers.selection import select_tools
 
 T = TypeVar("T", bound=BaseModel)
 logger = logging.getLogger(__name__)
@@ -49,11 +48,10 @@ class CloudAgentOperator(Operator):
         api_key: str | None = None,
         base_url: str | None = None,
         tools: Sequence[object] | None = None,
-        extensions: Sequence[object] | None = None,
         on_task_started: Callable[[str], None] | None = None,
         on_task_warning: Callable[[str], None] | None = None,
     ) -> None:
-        super().__init__(tools=select_tools(tools, extensions, stacklevel=3))
+        super().__init__(tools=tools)
         self._on_task_started = on_task_started
         self._on_task_warning = on_task_warning
         self._tasks = Tasks(client=client, api_key=api_key, base_url=base_url)
@@ -160,12 +158,7 @@ class CloudAgentOperator(Operator):
         reasoning: bool | None = None,
         execution_timeout: int | None = None,
     ) -> ExecutionResult[T]:
-        if await self._resource_refs(device):
-            raise OperatorNotSupported(
-                "This operator cannot submit selected resources to cloud tasks. "
-                "Use a local operator for resource handles."
-            )
-        credentials = await self._legacy_credentials()
+        credentials = await self._credentials(device)
         params: TaskRunParams = {"device_id": device.id, "task": instruction}
         if output is not None:
             params["output_schema"] = output.model_json_schema()
@@ -273,8 +266,8 @@ class CloudAgentOperator(Operator):
                 timeout=timeout,
             ) from exc
 
-    async def _resource_refs(self, device: Device) -> list[ResourceRef[Any]]:
-        """Resolve selected and extension resources in first-seen order."""
+    async def _credentials(self, device: Device) -> list[Credential]:
+        """Group cloud credential names by package."""
 
         def is_operation(value: Any) -> bool:
             return inspect.isroutine(value) or isinstance(value, partial)
@@ -285,7 +278,7 @@ class CloudAgentOperator(Operator):
                 resources.extend(await selected.cloud_task_resources())
             else:
                 resources.append(selected)
-        references: dict[ResourceRef[Any], None] = {}
+        names_by_package: dict[str, set[str]] = {}
         for item in resources:
             selection = inspect.unwrap(item, stop=is_operation)
             if is_operation(selection):
@@ -300,21 +293,16 @@ class CloudAgentOperator(Operator):
                 raise
             if reference.kind == "device":
                 raise OperatorNotSupported("Pass the device as the cloud task target")
-            references[reference] = None
-        if references and ref(device).kind != "device":
+            if reference.kind != "credential":
+                raise OperatorNotSupported(
+                    "Cloud tasks only support credentials as selected resources"
+                )
+            names_by_package.setdefault(selection.package_name, set()).add(selection.id)
+        if names_by_package and ref(device).kind != "device":
             raise OperatorNotSupported("Invalid device reference")
-        return list(references)
-
-    async def _legacy_credentials(self) -> list[Credential]:
-        """Group cloud task credential names by package."""
-        references: dict[str, set[str]] = {}
-        for extension in self.extensions:
-            inputs = await extension.cloud_task_inputs()
-            for reference in inputs.credential_references:
-                references.setdefault(reference.package, set()).add(reference.name)
         return [
             {"package_name": package, "credential_names": sorted(names)}
-            for package, names in references.items()
+            for package, names in names_by_package.items()
         ]
 
     def _warn(self, message: str) -> None:

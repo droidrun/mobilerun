@@ -113,7 +113,7 @@ up the original as `<file>.v<old_version>.bak` before replacing it. Override
 `MOBILERUN_CLOUD_NUMBER_READY_TIMEOUT_SECONDS` is the number-activation wait
 budget (600 seconds by default; must be positive). Number readiness is
 `numbers.retrieve(...).data.state == "active"`, not device readiness or SMS
-arrival. Debug logging on `mobilerun.core.phone_number.cloud` shows progress.
+arrival. Debug logging on `mobilerun.core.phone_number.telephony` shows progress.
 
 All shared settings are read afresh by `get_settings()`. Field names equal their
 case-sensitive environment names.

@@ -5,7 +5,6 @@ from contextlib import asynccontextmanager
 from typing import Protocol
 
 from mobilerun_core import Device
-from mobilerun_core.domains import masking_secrets
 
 from mobilerun.core.extensions import Extension
 from mobilerun.core.runs import (
@@ -14,6 +13,7 @@ from mobilerun.core.runs import (
     recording_policy,
     recording_scope,
 )
+from mobilerun.utils.screen.masking import masking_resources, selected_secrets
 
 
 def check_recorder(
@@ -24,8 +24,8 @@ def check_recorder(
     if recorder is not None and (recorder._hooks is None or recorder._finished):
         raise ValueError("A borrowed recorder must be active")
     if isinstance(recorder, ScreenRecording):
-        for resource in resources:
-            if masking_secrets(resource) and not any(
+        for resource in masking_resources(resources, mask=recorder.mask):
+            if selected_secrets((resource,)) and not any(
                 resource is covered for covered in recorder.resources
             ):
                 raise ValueError(

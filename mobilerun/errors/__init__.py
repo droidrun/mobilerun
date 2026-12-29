@@ -33,9 +33,7 @@ from .cloud import (
     PurchaseInProgress,
 )
 from .credentials import (
-    CredentialFieldNotFound,
     CredentialFormatError,
-    CredentialNotFoundError,
     CredentialReadError,
 )
 from .device import DeviceAuthError
@@ -72,8 +70,6 @@ __all__ = [
     "CloudTimeout",
     "CloudValidationError",
     "CredentialReadError",
-    "CredentialNotFoundError",
-    "CredentialFieldNotFound",
     "PurchaseInProgress",
     "CredentialFormatError",
     "CloudAPIError",

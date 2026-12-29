@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import builtins
-from collections.abc import Callable
 from datetime import datetime
 from functools import partial
 from typing import Literal, Unpack, cast
@@ -53,7 +52,6 @@ class Mailboxes(CloudResource):
         on_checkout: CheckoutCallback | None = None,
         checkout: CheckoutMode = "error",
         payment_timeout: float = 600,
-        _on_created: Callable[[str], None] | None = None,
         **params: Unpack[MailboxCreateParams],
     ) -> MailboxCreateResponse:
         """Provision a mailbox or hand off checkout for the new mailbox."""
@@ -78,12 +76,11 @@ class Mailboxes(CloudResource):
             async with self._request("Mailboxes.create") as sdk:
                 response = await sdk.mailboxes.create(**params)
                 data = response.data
-                if _on_created is not None:
-                    _on_created(data.id)
                 if data.status not in AWAITING_PAYMENT_STATUSES:
                     return response
                 mailbox_id = data.id
-                await self._payment_flow(sdk, mailbox_id).wait_for_payment(
+                observed: list[MailboxRetrieveResponse] = []
+                await self._payment_flow(sdk, mailbox_id, observed).wait_for_payment(
                     PaymentSnapshot(
                         data.status, data.checkout_url, data.checkout_expires_at
                     ),
@@ -91,18 +88,27 @@ class Mailboxes(CloudResource):
                     on_checkout=on_checkout,
                     timeout=payment_timeout,
                 )
-                return response
+                return MailboxCreateResponse.model_validate(
+                    observed[-1].model_dump(by_alias=True)
+                )
         except CloudConflict as exc:
             if exc.code == "included_mailbox_capacity":
                 raise IncludedCapacityUnavailable("mailbox") from None
             raise
 
     @staticmethod
-    def _payment_flow(sdk: CloudClient, mailbox_id: str) -> PaymentFlow:
+    def _payment_flow(
+        sdk: CloudClient, mailbox_id: str, observed: list[MailboxRetrieveResponse]
+    ) -> PaymentFlow:
         mailbox = CoreMailboxes(client=sdk).from_id(mailbox_id)
 
         async def fetch() -> PaymentSnapshot:
-            data = (await mailbox.refresh()).data
+            response = await mailbox.refresh()
+            observed[:] = [response]
+            data = response.data
+            # Activation can precede assignment of the address.
+            if data.status == "active" and not data.address:
+                return PaymentSnapshot("provisioning")
             return PaymentSnapshot(
                 data.status, data.checkout_url, data.checkout_expires_at
             )
@@ -113,8 +119,11 @@ class Mailboxes(CloudResource):
         self, mailbox_id: str, timeout: float
     ) -> MailboxRetrieveResponse:
         async with self._request("Mailboxes.resume_checkout") as sdk:
-            await self._payment_flow(sdk, mailbox_id).wait_until_active(timeout=timeout)
-            return await CoreMailboxes(client=sdk).from_id(mailbox_id).refresh()
+            observed: list[MailboxRetrieveResponse] = []
+            await self._payment_flow(sdk, mailbox_id, observed).wait_until_active(
+                timeout=timeout
+            )
+            return observed[-1]
 
     async def list(self) -> builtins.list[MailboxItem]:
         """List every mailbox page."""

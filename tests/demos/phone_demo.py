@@ -17,7 +17,7 @@ from mobilerun_core import PhoneNumber, PhoneNumbers  # noqa: E402
 
 from mobilerun.clients.cloud.resources.numbers import Numbers  # noqa: E402
 from mobilerun.clients.cloud.transport.client import cloud_client  # noqa: E402
-from mobilerun.core.phone_number import cloud, wait_for_code  # noqa: E402
+from mobilerun.core.phone_number import telephony, wait_for_code  # noqa: E402
 from mobilerun.errors import PaymentRequired, PurchaseInProgress  # noqa: E402
 from tests.support.demo_cli import add_mode, run_live  # noqa: E402
 
@@ -70,7 +70,7 @@ async def main(args: argparse.Namespace) -> None:
         return
     # Cleanup uses the ID before anything else is awaited.
     try:
-        ready = await cloud.wait_ready(number_id)
+        ready = await telephony.wait_ready(number_id)
         address = ready.data.phone_number
         if not address:
             raise RuntimeError("The active number has no phone number")

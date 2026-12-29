@@ -18,7 +18,6 @@ from mobilerun.core.extensions import (
 )
 from mobilerun.core.extensions.resources import _resource_tools
 from mobilerun.core.operator.bindings import NATIVE_NAMES, BoundAction, bind_actions
-from mobilerun.core.operator.helpers.selection import select_tools
 from mobilerun.errors import (
     ExpectationFailed,
     ExpectationInconclusive,
@@ -48,9 +47,8 @@ class Operator(ABC):  # noqa: B024 - the base implementation deliberately raises
         self,
         *,
         tools: Sequence[object] | None = None,
-        extensions: Sequence[object] | None = None,
     ) -> None:
-        self._selection = select_tools(tools, extensions, stacklevel=3)
+        self._selection = None if tools is None else tuple(tools)
         classic: list[Extension] = []
         resources: list[object] = []
         for item in self._selection or ():
