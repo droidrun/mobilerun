@@ -1,17 +1,18 @@
 """Account-level Connect catalogue and commerce; no phone operations."""
 
-from collections.abc import AsyncIterator, Awaitable, Callable
-from typing import Protocol, TypedDict, TypeVar
+from collections.abc import AsyncIterator
+from typing import TypedDict
 
 from mobilerun_core import ConnectProxyRef
+from mobilerun_core.domains.cloud import CloudClient
 
 from mobilerun.clients.cloud.resources.proxies import BuyParams, Proxies
-from mobilerun.errors.cloud import CloudAPIError, PaymentRequired
+from mobilerun.errors.cloud import PaymentRequired
 from mobilerun.models.checkout import CheckoutCallback
 from mobilerun.models.proxy import ProxyProduct, ProxyProductType
 from mobilerun.utils.checkout.presentation import CheckoutMode
-
-T = TypeVar("T")
+from mobilerun.utils.cloud.errors import account_call
+from mobilerun.utils.cloud.products import proxy_product
 
 
 def _country(value: str) -> str:
@@ -23,51 +24,12 @@ class _CatalogueFilters(TypedDict, total=False):
     type: list[ProxyProductType]
 
 
-class _AccountRow(Protocol):
-    @property
-    def id(self) -> str: ...
-    @property
-    def name(self) -> str: ...
-    @property
-    def country(self) -> str: ...
-    @property
-    def status(self) -> str: ...
-    @property
-    def type(self) -> ProxyProductType: ...
-    @property
-    def billing_mode(self) -> str | None: ...
-
-
-def _product(row: _AccountRow) -> ProxyProduct:
-    # SDK retrieve/buy results contain credentials. Publish no endpoint, user,
-    # password, or checkout URL in the account product.
-    label = row.id if "://" in row.name else row.name
-    return ProxyProduct(
-        ConnectProxyRef(row.id),
-        label,
-        row.country,
-        row.status,
-        row.type,
-        row.billing_mode,
-    )
-
-
-async def _account_call(operation: Awaitable[T]) -> T:
-    try:
-        return await operation
-    except CloudAPIError as error:
-        # The adapter's public message is sanitized, but its SDK cause can
-        # contain an entire proxy response. Do not expose that chain at this boundary.
-        safe = error
-    safe.__context__ = None
-    raise safe.with_traceback(None) from None
-
-
 async def list_connect_proxies(
     *,
     included_only: bool = False,
     country: str | None = None,
     proxy_type: ProxyProductType | None = None,
+    client: CloudClient | None = None,
 ) -> AsyncIterator[ProxyProduct]:
     """Stream credential-free account products across all catalogue pages."""
     filters: _CatalogueFilters = {}
@@ -76,10 +38,10 @@ async def list_connect_proxies(
     if proxy_type is not None:
         filters["type"] = [proxy_type]
 
-    proxies = Proxies()
+    proxies = Proxies(client=client)
     page = 1
     while True:
-        result = await _account_call(
+        result = await account_call(
             proxies.list(
                 included_only=included_only,
                 page=page,
@@ -88,22 +50,44 @@ async def list_connect_proxies(
             )
         )
         for row in result.items:
-            yield _product(row)
+            if proxy_type is None or row.type == proxy_type:
+                yield proxy_product(row)
         if not result.pagination.has_next:
             return
         page += 1
 
 
-async def get_connect_proxy(id: str) -> ProxyProduct:
+async def get_connect_proxy(
+    id: str, *, client: CloudClient | None = None
+) -> ProxyProduct:
     """Read account product status, not the proxy status of a phone."""
     ref = ConnectProxyRef(id)
-    return _product(await _account_call(Proxies().retrieve(ref.id)))
+    return proxy_product(await account_call(Proxies(client=client).retrieve(ref.id)))
 
 
-async def release_connect_proxy(id: str) -> None:
+async def release_connect_proxy(id: str, *, client: CloudClient | None = None) -> None:
     """Explicitly release an account proxy, including a caller-supplied ID."""
     ref = ConnectProxyRef(id)
-    await _account_call(Proxies().cancel(ref.id))
+    await account_call(Proxies(client=client).cancel(ref.id))
+
+
+async def select_rotating_proxy(
+    country: str, *, client: CloudClient | None = None
+) -> ConnectProxyRef:
+    """Select the first active residential proxy in this country."""
+    country = _country(country)
+    async for item in list_connect_proxies(
+        country=country, proxy_type="residential", client=client
+    ):
+        if (
+            item.status == "active"
+            and item.type == "residential"
+            and item.country.lower() == country
+        ):
+            return item.ref
+    raise LookupError(
+        "No active residential Connect proxy found in the requested country"
+    )
 
 
 async def purchase_connect_proxy(
@@ -114,7 +98,6 @@ async def purchase_connect_proxy(
     checkout: CheckoutMode = "error",
     payment_timeout: float = 600,
     on_checkout: CheckoutCallback | None = None,
-    _on_created: Callable[[str], None] | None = None,
 ) -> ProxyProduct:
     """Buy a persistent account proxy (may charge); release it explicitly."""
     if product_name is not None and "://" in product_name:
@@ -123,23 +106,22 @@ async def purchase_connect_proxy(
     if product_name is not None:
         params["name"] = product_name
     try:
-        result = await _account_call(
+        result = await account_call(
             Proxies().buy(
                 _country(country),
                 type=proxy_type,
                 checkout=checkout,
                 payment_timeout=payment_timeout,
                 on_checkout=on_checkout,
-                _on_created=_on_created,
                 **params,
             )
         )
     except PaymentRequired as error:
         pending = error
     else:
-        return _product(result)
+        return proxy_product(result)
 
     async def resume(timeout: float) -> ProxyProduct:
-        return _product(await _account_call(pending.wait_until_paid(timeout)))
+        return proxy_product(await account_call(pending.wait_until_paid(timeout)))
 
     raise PaymentRequired(pending.checkout, resume)

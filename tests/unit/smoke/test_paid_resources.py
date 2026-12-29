@@ -13,12 +13,10 @@ from mobilerun_sdk.resources.mailboxes.mailboxes import AsyncMailboxesResource
 from mobilerun_sdk.resources.numbers.numbers import AsyncNumbersResource
 
 from mobilerun.cli.app import cli
+from mobilerun.cli.mailbox import _buy_mailbox
 from mobilerun.clients.cloud.resources.mailboxes import Mailboxes
 from mobilerun.clients.cloud.resources.numbers import Numbers
 from mobilerun.clients.cloud.resources.proxies import Proxies
-from mobilerun.core.mailbox import CloudMailbox
-from mobilerun.core.phone_number import CloudPhoneNumber
-from mobilerun.core.proxy import purchase_connect_proxy
 from mobilerun.errors import (
     CloudResourceNotFound,
     CloudValidationError,
@@ -125,10 +123,9 @@ def test_unsupported_number_capacity_reason(cloud_key):
 
 def test_paid_mailbox_auto_lifecycle(created_resource):
     async def run():
-        mailbox = CloudMailbox(ready_timeout=90, payment_timeout=30)
         async with asyncio.timeout(150):
-            await mailbox
-            assert (await Mailboxes().retrieve(mailbox.id)).data.id == mailbox.id
+            mailbox_id = await _buy_mailbox(None, 30)
+            assert (await Mailboxes().retrieve(mailbox_id)).data.id == mailbox_id
 
     asyncio.run(run())
 
@@ -145,19 +142,18 @@ def test_paid_number_included_lifecycle(created_resource):
                     "Skipping included number: no number countries in stock", flush=True
                 )
                 pytest.skip("No number countries in stock")
-            number = CloudPhoneNumber(
-                country=country.lower(),
-                billing_preference="included_only",
-                payment_timeout=30,
-            )
             try:
-                await number
+                response = await Numbers().create(
+                    country=country.upper(),
+                    billing_preference="included_only",
+                    payment_timeout=30,
+                )
             except IncludedCapacityUnavailable:
                 print(
                     "Skipping included number: no included number capacity", flush=True
                 )
                 pytest.skip("No included number capacity; no rent fallback")
-            assert (await Numbers().retrieve(number.id)).data
+            assert (await Numbers().retrieve(response.data.number_id)).data
 
     asyncio.run(run())
 
@@ -166,7 +162,7 @@ def test_paid_proxy_uppercase_country_lifecycle(created_resource):
     async def run():
         async with asyncio.timeout(150):
             try:
-                product = await purchase_connect_proxy("DE", payment_timeout=30)
+                product = await Proxies().buy("de", payment_timeout=30)
             except PaymentRequired as exc:
                 assert exc.resource_id
             else:

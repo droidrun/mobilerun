@@ -20,7 +20,7 @@ class Report:
 
 
 def test_function_declaration_is_available_at_public_boundary():
-    @extensions.function
+    @extensions.tool
     async def lookup() -> str:
         """Look up the label."""
         return "label"
@@ -36,7 +36,7 @@ def test_function_declaration_is_available_at_public_boundary():
 
 def test_decorated_method_exposes_schemas_and_invokes_with_typed_arguments():
     class Mail(extensions.Extension):
-        @extensions.function
+        @extensions.tool
         async def summarize(
             self,
             query: str,
@@ -59,7 +59,7 @@ def test_decorated_method_exposes_schemas_and_invokes_with_typed_arguments():
         async def hidden(self) -> None:
             raise AssertionError("not a tool")
 
-    (tool,) = Operator(extensions=[Mail(name="mail")]).tools()
+    (tool,) = Operator(tools=[Mail(name="mail")]).tools()
     assert isinstance(tool, extensions.Tool)
     assert tool.name == "mail.summarize"
     assert (
@@ -113,18 +113,18 @@ def test_decorated_method_exposes_schemas_and_invokes_with_typed_arguments():
 )
 def test_input_rejected_before_call(arguments):
     class Counter(extensions.Extension):
-        @extensions.function()
+        @extensions.tool()
         async def set_count(self, count: int) -> None:
             pytest.fail("invalid arguments reached the body")
 
-    (tool,) = Operator(extensions=[Counter()]).tools()
+    (tool,) = Operator(tools=[Counter()]).tools()
     with pytest.raises(extensions.ToolArgumentsError, match="extension.set_count"):
         asyncio.run(tool.invoke(arguments))
 
 
 def test_public_tool_parameter_accepts_pydantic_alias():
     class Search(extensions.Extension):
-        @extensions.function
+        @extensions.tool
         async def count(self, query: Annotated[str, Field(alias="q")]) -> int:
             return len(query)
 
@@ -135,11 +135,11 @@ def test_public_tool_parameter_accepts_pydantic_alias():
 
 def test_wrong_output_is_a_safe_invocation_error():
     class Bad(extensions.Extension):
-        @extensions.function
+        @extensions.tool
         async def count(self) -> int:
             return "wrong output canary"
 
-    (tool,) = Operator(extensions=[Bad()]).tools()
+    (tool,) = Operator(tools=[Bad()]).tools()
     with pytest.raises(extensions.ToolInvocationError) as captured:
         asyncio.run(tool.invoke({}))
     assert "wrong output canary" not in repr(captured.value)
@@ -151,7 +151,7 @@ def test_invocation_error_exposes_safe_failure_code(cloud):
     from mobilerun.errors.cloud import CloudAPIError
 
     class Bad(extensions.Extension):
-        @extensions.function
+        @extensions.tool
         async def fail(self) -> None:
             if cloud:
                 raise CloudAPIError("sensitive-canary", code="payment_required")
@@ -167,7 +167,7 @@ def test_invocation_error_exposes_safe_failure_code(cloud):
 
 def test_invocation_error_never_trusts_caller_supplied_code():
     class Bad(extensions.Extension):
-        @extensions.function
+        @extensions.tool
         async def fail(self) -> None:
             raise extensions.ToolInvocationError("secret-message", code="secret-canary")
 
@@ -189,7 +189,7 @@ def test_atomic_tool_preserves_only_normalized_error_code(caller_error):
         return (invoke,)
 
     class Bad(extensions.Extension):
-        @extensions.function(to_atomic=aliases)
+        @extensions.tool(to_atomic=aliases)
         async def fail(self) -> None:
             if caller_error:
                 raise extensions.ToolInvocationError("sensitive", code="secret-canary")
@@ -206,7 +206,7 @@ def test_atomic_tool_preserves_only_normalized_error_code(caller_error):
 
 def test_validate_arguments_returns_typed_values_without_dispatch():
     class Counter(extensions.Extension):
-        @extensions.function
+        @extensions.tool
         async def update(self, payload: Payload, multiplier: int = 2) -> None:
             pytest.fail("preflight invoked the tool")
 
@@ -221,6 +221,7 @@ def test_validate_arguments_returns_typed_values_without_dispatch():
 
 
 def test_atomic_tools_replace_parent_in_order_and_keep_canonical_identity():
+    decorate = extensions.tool
     calls = []
     compiled = []
 
@@ -231,28 +232,28 @@ def test_atomic_tools_replace_parent_in_order_and_keep_canonical_identity():
             """Type the GitHub credential."""
             await bound("github")
 
-        @extensions.function(name="gmail", description="Type the Gmail credential.")
+        @decorate(name="gmail", description="Type the Gmail credential.")
         async def narrowed() -> None:
             await bound("gmail")
 
         return github, narrowed
 
     class Vault(extensions.Extension):
-        @extensions.function(name="start", description="Start typing.")
+        @decorate(name="start", description="Start typing.")
         async def begin(self) -> None:
             pass
 
-        @extensions.function(to_atomic=aliases)
+        @decorate(to_atomic=aliases)
         async def type_secret(self, name: str) -> None:
             calls.append(name)
 
-        @extensions.function(to_atomic=lambda _: ())
+        @decorate(to_atomic=lambda _: ())
         async def suppressed(self) -> None:
             pass
 
     vault = Vault(name="vault")
     other = Vault(name="other")
-    tools = Operator(extensions=[vault, other]).tools()
+    tools = Operator(tools=[vault, other]).tools()
     assert [tool.name for tool in tools] == [
         "vault.start",
         "vault.github",
@@ -297,7 +298,7 @@ def test_bound_atomic_arguments_are_validated_and_safe(count):
         )
 
     class Vault(extensions.Extension):
-        @extensions.function(to_atomic=aliases)
+        @extensions.tool(to_atomic=aliases)
         async def check(self, count: int, token: str, labels: list[str]) -> bool:
             return count == 2 and token == canary and labels == ["work"]
 
@@ -329,7 +330,7 @@ def test_bound_atomic_arguments_keep_wire_alias_without_defaults():
         return (bind_atomic(ready, {"wireText": "ok"}),)
 
     class Service(extensions.Extension):
-        @extensions.function(to_atomic=aliases)
+        @extensions.tool(to_atomic=aliases)
         async def send(
             self,
             text: Annotated[
@@ -358,11 +359,11 @@ def test_guard_sees_value_free_alias_and_nested_canonical_call():
         return (choice,)
 
     class Vault(extensions.Extension):
-        @extensions.function(to_atomic=alias)
+        @extensions.tool(to_atomic=alias)
         async def secret(self, name: str) -> None:
             calls.append(name)
 
-    (tool,) = Operator(extensions=[Vault(name="vault")]).tools()
+    (tool,) = Operator(tools=[Vault(name="vault")]).tools()
     with extensions.tool_dispatch_guard(guarded.append):
         asyncio.run(tool.invoke({}))
     assert [(info.name, info.canonical_name) for info in guarded] == [
@@ -375,7 +376,7 @@ def test_guard_sees_value_free_alias_and_nested_canonical_call():
 
 def test_direct_typed_call_cannot_bypass_dispatch_guard():
     class Vault(extensions.Extension):
-        @extensions.function
+        @extensions.tool
         async def disallowed(self) -> None:
             pytest.fail("guard failed to stop direct call")
 
@@ -397,14 +398,14 @@ def test_atomic_alias_with_same_name_as_replaced_parent_is_still_guarded():
         return (pick,)
 
     class Vault(extensions.Extension):
-        @extensions.function(to_atomic=select)
+        @extensions.tool(to_atomic=select)
         async def pick(self, name: str) -> str:
             return name
 
     def deny(info):
         raise PermissionError(info.name)
 
-    (tool,) = Operator(extensions=[Vault()]).tools()
+    (tool,) = Operator(tools=[Vault()]).tools()
     with (
         extensions.tool_dispatch_guard(deny),
         pytest.raises(PermissionError, match="extension.pick"),
@@ -414,11 +415,11 @@ def test_atomic_alias_with_same_name_as_replaced_parent_is_still_guarded():
 
 def test_attribute_override_must_opt_in_and_discovery_does_not_run_properties():
     class Parent(extensions.Extension):
-        @extensions.function
+        @extensions.tool
         async def inherited(self) -> None:
             pass
 
-        @extensions.function
+        @extensions.tool
         async def opt_out(self) -> None:
             pass
 
@@ -430,11 +431,11 @@ def test_attribute_override_must_opt_in_and_discovery_does_not_run_properties():
         def property_that_must_not_run(self):
             pytest.fail("discovery evaluated a property")
 
-        @extensions.function
+        @extensions.tool
         async def last(self) -> None:
             pass
 
-    assert [tool.name for tool in Operator(extensions=[Child()]).tools()] == [
+    assert [tool.name for tool in Operator(tools=[Child()]).tools()] == [
         "extension.inherited",
         "extension.last",
     ]
@@ -443,7 +444,7 @@ def test_attribute_override_must_opt_in_and_discovery_does_not_run_properties():
 def test_sync_function_is_rejected():
     with pytest.raises(TypeError, match="async"):
 
-        @extensions.function
+        @extensions.tool
         def sync_method(self) -> None:
             pass
 
@@ -476,33 +477,33 @@ def broken_factory(_):
 )
 def test_invalid_atomic_expansion_names_the_owner(factory):
     class Vault(extensions.Extension):
-        @extensions.function(to_atomic=factory)
+        @extensions.tool(to_atomic=factory)
         async def type_secret(self, name: str) -> None:
             pass
 
     with pytest.raises(
         extensions.ToolCompilationError, match="vault.type_secret"
     ) as captured:
-        Operator(extensions=[Vault(name="vault")]).tools()
+        Operator(tools=[Vault(name="vault")]).tools()
     assert "do not show factory exception" not in repr(captured.value)
     assert captured.value.__context__ is None
 
 
 def test_duplicate_tool_names_report_both_owners():
     class First(extensions.Extension):
-        @extensions.function(name="same")
+        @extensions.tool(name="same")
         async def one(self) -> None:
             pass
 
     class Second(extensions.Extension):
-        @extensions.function(name="same")
+        @extensions.tool(name="same")
         async def two(self) -> None:
             pass
 
     with pytest.raises(
         extensions.ToolCompilationError, match=r"mail.same.*First.one.*Second.two"
     ):
-        Operator(extensions=[First(name="mail"), Second(name="mail")]).tools()
+        Operator(tools=[First(name="mail"), Second(name="mail")]).tools()
 
 
 @pytest.mark.parametrize("expand_atomics", [True, False])
@@ -514,11 +515,11 @@ def test_distinct_atomic_aliases_do_not_hide_duplicate_canonical_names(expand_at
         pass
 
     class Vault(extensions.Extension):
-        @extensions.function(name="same", to_atomic=lambda _: (first_alias,))
+        @extensions.tool(name="same", to_atomic=lambda _: (first_alias,))
         async def one(self) -> None:
             pass
 
-        @extensions.function(name="same", to_atomic=lambda _: (second_alias,))
+        @extensions.tool(name="same", to_atomic=lambda _: (second_alias,))
         async def two(self) -> None:
             pass
 
@@ -533,15 +534,21 @@ def test_duplicate_visible_alias_names_still_report_both_owners():
         pass
 
     class Vault(extensions.Extension):
-        @extensions.function(to_atomic=lambda _: (alias,))
+        @extensions.tool(to_atomic=lambda _: (alias,))
         async def one(self) -> None:
             pass
 
-        @extensions.function(to_atomic=lambda _: (alias,))
+        @extensions.tool(to_atomic=lambda _: (alias,))
         async def two(self) -> None:
             pass
 
     with pytest.raises(
         extensions.ToolCompilationError, match=r"vault.alias.*Vault.one.*Vault.two"
     ):
-        Operator(extensions=[Vault(name="vault")]).tools()
+        Operator(tools=[Vault(name="vault")]).tools()
+
+
+def test_tool_is_exported_next_to_the_tool_descriptor_class():
+    assert "tool" in extensions.__all__
+    assert extensions.Tool.__name__ == "Tool"
+    assert extensions.tool.__name__ == "tool"

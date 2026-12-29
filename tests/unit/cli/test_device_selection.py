@@ -10,13 +10,12 @@ import httpx
 import pytest
 from click.testing import CliRunner
 from mobilerun_core import (
-    DeviceDescriptor,
     DeviceDisconnectedError,
+    DeviceInfo,
     UnsupportedOperation,
 )
 
 from mobilerun.cli.devices import device
-from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.utils.connection import discovery
 from mobilerun.clients.cloud.transport import client as cloud_transport
 from mobilerun.clients.local.login_store import LoginStore
@@ -29,32 +28,27 @@ from tests.support.devices import FakeDriver, fake_device
 def core(monkeypatch):
     driver = FakeDriver()
     adb = AsyncMock(
-        return_value=[
-            DeviceDescriptor("usb", "local-android-adb", "android", state="device")
-        ]
+        return_value=[DeviceInfo("usb", "local-android-adb", "android", state="device")]
     )
     cloud = AsyncMock(return_value=[])
     connect = AsyncMock(return_value=fake_device(driver=driver))
     inventory = AsyncMock(side_effect=AssertionError("unexpected picker inventory"))
     options = []
 
-    class Factory:
-        def __init__(self, **kwargs):
-            options.append(kwargs)
-            self.local = SimpleNamespace(list_android_devices=adb)
-            self.connect = connect
-            self.list_devices = inventory
-            self.list_cloud_devices = cloud
+    from tests.support.devices import inventory_rows
 
-        async def __aenter__(self):
-            return self
+    monkeypatch.setattr("mobilerun_core.LocalDevices.list", inventory_rows(adb))
+    monkeypatch.setattr(
+        "mobilerun_core.domains.CloudDevices.list", inventory_rows(cloud)
+    )
+    monkeypatch.setattr("mobilerun_core.LocalDevices.get", connect)
+    original = cloud_transport._GuardedCloudClient
 
-        async def __aexit__(self, *args):
-            pass
+    def track(**kwargs):
+        options.append(kwargs)
+        return original(**kwargs)
 
-    monkeypatch.setattr(selection, "AsyncMobilerun", Factory)
-
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", Factory)
+    monkeypatch.setattr(cloud_transport, "_GuardedCloudClient", track)
     return SimpleNamespace(
         adb=adb,
         cloud=cloud,
@@ -67,11 +61,11 @@ def core(monkeypatch):
 
 def test_discovery_local_and_cloud(monkeypatch, core):
     core.cloud.return_value = [
-        DeviceDescriptor("cloud-1", "cloud", "android", "Phone", "stopped", "android")
+        DeviceInfo("cloud-1", "cloud", "android", "Phone", "stopped", "android")
     ]
     monkeypatch.setenv("MOBILERUN_API_KEY", "fake-key")
     devices = asyncio.run(discovery.discover_devices())
-    assert [(d.device_id, d.backend, d.ready) for d in devices] == [
+    assert [(d.id, d.backend, d.ready) for d in devices] == [
         ("usb", "local-android-adb", True),
         ("cloud-1", "cloud", False),
     ]
@@ -99,7 +93,7 @@ def test_missing_key_skips_cloud(core):
 def test_cloud_error_warns_and_returns_local(monkeypatch, capsys, core):
     core.cloud.side_effect = RuntimeError("private upstream detail")
     monkeypatch.setenv("MOBILERUN_API_KEY", "fake-key")
-    assert [d.device_id for d in asyncio.run(discovery.discover_devices())] == ["usb"]
+    assert [d.id for d in asyncio.run(discovery.discover_devices())] == ["usb"]
     output = capsys.readouterr().err
     assert (
         "offline or unavailable" in output and "private upstream detail" not in output
@@ -117,9 +111,7 @@ def test_cloud_discovery_debug_log_omits_http_query(monkeypatch, caplog, capsys,
     monkeypatch.setattr(logging.getLogger("mobilerun"), "propagate", True)
 
     with caplog.at_level(logging.DEBUG, logger=discovery.__name__):
-        assert [d.device_id for d in asyncio.run(discovery.discover_devices())] == [
-            "usb"
-        ]
+        assert [d.id for d in asyncio.run(discovery.discover_devices())] == ["usb"]
 
     assert "Cloud discovery fail" in caplog.text
     assert secret not in caplog.text
@@ -216,5 +208,5 @@ def test_portal_does_not_receive_other_platform_token(core, platform, saved):
     )
     assert result.exit_code == 0, result.output
     core.connect.assert_awaited_once_with(
-        backend=f"local-{platform}-http", url="http://portal", token=None
+        backend=f"local-{platform}-http", id="http://portal", token=None
     )

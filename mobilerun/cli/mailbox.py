@@ -1,5 +1,6 @@
 """Cloud mailbox commands."""
 
+import asyncio
 import json
 
 import click
@@ -13,9 +14,50 @@ from mobilerun.cli.base.run import coro
 from mobilerun.cli.base.safety import confirm_paid_action, rental_billing
 from mobilerun.clients.cloud.resources.mailboxes import Mailboxes
 from mobilerun.clients.cloud.resources.numbers import BILLING_PREFERENCES
-from mobilerun.core.extensions import ToolInvocationError
-from mobilerun.core.mailbox import CloudMailbox as Mailbox
+from mobilerun.errors import CloudResourceNotFound
 from mobilerun.errors.base import MobilerunError
+from mobilerun.models.checkout import AWAITING_PAYMENT_STATUSES
+from mobilerun.utils.cloud.errors import resource_recovery
+
+READY_TIMEOUT = 60
+READY_POLL_SECONDS = 1
+PENDING_STATUSES = {*AWAITING_PAYMENT_STATUSES, "provisioning"}
+LIVE_STATUSES = {*PENDING_STATUSES, "active"}
+
+
+async def _wait_until_ready(mailbox_id: str) -> None:
+    """Wait for an active mailbox with an address; a timed-out one stays intact."""
+    try:
+        async with asyncio.timeout(READY_TIMEOUT):
+            while True:
+                data = (await Mailboxes().retrieve(mailbox_id)).data
+                if data.status == "active" and data.address:
+                    return
+                if data.status not in LIVE_STATUSES:
+                    raise RuntimeError(
+                        f"Mailbox {mailbox_id} cannot become ready (status: {data.status})"
+                    )
+                await asyncio.sleep(READY_POLL_SECONDS)
+    except TimeoutError:
+        raise TimeoutError(
+            f"Timed out waiting for mailbox {mailbox_id} to become active with an address; check or release it in the dashboard."
+        ) from None
+
+
+async def _buy_mailbox(plan: str | None, payment_timeout: float) -> str:
+    """Create a mailbox, wait through browser checkout and readiness, return its ID."""
+    created = await Mailboxes().create(
+        billing_preference=plan, checkout="browser", payment_timeout=payment_timeout
+    )
+    with resource_recovery("mailbox", lambda: created.data.id):
+        await _wait_until_ready(created.data.id)
+    return created.data.id
+
+
+async def _included_remaining() -> int | None:
+    """Return a capacity snapshot (None if unlimited), not a reservation."""
+    data = (await Mailboxes().capacity()).data
+    return 0 if data.status == "not_included" else data.remaining
 
 
 @click.group(cls=MenuGroup)
@@ -30,7 +72,7 @@ def mailbox() -> None:
 @click.option("--json", "as_json", is_flag=True, help="Output JSON.")
 @coro
 async def mailbox_messages(mailbox_id: str, as_json: bool) -> None:
-    items = await Mailbox(mailbox_id).messages()
+    items = await Mailboxes().messages(mailbox_id)
     entries = [item.model_dump(mode="json") for item in items]
     if as_json:
         click.echo(json.dumps(entries, ensure_ascii=False))
@@ -126,30 +168,23 @@ async def mailbox_create(
         yes=yes,
         billing=rental_billing(plan),
     )
-    item = await complete_checkout(
-        Mailbox(
-            billing_preference=plan,
-            keep=True,
-            checkout="browser",
-            payment_timeout=payment_timeout,
-        )
-    )
+    mailbox_id = await complete_checkout(_buy_mailbox(plan, payment_timeout))
     try:
-        data = (await Mailboxes().retrieve(item.id)).data
+        data = (await Mailboxes().retrieve(mailbox_id)).data
     except Exception as exc:
         reason = str(exc) if isinstance(exc, MobilerunError) else type(exc).__name__
-        click.echo(f"{item.id} created; details unavailable ({reason})", err=True)
+        click.echo(f"{mailbox_id} created; details unavailable ({reason})", err=True)
         if as_json:
-            click.echo(json.dumps({"id": item.id, "status": "unknown"}))
+            click.echo(json.dumps({"id": mailbox_id, "status": "unknown"}))
         else:
-            render.success(f"Created mailbox {item.id}")
+            render.success(f"Created mailbox {mailbox_id}")
         return
-    entry = {"id": item.id, "status": data.status, "address": data.address}
+    entry = {"id": mailbox_id, "status": data.status, "address": data.address}
     if as_json:
         click.echo(json.dumps(entry))
     else:
         render.success(
-            f"Created mailbox {data.address or item.id} ({item.id}; {data.status})"
+            f"Created mailbox {data.address or mailbox_id} ({mailbox_id}; {data.status})"
         )
 
 
@@ -157,7 +192,7 @@ async def mailbox_create(
 @click.option("--json", "as_json", is_flag=True, help="Output JSON.")
 @coro
 async def mailbox_included(as_json: bool) -> None:
-    remaining = await Mailbox.included_available()
+    remaining = await _included_remaining()
     if as_json:
         click.echo(json.dumps({"remaining": remaining}))
     else:
@@ -180,7 +215,7 @@ async def mailbox_release(
     mailbox_id: tuple[str, ...], yes: bool, as_json: bool
 ) -> None:
     async def release(item_id: str) -> str:
-        result = await Mailbox(item_id).release()
+        result = await Mailboxes().delete(item_id)
         return result.data.status
 
     await cleanup(
@@ -210,8 +245,12 @@ async def mailbox_release(
 async def mailbox_code(mailbox_id: str, sender: str | None, timeout: float) -> None:
     click.echo(f"Waiting for email on {mailbox_id} ({timeout:g}s)…", err=True)
     try:
-        code = await Mailbox(mailbox_id).wait_for_code(sender=sender, timeout=timeout)
-    except (TimeoutError, ToolInvocationError):
+        code = await Mailboxes().wait_for_otp(mailbox_id, sender, timeout)
+    except CloudResourceNotFound:
+        raise click.ClickException(
+            f"Mailbox {mailbox_id} not found. List yours with: mobilerun mailbox list"
+        ) from None
+    except TimeoutError:
         raise click.ClickException(
             "Could not read an email verification code. Check the mailbox and sender, or use a longer --timeout."
         ) from None

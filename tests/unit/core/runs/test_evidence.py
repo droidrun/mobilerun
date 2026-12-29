@@ -3,9 +3,9 @@ from io import BytesIO
 from pathlib import Path
 
 import pytest
+from mobilerun_core.domains import DictCredentials
 from PIL import Image
 
-from mobilerun.core.credentials import DictCredentials
 from mobilerun.core.runs import ScreenRecording, observation_fingerprint
 from mobilerun.core.runs.evidence import ScreenSample
 from mobilerun.core.screen import ScreenProvider
@@ -49,7 +49,7 @@ async def test_replay_guards_mask_password_and_vault_values_in_fingerprint():
     )
     async with fake_device(driver=driver) as phone:
         vault = DictCredentials({"login": "vault-value"})
-        guard = await MacroPlayer(phone, extensions=[vault]).get_current_fingerprint()
+        guard = await MacroPlayer(phone, resources=[vault]).get_current_fingerprint()
     assert guard is not None
     assert guard.elements == ("id:***",)
 
@@ -71,14 +71,14 @@ async def test_recorded_guards_match_replay_without_persisting_secret_ids(
     async with fake_device(driver=driver) as phone:
         vault = DictCredentials({"login": "vault-value"})
         async with ScreenRecording(
-            phone, runs_dir=tmp_path, extensions=[vault], mask=mask
+            phone, runs_dir=tmp_path, resources=[vault], mask=mask
         ) as rec:
             await phone.tap(50, 60)
             rec.finish("succeeded")
 
         steps_path = rec.run_dir / "steps.jsonl"
         macro = build_macro(steps_path, "secret-id")
-        player = MacroPlayer(phone, extensions=[vault], state_timeout=0)
+        player = MacroPlayer(phone, resources=rec.resources, state_timeout=0)
         assert await player.replay_macro(load_macro(macro))
 
     for path in (steps_path, macro):

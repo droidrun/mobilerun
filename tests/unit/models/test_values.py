@@ -1,8 +1,6 @@
-import asyncio
 import importlib
 from dataclasses import FrozenInstanceError
 from datetime import datetime, timedelta, timezone
-from unittest.mock import AsyncMock, patch
 
 import pytest
 from pydantic import ValidationError
@@ -29,30 +27,6 @@ def test_api_timestamp_normalizes_to_utc(value, expected):
 def test_naive_timestamp_is_rejected():
     with pytest.raises(ValueError, match="timezone-aware"):
         to_api_timestamp(datetime(2025, 1, 2))
-
-
-def test_mailbox_wait_for_code_passes_api_timestamp_string():
-    from mobilerun.core.mailbox.cloud import CloudMailbox
-
-    async def poll(fetch, **kwargs):
-        await fetch(None)
-        return "1234"
-
-    with (
-        patch(
-            "mobilerun.clients.cloud.resources.mailboxes.Mailboxes.otp",
-            new_callable=AsyncMock,
-        ) as otp,
-        patch("mobilerun.core.mailbox.cloud.wait_for_code", side_effect=poll),
-    ):
-        otp.return_value = None
-        assert (
-            asyncio.run(CloudMailbox("mailbox-id").wait_for_code(timeout=1)) == "1234"
-        )
-        otp.assert_awaited_once()
-        after = otp.await_args.kwargs["after"]
-        assert isinstance(after, str)
-        assert after.endswith("Z")
 
 
 def test_workspace_file_is_an_immutable_value_object() -> None:

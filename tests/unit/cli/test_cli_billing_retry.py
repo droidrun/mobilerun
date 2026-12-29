@@ -115,6 +115,7 @@ def test_resource_cli_requires_charge_consent(
         status="active",
         address="mail@example.test",
         phone_number="+15550100",
+        device_binding=None,
     )
     mutate = AsyncMock(return_value=NS(data=data))
     details = AsyncMock(return_value=NS(data=data))
@@ -227,7 +228,7 @@ def test_included_only_never_retries_with_rent(monkeypatch, command):
 def test_typed_sms_records_one_explicit_outcome(tmp_path, allowed):
     from contextlib import nullcontext
 
-    from mobilerun.core.phone_number import CloudPhoneNumber
+    from mobilerun.core.phone_number import telephony
     from mobilerun.core.runs import ActionRecording
     from mobilerun.errors import CloudPermissionDenied
     from tests.support.devices import fake_device
@@ -259,12 +260,11 @@ def test_typed_sms_records_one_explicit_outcome(tmp_path, allowed):
     async def run():
         phone = fake_device()
         async with ActionRecording(phone, runs_dir=tmp_path) as rec:
-            async with CloudPhoneNumber("number-id", client=sdk) as number:
-                with nullcontext() if allowed else pytest.raises(CloudPermissionDenied):
-                    async with rec.record_extension(
-                        "sms.send", {"to": "5550100", "text": "hello"}
-                    ):
-                        await number.send("5550100", "hello")
+            with nullcontext() if allowed else pytest.raises(CloudPermissionDenied):
+                async with rec.record_extension(
+                    "sms.send", {"to": "5550100", "text": "hello"}
+                ):
+                    await telephony.send("number-id", "5550100", "hello", client=sdk)
         return rec.run_dir
 
     (row,) = read_run_steps(asyncio.run(run()))
@@ -301,7 +301,7 @@ def test_number_create_json_picker_runs_before_confirmation_on_stderr(
         events.append("confirm")
         return True
 
-    async def countries():
+    async def countries(**kwargs):
         events.append("countries")
         return NS(
             data=NS(items=[NS(country="us", name="United States", in_stock=True)])
@@ -328,7 +328,17 @@ def test_number_create_json_picker_runs_before_confirmation_on_stderr(
                 create=create,
                 countries=countries,
                 retrieve=AsyncMock(
-                    return_value=NS(data=NS(state="active", phone_number="+15550100"))
+                    return_value=NS(
+                        data=NS(
+                            id="num",
+                            state="active",
+                            phone_number="+15550100",
+                            country_code="US",
+                            label=None,
+                            device_binding=None,
+                            checkout_url=None,
+                        )
+                    )
                 ),
             )
         )

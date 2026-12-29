@@ -1,18 +1,18 @@
-"""Cloud CLI contract at the core factory seam; no SDK or phone connection."""
+"""Cloud CLI contract with offline SDK operations and no phone connection."""
 
 import asyncio
 import json
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 
-import click
 import pytest
 from click.testing import CliRunner, Result
-from mobilerun_core import CloudLifecycleError, DeviceDescriptor, HitlDenied
+from mobilerun_core import CloudLifecycleError, DeviceInfo
+from mobilerun_core.domains import CloudDevices
+from mobilerun_sdk import not_given
 
 from mobilerun.cli.app import cli
-from mobilerun.cli.base import choices
-from mobilerun.cli.devices.base import device, selection
+from mobilerun.cli.devices.base import device
 from mobilerun.cli.devices.utils import approval
 from mobilerun.cli.devices.utils.prompts import pickers
 from mobilerun.clients.cloud.transport import client as cloud_transport
@@ -25,15 +25,15 @@ def invoke(*args: str) -> Result:
     return CliRunner().invoke(cli, ["device", "cloud", *args])
 
 
-def record(**overrides: Any) -> DeviceDescriptor:
-    return DeviceDescriptor(
+def record(**overrides: Any) -> DeviceInfo:
+    return DeviceInfo(
         **{
-            "device_id": CLOUD,
+            "id": CLOUD,
             "backend": "cloud",
             "name": "Phone",
             "state": "stopped",
             "platform": "android",
-            "device_type": "android_cloud_phone",
+            "type": "android_cloud_phone",
             "billing_strategy": "minute",
             "country": "US",
             "stop_reason": "user_requested",
@@ -43,61 +43,57 @@ def record(**overrides: Any) -> DeviceDescriptor:
 
 
 class FakeRun:
-    def __init__(self) -> None:
-        self.metadata: Any = None
-        self.device_id = CLOUD
-        self.list_devices = AsyncMock(return_value=[])
-        self.list_cloud_devices = AsyncMock(return_value=[])
-        self.connect = AsyncMock(side_effect=AssertionError("unexpected phone attach"))
-        self.refresh = AsyncMock(side_effect=lambda: self.metadata)
-        self.dispatch = AsyncMock()
-        self.cloud_device = Mock(return_value=self)
-        self.open = Mock(side_effect=self.configure)
+    def __init__(self):
+        from unittest.mock import create_autospec
+
+        from mobilerun_sdk import AsyncMobilerun
+
+        self.sdk = AsyncMobilerun(api_key="test")
+        self.devices = create_autospec(type(self.sdk.devices), instance=True)
+        self.refresh = self.devices.retrieve
+        self.refresh.side_effect = lambda id, **kwargs: self.metadata
+        self.open = Mock(return_value=self)
         self.closed = Mock()
+        self.lookup = AsyncMock(side_effect=CloudDevices.get)
+        self.list_cloud_devices = AsyncMock(return_value=[])
+        self.list_devices = AsyncMock(return_value=[])
+        self.dispatch = AsyncMock()
+        self.with_options = Mock(return_value=self)
 
-    def configure(self, **kwargs: Any) -> "FakeRun":
-        self.gate = kwargs["hitl_gate"]
+        def operation(verb):
+            async def write(id, **kwargs):
+                assert id == CLOUD
+                await self.dispatch(verb, *kwargs.values())
+
+            return write
+
+        for verb in ("stop", "reboot", "resume", "terminate", "rename"):
+            getattr(
+                self.devices, "set_name" if verb == "rename" else verb
+            ).side_effect = operation(verb)
+
+    async def __aenter__(self):
         return self
 
-    async def __aenter__(self) -> "FakeRun":
-        return self
-
-    async def __aexit__(self, *exc: Any) -> None:
+    async def __aexit__(self, *args):
+        await self.sdk.close()
         self.closed()
-
-    async def mutate(self, verb: str, *args: str) -> None:
-        details: dict[str, Any] = {"device_id": CLOUD}
-        if verb == "resume":
-            details["may_be_charged"] = (
-                not self.refresh.await_count
-                or self.metadata.billing_strategy != "subscription"
-            )
-        if not await self.gate(f"device.{verb}", details):
-            raise HitlDenied(f"device.{verb}", "not approved")
-        await self.dispatch(verb, *args)
-
-    async def stop(self) -> None:
-        await self.mutate("stop")
-
-    async def resume(self) -> None:
-        await self.mutate("resume")
-
-    async def reboot(self) -> None:
-        await self.mutate("reboot")
-
-    async def rename(self, name: str) -> DeviceDescriptor:
-        await self.mutate("rename", name)
-        return record(name=name)
-
-    async def terminate(self) -> None:
-        await self.mutate("terminate")
 
 
 @pytest.fixture
-def run(monkeypatch: pytest.MonkeyPatch) -> FakeRun:
+def run(monkeypatch):
+    from tests.support.devices import inventory_rows
+
     fake = FakeRun()
-    monkeypatch.setattr(selection, "AsyncMobilerun", fake.open)
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", fake.open)
+    monkeypatch.setattr(cloud_transport, "_GuardedCloudClient", fake.open)
+    monkeypatch.setattr(CloudDevices, "get", lambda self, id: fake.lookup(self, id))
+    monkeypatch.setattr(
+        "mobilerun_core.domains.CloudDevices.list",
+        inventory_rows(fake.list_cloud_devices),
+    )
+    monkeypatch.setattr(
+        "mobilerun_core.LocalDevices.list", inventory_rows(fake.list_devices)
+    )
     monkeypatch.setattr(
         cloud_transport.LoginStore, "resolve_api_key", lambda self: "test-bearer"
     )
@@ -125,7 +121,9 @@ def test_status_json_only_prints_status_fields(run: FakeRun) -> None:
         "billing_strategy": "minute",
         "stop_reason": "user_requested",
     }
-    run.refresh.assert_awaited_once_with()
+    run.refresh.assert_awaited_once_with(
+        CLOUD, extra_headers=None, extra_query=None, extra_body=None, timeout=not_given
+    )
     run.dispatch.assert_not_awaited()
 
 
@@ -152,16 +150,26 @@ def test_cloud_lifecycle_without_phone_connect(
     result = invoke(verb, "-d", CLOUD, "--base-url", "https://example.invalid", *flags)
     assert result.exit_code == 0, result.output
     if verb == "status":
-        run.refresh.assert_awaited_once_with()
+        run.refresh.assert_awaited_once_with(
+            CLOUD,
+            extra_headers=None,
+            extra_query=None,
+            extra_body=None,
+            timeout=not_given,
+        )
         assert "Phone" in result.stdout and message in result.stdout
     else:
         run.dispatch.assert_awaited_once_with(verb)
         assert f"{message} {CLOUD}" in result.stdout
     assert run.open.call_args.kwargs["base_url"] == "https://example.invalid"
-    assert run.open.call_args.kwargs["bearer"] == "test-bearer"
-    run.cloud_device.assert_called_once_with(CLOUD)
+    assert run.open.call_args.kwargs["api_key"] == "test-bearer"
+    if verb != "status":
+        run.with_options.assert_called_once_with(max_retries=0)
     run.closed.assert_called_once_with()
-    run.connect.assert_not_awaited()
+    if verb == "status":
+        run.lookup.assert_awaited_once()
+    else:
+        run.lookup.assert_not_awaited()
 
 
 @pytest.mark.parametrize("verb", ["stop", "reboot", "terminate", "resume"])
@@ -173,7 +181,7 @@ def test_mutation_without_yes_refuses_noninteractively(run: FakeRun, verb: str) 
     run.closed.assert_called_once_with()
 
 
-def test_stop_remains_nonbillable_and_uses_core_approval(
+def test_stop_remains_nonbillable_and_asks_for_approval(
     run: FakeRun, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     prompt = interactive(monkeypatch, accepted=True)
@@ -185,7 +193,7 @@ def test_stop_remains_nonbillable_and_uses_core_approval(
 
 @pytest.mark.parametrize("verb", ["reboot", "terminate"])
 @pytest.mark.parametrize("accepted", [True, False])
-def test_destructive_mutation_uses_one_core_confirmation(
+def test_destructive_mutation_asks_for_confirmation_once(
     run: FakeRun,
     monkeypatch: pytest.MonkeyPatch,
     verb: str,
@@ -217,7 +225,7 @@ def test_paid_resume_warns_about_charges(
     result = invoke("resume", CLOUD)
     assert result.exit_code == 0, result.output
     assert f"Resumed {CLOUD}" in result.stdout
-    run.cloud_device.assert_called_once_with(CLOUD)
+    run.with_options.assert_called_once_with(max_retries=0)
     run.refresh.assert_not_awaited()
     run.dispatch.assert_awaited_once_with("resume")
     prompt.assert_awaited_once_with(
@@ -286,7 +294,7 @@ def test_rename_prompts_after_selecting_device(
 ) -> None:
     async def name_prompt(label: str) -> str:
         assert label == "Name"
-        run.cloud_device.assert_called_once_with(CLOUD)
+        run.open.assert_called_once()
         return " Phone "
 
     monkeypatch.setattr(pickers, "is_interactive", lambda: True)
@@ -346,36 +354,40 @@ def test_omitted_cloud_id_picker_uses_only_cloud_choices(
     run.list_cloud_devices.assert_awaited_once_with()
     run.list_devices.assert_not_awaited()
     run.open.assert_called_once()
-    run.connect.assert_not_awaited()
-
-
-def test_cloud_choices_order_labels_country_and_read_only(run: FakeRun) -> None:
-    run.list_cloud_devices.return_value = [
-        record(device_id="sleep", name=None, country=None),
-        record(device_id="fast", name="Ready", state="running"),
-    ]
-    ctx = click.Context(click.Command("test"))
-    ctx.params["base_url"] = "https://example.invalid"
-    result = choices.cloud_devices(ctx)
-    assert [(item.value, item.label, item.hint) for item in result] == [
-        ("fast", "Ready", "running · US"),
-        ("sleep", "sleep", "stopped"),
-    ]
-    run.list_cloud_devices.assert_awaited_once_with()
-    run.cloud_device.assert_not_called()
-    assert run.open.call_args.kwargs["base_url"] == "https://example.invalid"
-    run.closed.assert_called_once_with()
+    if verb == "status":
+        run.lookup.assert_awaited_once()
+    else:
+        run.lookup.assert_not_awaited()
 
 
 @pytest.mark.parametrize(
     "action",
     ["device.terminate", "device.delete", "device.release", "device.replace_proxy"],
 )
-def test_destructive_approval_stays_default_no_even_if_chargeable(monkeypatch, action):
+def test_destructive_approval_stays_default_no(monkeypatch, action):
     from mobilerun.cli.devices.utils import approval
 
     monkeypatch.setattr(approval, "is_interactive", lambda: True)
     prompt = AsyncMock(return_value=True)
     monkeypatch.setattr(approval, "confirm_prompt_async", prompt)
-    asyncio.run(approval.cli_hitl_gate()(action, {"may_be_charged": True}))
+    asyncio.run(approval.cli_approval()(action))
     assert prompt.await_args.kwargs["default"] is False
+
+
+def test_rejected_sdk_write_is_translated_once_and_client_closes(run: FakeRun):
+    import httpx
+    from mobilerun_sdk import PermissionDeniedError
+
+    run.dispatch.side_effect = PermissionDeniedError(
+        "transport-canary",
+        response=httpx.Response(
+            403, request=httpx.Request("POST", "https://example.invalid")
+        ),
+        body=None,
+    )
+    result = invoke("stop", CLOUD, "--yes")
+    run.dispatch.assert_awaited_once_with("stop")
+    run.closed.assert_called_once_with()
+    assert result.exit_code == 1
+    assert "permission" in result.stderr.lower(), result.stderr
+    assert "transport-canary" not in result.output

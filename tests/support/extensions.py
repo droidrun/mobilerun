@@ -3,8 +3,9 @@
 import json
 from dataclasses import asdict
 
+from mobilerun_core.domains import interface_of, ref
+
 from mobilerun.core.extensions import Extension, compile_tools
-from mobilerun.models.cloud_task import CloudTaskInputs
 from mobilerun.models.context import ContextItem
 
 
@@ -18,14 +19,10 @@ async def check_extension_contract(extension: Extension) -> None:
         assert isinstance(item, ContextItem)
         assert item.source == extension.name
         json.dumps(dict(item.data), allow_nan=False)
-    task_inputs = await extension.cloud_task_inputs()
-    assert isinstance(task_inputs, CloudTaskInputs)
-    reference_data = asdict(task_inputs)
-    assert set(reference_data) == {
-        "credential_references"
-    }, "G: cloud task inputs must contain references only"
-    assert all(
-        set(reference) == {"package", "name"}
-        for reference in reference_data["credential_references"]
-    ), "G: cloud credential references must not contain values"
-    json.dumps(reference_data, allow_nan=False)
+    for resource in await extension.cloud_task_resources():
+        reference = ref(resource)
+        assert (reference.kind, set(vars(reference))) == (
+            interface_of(resource).kind,
+            {"kind", "id"},
+        ), "G: a cloud task resource contributes only its kind and id"
+        json.dumps(asdict(reference), allow_nan=False)

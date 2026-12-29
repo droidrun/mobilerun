@@ -5,6 +5,7 @@ import json
 import sys
 from contextlib import redirect_stdout
 from itertools import groupby
+from typing import get_args
 
 import click
 
@@ -17,23 +18,22 @@ from mobilerun.cli.base.prompts import (
     select_prompt,
     text_prompt,
 )
+from mobilerun.cli.base.vault_store import VaultStore
+from mobilerun.clients.cloud.resources.secrets import FieldType
 from mobilerun.config.settings import get_settings
-from mobilerun.core.credentials.cloud import FIELD_ORDER, FIELD_TYPES, CloudCredentials
-from mobilerun.core.credentials.file import FileCredentials
+from mobilerun.core.credentials.store import LocalCredentialStore
 from mobilerun.utils.paths import local_store_path
+
+FIELD_ORDER = get_args(FieldType)
+FIELD_TYPES = frozenset(FIELD_ORDER)
 
 
 def _run(operation, *, local=False):
     async def invoke():
-        vault = (
-            FileCredentials(get_settings().local_credentials_path)
-            if local
-            else CloudCredentials()
-        )
-        try:
-            return await operation(vault)
-        finally:
-            await vault.close()
+        if not local:
+            return await operation(VaultStore())
+        vault = LocalCredentialStore(get_settings().local_credentials_path)
+        return await operation(vault)
 
     try:
         return asyncio.run(invoke())
@@ -88,7 +88,7 @@ def _resolve(package, name, field=None, *, need_field=False, local=False):
 
 def _installed_packages() -> list[str]:
     async def fetch() -> list[str]:
-        from mobilerun_core import AsyncMobilerun
+        from mobilerun_core import LocalDevices
 
         from mobilerun.config.loader import ConfigLoader
 
@@ -96,21 +96,20 @@ def _installed_packages() -> list[str]:
         serial = config.serial
         if not serial:
             return []
-        async with AsyncMobilerun() as run:
-            if serial.lower().startswith(("http://", "https://")):
-                token = config.resolve_auth_token("android")
-                if not token:
-                    return []
-                device = await run.connect(
-                    backend="local-android-http", url=serial, token=token
-                )
-            else:
-                device = await run.connect(
-                    serial,
-                    backend="local-android-adb",
-                    use_tcp=config.use_tcp,
-                    portal_mode=config.portal_mode,
-                )
+        local = LocalDevices()
+        if serial.lower().startswith(("http://", "https://")):
+            token = config.resolve_auth_token("android")
+            if not token:
+                return []
+            device = await local.get(serial, backend="local-android-http", token=token)
+        else:
+            device = await local.get(
+                serial,
+                backend="local-android-adb",
+                use_tcp=config.use_tcp,
+                portal_mode=config.portal_mode,
+            )
+        async with device:
             return [item.identity.app_id for item in await device.list_apps()]
 
     try:

@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from typing import TypedDict
 
 import httpx
-from mobilerun_sdk import NotGiven, Omit
+from mobilerun_core.domains.cloud import NotGiven, Omit
 
 RequestOptions = TypedDict(
     "RequestOptions",

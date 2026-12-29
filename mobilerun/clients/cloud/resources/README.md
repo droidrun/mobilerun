@@ -29,3 +29,13 @@ Cloud API keys determine access. Mailbox and number creation accept
 `"included_only"` (never rent), or `"rent"` (always rent). When omitted, the
 server chooses the default. API-owned limits and values are validated by the API;
 HTTP 400/422 responses can include its reason.
+
+## Mailbox checkout
+
+Creating a mailbox can incur charges. If `Mailboxes.create()` raises
+`PaymentRequired`, resume with `await error.wait_until_paid(timeout=600)`.
+The timeout covers payment, activation and address assignment. A timeout
+leaves the mailbox intact. Check its status before trying another purchase.
+With a checkout callback, creation returns the refreshed mailbox after payment.
+Explicitly release only mailboxes you created. For an existing inbox, use
+`mobilerun_core.Mailboxes` and keep its collection open during reads.

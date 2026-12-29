@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING
 
 from pydantic import SecretStr
 from typing_extensions import NotRequired, TypedDict
-
-from mobilerun.errors.credentials import CredentialFormatError
 
 if TYPE_CHECKING:
     from mobilerun_core import Secret
@@ -23,6 +20,8 @@ class SavedLogin(TypedDict, total=False):
     auth_url: str
     auth_type: str
     saved_at: str
+    expires_at: str
+    scope: str
 
 
 class CredentialMetadata(TypedDict):
@@ -59,53 +58,3 @@ class VaultWriteResult:
     data: VaultEntry
     message: str
     success: bool
-
-
-@dataclass(init=False)
-class Credential:
-    package: str | None
-    name: str
-    fields: dict[str, Secret]
-
-    def __init__(
-        self, package: str | None, name: str, fields: Mapping[str, str | Secret]
-    ) -> None:
-        from mobilerun_core import Secret
-
-        self.package = package
-        self.name = name
-        self.fields = {
-            key: value if isinstance(value, Secret) else Secret(value)
-            for key, value in fields.items()
-            if value != ""
-        }
-
-    @classmethod
-    def from_mapping(
-        cls, mapping: Mapping[str, object] | Mapping[str | None, object]
-    ) -> list[Self]:
-        """Convert flat names or package → name → fields into records."""
-        from mobilerun_core import Secret
-
-        result: list[Self] = []
-        for key, value in mapping.items():
-            if isinstance(value, (str, Secret)) and isinstance(key, str):
-                result.append(cls(None, key, {"password": value}))
-            elif isinstance(value, dict):
-                for name, fields in value.items():
-                    if (
-                        not isinstance(name, str)
-                        or not isinstance(fields, dict)
-                        or not all(
-                            isinstance(v, (str, Secret)) for v in fields.values()
-                        )
-                    ):
-                        raise CredentialFormatError(
-                            "Credential fields must map field types to strings"
-                        )
-                    result.append(cls(key, name, fields))
-            else:
-                raise CredentialFormatError(
-                    "Credentials must be strings or package mappings"
-                )
-        return result

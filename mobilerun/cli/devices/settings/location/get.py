@@ -1,7 +1,7 @@
 import json
 
 import click
-from mobilerun_core import AsyncDevice
+from mobilerun_core import Device
 
 from mobilerun.cli.base import render
 from mobilerun.cli.devices.base.device import device_command
@@ -10,7 +10,7 @@ from mobilerun.cli.devices.base.device import device_command
 @click.command("get")
 @click.option("--json", "as_json", is_flag=True)
 @device_command
-async def location_get(as_json: bool, device: AsyncDevice) -> None:
+async def location_get(as_json: bool, device: Device) -> None:
     """Print the device location."""
     result = await device.get_location()
     if as_json:

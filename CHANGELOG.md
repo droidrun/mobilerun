@@ -1,6 +1,140 @@
 # Changelog
 
-## 1.0.0 (unreleased)
+## 2.0.0
+
+### Added
+
+- Run any installed operator with `mobilerun agent run "goal" --operator NAME`.
+  Operators can register custom options under `mobilerun.operator_cli`.
+  The CLI prints the answer or failure reason and available run details.
+- Use `--mask` and `--mask-recording` with `mobilerun macro replay --on-mismatch agent`.
+- `mobilerun account login` saves scoped API keys and shows a QR code alongside
+  the link and code on supported terminals. `mobilerun account status` shows
+  the keys' permissions and expiry.
+- Extensions and operators expose `is_cloud` to identify eligibility for hosted Mobilerun scripts.
+- Start a local task with `Operator.run(device=..., task=...)` or use `Tasks(device=..., agent=...)` to retain runs.
+- Framework tool dispatch exposes task-local `tool_hooks(before=, after=)` for
+  extension, bound native and local tools. Local tools can dispatch with `run_tool`.
+- Read the original inputs through `Operator.selection` and the non-extension
+  inputs through `Operator.resources`. Both properties are read-only.
+- Local operators accept standalone extensions, domain handles and bound methods together.
+  A number handle grants inbound reads. A proxy handle grants cached status.
+  Select `apply_proxy(proxy)` separately to change routing on the preflight device.
+- Declare extension methods with `@tool`.
+  Install `mobilerun[functions]` for optional Functions device bindings.
+
+### Changed
+
+- Masked views, recordings and macro replay reject file and cloud credentials before capture. Use `DictCredentials` or turn masking off.
+- Pass operator selections in `tools=`.
+  Operator plugins must accept `tools=` alone.
+- `credential_type_field` lists known field names and rejects fields missing from the selected credential.
+- Map Core cloud collection SDK errors to CLI status hints and preserve missing
+  device and vault package handling.
+- Local tasks explain failures and cancellation in SDK wait errors and flag common setup mistakes.
+- Action and screen recorders include extension calls by default. Pass
+  `extensions=` to restrict recorded extensions to those instances. Enter the
+  recorder before starting child tasks that should record extension calls.
+  Macros with extension steps need `MacroPlayer(extensions=...)` for replay.
+- `Extension.recorder` is read-only.
+- Local tool calls add evidence rows while preserving their replayable device
+  and extension steps.
+- Core 3 removes `hitl_gate=`. The CLI keeps its device confirmations and
+  `--yes`. Refusals report the reason, such as `Error: not approved`, and
+  exit with status 1.
+
+### Fixed
+
+- Local credential commands identify missing credentials and fields without revealing their values.
+- Device file commands explain when the requested file does not exist on the phone.
+- The location command validates coordinates before opening a device connection.
+
+### Removed
+
+- Removed the `mobilerun number bind` and `mobilerun number unbind` commands,
+  `telephony.attach` and `telephony.detach` host actions, and the
+  `CloudPhoneNumber.attach`, `attach_to_cloud_phone` and `detach` methods.
+  Also removed the `attach` and `detach` exports from
+  `mobilerun.core.phone_number.cloud` and
+  `mobilerun.errors.cloud.NumberAttachmentConflict`.
+
+### Upgrading to 2.0
+
+Install Core 3 and check add-on requirements. Use Core's `Device` in place of
+`AsyncDevice` and `mobilerun_core.domains.cloud.CloudClient` for caller-owned
+cloud clients. The 1.x resource extensions and their import paths are gone.
+Run the calls below inside an async function.
+Purchases and SMS sends can incur charges. Supply your own number ID, recipient
+and message for SMS. Use an open phone and an operator whose selected credentials come from
+`DictCredentials` or `EnvCredentials` for masked recording.
+
+| Removed name or call | Replacement |
+| --- | --- |
+| `CredentialSource` | `from mobilerun_core.domains import masking_secrets` |
+| `CredentialProvider` | `from mobilerun_core.domains import Credentials` |
+| `Credential` from Framework models or credentials | `from mobilerun_core import Credential` |
+| `CredentialEntry` | `from mobilerun.models import CredentialMetadata` |
+| `DictCredentials` | `from mobilerun_core.domains import DictCredentials` |
+| `EnvCredentials` | `from mobilerun_core.domains import EnvCredentials` |
+| `FileCredentials` | `from mobilerun_core.domains import FileCredentials` |
+| `CloudCredentials` | `from mobilerun_core import Credentials` |
+| `credentials.file.LocalCredentialStore` | `from mobilerun.core.credentials.store import LocalCredentialStore` |
+| `CredentialNotFoundError` | `from mobilerun_core.domains import ResourceNotFound` |
+| `CredentialFieldNotFound` | `from mobilerun_core.domains import CredentialFieldMissing` |
+| `CredentialDeviceRequired` | `from mobilerun_core.domains import type_credential` takes the device explicitly |
+| `Mailbox` | `from mobilerun_core import Mailbox` |
+| `CloudMailbox` purchase | `from mobilerun.clients.cloud.resources.mailboxes import Mailboxes` then `await Mailboxes().create()` |
+| `PhoneNumber` | `from mobilerun_core import PhoneNumber` |
+| `CloudPhoneNumber` purchase | `from mobilerun.clients.cloud.resources.numbers import Numbers` then `await Numbers().create(country="US")` |
+| `CloudPhoneNumber.send` | `from mobilerun.core.phone_number.telephony import send` then `await send(number_id, recipient, text)` |
+| `mobilerun.core.phone_number.cloud.send` and `wait_ready` | `from mobilerun.core.phone_number.telephony import send, wait_ready` |
+| `Proxy` | `from mobilerun_core import Proxy` |
+| `CloudFixedProxy` purchase | `from mobilerun.core.proxy import purchase_connect_proxy` then `await purchase_connect_proxy("US", proxy_type="dedicated_residential")` |
+| `CloudRotatingProxy` purchase | `from mobilerun.core.proxy import purchase_connect_proxy` then `await purchase_connect_proxy("US", proxy_type="residential")` |
+| `CloudRotatingProxy.select` | `from mobilerun.core.proxy import select_rotating_proxy` then `await select_rotating_proxy("US")` |
+| `CloudSocks5Proxy` | `from mobilerun.core.proxy import socks5_from_url` |
+| `CloudCredentialReference` | `from mobilerun_core import Credential` |
+| `CloudTaskInputs` | `from mobilerun.core.operator import CloudAgentOperator` accepts selected cloud credentials directly |
+| `Extension.cloud_task_inputs` | `from mobilerun.core.extensions import Extension` and implement `cloud_task_resources` |
+| `@function` | `from mobilerun.core.extensions import tool` and use `@tool` |
+| `Operator(extensions=...)` | `from mobilerun.core.operator import Operator` then `Operator(tools=[])` |
+| `MacroOperator(extensions=...)` | `from mobilerun.macro import MacroOperator` then `MacroOperator(tools=[])` |
+| `CloudAgentOperator(extensions=...)` | `from mobilerun.core.operator import CloudAgentOperator` then `CloudAgentOperator(tools=None)` |
+| `create_operator` and plugin constructors using `extensions=` | `from mobilerun.core.operator import create_operator, Operator` then `create_operator(Operator, tools=[])` |
+| `ScreenProvider(extensions=...)` | `from mobilerun.core.screen import ScreenProvider` then `ScreenProvider(phone, resources=operator.resources, mask=True)` |
+| `ScreenRecording(extensions=[vault], mask=True)` | `from mobilerun.core.runs import ScreenRecording` then `ScreenRecording(phone, extensions=operator.extensions, resources=operator.resources, mask=True)` |
+
+Drop `device=` from `DictCredentials`, `EnvCredentials`, and `FileCredentials`
+and select one credential for the operator, for example
+`credential = await DictCredentials({"login": "..."}).get("/login")`.
+
+Omit `tools` for default actions. Empty selections disable defaults locally
+and are rejected for hosted tasks. Pass custom `Extension` instances in
+`tools`. [Hosted tasks](mobilerun/core/credentials/README.md#hosted-tasks)
+send only the selected cloud credential names grouped by package.
+
+Use `async with` for Core collections. Closing a collection closes its owned
+client. Release purchases explicitly when finished, and leave borrowed IDs
+alone. The release-on-exit and `keep=` options are gone. Resuming a mailbox
+checkout waits for active status and an address within one timeout. A timeout
+leaves the mailbox intact. Sending SMS and creating resources can cost money.
+
+For [masked capture](mobilerun/core/credentials/README.md#limits), supply the
+same in-memory credentials to views and recorders in `resources=`. Recorders
+still accept `extensions=` to filter recorded calls. Existing `vault.type_secret`
+rows replay against selected credentials, including custom namespaces.
+
+## 1.0.1
+
+### Breaking / Removed
+
+- Cloud mailbox, phone number, credential and proxy extensions now accept only
+  `client=` for connection configuration. Replace `api_key=` or `base_url=`
+  with a caller-owned `mobilerun_core.domains.cloud.CloudClient`. Close that client yourself.
+  A client you build does not read `MOBILERUN_CLOUD_BASE_URL` or the saved login;
+  pass `api_key=` and `base_url=` to it explicitly.
+
+## 1.0.0
 
 ### Added
 
@@ -48,7 +182,7 @@ The framework uses `mobilerun-core[local]>=2.0.0,<3`. Import native devices, val
 | `DevicePool`, `DeviceWrapper` | No drop-in replacements. Manage core handles directly and loop over them instead of using a pool. |
 | `RecordingDevice`, `StealthDevice` | Use `ActionRecording(device)` or `ScreenRecording(device)` from `mobilerun.core.runs` on the original device. Keep actions outside the recording scope to omit them. There is no stealth wrapper. |
 | `DriverDevice(driver)` | `AsyncDevice.from_driver(driver)` for a caller-owned driver; declare supported verbs with `supported`. |
-| `AndroidDevice(avd=...)` | `await run.start_emulator(avd, ...)`. |
+| `AndroidDevice(avd=...)` | `await LocalSetup().start_emulator(avd, ...)`. |
 | `device.close()` | `await device.aclose()` or an async context manager. The `AsyncMobilerun` context also closes its handles. |
 | `device.input_text(...)`, `device.press_button(...)`, `device.press_key_code(...)` | `await device.type(...)`, `await device.key(name_or_code)`. Tap, swipe and drag are core verbs; `swipe` and `drag` use `ms=` and `wait` uses `seconds`. |
 | `device.start_app(package, activity)`, `device.install_apk(path)`, `device.open_url(url)`, `InstallOptions`, `Workspace.install_app(app, device)` | Use `await device.start_app(app_id, activity=...)` and `await device.open_deep_link(url)`. Install a local artifact with `await device.install_app(Path(...))` or install from the cloud library on a cloud phone with `await device.install_app(CloudAppRef(...))`. Pass install options as keywords. |

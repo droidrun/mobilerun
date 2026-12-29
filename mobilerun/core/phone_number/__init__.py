@@ -1,4 +1,5 @@
-from .base import PhoneNumber
-from .cloud import CloudPhoneNumber
+"""Read messages from an explicitly supplied phone number."""
 
-__all__ = ["PhoneNumber", "CloudPhoneNumber"]
+from .messages import messages, wait_for_code
+
+__all__ = ["messages", "wait_for_code"]

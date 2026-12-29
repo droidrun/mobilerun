@@ -3,11 +3,12 @@
 import json
 
 import click
-from mobilerun_core import CloudDeviceHandle
+from mobilerun_core.domains.cloud import CloudClient
 
 from mobilerun.cli.base import render
 from mobilerun.cli.devices.base.commands.rename import RenameCommand
 from mobilerun.cli.devices.base.device import cloud_command
+from mobilerun.cli.devices.utils.approval import Approve
 from mobilerun.cli.devices.utils.labels import display_label
 from mobilerun.cli.devices.utils.prompts.pickers import require_text
 
@@ -16,13 +17,20 @@ from mobilerun.cli.devices.utils.prompts.pickers import require_text
 @click.option("--json", "as_json", is_flag=True)
 @cloud_command
 @click.argument("name", required=False)
-async def rename(device: CloudDeviceHandle, name: str | None, as_json: bool) -> None:
+async def rename(
+    client: CloudClient,
+    device_id: str,
+    approve: Approve,
+    name: str | None,
+    as_json: bool,
+) -> None:
     """Rename a cloud phone."""
     name = (await require_text(name, "Name")).strip()
     if not name:
         raise click.UsageError("NAME must not be empty.")
-    await device.rename(name)
-    label = display_label(device.device_id)
+    await approve("device.rename")
+    await client.with_options(max_retries=0).devices.set_name(device_id, name=name)
+    label = display_label(device_id)
     if as_json:
         click.echo(json.dumps({"id": label, "name": name}))
     else:

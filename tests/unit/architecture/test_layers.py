@@ -3,11 +3,14 @@
 import ast
 import subprocess
 import sys
+import tomllib
 from collections.abc import Iterator
 from importlib.util import resolve_name
 from pathlib import Path
 
 import pytest
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 
 from tests.feature_packages import FEATURES
 from tests.support.paths import REPO_ROOT
@@ -28,14 +31,7 @@ SHARED = (
     "clients",
 )
 
-CONTRACT_PACKAGES = (
-    "credentials",
-    "mailbox",
-    "operator",
-    "phone_number",
-    "proxy",
-    "webhooks",
-)
+CONTRACT_PACKAGES = ("operator", "webhooks")
 
 
 def test_no_interfaces_package():
@@ -154,7 +150,9 @@ def test_shared_layers_do_not_contain_or_import_features():
 
 def test_device_imports_use_only_public_core_apis():
     import mobilerun_core
+    import mobilerun_core.domains.cloud
     import mobilerun_core.errors
+    import mobilerun_core.testing
 
     forbidden = {
         "adbutils",
@@ -164,7 +162,9 @@ def test_device_imports_use_only_public_core_apis():
     }
     public = {
         "mobilerun_core": {*mobilerun_core.__all__, "config", "errors"},
-        "mobilerun_core.config": {"DEFAULT_CLOUD_READY_TIMEOUT_S"},
+        "mobilerun_core.domains": set(mobilerun_core.domains.__all__),
+        "mobilerun_core.domains.cloud": set(mobilerun_core.domains.cloud.__all__),
+        "mobilerun_core.testing": set(mobilerun_core.testing.__all__),
         "mobilerun_core.errors": set(mobilerun_core.errors.__all__),
     }
     violations = []
@@ -182,51 +182,103 @@ def test_device_imports_use_only_public_core_apis():
     assert not violations, "Non-public device imports:\n" + "\n".join(violations)
 
 
-def test_sdk_imports_stay_at_cloud_boundaries():
+def test_demo_imports_reject_retired_core_collections(tmp_path, monkeypatch):
+    monkeypatch.setitem(globals(), "REPO_ROOT", tmp_path)
+    monkeypatch.setitem(globals(), "ROOT", tmp_path / "mobilerun")
+    demo = tmp_path / "tests" / "demos" / "mailbox_demo.py"
+    demo.parent.mkdir(parents=True)
+    demo.write_text("from mobilerun_core.domains import CloudMailboxes")
+    with pytest.raises(AssertionError, match="mobilerun_core.domains.CloudMailboxes"):
+        test_device_imports_use_only_public_core_apis()
+
+
+def test_framework_uses_core_collections():
     violations = []
-    account_boundaries = {
-        ROOT / "core" / "workspace.py",
-        ROOT / "core" / "webhooks" / "cloud.py",
-        ROOT / "core" / "webhooks" / "helpers" / "requests.py",
-    }
-    for path in ROOT.rglob("*.py"):
-        if path in account_boundaries or path.is_relative_to(
-            ROOT / "clients" / "cloud"
-        ):
-            continue
-        for line, target in _references(path):
-            if target == "mobilerun_sdk" or target.startswith("mobilerun_sdk."):
-                if path == ROOT / "core" / "phone_number" / "cloud.py" and target in {
-                    "mobilerun_sdk",
-                    "mobilerun_sdk.APIError",
-                    "mobilerun_sdk.types.numbers.message_list_response",
-                    "mobilerun_sdk.types.numbers.message_list_response.Item",
-                    "mobilerun_sdk.types.numbers.message_send_response",
-                    "mobilerun_sdk.types.numbers.message_send_response.Data",
-                }:
-                    continue  # The cloud number maps SDK errors and message types.
-                violations.append(f"{path.relative_to(ROOT)}:{line}")
+    demos = REPO_ROOT / "tests" / "demos"
+    for path in sorted([*ROOT.rglob("*.py"), *demos.glob("*_demo.py")]):
+        tree = ast.parse(path.read_text(), filename=str(path))
+        for line, module, member in _import_references(path, tree):
+            target = f"{module}.{member}" if member else module
+            bypasses_collection = target in {
+                "mobilerun_core.domains.CloudDevices",
+                "mobilerun_core.domains.get_credential",
+                "mobilerun_core.domains.list_credentials",
+            }
+            if module.partition(".")[0] == "mobilerun_sdk" or bypasses_collection:
+                violations.append(f"{path.relative_to(REPO_ROOT)}:{line}: {target}")
     assert not violations, violations
 
 
-def test_sdk_boundary_rejects_type_only_imports_in_phone_contract(
-    tmp_path, monkeypatch
-):
-    monkeypatch.setitem(globals(), "ROOT", tmp_path)
-    path = tmp_path / "core" / "phone_number" / "base.py"
+def test_framework_has_no_direct_sdk_dependency():
+    metadata = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
+    project = metadata["project"]
+    groups = [
+        project["dependencies"],
+        *project.get("optional-dependencies", {}).values(),
+        *metadata.get("dependency-groups", {}).values(),
+        metadata.get("build-system", {}).get("requires", []),
+        metadata.get("tool", {}).get("uv", {}).get("dev-dependencies", []),
+    ]
+    for group in groups:
+        for entry in group:
+            if isinstance(entry, str):
+                assert (
+                    canonicalize_name(Requirement(entry).name) != "mobilerun-sdk"
+                ), entry
+
+
+def test_framework_never_imports_mobilerun_functions():
+    violations = []
+    for path in sorted(ROOT.rglob("*.py")):
+        for line, target in _references(path):
+            if target == "mobilerun_functions" or target.startswith(
+                "mobilerun_functions."
+            ):
+                violations.append(f"{path.relative_to(ROOT)}:{line}: {target}")
+    assert not violations, violations
+
+
+def test_functions_is_a_separate_device_extra() -> None:
+    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
+    dependencies = pyproject["project"]["dependencies"]
+    extras = pyproject["project"]["optional-dependencies"]
+    dev = pyproject["dependency-groups"]["dev"]
+    for requirement in [*dependencies, *extras["dev"], *dev]:
+        assert not requirement.startswith("mobilerun-functions")
+    assert extras["functions"] == ["mobilerun-functions[device]>=0.3.0,<0.4"]
+    assert "mobilerun-core[local]>=3.0.0,<4" in dependencies
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from mobilerun_core.domains import CloudDevices",
+        "from mobilerun_core.domains import list_credentials",
+        "from mobilerun_core.domains import get_credential",
+        "import mobilerun_sdk",
+        "from mobilerun_sdk.types import TaskRunParams",
+        "if TYPE_CHECKING:\n    from mobilerun_sdk import APIError",
+        'importlib.import_module("mobilerun_sdk.sdk")',
+        '__import__("mobilerun_sdk")',
+    ],
+)
+@pytest.mark.parametrize(
+    "target", ["mobilerun/consumer.py", "tests/demos/intro_demo.py"]
+)
+def test_sdk_boundary_rejects_imports(tmp_path, monkeypatch, source, target):
+    monkeypatch.setitem(globals(), "REPO_ROOT", tmp_path)
+    monkeypatch.setitem(globals(), "ROOT", tmp_path / "mobilerun")
+    path = tmp_path / target
     path.parent.mkdir(parents=True)
-    declaration = "from mobilerun_sdk.types.numbers import MessageSendResponse"
-    path.write_text(
-        f"from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    {declaration}\n"
-    )
-    with pytest.raises(AssertionError, match="core/phone_number/base.py"):
-        test_sdk_imports_stay_at_cloud_boundaries()
+    path.write_text(source)
+    with pytest.raises(AssertionError, match=target):
+        test_framework_uses_core_collections()
 
 
 def test_contract_bases_do_not_import_or_accept_billing():
     violations = []
-    for package in CONTRACT_PACKAGES:
-        path = ROOT / "core" / package / "base.py"
+    paths = [ROOT / "core" / name / "base.py" for name in CONTRACT_PACKAGES]
+    for path in paths:
         tree = ast.parse(path.read_text(), filename=str(path))
         for line, module, member in _import_references(path, tree):
             if module == "mobilerun.models" and member in {"Billing", "billing"}:
@@ -265,7 +317,12 @@ def test_utils_import_only_utils_from_mobilerun():
     typed_boundaries = {
         "utils/recording/policy.py": ("mobilerun.models.recording", "Actor"),
         "utils/screen/fingerprint.py": ("mobilerun.models.recording", "Fingerprint"),
-        "utils/tools/dispatch.py": ("mobilerun.models.tool_call", "ToolCallInfo"),
+        "utils/tools/dispatch.py": (
+            "mobilerun.models.tool_call",
+            "ToolCall",
+            "ToolCallInfo",
+            "ToolEvent",
+        ),
         "utils/webhooks/urls.py": ("mobilerun.errors.base", "InvalidParameter"),
         "utils/validation/resources.py": ("mobilerun.errors.base", "InvalidParameter"),
         "utils/checkout/presentation.py": (
@@ -278,6 +335,18 @@ def test_utils_import_only_utils_from_mobilerun():
     for path in (ROOT / "utils").rglob("*.py"):
         boundary = typed_boundaries.get(path.relative_to(ROOT).as_posix())
         for line, target in _references(path):
+            if path == ROOT / "utils" / "cloud" / "errors.py" and target in {
+                "mobilerun.errors.cloud",
+                "mobilerun.errors.cloud.CloudAPIError",
+                "mobilerun.errors.cloud.PaymentRequired",
+            }:
+                continue  # Preserve public cloud error types at this boundary.
+            if path == ROOT / "utils" / "cloud" / "products.py" and target in {
+                "mobilerun.models.proxy",
+                "mobilerun.models.proxy.ProxyProduct",
+                "mobilerun.models.proxy.ProxyProductType",
+            }:
+                continue  # Product mapping emits public, credential-free rows.
             if path.relative_to(ROOT).as_posix() in {
                 "utils/checkout/presentation.py",
                 "utils/validation/allocation.py",
@@ -323,22 +392,30 @@ def _references(path):
 
 
 def _import_references(
-    path: Path, tree: ast.Module
+    path: Path, tree: ast.Module, *, attributes: bool = False
 ) -> Iterator[tuple[int, str, str | None]]:
     package = (
         ".".join(path.relative_to(REPO_ROOT).parent.parts)
         if path.is_relative_to(REPO_ROOT)
         else "mobilerun"
     )
+    bindings = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
+                if attributes:
+                    root = alias.name.split(".")[0]
+                    bindings[alias.asname or root] = (
+                        alias.name if alias.asname else root
+                    )
                 yield node.lineno, alias.name, None
         elif isinstance(node, ast.ImportFrom):
             module = node.module or ""
             if node.level:
                 module = resolve_name("." * node.level + module, package)
             for alias in node.names:
+                if attributes:
+                    bindings[alias.asname or alias.name] = f"{module}.{alias.name}"
                 yield node.lineno, module, alias.name
         elif isinstance(node, ast.Call) and node.args:
             func = node.func
@@ -353,7 +430,16 @@ def _import_references(
                 and isinstance(arg, ast.Constant)
                 and isinstance(arg.value, str)
             ):
-                yield node.lineno, arg.value, None
+                target = arg.value
+                if attributes and target.startswith("."):
+                    target = resolve_name(target, package)
+                yield node.lineno, target, None
+    if attributes:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute):
+                root, _, suffix = ast.unparse(node).partition(".")
+                if root in bindings:
+                    yield node.lineno, bindings[root], suffix
 
 
 def _agent_import_references(path):
@@ -394,7 +480,7 @@ def test_agent_boundary_scanner_distinguishes_imports_from_strings(tmp_path):
     path.write_text("""
 message = "mobilerun_agents"
 import mobilerun_agents.agent.operator
-from mobilerun_agents import AgentOperator
+from mobilerun_agents import MobilerunAgent
 import_module("mobilerun_agents.cli")
 find_spec("mobilerun_agents")
 __import__("mobilerun_agents.agent.tools")
@@ -539,17 +625,13 @@ def test_shared_packages_do_not_import_cli_or_click():
 def test_root_cli_help_does_not_load_agents():
     script = """
 from click.testing import CliRunner
-from mobilerun.addons.plugins import discover
-from mobilerun.addons.settings import CLI_ENTRY_POINT_GROUP
 from mobilerun.cli.app import cli
 import sys
 result = CliRunner().invoke(cli, ["--help"])
 assert result.exit_code == 0, result.output
-names = {"account", "device", "doctor", "macro", "skills"}
-if ("agent" in discover(CLI_ENTRY_POINT_GROUP)):
-    names.add("agent")
+names = {"account", "agent", "device", "doctor", "macro", "skills"}
 rows = [line.strip().split(maxsplit=1) for line in result.output.splitlines()
-        if line.startswith("  ") and line.strip().split()[0] in names | {"agent"}]
+        if line.startswith("  ") and line.strip().split()[0] in names]
 assert {row[0] for row in rows} == names, rows
 assert all(len(row) == 2 and row[1] for row in rows), rows
 assert not any(m.startswith(("mobilerun.agents", "mobilerun_agents")) for m in sys.modules)
@@ -602,15 +684,13 @@ def test_resource_folder_contracts():
         folder = ROOT / "core" / name
         assert (folder / "README.md").is_file()
         assert (folder / "base.py").is_file()
-    for name in ("phone_number", "mailbox", "operator", "webhooks"):
-        assert (ROOT / "core" / name / "cloud.py").is_file()
+        assert (folder / "cloud.py").is_file()
     assert not any((ROOT / "core" / "comms").glob("*.py"))
 
 
 def test_local_client_layout_and_import_boundaries():
     assert (LOCAL / "login_store.py").is_file()
-    # File credentials are a core provider, not a local-client adapter.
-    assert (ROOT / "core" / "credentials" / "file.py").is_file()
+    assert (ROOT / "core" / "credentials" / "store.py").is_file()
     for path in LOCAL.glob("*.py"):
         tree = ast.parse(path.read_text())
         assert sum(isinstance(node, ast.ClassDef) for node in tree.body) <= 1, path

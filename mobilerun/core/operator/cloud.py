@@ -3,19 +3,21 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import math
 import shlex
 from collections.abc import Callable, Sequence
 from contextlib import aclosing
 from functools import partial
-from typing import TypeVar, cast
+from typing import Any, TypeVar, cast
 
-from mobilerun_core import AsyncDevice
+from mobilerun_core import Device
+from mobilerun_core.domains import NotCloudResolvable, ref
+from mobilerun_core.domains.cloud import CloudClient
 from pydantic import BaseModel, ValidationError
 
 from mobilerun.clients.cloud.resources.tasks import Credential, TaskRunParams, Tasks
-from mobilerun.clients.cloud.transport.client import AsyncMobilerun
 from mobilerun.config.settings import get_settings
 from mobilerun.core.extensions import Extension
 from mobilerun.errors import CloudTaskTimeout, OperatorNotSupported
@@ -37,32 +39,40 @@ logger = logging.getLogger(__name__)
 class CloudAgentOperator(Operator):
     """Submit tasks for an existing cloud phone, optionally using a borrowed client."""
 
+    is_cloud = True
+
     def __init__(
         self,
         *,
-        client: AsyncMobilerun | None = None,
+        client: CloudClient | None = None,
         api_key: str | None = None,
         base_url: str | None = None,
-        extensions: Sequence[Extension] = (),
+        tools: Sequence[object] | None = None,
         on_task_started: Callable[[str], None] | None = None,
         on_task_warning: Callable[[str], None] | None = None,
     ) -> None:
-        super().__init__(extensions=extensions)
+        super().__init__(tools=tools)
         self._on_task_started = on_task_started
         self._on_task_warning = on_task_warning
         self._tasks = Tasks(client=client, api_key=api_key, base_url=base_url)
 
-    def preflight(self, device: AsyncDevice) -> None:
+    def preflight(self, device: Device) -> None:
         """Check the pairing without requiring native verbs for the remote agent."""
         self.check(device)
+        self._bind_resources(device)
         for extension in self.extensions:
             extension.check_bind(device, native=False)
 
-    def check(self, device: AsyncDevice) -> None:
+    def check(self, device: Device) -> None:
         if device.info().backend != "cloud":
             raise OperatorNotSupported(
                 "The supplied device is not a cloud device. "
                 "Use an operator from mobilerun-agents for local LLM tasks."
+            )
+        if self.selection == ():
+            raise OperatorNotSupported(
+                "Cloud tasks cannot use an empty selection. "
+                "Omit tools to use the default actions."
             )
         local = [
             extension.name
@@ -77,7 +87,7 @@ class CloudAgentOperator(Operator):
 
     async def do(
         self,
-        device: AsyncDevice,
+        device: Device,
         instruction: str,
         *,
         output: type[T] | None = None,
@@ -111,7 +121,7 @@ class CloudAgentOperator(Operator):
 
     async def expect(
         self,
-        device: AsyncDevice,
+        device: Device,
         condition: str,
         *,
         timeout: float | None = None,
@@ -137,7 +147,7 @@ class CloudAgentOperator(Operator):
 
     async def _execute(
         self,
-        device: AsyncDevice,
+        device: Device,
         instruction: str,
         *,
         output: type[T] | None = None,
@@ -148,16 +158,8 @@ class CloudAgentOperator(Operator):
         reasoning: bool | None = None,
         execution_timeout: int | None = None,
     ) -> ExecutionResult[T]:
-        references: dict[str, set[str]] = {}
-        for extension in self.extensions:
-            inputs = await extension.cloud_task_inputs()
-            for reference in inputs.credential_references:
-                references.setdefault(reference.package, set()).add(reference.name)
-        credentials: list[Credential] = [
-            {"package_name": package, "credential_names": sorted(names)}
-            for package, names in references.items()
-        ]
-        params: TaskRunParams = {"device_id": device.device_id, "task": instruction}
+        credentials = await self._credentials(device)
+        params: TaskRunParams = {"device_id": device.id, "task": instruction}
         if output is not None:
             params["output_schema"] = output.model_json_schema()
         if max_steps is not None:
@@ -205,7 +207,7 @@ class CloudAgentOperator(Operator):
                                 action_logger.info(
                                     "%s",
                                     action_line(
-                                        device.device_id[:8] or "unknown",
+                                        device.id[:8] or "unknown",
                                         "task",
                                         step or step_count,
                                         action,
@@ -263,6 +265,45 @@ class CloudAgentOperator(Operator):
                 resource_id=task_id,
                 timeout=timeout,
             ) from exc
+
+    async def _credentials(self, device: Device) -> list[Credential]:
+        """Group cloud credential names by package."""
+
+        def is_operation(value: Any) -> bool:
+            return inspect.isroutine(value) or isinstance(value, partial)
+
+        resources: list[Any] = []
+        for selected in self.selection or ():
+            if isinstance(selected, Extension):
+                resources.extend(await selected.cloud_task_resources())
+            else:
+                resources.append(selected)
+        names_by_package: dict[str, set[str]] = {}
+        for item in resources:
+            selection = inspect.unwrap(item, stop=is_operation)
+            if is_operation(selection):
+                raise OperatorNotSupported("Cloud tasks cannot use local operations")
+            try:
+                reference = ref(selection)
+            except NotCloudResolvable:
+                if any(item is resource for resource in self.resources):
+                    raise OperatorNotSupported(
+                        "Cloud tasks cannot use non-cloud-native resources"
+                    ) from None
+                raise
+            if reference.kind == "device":
+                raise OperatorNotSupported("Pass the device as the cloud task target")
+            if reference.kind != "credential":
+                raise OperatorNotSupported(
+                    "Cloud tasks only support credentials as selected resources"
+                )
+            names_by_package.setdefault(selection.package_name, set()).add(selection.id)
+        if names_by_package and ref(device).kind != "device":
+            raise OperatorNotSupported("Invalid device reference")
+        return [
+            {"package_name": package, "credential_names": sorted(names)}
+            for package, names in names_by_package.items()
+        ]
 
     def _warn(self, message: str) -> None:
         logger.warning("%s", message)

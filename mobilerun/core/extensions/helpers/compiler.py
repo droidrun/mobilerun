@@ -52,18 +52,20 @@ def _build_tool(
 
 def _tools_for_function(
     bound: Callable[..., Awaitable[Any]],
-    extension_name: str,
+    extension: Extension,
     declaration: FunctionDeclaration,
     expand_atomics: bool,
 ) -> Iterable[Tool]:
+    extension_name = extension.name
     canonical_name = f"{extension_name}.{declaration.name}"
+    short_name = extension._short_tool_names and expand_atomics
     factory = declaration.to_atomic if expand_atomics else None
     issue = "Invalid atomic expansion" if factory is not None else "Invalid tool"
     try:
         parent = _build_tool(
             bound,
             declaration,
-            canonical_name,
+            declaration.name if short_name else canonical_name,
             canonical_name,
         )
         if factory is None:
@@ -125,6 +127,7 @@ def compile_tools(
         attributes: dict[str, object] = {}
         for cls in reversed(type(extension).__mro__):
             attributes.update(vars(cls))
+        attributes.update(vars(extension))
         for attribute, method in attributes.items():
             if not inspect.isfunction(method):
                 continue
@@ -140,7 +143,7 @@ def compile_tools(
                 )
             canonical_owners[canonical_name] = owner
             for tool in _tools_for_function(
-                bound, extension_name, declaration, expand_atomics
+                bound, extension, declaration, expand_atomics
             ):
                 if tool.name in owners:
                     raise ToolCompilationError(

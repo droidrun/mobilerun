@@ -6,7 +6,7 @@ from contextlib import nullcontext, redirect_stdout
 from typing import cast, get_args
 
 import click
-from mobilerun_core import AsyncDevice, ConnectProxyRef, ProxyAlreadyConfigured
+from mobilerun_core import ConnectProxyRef, Device, ProxyAlreadyConfigured
 
 from mobilerun.cli.base import menu, render
 from mobilerun.cli.base.checkout import complete_checkout
@@ -21,13 +21,13 @@ from mobilerun.cli.base.prompts import (
 from mobilerun.cli.base.run import coro
 from mobilerun.cli.base.safety import confirm_paid_action
 from mobilerun.cli.devices.base.device import device_command
+from mobilerun.cli.devices.utils.approval import Approve
 from mobilerun.cli.devices.utils.labels import display_label
 from mobilerun.cli.devices.utils.prompts.pickers import choose_value_async
 from mobilerun.clients.cloud.resources.proxies import Proxies
-from mobilerun.core.proxy import (
+from mobilerun.core.proxy.account import (
     get_connect_proxy,
     list_connect_proxies,
-    purchase_connect_proxy,
     release_connect_proxy,
 )
 from mobilerun.models.proxy import ProxyProductType
@@ -84,7 +84,7 @@ class _BindCommand(click.Command):
 )
 @device_command
 async def proxy_bind(
-    proxy_id: str | None, device: AsyncDevice, force: bool, as_json: bool
+    proxy_id: str | None, device: Device, force: bool, as_json: bool, approve: Approve
 ) -> None:
     # Binding an existing ID never buys capacity.
     choices = []
@@ -103,8 +103,9 @@ async def proxy_bind(
             ]
     proxy_id = await choose_value_async(proxy_id, "proxy ID", choices)
     ref = ConnectProxyRef(proxy_id)
-    device_id = display_label(device.device_id)
+    device_id = display_label(device.id)
     click.echo(f"Binding proxy {proxy_id} to {device_id}…", err=True)
+    await approve("device.set_proxy")
     try:
         await device.set_proxy(ref, replace=force)
     except ProxyAlreadyConfigured:
@@ -311,18 +312,16 @@ async def proxy_create(
         billing="If payment is needed, a payment link opens before the proxy is active.",
     )
     result = await complete_checkout(
-        purchase_connect_proxy(
-            country,
-            proxy_type=proxy_type,
+        Proxies().buy(
+            country.strip().lower(),
+            type=proxy_type,
             checkout="browser",
             payment_timeout=payment_timeout,
         )
     )
     if as_json:
         click.echo(
-            json.dumps(
-                {"id": result.ref.id, "status": result.status, "country": country}
-            )
+            json.dumps({"id": result.id, "status": result.status, "country": country})
         )
     else:
-        render.success(f"Bought proxy {result.ref.id} ({country})")
+        render.success(f"Bought proxy {result.id} ({country})")

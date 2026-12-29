@@ -4,18 +4,8 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from mobilerun.core import (
-        CloudFixedProxy as CloudFixedProxy,
-    )
-    from mobilerun.core import (
-        CloudRotatingProxy as CloudRotatingProxy,
-    )
-    from mobilerun.core import (
-        CloudSocks5Proxy as CloudSocks5Proxy,
-    )
-    from mobilerun.core import (
-        Workspace as Workspace,
-    )
+    from mobilerun.core import Tasks as Tasks
+    from mobilerun.core import Workspace as Workspace
 
 from mobilerun.config.user_config import (
     DeviceConfig as DeviceConfig,
@@ -38,10 +28,8 @@ _EAGER_EXPORTS = (
 )
 
 _CORE_EXPORTS = (
+    "Tasks",
     "Workspace",
-    "CloudFixedProxy",
-    "CloudRotatingProxy",
-    "CloudSocks5Proxy",
 )
 
 __all__ = [*_EAGER_EXPORTS, *_CORE_EXPORTS]

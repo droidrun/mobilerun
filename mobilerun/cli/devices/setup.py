@@ -1,13 +1,14 @@
-"""Install and enable Android Portal using core's approval gate."""
+"""Install and enable Android Portal after confirmation."""
 
 import click
-from mobilerun_core import AsyncMobilerun, HitlDenied
+from mobilerun_core import LocalSetup
 
 from mobilerun.cli.base import render
 from mobilerun.cli.base.errors import render_error
 from mobilerun.cli.base.menu import is_interactive
 from mobilerun.cli.base.prompts import SelectChoice, select_prompt_async
 from mobilerun.cli.devices.base.device import run_command
+from mobilerun.cli.devices.utils.approval import Approve
 from mobilerun.cli.devices.utils.connection.adb import adb_missing, adb_missing_message
 from mobilerun.cli.devices.utils.connection.discovery import discover_devices
 from mobilerun.cli.devices.utils.labels import display_label
@@ -32,7 +33,8 @@ from mobilerun.version import __version__
 @click.option("--debug", is_flag=True, help="Enable verbose debug logging")
 @run_command
 async def setup(
-    run: AsyncMobilerun,
+    local: LocalSetup,
+    approve: Approve,
     serial: str | None,
     device_option: str | None,
     config: str | None,
@@ -57,7 +59,7 @@ async def setup(
     if adb_missing():
         raise click.ClickException(adb_missing_message())
     if not serial:
-        inventory = await discover_devices(run=run, cloud=False)
+        inventory = await discover_devices(cloud=False)
         devices = [
             item
             for item in inventory
@@ -72,15 +74,12 @@ async def setup(
                 "Phone found but not authorized: accept the USB debugging prompt on the phone."
             )
         if is_interactive() and len(devices) == 1:
-            serial = devices[0].device_id
+            serial = devices[0].id
             click.echo(f"Using {display_label(serial)}", err=True)
         elif is_interactive() and devices:
             serial = await select_prompt_async(
                 "Select a device",
-                [
-                    SelectChoice(item.device_id, display_label(item.device_id))
-                    for item in devices
-                ],
+                [SelectChoice(item.id, display_label(item.id)) for item in devices],
             )
             if serial is None:
                 raise click.exceptions.Exit(0)
@@ -95,16 +94,15 @@ async def setup(
             "(or run `adb connect IP:PORT`), then run `mobilerun device setup`. "
             "Cloud phones don't need setup."
         )
+    await approve("local.setup_portal")
     try:
-        result = await run.local.setup_portal(
+        result = await local.setup_portal(
             serial,
             client_version=__version__,
             apk_path=path,
             portal_version=portal_version,
             latest=latest,
         )
-    except HitlDenied as exc:
-        raise click.ClickException(exc.reason or "Portal setup denied.") from exc
     except Exception as exc:
         render_error(exc, debug=debug)
         raise click.exceptions.Exit(1) from exc

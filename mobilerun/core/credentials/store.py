@@ -5,34 +5,48 @@ import shlex
 import stat
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
+from types import ModuleType
 from typing import Any
 
-try:
-    import fcntl
-except ImportError:  # Advisory locks are unavailable on non-POSIX platforms.
-    fcntl = None
-from pathlib import Path
+import yaml  # type: ignore[import-untyped, unused-ignore]
+from mobilerun_core.domains import DictCredentials as CoreDictCredentials
 
-import yaml
-from mobilerun_core import AsyncDevice
-
-from mobilerun.core.credentials.dict import DictCredentials
-from mobilerun.models.credentials import Credential
+from mobilerun.errors.credentials import (
+    CredentialFormatError,
+    LocalCredentialMissing,
+)
+from mobilerun.models.credentials import CredentialMetadata
 from mobilerun.utils.credentials.private import private_credential_writer
 
+fcntl: ModuleType | None
+try:
+    import fcntl as _fcntl
 
-class FileCredentials(DictCredentials):
+    fcntl = _fcntl
+except ImportError:  # Advisory locks are unavailable on non-POSIX platforms.
+    fcntl = None
+
+
+class LocalCredentialStore:
     """Atomically replace the credential file with a new owner-only file."""
 
-    def __init__(
-        self,
-        path: str | Path,
-        *,
-        device: AsyncDevice | None = None,
-        name: str | None = None,
-    ) -> None:
+    def __init__(self, path: str | Path) -> None:
         self.path = Path(path).expanduser()
-        super().__init__(self._read(), device=device, name=name)
+
+    def credentials(self) -> CoreDictCredentials:
+        """Read the private file, including flat and unscoped CLI entries."""
+        return CoreDictCredentials(self._read())
+
+    async def list(self, package: str | None = None) -> list[CredentialMetadata]:
+        return [
+            {
+                "package": item.package_name or None,
+                "name": item.info.credential_name,
+                "fields": [field.field_type for field in item.info.fields],
+            }
+            async for item in self.credentials().list(package_name=package)
+        ]
 
     def _read(self) -> dict[str | None, Any]:
         try:
@@ -53,13 +67,15 @@ class FileCredentials(DictCredentials):
                 pass
             else:
                 if not isinstance(data, dict):
-                    raise ValueError("Credentials file must contain a mapping")
+                    raise CredentialFormatError(
+                        "Credentials file must contain a mapping"
+                    )
                 return data
-        raise ValueError("Invalid credentials file format") from None
+        raise CredentialFormatError("Invalid credentials file format") from None
 
     def _read_for_edit(self, package: str | None, name: str) -> dict[str | None, Any]:
         data = self._read()
-        Credential.from_mapping(data)
+        CoreDictCredentials(data)
         if package is None and isinstance(data.get(name), str):
             data.setdefault(None, {})[name] = {"password": data.pop(name)}
         return data
@@ -81,10 +97,9 @@ class FileCredentials(DictCredentials):
             os.close(fd)
 
     def _write(self, data: dict[str | None, Any]) -> None:
-        normalized = Credential.from_mapping(data)
+        CoreDictCredentials(data)
         with private_credential_writer(self.path) as stream:
             yaml.safe_dump(data, stream, sort_keys=False)
-        self._credentials = normalized
 
     async def save(
         self, package: str | None, name: str, fields: dict[str, str]
@@ -93,7 +108,9 @@ class FileCredentials(DictCredentials):
             data = self._read_for_edit(package, name)
             entries = data.setdefault(package, {})
             if not isinstance(entries, dict):
-                raise ValueError("Package conflicts with a flat credential")
+                raise CredentialFormatError(
+                    f"Package {package!r} conflicts with a flat credential of the same name."
+                )
             entries.setdefault(name, {}).update(fields)
             self._write(data)
 
@@ -102,13 +119,12 @@ class FileCredentials(DictCredentials):
     ) -> None:
         with self._locked():
             data = self._read_for_edit(package, name)
-            if (
-                package not in data
-                or name not in data[package]
-                or field not in data[package][name]
-            ):
-                raise ValueError("Credential field not found")
-            data[package][name][field] = value
+            entries = data.get(package)
+            if not isinstance(entries, dict) or name not in entries:
+                raise LocalCredentialMissing(package, name)
+            if field not in entries[name]:
+                raise LocalCredentialMissing(package, name, field)
+            entries[name][field] = value
             self._write(data)
 
     async def delete(
@@ -116,14 +132,15 @@ class FileCredentials(DictCredentials):
     ) -> None:
         with self._locked():
             data = self._read_for_edit(package, name)
-            if package not in data or name not in data[package]:
-                raise ValueError("Credential not found")
+            entries = data.get(package)
+            if not isinstance(entries, dict) or name not in entries:
+                raise LocalCredentialMissing(package, name)
             if field is None:
-                del data[package][name]
+                del entries[name]
             else:
-                if field not in data[package][name]:
-                    raise ValueError("Credential field not found")
-                del data[package][name][field]
-            if not data[package]:
+                if field not in entries[name]:
+                    raise LocalCredentialMissing(package, name, field)
+                del entries[name][field]
+            if not entries:
                 del data[package]
             self._write(data)

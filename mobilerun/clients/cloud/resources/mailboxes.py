@@ -3,25 +3,23 @@
 from __future__ import annotations
 
 import builtins
-from collections.abc import Callable
 from datetime import datetime
 from functools import partial
 from typing import Literal, Unpack, cast
 
-from mobilerun_sdk import AsyncMobilerun, omit
-from mobilerun_sdk.types.mailbox_capacity_response import MailboxCapacityResponse
-from mobilerun_sdk.types.mailbox_create_params import (
-    MailboxCreateParams as MailboxCreateParams,
+from mobilerun_core import Mailboxes as CoreMailboxes
+from mobilerun_core.domains.cloud import (
+    CloudClient,
+    MailboxCapacityResponse,
+    MailboxCreateResponse,
+    MailboxItem,
+    MailboxOtpParams,
+    MailboxOtpResponse,
+    MailboxRetrieveResponse,
 )
-from mobilerun_sdk.types.mailbox_create_response import MailboxCreateResponse
-from mobilerun_sdk.types.mailbox_delete_response import (
-    MailboxDeleteResponse as MailboxDeleteResponse,
-)
-from mobilerun_sdk.types.mailbox_list_response import Item
-from mobilerun_sdk.types.mailbox_otp_params import MailboxOtpParams
-from mobilerun_sdk.types.mailbox_otp_response import MailboxOtpResponse
-from mobilerun_sdk.types.mailbox_retrieve_response import MailboxRetrieveResponse
-from mobilerun_sdk.types.mailboxes.message_list_response import Item as MessageItem
+from mobilerun_core.domains.cloud import MailboxCreateParams as MailboxCreateParams
+from mobilerun_core.domains.cloud import MailboxDeleteResponse as MailboxDeleteResponse
+from mobilerun_core.domains.cloud import MailboxMessageItem as MessageItem
 
 from mobilerun.clients.cloud.billing.checkout import PaymentFlow
 from mobilerun.clients.cloud.resources.base import CloudResource
@@ -54,7 +52,6 @@ class Mailboxes(CloudResource):
         on_checkout: CheckoutCallback | None = None,
         checkout: CheckoutMode = "error",
         payment_timeout: float = 600,
-        _on_created: Callable[[str], None] | None = None,
         **params: Unpack[MailboxCreateParams],
     ) -> MailboxCreateResponse:
         """Provision a mailbox or hand off checkout for the new mailbox."""
@@ -79,16 +76,11 @@ class Mailboxes(CloudResource):
             async with self._request("Mailboxes.create") as sdk:
                 response = await sdk.mailboxes.create(**params)
                 data = response.data
-                if _on_created is not None:
-                    _on_created(data.id)
                 if data.status not in AWAITING_PAYMENT_STATUSES:
                     return response
                 mailbox_id = data.id
-                await PaymentFlow(
-                    "mailbox",
-                    mailbox_id,
-                    partial(self._payment_snapshot, sdk, mailbox_id),
-                ).wait_for_payment(
+                observed: list[MailboxRetrieveResponse] = []
+                await self._payment_flow(sdk, mailbox_id, observed).wait_for_payment(
                     PaymentSnapshot(
                         data.status, data.checkout_url, data.checkout_expires_at
                     ),
@@ -96,57 +88,67 @@ class Mailboxes(CloudResource):
                     on_checkout=on_checkout,
                     timeout=payment_timeout,
                 )
-                return response
+                return MailboxCreateResponse.model_validate(
+                    observed[-1].model_dump(by_alias=True)
+                )
         except CloudConflict as exc:
             if exc.code == "included_mailbox_capacity":
                 raise IncludedCapacityUnavailable("mailbox") from None
             raise
 
     @staticmethod
-    async def _payment_snapshot(
-        sdk: AsyncMobilerun, mailbox_id: str
-    ) -> PaymentSnapshot:
-        data = (await sdk.mailboxes.retrieve(mailbox_id)).data
-        return PaymentSnapshot(data.status, data.checkout_url, data.checkout_expires_at)
+    def _payment_flow(
+        sdk: CloudClient, mailbox_id: str, observed: list[MailboxRetrieveResponse]
+    ) -> PaymentFlow:
+        mailbox = CoreMailboxes(client=sdk).from_id(mailbox_id)
+
+        async def fetch() -> PaymentSnapshot:
+            response = await mailbox.refresh()
+            observed[:] = [response]
+            data = response.data
+            # Activation can precede assignment of the address.
+            if data.status == "active" and not data.address:
+                return PaymentSnapshot("provisioning")
+            return PaymentSnapshot(
+                data.status, data.checkout_url, data.checkout_expires_at
+            )
+
+        return PaymentFlow("mailbox", mailbox_id, fetch)
 
     async def _resume_checkout(
         self, mailbox_id: str, timeout: float
     ) -> MailboxRetrieveResponse:
         async with self._request("Mailboxes.resume_checkout") as sdk:
-            await PaymentFlow(
-                "mailbox",
-                mailbox_id,
-                partial(self._payment_snapshot, sdk, mailbox_id),
-            ).wait_until_active(timeout=timeout)
-            return await sdk.mailboxes.retrieve(mailbox_id)
+            observed: list[MailboxRetrieveResponse] = []
+            await self._payment_flow(sdk, mailbox_id, observed).wait_until_active(
+                timeout=timeout
+            )
+            return observed[-1]
 
-    async def list(self) -> builtins.list[Item]:
+    async def list(self) -> builtins.list[MailboxItem]:
         """List every mailbox page."""
         async with self._request("Mailboxes.list") as sdk:
-            items, page = [], 1
-            while True:
-                response = await sdk.mailboxes.list(page=page, page_size=100)
-                items.extend(response.items)
-                if not response.pagination.has_next:
-                    return items
-                page += 1
+            return [
+                cast(MailboxItem, box.info)
+                async for box in CoreMailboxes(client=sdk).list(page=1, page_size=100)
+            ]
 
     async def retrieve(self, mailbox_id: str) -> MailboxRetrieveResponse:
         """Retrieve a mailbox."""
         validate_id(mailbox_id, "mailbox_id")
         async with self._request("Mailboxes.retrieve") as sdk:
-            return await sdk.mailboxes.retrieve(mailbox_id)
+            return await CoreMailboxes(client=sdk).from_id(mailbox_id).refresh()
 
     async def delete(self, mailbox_id: str) -> MailboxDeleteResponse:
         """Release a mailbox."""
         validate_id(mailbox_id, "mailbox_id")
         async with self._request("Mailboxes.delete") as sdk:
-            return await sdk.mailboxes.delete(mailbox_id)
+            return await CoreMailboxes(client=sdk).from_id(mailbox_id).delete()
 
     async def capacity(self) -> MailboxCapacityResponse:
         """Retrieve mailbox capacity."""
         async with self._request("Mailboxes.capacity") as sdk:
-            return await sdk.mailboxes.capacity()
+            return await CoreMailboxes(client=sdk).capacity()
 
     async def otp(
         self,
@@ -167,21 +169,26 @@ class Mailboxes(CloudResource):
             raise InvalidParameter("after", "use a timestamp")
         try:
             async with self._request("Mailboxes.otp") as sdk:
-                return await sdk.mailboxes.otp(mailbox_id, **params)
+                return await CoreMailboxes(client=sdk).from_id(mailbox_id).otp(**params)
         except CloudResourceNotFound:
             return None
+
+    async def wait_for_otp(
+        self, mailbox_id: str, sender: str | None, timeout: float
+    ) -> str:
+        """Wait for a new email code using the SDK mailbox."""
+        from mobilerun.utils.codes import wait_for_otp
+
+        validate_id(mailbox_id, "mailbox_id")
+        async with self._request("Mailboxes.wait_for_otp") as sdk:
+            mailbox = await CoreMailboxes(client=sdk).get(mailbox_id)
+            return await wait_for_otp(mailbox, sender=sender, timeout=timeout)
 
     async def messages(self, mailbox_id: str) -> builtins.list[MessageItem]:
         """List all mailbox message pages."""
         validate_id(mailbox_id, "mailbox_id")
         async with self._request("Mailboxes.messages") as sdk:
-            items: list[MessageItem] = []
-            cursor = None
-            while True:
-                response = await sdk.mailboxes.messages.list(
-                    mailbox_id, cursor=cursor or omit
-                )
-                items.extend(response.items)
-                cursor = response.next_cursor
-                if not cursor:
-                    return items
+            mailbox = CoreMailboxes(client=sdk).from_id(mailbox_id)
+            return [
+                cast(MessageItem, item.info) async for item in mailbox.messages.list()
+            ]

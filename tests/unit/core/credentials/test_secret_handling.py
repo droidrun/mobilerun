@@ -1,56 +1,15 @@
 """Credential metadata, scoping, and cloud pagination."""
 
 import asyncio
-import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
-import pytest
-from mobilerun_core import Secret
-
-from mobilerun.core.credentials import (
-    CloudCredentials,
-    DictCredentials,
-    FileCredentials,
-)
-from mobilerun.models.credentials import Credential
+from mobilerun.cli.base.vault_store import VaultStore
 
 
-def test_credential_mapping_copies_nested_fields_and_keeps_scopes():
-    fields = {"username": "fixture-user"}
-    records = Credential.from_mapping(
-        {"flat": "fixture-password", None: {"general": fields}, "pkg": {"app": fields}}
-    )
-    fields["username"] = "changed"
-    assert records == [
-        Credential(None, "flat", {"password": "fixture-password"}),
-        Credential(None, "general", {"username": "fixture-user"}),
-        Credential("pkg", "app", {"username": "fixture-user"}),
-    ]
-
-
-@pytest.mark.parametrize("kind", ["dict", "file"])
-def test_local_fields_are_not_plain_strings(kind, tmp_path):
-    if kind == "file":
-        path = tmp_path / "credentials.json"
-        path.write_text(json.dumps({"login": "password-canary"}))
-        path.chmod(0o600)
-        vault = FileCredentials(path)
-    else:
-        vault = DictCredentials({"login": "password-canary"})
-    (record,) = asyncio.run(vault._list_credentials())
-    assert record.fields == {"password": Secret("password-canary")}
-    assert "password-canary" not in str(record.fields["password"])
-    assert "password-canary" not in repr(record.fields)
-    with pytest.raises(TypeError):
-        json.dumps(record.fields)
-
-
-def test_cloud_paginated_cached_and_login_key(monkeypatch):
-
+def test_cloud_listing_paginates_and_uses_the_login_key(monkeypatch):
     calls = []
 
-    async def list_page(*, page):
+    async def list_page(*, page, extra_query):
         calls.append(page)
         return SimpleNamespace(
             items=[
@@ -66,7 +25,7 @@ def test_cloud_paginated_cached_and_login_key(monkeypatch):
             pagination=SimpleNamespace(has_next=page < 2),
         )
 
-    async def list_package(package):
+    async def list_package(package, extra_query):
         return SimpleNamespace(
             data=[
                 SimpleNamespace(
@@ -79,11 +38,17 @@ def test_cloud_paginated_cached_and_login_key(monkeypatch):
             ]
         )
 
-    client = SimpleNamespace(
+    class Client(SimpleNamespace):
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return None
+
+    client = Client(
         credentials=SimpleNamespace(
             list=list_page, packages=SimpleNamespace(list=list_package)
-        ),
-        close=AsyncMock(),
+        )
     )
     constructor = []
 
@@ -97,23 +62,21 @@ def test_cloud_paginated_cached_and_login_key(monkeypatch):
     monkeypatch.setattr(
         transport.LoginStore, "resolve_api_key", lambda self: "fake-login-key"
     )
-    provider = CloudCredentials(base_url="https://fake.invalid")
+    monkeypatch.setenv("MOBILERUN_CLOUD_BASE_URL", "https://fake.invalid")
+    store = VaultStore()
 
     async def run():
-        assert len(await provider.list()) == 2
-        assert (await provider.list("com.app2"))[0]["name"] == "work"
-        for package in (None, "com.app2"):
-            for record in await provider._list_credentials(package):
-                assert record.fields == {"password": Secret("private-value")}
-        provider._invalidate_cache()
-        assert Secret("private-value") in provider.secrets()
-        await provider._list_credentials()
-        await provider._list_credentials("com.app2")
-        assert len(provider.secrets()) == 1
-        await provider.close()
+        rows = await store.list()
+        assert [row["package"] for row in rows] == ["com.app1", "com.app2"]
+        assert [row.get("source") for row in rows] == [None, "1password"]
+        assert (await store.list("com.app2"))[0]["name"] == "work"
+        assert all(
+            "private-value" not in repr(row) for row in [*rows, *await store.list()]
+        )
 
     asyncio.run(run())
     assert calls == [1, 2, 1, 2]
-    assert constructor == [
-        {"api_key": "fake-login-key", "base_url": "https://fake.invalid"}
-    ]
+    assert (
+        constructor
+        == [{"api_key": "fake-login-key", "base_url": "https://fake.invalid"}] * 3
+    )

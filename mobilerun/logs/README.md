@@ -24,22 +24,22 @@ configure_logging(debug=True, handler=CLILogHandler())
 This replaces handlers on the `mobilerun` logger and sets its level to DEBUG.
 See [configuration](../config/README.md) and [CLI commands](../cli/README.md).
 
-A core `AsyncDevice` does not log its actions by default. Use the formatter
+A core `Device` does not log its actions by default. Use the formatter
 with a hook, or with a schema-3 recording's `step.action` and `step.args`:
 
 ```python
 import logging
 
-from mobilerun_core import ActionEvent, AsyncDevice
+from mobilerun_core import ActionEvent, Device
 
 from mobilerun.logs.actions import format_action
 
-async def report(_phone: AsyncDevice, event: ActionEvent) -> None:
+async def report(_phone: Device, event: ActionEvent) -> None:
     summary = format_action(event.name, event.arguments)
     if summary is not None:
         logging.getLogger("mobilerun.actions").info("%s", summary)
 
-async def tap_with_logging(phone: AsyncDevice) -> None:
+async def tap_with_logging(phone: Device) -> None:
     async with phone.use_action_hooks(after=report):
         await phone.tap(10, 20)  # tap (10, 20)
 ```

@@ -25,6 +25,7 @@ from mobilerun.errors.cloud import (
     CloudPermissionDenied,
     CloudServiceUnavailable,
 )
+from tests.support.cloud import REQUEST_DEFAULTS
 
 
 def fake_client(monkeypatch, error=None):
@@ -45,6 +46,13 @@ def test_valid_key_uses_sdk(monkeypatch):
     endpoint = fake_client(monkeypatch)
     asyncio.run(ApiKeys(api_key="example-key").validate())
     assert endpoint.await_args.kwargs["page_size"] == 1
+
+
+def test_missing_credentials_hint_identifies_extension_client():
+    from mobilerun.errors.cloud import CloudAuthRequired
+
+    message = str(CloudAuthRequired(code="credentials_required"))
+    assert "pass api_key= (cloud extensions: client=)" in message
 
 
 @pytest.mark.parametrize(
@@ -191,6 +199,70 @@ def _mock_auth_http(monkeypatch, respond):
     )
 
 
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"expires_in": True},
+        {"expires_in": "90"},
+        {"expires_in": -1},
+        {"scope": ["device:read"]},
+        {},
+        pytest.param({"expires_in": 0}, id="zero"),
+        pytest.param({"scope": "device:read\x1b[2J"}, id="escape"),
+        pytest.param({"scope": "device:réad"}, id="non-ascii"),
+    ],
+)
+def test_poll_credential_ignores_invalid_metadata(monkeypatch, metadata):
+    calls = []
+
+    def respond(request):
+        calls.append(request.url.path)
+        return httpx.Response(
+            200,
+            json={
+                "access_token": "fixture-login",
+                "credential_type": "api_key",
+                **metadata,
+            },
+        )
+
+    _mock_auth_http(monkeypatch, respond)
+    monkeypatch.setattr(deviceauth.asyncio, "sleep", AsyncMock())
+    auth = DeviceAuthorization("https://auth.example/")
+    token = asyncio.run(auth.poll_credential("client", _device_code()))
+    assert calls == ["/device/token"]
+    assert token.is_api_key
+    assert token.access_token == SecretStr("fixture-login")
+    assert "fixture-login" not in repr(token)
+    assert token.scope is None
+    assert token.expires_in is None
+
+
+@pytest.mark.parametrize("credential_type", ["session", True])
+def test_poll_credential_requires_explicit_api_key_type(monkeypatch, credential_type):
+    _mock_auth_http(
+        monkeypatch,
+        lambda request: httpx.Response(
+            200,
+            json={"access_token": "fixture-login", "credential_type": credential_type},
+        ),
+    )
+    monkeypatch.setattr(deviceauth.asyncio, "sleep", AsyncMock())
+    auth = DeviceAuthorization("https://auth.example/")
+    token = asyncio.run(auth.poll_credential("client", _device_code()))
+    assert token.is_api_key is False
+
+
+@pytest.mark.parametrize("field", ["scope", "expires_at"])
+def test_login_store_rejects_non_string_metadata(tmp_path, field):
+    from mobilerun.errors.credentials import CredentialFormatError
+
+    store = LoginStore(tmp_path / "login.json")
+    store.path.write_text(json.dumps({field: []}))
+    with pytest.raises(CredentialFormatError):
+        store.load()
+
+
 def test_device_session_uses_saved_token_as_http_bearer(monkeypatch, tmp_path):
     store = LoginStore(tmp_path / "login.json")
     store.save({"access_token": "fixture-session-token"})
@@ -332,42 +404,6 @@ def test_default_base_url_comes_from_settings(monkeypatch):
     )
 
 
-@pytest.mark.parametrize("field", ["api_key", "access_token"])
-def test_core_session_resolves_environment_then_saved_login(
-    monkeypatch, tmp_path, field
-):
-    store = LoginStore(tmp_path / "login.json")
-    store.save({field: "saved-secret"})
-    monkeypatch.setattr(LoginStore, "from_settings", lambda: store)
-    monkeypatch.setattr(client, "CoreMobilerun", lambda **options: options)
-    monkeypatch.delenv("MOBILERUN_API_KEY", raising=False)
-    assert client.core_session()["bearer"] == "saved-secret"
-    monkeypatch.setenv("MOBILERUN_API_KEY", "environment-secret")
-    assert client.core_session(base_url="https://example.test", hitl_gate="gate") == {
-        "bearer": "environment-secret",
-        "base_url": "https://example.test",
-        "hitl_gate": "gate",
-    }
-
-
-def test_core_session_missing_credentials(monkeypatch, tmp_path):
-    from mobilerun.errors import CloudAuthRequired
-
-    monkeypatch.delenv("MOBILERUN_API_KEY", raising=False)
-    monkeypatch.setattr(
-        LoginStore, "from_settings", lambda: LoginStore(tmp_path / "missing")
-    )
-    with pytest.raises(CloudAuthRequired) as error:
-        client.core_session()
-    assert error.value.code == "credentials_required"
-
-
-def test_core_session_explicit_key_takes_precedence(monkeypatch):
-    monkeypatch.setenv("MOBILERUN_API_KEY", "environment-secret")
-    monkeypatch.setattr(client, "CoreMobilerun", lambda **options: options)
-    assert client.core_session(api_key="explicit-secret")["bearer"] == "explicit-secret"
-
-
 def test_progress_disconnect_polls_without_stopping():
     @asynccontextmanager
     async def attach(task_id, *, timeout):
@@ -388,9 +424,9 @@ def test_progress_disconnect_polls_without_stopping():
     )
     operator = CloudAgentOperator(client=SimpleNamespace(tasks=service))
     phone = SimpleNamespace(
-        device_id="phone", info=lambda: SimpleNamespace(backend="cloud")
+        id="phone", device_id="phone", info=lambda: SimpleNamespace(backend="cloud")
     )
     result = asyncio.run(operator.do(phone, "fake"))
     assert result.success
-    status.assert_awaited_once_with("id")
+    status.assert_awaited_once_with("id", **REQUEST_DEFAULTS)
     stop.assert_not_awaited()

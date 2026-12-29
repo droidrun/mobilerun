@@ -14,7 +14,7 @@
 
 **Examples:**
 
-Use `AsyncDevice` / `AsyncMobilerun` from `mobilerun_core` for the public device API, including Portal setup and transport.
+Use `Device`, `LocalDevices` and `LocalSetup` from `mobilerun_core` for the public device API, including Portal setup and transport.
 
 ```python
 from mobilerun.clients.cloud.resources.api_keys import ApiKeys

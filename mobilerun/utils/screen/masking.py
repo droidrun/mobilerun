@@ -1,11 +1,41 @@
 """Mask credential and password content in framework-owned observations."""
 
+from collections.abc import Sequence
 from dataclasses import replace
 from io import BytesIO
 from math import ceil, floor, isfinite
+from typing import Any
 
 from mobilerun_core import Element, Observation, Secret
+from mobilerun_core.domains import DictCredentials, masking_secrets
 from PIL import Image, ImageDraw
+
+from mobilerun.utils.credentials.resources import is_credential, resource_owner
+
+
+def selected_secrets(resources: Sequence[object]) -> tuple[Secret, ...]:
+    """Collect values Core already holds for the selected resources."""
+    return tuple(
+        secret for item in resources for secret in masking_secrets(resource_owner(item))
+    )
+
+
+def masking_resources(resources: Sequence[object], *, mask: bool) -> tuple[object, ...]:
+    """Freeze the capture inputs and reject unavailable credential values before observation."""
+    selected = tuple(resources)
+    if mask:
+        for resource in selected:
+            item = resource_owner(resource)
+            if (
+                not isinstance(item, DictCredentials)
+                and is_credential(item)
+                and not masking_secrets(item)
+            ):
+                raise ValueError(
+                    "Screen masking requires credential values held in memory. "
+                    "Store the value in DictCredentials or turn masking off."
+                )
+    return selected
 
 
 def is_password_field(node: Element) -> bool:
@@ -59,7 +89,7 @@ def mask_observation(
         sensitive = node.node_id in secure_ids or any(
             contains_secret(getattr(node, name)) for name in (*fields, *metadata)
         )
-        changes: dict[str, object] = {
+        changes: dict[str, Any] = {
             name: "***" for name in metadata if contains_secret(getattr(node, name))
         }
         if sensitive:
@@ -133,14 +163,12 @@ def mask_observation(
         focused_text = "***"
     phone = observation.phone_state
     if phone is not None:
-        phone = replace(
-            phone,
-            **{
-                name: "***"
-                for name in ("current_app", "package_name", "activity_name")
-                if contains_secret(getattr(phone, name))
-            },
-        )
+        masked_fields: dict[str, Any] = {
+            name: "***"
+            for name in ("current_app", "package_name", "activity_name")
+            if contains_secret(getattr(phone, name))
+        }
+        phone = replace(phone, **masked_fields)
     return replace(
         observation,
         elements=(

@@ -59,6 +59,8 @@ class LoginStore:
                     "auth_url",
                     "auth_type",
                     "saved_at",
+                    "expires_at",
+                    "scope",
                 )
             ):
                 for key in ("api_key", "access_token"):

@@ -11,13 +11,18 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from mobilerun_core import AsyncDevice  # noqa: E402
+from contextlib import AsyncExitStack  # noqa: E402
+
+from mobilerun_core import (  # noqa: E402
+    Device,
+    Devices,
+    LocalDevices,
+    LocalSetup,
+)
 from pydantic import BaseModel  # noqa: E402
 
-from mobilerun.cli.devices.utils.approval import cli_hitl_gate  # noqa: E402
 from mobilerun.clients.cloud.transport.client import (
     cloud_client,
-    core_session,
 )  # noqa: E402
 from mobilerun.config.settings import get_settings  # noqa: E402
 from mobilerun.core.operator.base import Operator  # noqa: E402
@@ -43,12 +48,12 @@ class CounterValue(BaseModel):
 
 def local_operator() -> Operator:
     """Load the optional agents add-on only when running the demo."""
-    from mobilerun_agents import AgentOperator
+    from mobilerun_agents import MobilerunAgent
 
-    return AgentOperator()
+    return MobilerunAgent()
 
 
-async def install_and_open(device: AsyncDevice) -> None:
+async def install_and_open(device: Device) -> None:
     # Core uploads the APK before installation when this is the cloud phone.
     app = await device.install_app(APK)
     await device.start_app(app.identity.app_id)
@@ -70,15 +75,13 @@ async def main(
 
     # The demo prompt (or --yes) already approved the operations below.
     async with (
-        core_session(
-            hitl_gate=cli_hitl_gate(yes=True),
-        ) as run,
         cloud_client() as client,
+        AsyncExitStack() as stack,
     ):
-        serial = await run.local.select_android(serial)
-        local = await run.connect(serial, backend="local-android-adb")
-        cloud = await run.connect(
-            await choose_cloud(run, cloud_device), backend="cloud"
+        serial = await LocalSetup().select_android(serial)
+        local = await stack.enter_async_context(await LocalDevices().get(serial))
+        cloud = await stack.enter_async_context(
+            await Devices(client=client).get(await choose_cloud(client, cloud_device))
         )
         devices = (
             ("local", local, local_operator()),

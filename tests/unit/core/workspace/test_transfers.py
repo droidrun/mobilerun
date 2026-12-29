@@ -43,7 +43,7 @@ assert 'mobilerun_sdk' not in sys.modules
 
 def test_workspace_operations_borrow_the_same_sdk_without_closing_it() -> None:
     sdk = AsyncMock()
-    sdk.files.list.return_value = SimpleNamespace(files=[])
+    sdk.agents.files.list_all.return_value = SimpleNamespace(files=[])
     workspace = Workspace(client=sdk)
     assert asyncio.run(workspace.list_files()) == []
     asyncio.run(workspace.delete_file("file-id"))
@@ -54,7 +54,9 @@ def test_workspace_operations_borrow_the_same_sdk_without_closing_it() -> None:
 
 def test_list_files_uses_sdk_argument():
     list_files = AsyncMock(return_value=SimpleNamespace(files=[]))
-    sdk = SimpleNamespace(files=SimpleNamespace(list=list_files))
+    sdk = SimpleNamespace(
+        agents=SimpleNamespace(files=SimpleNamespace(list_all=list_files))
+    )
     workspace = Workspace(client=sdk)
     assert asyncio.run(workspace.list_files()) == []
     list_files.assert_awaited_once_with(zone="user")
@@ -63,22 +65,35 @@ def test_list_files_uses_sdk_argument():
 def test_upload_app_borrows_header_authenticated_sdk_without_login(
     monkeypatch, tmp_path
 ):
-    from mobilerun_core import AsyncMobilerun as CoreMobilerun
+    import mobilerun_core
+    from mobilerun_sdk.sdk import AsyncAppManager
 
     monkeypatch.delenv("MOBILERUN_API_KEY", raising=False)
     monkeypatch.setattr(LoginStore, "resolve_api_key", lambda self: None)
     sdk = SimpleNamespace(
         api_key=None, default_headers={"Authorization": "Bearer test"}
     )
-    uploaded = SimpleNamespace(
-        identity=AppIdentity("app"), name="App", resource_id="id"
-    )
+    uploaded = SimpleNamespace(id="id", display_name="App")
     upload = AsyncMock(return_value=uploaded)
-    monkeypatch.setattr(CoreMobilerun, "upload_app", upload)
+    monkeypatch.setattr(AsyncAppManager, "upload", upload)
+    monkeypatch.setattr(
+        mobilerun_core,
+        "inspect_apk",
+        AsyncMock(
+            return_value=mobilerun_core.InstalledApp(AppIdentity("app", 1), "App")
+        ),
+    )
     path = tmp_path / "app.apk"
     result = asyncio.run(Workspace(client=sdk).upload_app(path))
     assert result.resource_id == "id"
-    upload.assert_awaited_once_with(path, client=sdk)
+    upload.assert_awaited_once_with(
+        files=[path],
+        bundle_id="app",
+        display_name="App",
+        version_code=1,
+        version_name="",
+        platform="android",
+    )
 
 
 def test_catalog_pagination_mapping_and_delete(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -97,8 +112,12 @@ def test_catalog_pagination_mapping_and_delete(monkeypatch: pytest.MonkeyPatch) 
         version=SimpleNamespace(version_name=None, version_code=4),
     )
     client.apps.list.side_effect = [
-        SimpleNamespace(items=[first], pagination=SimpleNamespace(has_next=True)),
-        SimpleNamespace(items=[second], pagination=SimpleNamespace(has_next=False)),
+        SimpleNamespace(
+            items=[first], pagination=SimpleNamespace(page=1, pages=2, has_next=True)
+        ),
+        SimpleNamespace(
+            items=[second], pagination=SimpleNamespace(page=2, pages=2, has_next=False)
+        ),
     ]
     calls = []
 
@@ -112,7 +131,9 @@ def test_catalog_pagination_mapping_and_delete(monkeypatch: pytest.MonkeyPatch) 
         App(AppIdentity("one", 3, "1"), "One", "a"),
         App(AppIdentity("two", 4), "Two", "b"),
     ]
-    assert [call.kwargs["page"] for call in client.apps.list.await_args_list] == [1, 2]
+    assert [
+        call.kwargs["extra_query"]["page"] for call in client.apps.list.await_args_list
+    ] == [1, 2]
     asyncio.run(workspace.delete_app("a"))
     client.apps.delete.assert_awaited_once_with("a")
     assert calls == [("source", "https://source.test")] * 2
@@ -169,7 +190,7 @@ def test_workspace_api_owns_client_and_downloads_into_directory(
     monkeypatch.setattr(
         cloud_connection, "cloud_client", lambda *args, **kwargs: client
     )
-    client.files.list.return_value = SimpleNamespace(
+    client.agents.files.list_all.return_value = SimpleNamespace(
         files=[
             SimpleNamespace(
                 file_id="id",
@@ -180,7 +201,7 @@ def test_workspace_api_owns_client_and_downloads_into_directory(
             )
         ]
     )
-    client.files.with_raw_response.download.return_value = SimpleNamespace(
+    client.files.with_raw_response.contents.return_value = SimpleNamespace(
         read=AsyncMock(return_value=b"image")
     )
     assert asyncio.run(Workspace().list_files()) == [item]
@@ -189,10 +210,10 @@ def test_workspace_api_owns_client_and_downloads_into_directory(
     assert result.read_bytes() == b"image"
     asyncio.run(Workspace().delete_file("id"))
     client.files.delete.assert_awaited_once_with("id")
-    assert [call.kwargs for call in client.files.list.await_args_list] == [
+    assert [call.kwargs for call in client.agents.files.list_all.await_args_list] == [
         {"zone": "user"}
     ] * 2
-    client.files.with_raw_response.download.assert_awaited_once_with("id")
+    client.files.with_raw_response.contents.assert_awaited_once_with("id")
     assert client.__aenter__.await_count == client.__aexit__.await_count == 3
 
 
@@ -205,7 +226,7 @@ def test_download_rejects_unknown_file(
     monkeypatch.setattr(
         cloud_connection, "cloud_client", lambda *args, **kwargs: client
     )
-    client.files.list.return_value = SimpleNamespace(files=[])
+    client.agents.files.list_all.return_value = SimpleNamespace(files=[])
     with pytest.raises(FileNotFoundError):
         asyncio.run(Workspace().download_file("missing", tmp_path))
 
@@ -221,7 +242,7 @@ def workspace_client(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
 
 
 def test_download_listing_error_uses_list_files_label(monkeypatch, workspace_client):
-    workspace_client.files.list.side_effect = httpx.ConnectError("offline")
+    workspace_client.agents.files.list_all.side_effect = httpx.ConnectError("offline")
 
     with pytest.raises(CloudConnectionError) as raised:
         asyncio.run(Workspace().download_file("id"))
@@ -233,7 +254,7 @@ def test_workspace_file_round_trip(
 ) -> None:
     now = datetime.now(timezone.utc)
     item = WorkspaceFile("source", "source.png", "image/png", 3, now)
-    workspace_client.files.with_raw_response.download.return_value = SimpleNamespace(
+    workspace_client.files.with_raw_response.contents.return_value = SimpleNamespace(
         read=AsyncMock(return_value=b"\x00\xff!"),
     )
     driver = FakeDriver(supported={"push_file", "pull_file"})
@@ -259,7 +280,7 @@ def test_workspace_file_round_trip(
     )
     assert driver.files == {"/sdcard/renamed.png": b"\x00\xff!"}
     assert len(staged) == 1 and not staged[0].exists()
-    workspace_client.files.with_raw_response.download.assert_awaited_once_with("source")
+    workspace_client.files.with_raw_response.contents.assert_awaited_once_with("source")
 
 
 def test_workspace_push_forwards_scan_media_only_when_requested(
@@ -268,7 +289,7 @@ def test_workspace_push_forwards_scan_media_only_when_requested(
     item = WorkspaceFile(
         "source", "photo.jpg", "image/jpeg", 5, datetime.now(timezone.utc)
     )
-    workspace_client.files.with_raw_response.download.return_value = SimpleNamespace(
+    workspace_client.files.with_raw_response.contents.return_value = SimpleNamespace(
         read=AsyncMock(return_value=b"image"),
     )
     device = fake_device()
@@ -324,7 +345,7 @@ def test_upload_confirms_only_after_put_and_cancels_on_failure(
         ),
         cancel_pending=AsyncMock(),
     )
-    workspace_client.files = resource
+    workspace_client.agents.files = resource
     http = AsyncMock()
     http.__aenter__.return_value = http
     http.put.return_value = SimpleNamespace(raise_for_status=lambda: None)
@@ -353,7 +374,7 @@ def test_upload_confirms_only_after_put_and_cancels_on_failure(
 def test_upload_preparation_error_uses_table_label(workspace_client, tmp_path):
     path = tmp_path / "photo.jpg"
     path.write_bytes(b"image")
-    workspace_client.files.upload_url.side_effect = httpx.ConnectError("offline")
+    workspace_client.agents.files.upload_url.side_effect = httpx.ConnectError("offline")
 
     with pytest.raises(CloudConnectionError) as raised:
         asyncio.run(Workspace().upload_file(path))

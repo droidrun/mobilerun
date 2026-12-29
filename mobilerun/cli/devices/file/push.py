@@ -3,7 +3,7 @@ import posixpath
 from pathlib import Path
 
 import click
-from mobilerun_core import AsyncDevice, UnsupportedOperation
+from mobilerun_core import Device, UnsupportedOperation
 
 from mobilerun.cli.devices.base.commands.source import SourceCommand
 from mobilerun.cli.devices.base.device import device_command
@@ -25,13 +25,13 @@ _DOWNLOAD_DIR = "/sdcard/Download"
 @source_arguments("path", "file_id")
 @device_command
 async def push(
-    path: str | None, file_id: str | None, dest: str | None, device: AsyncDevice
+    path: str | None, file_id: str | None, dest: str | None, device: Device
 ) -> None:
     """Push a local or workspace file to a device."""
     if not device.supports("push_file"):
         raise UnsupportedOperation(
             verb="push_file",
-            backend=device.info().backend,
+            backend=device.info().backend or "caller",
             reason="the connected device does not advertise file uploads",
         )
     base_url = click.get_current_context().params.get("base_url")
@@ -53,7 +53,7 @@ async def push(
     media = mime.startswith(("image/", "video/"))
     device_path = posixpath.join(dest or (_MEDIA_DIR if media else _DOWNLOAD_DIR), name)
     scan_media = media and device.info().backend == "local-android-adb"
-    click.echo(f"Pushing to {display_label(device.device_id)}…", err=True)
+    click.echo(f"Pushing to {display_label(device.id)}…", err=True)
     if item is not None:
         await workspace.push_file(item, device, device_path, scan_media=scan_media)
     else:

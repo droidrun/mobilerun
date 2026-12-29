@@ -4,28 +4,28 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from mobilerun.cli.base.vault_store import VaultStore
 from mobilerun.clients.cloud.resources.secrets import Vault
-from mobilerun.core.credentials.cloud import CloudCredentials
 from mobilerun.errors.base import InvalidParameter
 
 
 def test_invalid_fields_never_write_or_expose_name():
-    credentials = CloudCredentials(api_key="offline")
-    credentials._vault.list_package = AsyncMock()
+    store = VaultStore()
+    store._vault.list_package = AsyncMock()
     with pytest.raises(InvalidParameter) as error:
         asyncio.run(
-            credentials.save(
+            store.save(
                 "example.app", "login", {"password": "value", "secret-canary": None}
             )
         )
     assert "secret-canary" not in str(error.value)
-    credentials._vault.list_package.assert_not_awaited()
+    store._vault.list_package.assert_not_awaited()
 
 
 def test_invalid_update_rejected_before_io():
-    credentials = CloudCredentials(api_key="offline")
+    store = VaultStore()
     update = AsyncMock()
-    credentials._vault = Vault(
+    store._vault = Vault(
         client=SimpleNamespace(
             credentials=SimpleNamespace(
                 packages=SimpleNamespace(
@@ -35,7 +35,7 @@ def test_invalid_update_rejected_before_io():
         )
     )
     with pytest.raises(InvalidParameter):
-        asyncio.run(credentials.update("example.app", "login", "password", None))
+        asyncio.run(store.update("example.app", "login", "password", None))
     update.assert_not_awaited()
 
 

@@ -27,11 +27,11 @@ async def devices(cloud: bool, base_url: str | None, as_json: bool) -> None:
     if as_json:
         payload = [
             {
-                "id": item.device_id,
+                "id": item.id,
                 "source": "cloud" if item.backend == "cloud" else "local",
-                "default": item.device_id == default,
+                "default": item.id == default,
                 **(
-                    {"name": item.name, "state": item.state, "type": item.device_type}
+                    {"name": item.name, "state": item.state, "type": item.type}
                     if item.backend == "cloud"
                     else {"state": item.state}
                 ),
@@ -49,7 +49,7 @@ async def devices(cloud: bool, base_url: str | None, as_json: bool) -> None:
                 [
                     [
                         render.secondary(
-                            ("★ " if item.device_id == default else "") + item.device_id
+                            ("★ " if item.id == default else "") + item.id
                         ),
                         render.secondary(item.state),
                     ]
@@ -68,11 +68,10 @@ async def devices(cloud: bool, base_url: str | None, as_json: bool) -> None:
         render.table(
             [
                 [
-                    ("★ " if item.device_id == default else "")
-                    + (item.name or item.device_id),
-                    render.secondary(item.device_id) if item.name else "",
+                    ("★ " if item.id == default else "") + (item.name or item.id),
+                    render.secondary(item.id) if item.name else "",
                     render.status(item.state),
-                    render.secondary(item.device_type),
+                    render.secondary(item.type),
                 ]
                 for item in cloud_items
             ]

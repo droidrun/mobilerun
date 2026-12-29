@@ -3,13 +3,13 @@
 import asyncio
 from dataclasses import dataclass
 from enum import Enum
-from typing import Annotated, Literal, cast
+from typing import Annotated, Literal
 
 import pytest
+from mobilerun_core.domains import ResourceRef
 from pydantic import BaseModel, Field
 
 from mobilerun.core.extensions import Extension
-from mobilerun.models import CloudCredentialReference, CloudTaskInputs
 from tests.support.extensions import check_extension_contract
 
 
@@ -62,27 +62,23 @@ class SecretInput(BaseModel):
     constrained: Annotated[str, Field(pattern="PATTERN-CANARY")]
 
 
-def test_cloud_task_reference_validation_checks_fields_not_concrete_class():
+def test_extension_contract_rejects_extra_value_fields_in_task_resources(monkeypatch):
     @dataclass(frozen=True)
-    class Reference:
-        package: str
-        name: str
-
-    reference = Reference("app", "work")
-    inputs = CloudTaskInputs((cast(CloudCredentialReference, reference),))
-    assert inputs.credential_references[0] is reference
-    with pytest.raises(TypeError):
-        CloudTaskInputs((cast(CloudCredentialReference, object()),))
-
-
-def test_extension_contract_rejects_extra_value_fields_in_task_inputs():
-    @dataclass(frozen=True)
-    class UnsafeInputs(CloudTaskInputs):
+    class LeakyRef(ResourceRef):
         value: str = "private-canary"
 
-    class Unsafe(Extension):
-        async def cloud_task_inputs(self) -> CloudTaskInputs:
-            return UnsafeInputs()
+    class LeakyCredential:
+        kind = "credential"
+        id = "credential-id"
 
-    with pytest.raises(AssertionError, match="references only"):
+    monkeypatch.setattr(
+        "tests.support.extensions.ref",
+        lambda item: LeakyRef("credential", "credential-id"),
+    )
+
+    class Unsafe(Extension):
+        async def cloud_task_resources(self):
+            return [LeakyCredential()]
+
+    with pytest.raises(AssertionError, match="only its kind and id"):
         asyncio.run(check_extension_contract(Unsafe()))

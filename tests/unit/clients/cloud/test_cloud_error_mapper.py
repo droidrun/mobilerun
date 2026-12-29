@@ -115,9 +115,9 @@ def test_validation_reason_exactly_300_characters_is_not_truncated() -> None:
 def test_permission_denied_hint_does_not_assume_key_management_location() -> None:
     from mobilerun.errors.cloud import CloudPermissionDenied
 
-    assert "This API key isn't allowed to do this; check its permissions." in str(
-        CloudPermissionDenied(status=403)
-    )
+    message = str(CloudPermissionDenied(status=403))
+    assert "Run `mobilerun account login` again and grant the permission" in message
+    assert "MOBILERUN_API_KEY" in message
 
 
 def test_number_messages_failure_retains_operation_label() -> None:

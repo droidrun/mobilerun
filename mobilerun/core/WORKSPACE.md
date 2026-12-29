@@ -2,7 +2,7 @@
 
 `Workspace` manages account-wide files and apps, independently of a phone.
 Create a `Workspace` to bind the account settings once. Operations
-that transfer to or from a phone take a `mobilerun_core.AsyncDevice`.
+that transfer to or from a phone take a `mobilerun_core.Device`.
 
 ## Quick example
 
@@ -13,7 +13,7 @@ from pathlib import Path
 
 from mobilerun import Workspace
 
-# Use an existing core AsyncDevice as `device`.
+# Use an existing core Device as `device`.
 workspace = Workspace()
 info = await workspace.info()  # owner_id, user_id, auth_method, optional api_key_id
 file = await workspace.upload_file("photo.jpg")
@@ -59,6 +59,6 @@ not uninstall the app from a phone. Deletions cannot be undone.
 
 | File | Purpose |
 | --- | --- |
-| [workspace.py](workspace.py) | Account app and file operations and transfers through `AsyncDevice`. |
+| [workspace.py](workspace.py) | Account app and file operations and transfers through `Device`. |
 
 See [core topics](README.md) and [cloud clients](../clients/cloud/README.md).

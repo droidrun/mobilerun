@@ -6,10 +6,9 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from click.testing import CliRunner
-from mobilerun_core import DeviceDescriptor
+from mobilerun_core import DeviceInfo
 
 from mobilerun.cli.app import cli
-from mobilerun.cli.devices.base import selection
 from mobilerun.clients.cloud.transport import client as cloud_transport
 from mobilerun.config.user_config import MobileConfig
 
@@ -25,8 +24,9 @@ def setup_run(monkeypatch: pytest.MonkeyPatch) -> Mock:
     run.__aexit__ = AsyncMock(return_value=False)
     run.local.setup_portal = AsyncMock(return_value=Mock(success=True))
     run.local.list_android_devices = AsyncMock(return_value=[])
-    monkeypatch.setattr(selection, "AsyncMobilerun", lambda **kw: run)
-    monkeypatch.setattr(cloud_transport, "CoreMobilerun", lambda **kw: run)
+    monkeypatch.setattr(
+        "mobilerun.cli.devices.base.device.LocalSetup", lambda **kw: run.local
+    )
     monkeypatch.setattr(
         cloud_transport.LoginStore, "resolve_api_key", lambda self: None
     )
@@ -72,8 +72,8 @@ def test_setup_noninteractive_reports_detected_devices(setup_run, monkeypatch):
         "discover_devices",
         AsyncMock(
             return_value=[
-                DeviceDescriptor(
-                    device_id="emulator-5554",
+                DeviceInfo(
+                    id="emulator-5554",
                     backend="local-android-adb",
                     state="device",
                 )
@@ -98,9 +98,7 @@ def test_setup_reports_unauthorized_phone(
         "discover_devices",
         AsyncMock(
             return_value=[
-                DeviceDescriptor(
-                    "usb", "local-android-adb", "android", state="unauthorized"
-                )
+                DeviceInfo("usb", "local-android-adb", "android", state="unauthorized")
             ]
         ),
     )
@@ -123,7 +121,7 @@ def test_setup_interactive_local_adb_selection(
     module = importlib.import_module("mobilerun.cli.devices.setup")
     monkeypatch.setattr(module, "is_interactive", lambda: True)
     devices = (
-        [DeviceDescriptor(device_id="usb", backend="local-android-adb", state="device")]
+        [DeviceInfo(id="usb", backend="local-android-adb", state="device")]
         if found
         else []
     )
@@ -147,12 +145,8 @@ def test_setup_selects_between_local_adb_devices(
         "discover_devices",
         AsyncMock(
             return_value=[
-                DeviceDescriptor(
-                    device_id="usb1", backend="local-android-adb", state="device"
-                ),
-                DeviceDescriptor(
-                    device_id="usb2", backend="local-android-adb", state="device"
-                ),
+                DeviceInfo(id="usb1", backend="local-android-adb", state="device"),
+                DeviceInfo(id="usb2", backend="local-android-adb", state="device"),
             ]
         ),
     )

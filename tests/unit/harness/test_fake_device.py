@@ -1,5 +1,5 @@
 import pytest
-from mobilerun_core import ActionCall, ActionEvent, AsyncDevice, UnsupportedOperation
+from mobilerun_core import ActionCall, ActionEvent, Device, UnsupportedOperation
 
 from tests.support import devices
 
@@ -40,12 +40,12 @@ async def test_fake_runs_core_action_hooks() -> None:
     driver = devices.FakeDriver()
     events: list[str] = []
 
-    async def before(device: AsyncDevice, call: ActionCall) -> None:
+    async def before(device: Device, call: ActionCall) -> None:
         assert device is phone
         assert not driver.calls
         events.append(call.action.name)
 
-    async def after(device: AsyncDevice, event: ActionEvent) -> None:
+    async def after(device: Device, event: ActionEvent) -> None:
         assert device is phone
         assert driver.calls == [("tap", (1, 2), {})]
         events.append(event.action.name)

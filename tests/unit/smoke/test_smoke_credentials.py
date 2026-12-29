@@ -7,14 +7,15 @@ import traceback
 from uuid import uuid4
 
 import pytest
-from mobilerun_core import AsyncDevice, AsyncMobilerun
+from mobilerun_core import Device, LocalDevices
+from mobilerun_core.domains import CloudDevices
 
 from tests.support.smoke_settings import CLOUD_ID, SERIAL
 
 VALUE = "demo-user"
 
 
-async def settings_search(device: AsyncDevice) -> None:
+async def settings_search(device: Device) -> None:
     await device.key("back")
     await device.start_app("com.android.settings")
     deadline = time.monotonic() + 15
@@ -48,51 +49,54 @@ async def settings_search(device: AsyncDevice) -> None:
     )
 
 
-async def approve_smoke_tap(action: str, _arguments: dict[str, object]) -> bool:
-    return action == "device.tap_element"
-
-
 @pytest.mark.smoke_device
 @pytest.mark.parametrize("kind", ["dict", "file", "env"])
 def test_credentials_type_real_field(local_ready, tmp_path, monkeypatch, caplog, kind):
-    from mobilerun.core.credentials import (
+    from mobilerun_core.domains import (
         DictCredentials,
         EnvCredentials,
         FileCredentials,
+        type_credential,
     )
 
     caplog.set_level("DEBUG")
 
     async def run():
-        async with AsyncMobilerun(hitl_gate=approve_smoke_tap) as core:
-            device = await core.connect(
-                SERIAL,
-                backend="local-android-adb",
-                use_tcp=True,
-                portal_mode="required",
-            )
-            async with device:
-                if kind == "dict":
-                    provider = DictCredentials({"TEST": VALUE}, device=device)
-                elif kind == "file":
-                    path = tmp_path / "credentials.json"
-                    path.write_text(json.dumps({"TEST": VALUE}))
-                    path.chmod(0o600)
-                    provider = FileCredentials(path, device=device)
-                else:
-                    monkeypatch.setenv("MOBILERUN_SECRET_TEST", VALUE)
-                    provider = EnvCredentials(device=device)
-                try:
-                    await settings_search(device)
-                    await provider.type_secret("TEST")
-                    state = await device.observe()
-                    assert any(
-                        VALUE in (element.text or "")
-                        for element in state.elements or ()
-                    )
-                finally:
-                    await provider.close()
-                    await device.key("home")
+        core = LocalDevices()
+        device = await core.get(
+            SERIAL,
+            backend="local-android-adb",
+            use_tcp=True,
+            portal_mode="required",
+        )
+        async with device:
+            if kind == "dict":
+                provider = DictCredentials({"TEST": VALUE})
+            elif kind == "file":
+                path = tmp_path / "credentials.json"
+                path.write_text(
+                    json.dumps({"com.android.settings": {"TEST": {"password": VALUE}}})
+                )
+                path.chmod(0o600)
+                provider = FileCredentials(path)
+            else:
+                monkeypatch.setenv("MOBILERUN_SECRET_TEST", VALUE)
+                provider = EnvCredentials()
+            try:
+                await settings_search(device)
+                await type_credential(
+                    device,
+                    await provider.get(
+                        "com.android.settings/TEST" if kind == "file" else "/TEST"
+                    ),
+                    "password",
+                )
+                state = await device.observe()
+                assert any(
+                    VALUE in (element.text or "") for element in state.elements or ()
+                )
+            finally:
+                await device.key("home")
 
     asyncio.run(run())
     assert VALUE not in caplog.text
@@ -100,11 +104,11 @@ def test_credentials_type_real_field(local_ready, tmp_path, monkeypatch, caplog,
 
 @pytest.mark.smoke_cloud
 def test_cloud_wait(cloud_ready):
-    from mobilerun.clients.cloud.transport.client import core_session
+    from mobilerun.clients.cloud.transport.client import cloud_client
 
     async def run():
-        async with core_session() as core:
-            async with await core.connect(CLOUD_ID, backend="cloud") as device:
+        async with cloud_client() as core:
+            async with await CloudDevices(client=core).get(CLOUD_ID) as device:
                 try:
                     started = time.monotonic()
                     await device.wait(0.25)
@@ -117,21 +121,18 @@ def test_cloud_wait(cloud_ready):
 
 @pytest.mark.smoke_cloud
 def test_cloud_credentials_list(cloud_ready):
-    from mobilerun.core.credentials import CloudCredentials
+    from mobilerun.cli.base.vault_store import VaultStore
 
     async def run():
-        provider = CloudCredentials()
-        try:
-            items = await provider.list()
-            if not items:
-                pytest.skip("Cloud vault is empty")
-            assert all(
-                item["name"]
-                and (item["package"] is None or isinstance(item["package"], str))
-                for item in items
-            )
-        finally:
-            await provider.close()
+        provider = VaultStore()
+        items = await provider.list()
+        if not items:
+            pytest.skip("Cloud vault is empty")
+        assert all(
+            item["name"]
+            and (item["package"] is None or isinstance(item["package"], str))
+            for item in items
+        )
 
     asyncio.run(run())
 
@@ -139,21 +140,18 @@ def test_cloud_credentials_list(cloud_ready):
 @pytest.mark.smoke_cloud
 def test_missing_vault_field_preserves_http_status(request):
     request.getfixturevalue("real_env")
-    from mobilerun.core.credentials import CloudCredentials
+    from mobilerun.cli.base.vault_store import VaultStore
     from mobilerun.errors import CloudResourceNotFound
 
     async def run():
-        vault = CloudCredentials()
+        vault = VaultStore()
         value = uuid4().hex
-        try:
-            with pytest.raises(CloudResourceNotFound) as caught:
-                await vault.update(
-                    "ai.mobilerun.smoke.test", uuid4().hex, "password", value
-                )
-            assert caught.value.status == 404
-            assert value not in "".join(traceback.format_exception(caught.value))
-        finally:
-            await vault.close()
+        with pytest.raises(CloudResourceNotFound) as caught:
+            await vault.update(
+                "ai.mobilerun.smoke.test", uuid4().hex, "password", value
+            )
+        assert caught.value.status == 404
+        assert value not in "".join(traceback.format_exception(caught.value))
 
     asyncio.run(run())
 
@@ -161,10 +159,10 @@ def test_missing_vault_field_preserves_http_status(request):
 @pytest.mark.smoke_cloud
 def test_cloud_vault_write_and_cleanup(request, record_property):
     request.getfixturevalue("real_env")
-    from mobilerun.core.credentials import CloudCredentials
+    from mobilerun.cli.base.vault_store import VaultStore
 
     async def run():
-        vault = CloudCredentials()
+        vault = VaultStore()
         package = "ai.mobilerun.smoke.test"
         name = f"smoke-{uuid4().hex}"
         record_property("created_vault_credential", f"{package}/{name}")
@@ -194,13 +192,8 @@ def test_cloud_vault_write_and_cleanup(request, record_property):
                 for item in await vault.list(package)
             )
         finally:
-            try:
-                await vault.delete(package, name)
-                assert not any(
-                    item["name"] == name for item in await vault.list(package)
-                )
-                record_property("deleted_vault_credential", f"{package}/{name}")
-            finally:
-                await vault.close()
+            await vault.delete(package, name)
+            assert not any(item["name"] == name for item in await vault.list(package))
+            record_property("deleted_vault_credential", f"{package}/{name}")
 
     asyncio.run(run())

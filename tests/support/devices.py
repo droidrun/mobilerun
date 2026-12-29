@@ -7,7 +7,7 @@ from os import PathLike
 from pathlib import Path
 from typing import Any
 
-from mobilerun_core import AsyncDevice
+from mobilerun_core import Device, DriverDevice
 
 _PNG = b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC"
@@ -160,15 +160,26 @@ class FakeDriver:
         self.clipboard = text
 
 
+def inventory_rows(fetch):
+    """Expose recorded DeviceInfo rows through a collection's async iterator."""
+    from types import SimpleNamespace
+
+    async def inventory(self):
+        for row in await fetch():
+            yield SimpleNamespace(id=row.id, info=lambda row=row: row)
+
+    return inventory
+
+
 def fake_device(
     *,
     driver: object | None = None,
     platform: str = "android",
     **from_driver_options: Any,
-) -> AsyncDevice:
+) -> Device:
     """Wrap a supplied driver or create a default one without accessing hardware."""
     from_driver_options.setdefault("platform_hint", platform)
-    return AsyncDevice.from_driver(
+    return DriverDevice.from_driver(
         FakeDriver(platform=platform) if driver is None else driver,
         **from_driver_options,
     )

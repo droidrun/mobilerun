@@ -23,7 +23,7 @@ examples, and dependency diagram.
 - `mobilerun/models/`, `config/`, `errors/`, `logs/`, `utils/`: shared types and support.
 - `mobilerun/cli/`: command groups and shared CLI helpers.
 - `mobilerun/macro/`, `mcp/`, `skills/`: independent framework features.
-- `mobilerun-agents` (separate package): agent execution, integrations and agent commands.
+- `mobilerun-agents` (separate package): agent execution, integrations and setup commands. The Framework owns `agent run`.
 - `tests/unit/`: unit tests and opt-in real-world smoke tests.
 - `skills/`: git submodule; `hatch_build.py` bundles its files in the wheel.
 
@@ -148,9 +148,14 @@ security checks (`bandit -r mobilerun`, `safety scan`) and external docs updates
   tunables in the feature's `settings.py`.
 - Ship each feature or fix with unit tests using fakes, without devices or cost.
 - Do not add speculative functions: add code used by a caller or public API.
+- Import `Devices`, `Mailboxes`, `PhoneNumbers`, `Proxies`, `Tasks`, `Credentials`
+  and their singular handle types from `mobilerun_core`. Use `async with` for
+  owned collections. Pass `client=` to borrow an existing client. Import client,
+  request, response and error types from `mobilerun_core.domains.cloud`.
+  Only Core imports the SDK in production. Tests may use SDK wire fixtures.
 - Use type hints and explicit contracts. For device access, import only public
   `mobilerun_core` APIs, not its driver packages or `adbutils`. Open handles with
-  `AsyncMobilerun`; use `AsyncDevice.from_driver()` for caller-owned drivers or
+  `LocalDevices.get` or `Devices.get`. Use `DriverDevice.from_driver()` for caller-owned drivers or
   fakes. Check `device.supports(verb)` where needed. Use native errors from
   `mobilerun_core.errors`, or `UnsupportedOperation` from `mobilerun_core`.
 - Pass devices to operators per call and extensions to the operator constructor.
@@ -167,8 +172,7 @@ security checks (`bandit -r mobilerun`, `safety scan`) and external docs updates
   use vault references from `CloudCredentials`, not local credential values.
 - CLI commands should prompt for missing values when interactive, confirm paid
   or destructive actions, and support `--yes` and non-interactive operation.
-  Use the decorators in `mobilerun.cli.devices.base.device` so device commands
-  use core's approval gate. Do not approve unrelated operations.
+  Use the decorators in `mobilerun.cli.devices.base.device` for device commands.
   Proxy replacement requires `--force` or interactive confirmation.
 - No compatibility layer: use the current public API and CLI command paths; agent code comes from the `mobilerun-agents` add-on.
 
