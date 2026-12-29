@@ -203,11 +203,6 @@ def test_writes_use_one_cli_confirmation(
     [
         ("language", {"Locale": "de-DE"}, {"locale": "de-DE"}),
         ("timezone", {"Timezone": "Europe/Berlin"}, {"timezone": "Europe/Berlin"}),
-        (
-            "location",
-            {"Latitude": "52.52", "Longitude": "13.4"},
-            {"latitude": 52.52, "longitude": 13.4},
-        ),
     ],
 )
 def test_set_prompts_for_missing_operands_after_connecting(
@@ -292,3 +287,41 @@ def test_unsupported_backend_is_a_cli_error(
     assert "Traceback" not in result.stderr
     assert driver.calls == []
     prompt.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "coordinates,expected",
+    [
+        (["999", "2"], "Invalid value for 'LATITUDE': 999.0 is not in the range"),
+        (["1", "181"], "Invalid value for 'LONGITUDE': 181.0 is not in the range"),
+        (["nan", "2"], "Invalid value for 'LATITUDE': must be a finite number"),
+    ],
+)
+def test_location_rejects_bad_coordinates_before_connecting(
+    monkeypatch, coordinates, expected
+):
+    connect = AsyncMock()
+    monkeypatch.setattr("mobilerun.cli.devices.base.device.connect_device", connect)
+
+    result = invoke("location", "set", *coordinates, "--device", "serial", "--android")
+
+    assert result.exit_code == 2, result.output
+    assert expected in result.stderr
+    assert "Traceback" not in result.stderr
+    connect.assert_not_awaited()
+
+
+def test_location_rejects_bad_prompted_coordinate_before_connecting(monkeypatch):
+    from mobilerun.cli.base import menu
+
+    connect = AsyncMock()
+    monkeypatch.setattr("mobilerun.cli.devices.base.device.connect_device", connect)
+    monkeypatch.setattr(menu, "is_interactive", lambda: True)
+    monkeypatch.setattr(menu, "text_prompt", lambda _: "999")
+
+    result = invoke("location", "set", "--device", "serial", "--android")
+
+    assert result.exit_code == 2, result.output
+    assert "999.0 is not in the range -90<=x<=90" in result.stderr
+    assert "Traceback" not in result.stderr
+    connect.assert_not_awaited()
