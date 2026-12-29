@@ -127,7 +127,7 @@ they do not configure shared authenticated clients.
 | Section | Environment variables |
 | --- | --- |
 | Paths | `MOBILERUN_USER_CONFIG_DIR`, `MOBILERUN_CONFIG`, `MOBILERUN_CREDENTIALS_FILE`, `MOBILERUN_MACRO_DIRECTORY` (macro list; defaults to `<MOBILERUN_USER_CONFIG_DIR>/macros`), `MOBILERUN_LOG_LEVEL` |
-| Telemetry | `DO_NOT_TRACK` (default `false`; set to `1` to disable [telemetry](../telemetry/README.md), including the daily CLI device connection event). |
+| Telemetry | `DO_NOT_TRACK` (default `false`; set to `1` to disable [telemetry](../telemetry/README.md), including the daily event after a device command succeeds). |
 | CI detection | Telemetry sets `ci` to true when `CI` is `true`, `1`, `yes` or `y` (case-insensitive). |
 | Telemetry destination | `MOBILERUN_POSTHOG_HOST` (default `https://eu.i.posthog.com`), `MOBILERUN_POSTHOG_PROJECT_API_KEY` (public project key). |
 | Telemetry timing | `MOBILERUN_TELEMETRY_EXIT_TIMEOUT` and `MOBILERUN_TELEMETRY_REQUEST_TIMEOUT` (default `2.0` seconds), `MOBILERUN_TELEMETRY_FLUSH_INTERVAL` (default `0.5` seconds). |

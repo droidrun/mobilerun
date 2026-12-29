@@ -312,7 +312,12 @@ def test_macro_module_entrypoint():
     assert "replay" in result.stdout
 
 
-def test_replay_config_reaches_device_connection(monkeypatch, tmp_path):
+@pytest.mark.parametrize("success, exit_code, reports", [(True, 0, 1), (False, 1, 0)])
+def test_replay_config_reaches_device_connection(
+    monkeypatch, tmp_path, success, exit_code, reports
+):
+    report = Mock()
+    monkeypatch.setattr(replay_module, "report_device_command", report)
 
     config = MobileConfig()
     config.device.use_tcp = True
@@ -325,11 +330,12 @@ def test_replay_config_reaches_device_connection(monkeypatch, tmp_path):
     monkeypatch.setattr(
         replay_module.MacroOperator,
         "do",
-        AsyncMock(return_value=ExecutionResult(success=True, device="fake")),
+        AsyncMock(return_value=ExecutionResult(success=success, device="fake")),
     )
     path = write_macro(tmp_path)
     result = CliRunner().invoke(macro, ["replay", str(path), "-d", "serial"])
-    assert result.exit_code == 0, repr(result.exception)
+    assert result.exit_code == exit_code, repr(result.exception)
+    assert report.call_count == reports
     connect.assert_awaited_once_with(
         "serial", backend="local-android-adb", use_tcp=True, portal_mode="auto"
     )

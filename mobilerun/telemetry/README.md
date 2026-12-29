@@ -1,9 +1,11 @@
 # Telemetry
 
 Set `DO_NOT_TRACK=1` to disable telemetry in the framework and agent add-on.
-The framework sends one kind of event, `cli_device_connected`. A successful
-connection through the CLI (including macro replay) can trigger it. Listing
-devices alone does not. Its only device fields are:
+The framework sends one kind of event, `cli_device_connected`, after a
+device command succeeds. This covers `device app`, `device file`, `device input`,
+`device screen` and `device settings` subcommands that use a device, plus
+`agent run`, `proxy bind` and `macro replay` on a device. Neither `device list`
+nor `task run` reports this event. Its only device fields are:
 
 | Property | Values |
 | --- | --- |
@@ -13,7 +15,8 @@ devices alone does not. Its only device fields are:
 The CLI writes the UTC date (`YYYY-MM-DD`) to `cli_device_connected.day`
 beside `user_id` before capture. Commands sharing that directory attempt
 the event at most once per UTC day. A busy lock or file error skips the
-event. A failed delivery still uses that day's attempt.
+event. An empty, invalid or future date is replaced. A failed delivery still
+uses that day's attempt.
 
 ## Shared fields and delivery
 
@@ -89,5 +92,5 @@ only inspects this key, not the validity of unrelated configuration fields.
 | File | Purpose |
 | --- | --- |
 | `__init__.py` | Public `Telemetry`, `capture`, and `flush` exports. |
-| `daily.py` | Claim the UTC date for CLI device connections. |
+| `daily.py` | Claim the UTC date for successful CLI device commands. |
 | `tracker.py` | Lazy client, anonymous identity, capture and bounded flush. |

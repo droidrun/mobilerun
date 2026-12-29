@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- The CLI reports a successful device connection at most once per installation
-  per UTC day. Set `DO_NOT_TRACK=1` to opt out.
+- After a device command succeeds, the CLI reports the platform and backend
+  at most once per installation per UTC day. Set `DO_NOT_TRACK=1` to opt out.
 - Telemetry includes the framework version and CI flag and buffers up to 16
   events in order while the client starts.
 

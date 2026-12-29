@@ -344,6 +344,19 @@ def test_capture_swallows_send_errors(monkeypatch, tmp_path):
     client.capture.assert_called_once()
 
 
+def test_failed_upload_is_silent(monkeypatch, capsys):
+    from mobilerun.telemetry import Telemetry
+
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    tracker = Telemetry()
+    client = Mock()
+    tracker._client = client
+    send = Mock(side_effect=ConnectionError("offline"))
+    tracker._request(client, send, [])
+    send.assert_called_once_with([])
+    assert capsys.readouterr() == ("", "")
+
+
 def test_flush_respects_deadline(monkeypatch):
     from time import monotonic
 

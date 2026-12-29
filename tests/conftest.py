@@ -14,6 +14,7 @@ def _isolation_environment(root):
     home.mkdir(exist_ok=True)
     config = root / "config"
     return {
+        "DO_NOT_TRACK": "1",
         "HOME": str(home),
         "USERPROFILE": str(home),
         "XDG_CONFIG_HOME": str(root / "xdg-config"),

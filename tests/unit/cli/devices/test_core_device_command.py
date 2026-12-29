@@ -1,8 +1,7 @@
 """Device selection and lifetime through Click and a fake core owner."""
 
-import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock, call
 
 import click
 import pytest
@@ -219,59 +218,94 @@ def test_run_command_does_not_discover_or_connect(core):
 
 @pytest.fixture
 def connected(core, monkeypatch):
-    from unittest.mock import Mock
+    from mobilerun.cli.devices.input.tap import tap
 
     monkeypatch.delenv("DO_NOT_TRACK", raising=False)
     owner, _ = core
     phone = owner.connect.return_value
-    phone.info = Mock(return_value=DeviceInfo("private", "local-ios-http", "iOS"))
+    phone.info = Mock(return_value=DeviceInfo("private", "visual-remote", "android"))
+    phone.tap = AsyncMock()
     capture = Mock()
-    monkeypatch.setattr(connection, "capture", capture)
-    return phone, capture
+    monkeypatch.setattr(
+        "mobilerun.cli.devices.utils.connection.telemetry.capture", capture
+    )
+
+    def invoke():
+        return CliRunner().invoke(tap, ["1", "2", "--android", "--device", "private"])
+
+    return phone, capture, invoke
+
+
+def test_failed_command_leaves_day_free(connected, tmp_path):
+    phone, capture, invoke = connected
+    phone.tap.side_effect = click.ClickException("offline")
+    assert invoke().exit_code == 1
+    capture.assert_not_called()
+    assert not (tmp_path / "config" / "cli_device_connected.day").exists()
+
+    def update_platform(x, y):
+        phone.info.return_value = DeviceInfo("private", "visual-remote", "iOS")
+
+    phone.tap.side_effect = update_platform
+    assert invoke().exit_code == 0
+    capture.assert_called_once_with(
+        "cli_device_connected", {"platform": "ios", "backend": "visual-remote"}
+    )
 
 
 def test_daily_connection(connected, monkeypatch):
     from datetime import UTC, datetime
-    from unittest.mock import Mock, call
 
-    phone, capture = connected
+    phone, capture, invoke = connected
     clock = Mock()
     monkeypatch.setattr("mobilerun.telemetry.daily.datetime", clock)
     clock.now.return_value = datetime(2026, 1, 1, 23, 59, tzinfo=UTC)
-    args = (None, "private", "ios", DeviceConfig(), None)
-    assert asyncio.run(connection.connect_device(*args)) is phone
-    assert asyncio.run(connection.connect_device(*args)) is phone
+    assert invoke().exit_code == 0
+    assert invoke().exit_code == 0
     clock.now.assert_called_with(UTC)
     clock.now.return_value = datetime(2026, 1, 2, tzinfo=UTC)
     phone.info.return_value = SimpleNamespace(platform="private", backend="private")
-    assert asyncio.run(connection.connect_device(*args)) is phone
+    assert invoke().exit_code == 0
     assert capture.call_args_list == [
-        call("cli_device_connected", {"platform": "ios", "backend": "local-ios-http"}),
+        call(
+            "cli_device_connected", {"platform": "android", "backend": "visual-remote"}
+        ),
         call("cli_device_connected", {"platform": "unknown", "backend": None}),
     ]
 
 
+@pytest.mark.parametrize("contents", ["", "invalid", "2099-01-01"])
+def test_day_file_recovery(connected, tmp_path, contents, monkeypatch):
+    from datetime import UTC, datetime
+
+    _, capture, invoke = connected
+    clock = Mock()
+    monkeypatch.setattr("mobilerun.telemetry.daily.datetime", clock)
+    clock.now.return_value = datetime(2026, 1, 1, tzinfo=UTC)
+    path = tmp_path / "config" / "cli_device_connected.day"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(contents)
+    assert invoke().exit_code == 0
+    capture.assert_called_once()
+    assert path.read_text() == "2026-01-01"
+
+
 def test_connection_opt_out_skips_files(connected, monkeypatch, tmp_path):
-    phone, capture = connected
+    _, capture, invoke = connected
     monkeypatch.setenv("DO_NOT_TRACK", "1")
-    monkeypatch.setenv("MOBILERUN_USER_CONFIG_DIR", str(tmp_path / "unused"))
-    assert (
-        asyncio.run(connection.connect_device(None, "id", "ios", DeviceConfig(), None))
-        is phone
-    )
-    assert not (tmp_path / "unused").exists()
+    assert invoke().exit_code == 0
+    assert not list((tmp_path / "config").glob("cli_device_connected.day*"))
     capture.assert_not_called()
 
 
 def test_connection_survives_day_file_errors(connected, tmp_path):
     from filelock import FileLock
 
-    phone, capture = connected
+    _, capture, invoke = connected
     path = tmp_path / "config" / "cli_device_connected.day"
     path.parent.mkdir(exist_ok=True)
-    args = (None, "id", "ios", DeviceConfig(), None)
     with FileLock(str(path) + ".lock", timeout=0):
-        assert asyncio.run(connection.connect_device(*args)) is phone
+        assert invoke().exit_code == 0
     path.mkdir()
-    assert asyncio.run(connection.connect_device(*args)) is phone
+    assert invoke().exit_code == 0
     capture.assert_not_called()

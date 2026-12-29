@@ -28,6 +28,9 @@ if TYPE_CHECKING:
     from posthog import Posthog
 
 
+_STARTUP_CAPACITY = 16
+
+
 def _enabled(value: str) -> bool:
     return value.strip().lower() in {"true", "1", "yes", "y"}
 
@@ -117,7 +120,7 @@ class Telemetry:
                 client = self._client
                 identity = self._identity
                 if client is None or not self._ready.is_set():
-                    if len(self._pending) >= 16:
+                    if len(self._pending) >= _STARTUP_CAPACITY:
                         return
                     self._pending.append((event, payload))
                     if not self._ready.is_set():
@@ -204,7 +207,11 @@ class Telemetry:
         if self._disabled():
             self._discard()
         elif self._client is client:
-            send(batch)
+            try:
+                send(batch)
+            except Exception:
+                # The SDK logs uncaught upload errors to the command's stderr.
+                pass
 
     def _discard(self, *, finish: bool = False) -> None:
         with self._lock:
@@ -284,6 +291,14 @@ class Telemetry:
                 tracker.flush(max(0.0, deadline - monotonic()))
         except Exception:
             pass
+
+
+def tracking_enabled() -> bool:
+    """Apply any opt-out before recording state for the default tracker."""
+    if _default._disabled():
+        _default._discard()
+        return False
+    return True
 
 
 _default = Telemetry()

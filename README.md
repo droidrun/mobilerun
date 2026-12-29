@@ -845,7 +845,7 @@ To skip the `DEVICE` argument, save a default device:
 mobilerun device set-default DEVICE
 ```
 
-After a successful device connection, the CLI reports the platform and backend at most once per UTC day per installation. Set `DO_NOT_TRACK=1` to opt out. See [config](mobilerun/config/README.md), [macro settings](mobilerun/macro/README.md), and [telemetry](mobilerun/telemetry/README.md).
+After a device command succeeds, the CLI reports the platform and backend at most once per UTC day per installation. Set `DO_NOT_TRACK=1` to opt out. See [config](mobilerun/config/README.md), [macro settings](mobilerun/macro/README.md), and [telemetry](mobilerun/telemetry/README.md).
 
 ## FAQ
 
