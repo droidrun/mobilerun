@@ -127,7 +127,7 @@ unset or empty, the default is `https://api.mobilerun.ai/v1`. Neither
 | Section | Environment variables |
 | --- | --- |
 | Paths | `MOBILERUN_USER_CONFIG_DIR`, `MOBILERUN_CONFIG`, `MOBILERUN_CREDENTIALS_FILE`, `MOBILERUN_MACRO_DIRECTORY` (published macros, named replay and listing; defaults to `<MOBILERUN_USER_CONFIG_DIR>/macros`) |
-| Agent CLI logging | `MOBILERUN_LOG_LEVEL=debug` enables agent and transport debug output with `mobilerun-agents` 0.2.2; see [logging](../logs/README.md). |
+| Agent CLI logging | `MOBILERUN_LOG_LEVEL=debug` enables agent and transport debug output with `mobilerun-agents`; see [logging](../logs/README.md). |
 | Telemetry | `DO_NOT_TRACK` (default `false`; set to `1` to disable [telemetry](../telemetry/README.md), including the daily event after a device command succeeds). |
 | CI detection | Telemetry sets `ci` to true when `CI` is `true`, `1`, `yes` or `y` (case-insensitive). |
 | Telemetry destination | `MOBILERUN_POSTHOG_HOST` (default `https://eu.i.posthog.com`), `MOBILERUN_POSTHOG_PROJECT_API_KEY` (public project key). |

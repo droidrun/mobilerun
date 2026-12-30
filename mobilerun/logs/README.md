@@ -51,7 +51,7 @@ Core allows one hook pair per phone; use a single hook scope, not a second
 installer alongside an active [recording](../core/runs/README.md).
 
 The base CLI uses INFO by default and DEBUG with the global `--debug` flag.
-With `mobilerun-agents` 0.2.2, `mobilerun --debug agent run …` enables agent
+With `mobilerun-agents`, `mobilerun --debug agent run …` enables agent
 debug output. Set `MOBILERUN_LOG_LEVEL=debug` to enable agent and transport
 debug output; the framework's guarded cloud requests still suppress transport
 logs. The other accepted values do not change CLI verbosity. The CLI does not
