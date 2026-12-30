@@ -71,7 +71,7 @@ With the updated add-on:
 - `run_setup_failed` reports the exception class name for a failure before
   run tracking starts. Neither failure event includes the exception message.
 
-**Add-on versions through 0.3.0 can still send raw task text.** Updating
+**Add-on versions 0.2.2 and earlier, and the withdrawn 0.3.0, can still send raw task text.** Updating
 the framework alone does not change those payloads.
 
 ## Opting out
