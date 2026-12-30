@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.0.1
 
 - After a device command succeeds, the CLI reports the platform and backend
   at most once per installation per UTC day. Set `DO_NOT_TRACK=1` to opt out.
