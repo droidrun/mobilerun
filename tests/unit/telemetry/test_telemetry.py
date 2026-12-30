@@ -230,13 +230,18 @@ def test_capture_and_id_reuse(monkeypatch, tmp_path):
     factory = Mock(return_value=client)
     monkeypatch.setitem(sys.modules, "posthog", SimpleNamespace(Posthog=factory))
     from mobilerun.telemetry import Telemetry
+    from mobilerun.version import __version__
 
+    monkeypatch.setenv("CI", "YeS")
     first_tracker = Telemetry()
     first_tracker.capture("one", {"steps": 2})
     first_tracker.flush(2)
+    monkeypatch.setenv("CI", "false")
     first_tracker.capture("two")
     other_tracker = Telemetry()
-    other_tracker.capture("three", {"run_id": "custom"})
+    other_tracker.capture(
+        "three", {"run_id": "custom", "ci": True, "mobilerun_version": "custom"}
+    )
     other_tracker.flush(2)
     first, second, third = client.capture.call_args_list
     assert factory.call_count == 2
@@ -249,7 +254,15 @@ def test_capture_and_id_reuse(monkeypatch, tmp_path):
     UUID(first.kwargs["distinct_id"])
     assert first.kwargs["properties"]["run_id"] == second.kwargs["properties"]["run_id"]
     assert first.kwargs["properties"]["steps"] == 2
-    assert third.kwargs["properties"]["run_id"] == "custom"
+    assert first.kwargs["properties"]["mobilerun_version"] == __version__
+    assert second.kwargs["properties"]["mobilerun_version"] == __version__
+    assert first.kwargs["properties"]["ci"] is True
+    assert second.kwargs["properties"]["ci"] is False
+    assert third.kwargs["properties"] == {
+        "run_id": "custom",
+        "ci": True,
+        "mobilerun_version": "custom",
+    }
 
 
 def test_migrates_legacy_identity(monkeypatch, tmp_path):
@@ -329,6 +342,18 @@ def test_capture_swallows_send_errors(monkeypatch, tmp_path):
     telemetry.capture("event")
     telemetry.flush(2)
     client.capture.assert_called_once()
+
+
+def test_failed_upload_is_silent(monkeypatch):
+    from mobilerun.telemetry import Telemetry
+
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    tracker = Telemetry()
+    client = Mock()
+    tracker._client = client
+    send = Mock(side_effect=ConnectionError("offline"))
+    tracker._request(client, send, [])
+    send.assert_called_once_with([])
 
 
 def test_flush_respects_deadline(monkeypatch):
@@ -545,8 +570,11 @@ def test_fork_during_sdk_import_disables_child_telemetry(monkeypatch):
     try:
         tracker.capture("parent")
         assert importing.wait(2), "parent did not reach fake SDK import"
+        tracker.capture("pending")
         pid = os.fork()
         if pid == 0:
+            if tracker._pending:
+                os._exit(1)
             tracker.capture("inherited")
             tracker.flush(1)
             new_tracker = Telemetry()
@@ -568,10 +596,13 @@ def test_fork_during_sdk_import_disables_child_telemetry(monkeypatch):
         tracker.flush(2)
         os.close(read_fd)
         os.close(write_fd)
-    client.capture.assert_called_once()
+    assert [call.args for call in client.capture.call_args_list] == [
+        ("parent",),
+        ("pending",),
+    ]
 
 
-def test_capture_drops_while_another_thread_initializes(monkeypatch):
+def test_capture_buffers_while_another_thread_initializes(monkeypatch):
     from mobilerun.telemetry import Telemetry
 
     monkeypatch.delenv("DO_NOT_TRACK", raising=False)
@@ -586,9 +617,13 @@ def test_capture_drops_while_another_thread_initializes(monkeypatch):
     monkeypatch.setitem(sys.modules, "posthog", SimpleNamespace(Posthog=initialize))
     tracker = Telemetry()
     first = Thread(target=tracker.capture, args=("first",), daemon=True)
-    second = Thread(
-        target=lambda: (tracker.capture("drop"), returned.set()), daemon=True
-    )
+
+    def burst():
+        for number in range(1, 17):
+            tracker.capture(str(number))
+        returned.set()
+
+    second = Thread(target=burst, daemon=True)
     first.start()
     try:
         assert started.wait(1)
@@ -601,7 +636,130 @@ def test_capture_drops_while_another_thread_initializes(monkeypatch):
             second.join(1)
         tracker.flush(2)
 
+    assert [call.args[0] for call in client.capture.call_args_list] == [
+        "first",
+        *map(str, range(1, 16)),
+    ]
+
+
+def test_capture_during_handoff_preserves_order_and_snapshot(monkeypatch):
+    from mobilerun.telemetry import Telemetry
+
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    client = Mock()
+    factory = Mock(return_value=client)
+    monkeypatch.setitem(sys.modules, "posthog", SimpleNamespace(Posthog=factory))
+    started, release = Event(), Event()
+
+    def hold(*args, **kwargs):
+        started.set()
+        release.wait(3)
+
+    client.capture.side_effect = hold
+    tracker = Telemetry()
+    tracker.capture("first")
+    try:
+        assert started.wait(2)
+        tools = ["tap"]
+        tracker.capture("second", {"tools": tools})
+        tools.append("later")
+        tracker.flush(0)
+        assert client.capture.call_count == 1
+    finally:
+        release.set()
+        tracker.flush(2)
+    factory.assert_called_once()
+    first, second = client.capture.call_args_list
+    assert first.args == ("first",)
+    assert second.args == ("second",)
+    assert second.kwargs["properties"]["tools"] == ["tap"]
+
+
+def test_opt_out_during_handoff_discards_pending_events(monkeypatch):
+    from mobilerun.telemetry import Telemetry
+
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    client = Mock()
+    monkeypatch.setitem(
+        sys.modules, "posthog", SimpleNamespace(Posthog=Mock(return_value=client))
+    )
+    tracker = Telemetry()
+
+    def opt_out(event, **kwargs):
+        if event == "first":
+            tracker.capture("pending")
+            monkeypatch.setenv("DO_NOT_TRACK", "1")
+
+    client.capture.side_effect = opt_out
+    tracker.capture("first")
+    assert tracker._ready.wait(2)
     assert [call.args for call in client.capture.call_args_list] == [("first",)]
+
+
+@pytest.mark.parametrize("failure", ["opt_out", "init_error"])
+def test_failed_startup_discards_pending_events(monkeypatch, failure):
+    from mobilerun.telemetry import Telemetry
+
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    client = Mock()
+    started, release = Event(), Event()
+
+    def initialize(*args, **kwargs):
+        started.set()
+        release.wait(3)
+        if failure == "init_error":
+            raise RuntimeError
+        return client
+
+    sdk = SimpleNamespace(Posthog=initialize)
+    monkeypatch.setitem(sys.modules, "posthog", sdk)
+    tracker = Telemetry()
+    tracker.capture("first")
+    try:
+        assert started.wait(2)
+        tracker.capture("pending")
+        if failure == "opt_out":
+            monkeypatch.setenv("DO_NOT_TRACK", "1")
+            tracker.flush(0)
+            monkeypatch.delenv("DO_NOT_TRACK")
+    finally:
+        release.set()
+        tracker.flush(2)
+    sdk.Posthog = Mock(return_value=client)
+    tracker.capture("retry")
+    tracker.flush(2)
+    assert [call.args for call in client.capture.call_args_list] == [("retry",)]
+
+
+def test_exit_bounds_blocked_initialization():
+    import subprocess
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import os
+from threading import Event
+from mobilerun.telemetry import tracker
+
+os.environ.pop("DO_NOT_TRACK", None)
+os.environ["MOBILERUN_TELEMETRY_EXIT_TIMEOUT"] = "0.1"
+started = Event()
+def block(name):
+    started.set()
+    Event().wait()
+tracker.import_module = block
+tracker.capture("first")
+assert started.wait(2)
+tracker.capture("pending")
+""",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_first_capture_returns_while_identity_file_is_blocked(monkeypatch, tmp_path):

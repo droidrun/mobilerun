@@ -20,6 +20,7 @@ from mobilerun.cli.devices.base.selection import open_client
 from mobilerun.cli.devices.utils.approval import cli_approval
 from mobilerun.cli.devices.utils.connection.default import device_target
 from mobilerun.cli.devices.utils.connection.device import connect_device, pick_device
+from mobilerun.cli.devices.utils.connection.telemetry import report_device_command
 from mobilerun.cli.devices.utils.targets import classify_target
 from mobilerun.config.loader import ConfigLoader
 from mobilerun.config.settings import get_settings
@@ -375,7 +376,12 @@ def run_replay(
                 state_threshold=state_threshold,
                 **operator_options,
             )
-            return await operator.do(device, str(resolved), max_steps=max_steps)
+            result: ExecutionResult[Any] = await operator.do(
+                device, str(resolved), max_steps=max_steps
+            )
+            if result.success:
+                report_device_command(device)
+            return result
 
     token = _replay_snapshot.set(snapshot)
     try:
