@@ -1,7 +1,7 @@
 # Device screen
 
 `mobilerun device screen screenshot` saves a PNG and prints its path.
-`ui` prints the accessibility tree; `ui --raw` preserves its original indentation.
+`ui` prints a formatted accessibility tree; `ui --raw` skips the extra indentation.
 Both use a connected core device and release its connection afterward. For a
 visual remote, `ui` reports that only screenshots are available.
 

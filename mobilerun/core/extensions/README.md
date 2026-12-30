@@ -68,6 +68,38 @@ preflighted handle and rejects old rows containing a target. A collection
 has no resource ID, so pass only one task manager. Running a task can
 consume device time and LLM tokens.
 
+## Mailboxes
+
+Use the [mailbox CLI](../../cli/README.md#mailbox) to provision an inbox.
+Core's `Mailboxes.create()` is disabled. Creation can cost money: `--plan included`
+can rent after quota runs out, `included_only` never rents and `rent` always
+rents. Omitting the plan uses the server default. The [Framework mailbox
+adapter](../../clients/cloud/resources/README.md#mailbox-checkout) raises
+`PaymentRequired` by default when checkout is needed.
+
+```bash
+mobilerun mailbox create
+mobilerun mailbox status MAILBOX_ID
+mobilerun mailbox code MAILBOX_ID
+```
+
+Set `MOBILERUN_API_KEY` for Core. Keep the collection open while using the
+operator and keep codes out of logs.
+
+```python
+from mobilerun_core import Mailboxes
+from mobilerun.core.operator import Operator
+
+async with Mailboxes() as mailboxes:
+    mailbox = await mailboxes.get("MAILBOX_ID")
+    code = (await mailbox.wait_for_otp(sender="Example")).code
+    agent = Operator(tools=[mailbox])  # Code lookup and message metadata
+    limited = Operator(tools=[mailbox.wait_for_otp])  # Code lookup only
+```
+
+Closing the collection does not release the mailbox. Run `mobilerun mailbox release MAILBOX_ID`
+only for an inbox you created for this example.
+
 ## Cloud task extensions
 
 Hosted tasks accept Core cloud credentials in `tools=` or from a cloud-native

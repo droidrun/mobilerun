@@ -59,19 +59,15 @@ Invalid timing overrides use the defaults.
 
 ## Agent add-on integration
 
-The separate `mobilerun-agents` add-on owns its events and adds `agents_version`.
-With the updated add-on:
+The separate `mobilerun-agents` add-on owns its event payloads. Versions up
+to 0.2.3 use the framework tracker and add their own run ID to these events:
 
-- `run_started` reports `goal_length` in characters, platform, backend, settings,
-  built-in tool names and a count of other tools. It omits task text and
-  custom tool names.
-- `app_visited` includes package and activity names when either changes.
-- `run_finished` includes duration in seconds, a termination reason and,
-  when applicable, the exception class name. Cancellation skips this event.
-- `run_setup_failed` reports the exception class name for a failure before
-  run tracking starts. Neither failure event includes the exception message.
+- `run_started` includes the raw task text, model and vision settings, offered
+  tool names, step limit, timeout, planning mode, tracing and custom-prompt indicators.
+- `app_visited` includes package, activity and step when the package or activity changes.
+- `run_finished` includes success, step count and unique package and activity counts.
 
-**Add-on versions 0.2.2 and earlier, and the withdrawn 0.3.0, can still send raw task text.** Updating
+**Add-on versions up to 0.2.3, and the withdrawn 0.3.0, send the raw task text.** Updating
 the framework alone does not change those payloads.
 
 ## Opting out

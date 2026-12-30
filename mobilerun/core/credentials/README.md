@@ -43,8 +43,12 @@ A deleted cloud credential fails through Core without returning a value.
 
 ## Hosted tasks
 
+Save a login with `mobilerun credentials save com.example.shop login`.
+The hosted agent receives a vault reference, not the password.
+
 Hosted tasks can incur charges. Use one account for the cloud phone, the
 credential and the task. This example selects one login by its owner UUID.
+Set `MOBILERUN_API_KEY` for `Credentials()`; it does not use the saved account login.
 
 ```python
 from mobilerun_core import Credentials
@@ -62,6 +66,18 @@ other resource kinds and operations fail before submission.
 
 ## Local files and replay
 
+Use `mobilerun credentials save --local` for a private YAML or JSON file,
+or `EnvCredentials` for `MOBILERUN_SECRET_` variables. With Android Portal,
+focus an editable field in the target app before typing. Core refuses to type
+if the foreground app is unknown or doesn't match a package-scoped credential.
+
+```python
+from mobilerun_core.domains import FileCredentials, type_credential
+
+login = await FileCredentials("credentials.yaml").get("com.example.shop/login")
+await type_credential(phone, login, "password")
+```
+
 Local files must be private (`chmod 600 credentials.yaml` on POSIX). The CLI
 preserves flat entries and package mappings during locked, atomic edits.
 The CLI reads configured files into Core DictCredentials for replay.
@@ -77,6 +93,20 @@ name must not collide with a supplied extension. Preflight checks metadata
 only. Core reads the selected field at dispatch.
 
 ## Limits
+
+For an opt-in masked view, use a held credential instead of a file handle:
+
+```python
+from mobilerun_core.domains import EnvCredentials
+from mobilerun.core.screen import ScreenProvider
+
+login = await EnvCredentials().get("/login")
+screen = ScreenProvider(phone, resources=[login], mask=True)
+snapshot = await screen.observe(screenshot=True)
+```
+
+Direct `phone.screenshot()` on a blocking connection returns the raw screen.
+Cloud values are private, so masking cannot match them in ordinary text fields.
 
 Anything your code reads from the screen yourself — screenshots, UI trees, element text — can contain secrets. That’s a known limit and sometimes what you need. Before you store, log, send or otherwise pass on screen content, make sure it contains no secrets.
 

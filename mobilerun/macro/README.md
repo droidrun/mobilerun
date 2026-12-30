@@ -39,7 +39,8 @@ may contain placeholders that cannot be distinguished from literal input.
 
 By default the macro store is `<MOBILERUN_USER_CONFIG_DIR>/macros`.
 Set `MOBILERUN_MACRO_DIRECTORY` to change it, or use `mobilerun macro path` to
-find its current location. The replay delay, guard timeout, similarity
+find its current location. Set `MOBILERUN_MACRO_DELAY` for the delay between
+replayed actions. The replay delay, guard timeout, similarity
 threshold and polling interval default to 1 second, 5 seconds, 0.85 and 0.5
 seconds, respectively. Explicit `MacroPlayer` options take precedence over the
 corresponding `MOBILERUN_MACRO_*` settings.
