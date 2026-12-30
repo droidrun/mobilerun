@@ -41,6 +41,14 @@ Local tools keep the selected handles. Core's `type_credential` reads the
 selected field at dispatch and checks the foreground app and focused input.
 A deleted cloud credential fails through Core without returning a value.
 
+## Credential sources
+
+| Source | Class / CLI | Works with | When to pick |
+| --- | --- | --- | --- |
+| Cloud vault | `tools=[login]` / `credentials save` | Hosted tasks | Vault references. |
+| Private local file | `FileCredentials` / `credentials save --local` | Local typing via Android Portal | Credentials stored in a private file. |
+| Environment variables | `EnvCredentials` / `MOBILERUN_SECRET_` variables | Local typing via Android Portal | Credentials supplied by the environment. |
+
 ## Hosted tasks
 
 Save a login with `mobilerun credentials save com.example.shop login`.
@@ -94,7 +102,7 @@ only. Core reads the selected field at dispatch.
 
 ## Limits
 
-For an opt-in masked view, use a held credential instead of a file handle:
+To mask a screen before sending it to a model, pass the same in-memory credential you use for typing. This example reads `MOBILERUN_SECRET_login` from the environment and masks its value in the screen view:
 
 ```python
 from mobilerun_core.domains import EnvCredentials

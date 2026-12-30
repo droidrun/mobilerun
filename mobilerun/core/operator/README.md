@@ -105,9 +105,9 @@ task failure codes and diagnostics, use the SDK task handle directly.
 
 ## Limit and stop a local agent
 
-[Install the add-on and set a default model](../../../README.md#local-agent).
-Local model calls can cost tokens. Use the same open async phone for selection
-and execution. Pass a function directly, without a decorator:
+[Install the add-on and set a default model](../../../README.md#local-agent) before running this example. The configured model may consume LLM tokens.
+
+Pass your functions directly without a decorator. This example gives the agent a function to look up an order and limits phone actions to tapping and typing. Use the same open async phone when you select actions and run the task:
 
 ```python
 from mobilerun_agents import MobilerunAgent

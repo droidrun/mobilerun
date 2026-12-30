@@ -11,10 +11,10 @@ borrowed resource or release a proxy another phone uses.
 
 ## Mobile QA with a cloud agent
 
-Upload an Android APK, install it, then have the agent add a T-shirt to the
-cart. Use a test account. The CLI asks before installing; use `--yes` for
-unattended installs. Use the workspace App ID printed by the upload, not the
-Android package name.
+Upload the Android APK, install it on the phone, then ask the agent to sign in
+with a test account and check the cart. Replace `APP_ID` with the workspace
+App ID printed by the upload, not the Android package name. The CLI asks for
+confirmation before installing the app. Use `--yes` for unattended installs.
 
 ```bash
 mobilerun workspace apps upload app.apk
@@ -39,10 +39,7 @@ async with Devices() as devices, await devices.get("DEVICE_ID") as phone:
     await agent.expect(phone, "The cart shows 1 item")
 ```
 
-**An upload can update an existing library app.** Only if this example created
-a new entry, remove it when finished with `mobilerun workspace apps remove APP_ID`
-or `await Workspace().delete_app(app.resource_id)`. This does not uninstall it
-from the phone. See [workspace assets](WORKSPACE.md).
+**Uploading can update an existing library app; do not remove it if it existed before this example.** If the example created a new entry, remove it when finished with `mobilerun workspace apps remove APP_ID` or `await Workspace().delete_app(app.resource_id)`. This does not uninstall it from the phone. See [workspace assets](WORKSPACE.md).
 
 ## Mobile scraping: check prices by country
 
@@ -54,7 +51,8 @@ mobilerun proxy create --country DE --type residential
 mobilerun device cloud create --country DE --plan minute --proxy PROXY_ID
 ```
 
-Read a price from the German storefront:
+Use the device ID from the second command to ask the agent for a price from
+the German storefront. Replace `TASK_ID` with the task ID to see the steps it took:
 
 ```bash
 mobilerun task run "Find the price of a T-shirt on Amazon Germany" --device DEVICE_ID
@@ -97,7 +95,7 @@ This may open paid checkout.
 mobilerun number create --country US
 ```
 
-In a second terminal, start listening **before** the app sends the SMS:
+Start the code listener in a second terminal **before** running the sign-up task:
 
 ```bash
 mobilerun number code NUMBER_ID
@@ -131,19 +129,3 @@ async with Devices() as devices, await devices.get("DEVICE_ID") as phone, PhoneN
 ```
 
 Release only the number you created for this test: `mobilerun number release NUMBER_ID`.
-
-## What agents do with a prompt
-
-Select a demo for the full video.
-
-**Book accommodation**
-
-[![A mobile use agent looking for accommodation on a phone](../../assets/static-images/demo-apartment-search.gif)](https://youtu.be/VUpCyq1PSXw)
-
-**Find trending content**
-
-[![Mobilerun finding trending content](../../assets/static-images/demo-reddit-trends.gif)](https://youtu.be/7V8S2f8PnkQ)
-
-**Generate business leads from Google Maps**
-
-[![Mobilerun generating business leads with Google Maps on a cloud device](../../assets/static-images/google-maps.gif)](https://www.youtube.com/watch?v=CaL71WorysA)

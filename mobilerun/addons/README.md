@@ -6,14 +6,17 @@ and skills commands use the same mechanism in the `mobilerun` distribution.
 
 ## Functions
 
-A Function is a Python script with one typed entry point that Mobilerun runs
-for you, for example in a routine. Install the optional
+A Function is a small Python script with one typed entry point that the Mobilerun
+platform runs for you, for example as a routine. Install the optional
 [`mobilerun-functions`](https://pypi.org/project/mobilerun-functions/) package
 with its device bindings:
 
 ```bash
 pip install 'mobilerun[functions]'
 ```
+
+The example below accepts a name and returns a greeting. If you omit the name,
+the result is `Hello, world!`.
 
 ```python
 from pydantic import BaseModel

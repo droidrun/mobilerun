@@ -71,9 +71,16 @@ consume device time and LLM tokens.
 ## Mailboxes
 
 Use the [mailbox CLI](../../cli/README.md#mailbox) to provision an inbox.
-Core's `Mailboxes.create()` is disabled. Creation can cost money: `--plan included`
-can rent after quota runs out, `included_only` never rents and `rent` always
-rents. Omitting the plan uses the server default. The [Framework mailbox
+Core's `Mailboxes.create()` is disabled. Creation can cost money.
+
+| Option | CLI | What it does |
+| --- | --- | --- |
+| Included first | `mailbox create --plan included` | Uses included quota, then rents. |
+| Included only | `mailbox create --plan included_only` | Uses included quota; never rents. |
+| Rent | `mailbox create --plan rent` | Always rents. |
+| Existing ID | `mailbox status MAILBOX_ID` | Inspect a mailbox before binding it. |
+
+Omitting the plan uses the server default. The [Framework mailbox
 adapter](../../clients/cloud/resources/README.md#mailbox-checkout) raises
 `PaymentRequired` by default when checkout is needed.
 
@@ -83,8 +90,10 @@ mobilerun mailbox status MAILBOX_ID
 mobilerun mailbox code MAILBOX_ID
 ```
 
-Set `MOBILERUN_API_KEY` for Core. Keep the collection open while using the
-operator and keep codes out of logs.
+Use the ID returned by `mailbox create` to check the address and wait for a verification code. Keep codes out of logs.
+
+For a local operator, select a mailbox or just its code lookup method.
+Set `MOBILERUN_API_KEY` for `Mailboxes()` and use the operator while the collection is open.
 
 ```python
 from mobilerun_core import Mailboxes

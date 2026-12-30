@@ -6,9 +6,12 @@ actions vary by platform and backend. Check `phone.supports(verb)` when needed.
 
 ## Android over USB or an emulator
 
-Put Android SDK `platform-tools` on your `PATH`. Start an emulator, or enable
-USB debugging on your phone, plug it in and accept the debugging prompt.
-Find the serial and install Portal once so Mobilerun can read screen labels:
+Make sure Android SDK `platform-tools` is on your `PATH`. Start an Android
+emulator or connect your own phone. For a USB connection, enable USB debugging,
+plug in the phone, and accept the debugging prompt.
+
+Run the first command to find the serial. Replace `SERIAL` with that value in
+the second command to install Portal once so Mobilerun can read screen labels:
 
 ```bash
 mobilerun device list
@@ -33,9 +36,7 @@ phone.close()
 
 ## Android over Wi-Fi
 
-Enable **Wireless debugging**. For first-time ADB pairing, choose **Pair device
-with pairing code** and enter the code when ADB prompts. Then use the address
-on the main Wireless debugging screen. Its port differs from the pairing port.
+Enable Wireless debugging on the phone. For first-time pairing, choose **Pair device with pairing code** and enter the code when ADB prompts. Then connect using the address on the main Wireless debugging screen; its port differs from the pairing port.
 
 ```bash
 adb pair HOST:PAIRING_PORT
@@ -60,9 +61,7 @@ phone.close()
 
 ## iPhone over USB
 
-Connect the iPhone and start [mobilerun-ios](https://github.com/droidrun/mobilerun-ios-releases)
-with `mobilerun-ios --local UDID`. For an iOS Simulator running Portal,
-use port `6643` instead of `8080`.
+Connect the iPhone by USB and start [mobilerun-ios](https://github.com/droidrun/mobilerun-ios-releases) with `mobilerun-ios --local UDID`. Connect to the local endpoint below. For an iOS Simulator running Portal, use port `6643` instead.
 
 ```python
 from mobilerun_core import BlockingDevice, LocalDevices

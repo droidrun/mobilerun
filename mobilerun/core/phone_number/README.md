@@ -24,11 +24,21 @@ when other resources are also selected. Cloud tasks reject number handles before
 
 ## Provision a number
 
-Use the [number CLI](../../cli/README.md#phone-numbers); Core's
-`PhoneNumbers.create()` is disabled. Creating a number can cost money.
-`--plan included` uses quota first, then rents. `included_only` never rents;
-`rent` always rents. Omit the plan for the server default. When payment is
-required, the CLI opens checkout and waits (`--payment-timeout`).
+Use the [number CLI](../../cli/README.md#phone-numbers) to provision a new number.
+Core's `PhoneNumbers.create()` is disabled. Creating a number can cost money.
+When payment is required, the CLI opens checkout and waits (`--payment-timeout`).
+
+| Option | CLI | What it does |
+| --- | --- | --- |
+| Included first | `number create --plan included` | Uses included quota, then rents. |
+| Included only | `number create --plan included_only` | Uses included quota; never rents. |
+| Rent | `number create --plan rent` | Always rents. |
+| Existing ID | `number status NUMBER_ID` | Checks a number you already have. |
+
+Omitting the plan uses the server default.
+
+Replace `NUMBER_ID` with the ID returned by the first command. Check that the
+number is active, then start the code listener before requesting an SMS:
 
 ```bash
 mobilerun number create --country US
