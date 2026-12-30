@@ -60,19 +60,17 @@ Invalid timing overrides use the defaults.
 ## Agent add-on integration
 
 The separate `mobilerun-agents` add-on owns its events and adds `agents_version`.
-With the updated add-on:
+It sends:
 
-- `run_started` reports `goal_length` in characters, platform, backend, settings,
-  built-in tool names and a count of other tools. It omits task text and
-  custom tool names.
+- `run_started` reports the **raw task text**, platform, backend, settings and
+  the names of all offered tools.
 - `app_visited` includes package and activity names when either changes.
 - `run_finished` includes duration in seconds, a termination reason and,
   when applicable, the exception class name. Cancellation skips this event.
 - `run_setup_failed` reports the exception class name for a failure before
   run tracking starts. Neither failure event includes the exception message.
 
-**Add-on versions 0.2.3 and earlier, and the withdrawn 0.3.0, can still send raw task text.** Updating
-the framework alone does not change those payloads.
+Set `DO_NOT_TRACK=1` if your tasks contain sensitive text.
 
 ## Opting out
 
