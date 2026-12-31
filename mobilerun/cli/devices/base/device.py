@@ -14,6 +14,7 @@ from mobilerun.cli.devices.base.selection import open_client
 from mobilerun.cli.devices.utils.approval import cli_approval
 from mobilerun.cli.devices.utils.connection.default import device_target
 from mobilerun.cli.devices.utils.connection.device import connect_device, pick_device
+from mobilerun.cli.devices.utils.connection.telemetry import report_device_command
 from mobilerun.clients.cloud.resources.base import CloudResource
 from mobilerun.config.loader import ConfigLoader
 
@@ -67,6 +68,7 @@ def _command(handler: Handler, *, mode: Literal["device", "cloud", "run"]) -> Co
                 device = await connect_device(run, identifier, kind, config, discovered)
                 try:
                     await handler(device=device, **kwargs)
+                    report_device_command(device)
                 finally:
                     await device.aclose()
 

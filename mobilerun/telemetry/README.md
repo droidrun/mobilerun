@@ -1,13 +1,41 @@
 # Telemetry
 
-This shared package provides best-effort anonymous PostHog event capture.
-The framework emits **no events by itself**. Callers choose event names and
-properties and are responsible for avoiding sensitive values. Set
-`DO_NOT_TRACK=1` to disable capture and flushing. When disabled from startup,
-no worker starts and no client or identity file is created. Setting it before a capture or flush
-drops pending events; the upload worker also checks before starting each batch.
-An upload already in progress cannot be recalled. PostHog is a regular
-framework dependency; if it is unavailable, capture silently does nothing.
+Set `DO_NOT_TRACK=1` to disable telemetry in the framework and agent add-on.
+The framework sends one kind of event, `cli_device_connected`, after a
+device command succeeds. This covers `device app`, `device file`, `device input`,
+`device screen` and `device settings` subcommands that use a device, plus
+`agent run`, `proxy bind` and `macro replay` on a device. Neither `device list`
+nor `task run` reports this event. Its only device fields are:
+
+| Property | Values |
+| --- | --- |
+| `platform` | `android`, `ios` or `unknown` |
+| `backend` | Core's public `BackendKind` values (`cloud`, `local-android-adb`, `local-android-http`, `local-ios-http`, `visual-remote`) or null |
+
+The CLI writes the UTC date (`YYYY-MM-DD`) to `cli_device_connected.day`
+beside `user_id` before capture. Commands sharing that directory attempt
+the event at most once per UTC day. A busy lock or file error skips the
+event. An empty, invalid or future date is replaced. A failed delivery still
+uses that day's attempt.
+
+## Shared fields and delivery
+
+Every event has a persistent installation UUID (`distinct_id`) stored in
+`<MOBILERUN_USER_CONFIG_DIR>/user_id`, migrated from `~/.droidrun/user_id`
+when available. The framework adds these properties unless the caller
+supplies them:
+
+| Property | Default |
+| --- | --- |
+| `run_id` | UUID shared by events in this process |
+| `mobilerun_version` | Installed framework version |
+| `ci` | True for `CI=true`, `1`, `yes` or `y`, ignoring case and surrounding whitespace. Otherwise false. |
+
+The PostHog SDK also sends the event name, UUID, timestamp and options.
+SDK properties vary by version and system. They include `$python_runtime`,
+`$python_version`, `$os`, `$os_version`, sometimes `$os_distro`, `$is_server`,
+`$geoip_disable`, `$lib` and `$lib_version`. Callers of `capture` are responsible
+for keeping sensitive values out of their own events.
 
 ```python
 from mobilerun.telemetry import capture, flush
@@ -16,29 +44,42 @@ capture("app_visited", {"package_name": "com.example", "step_number": 1})
 flush(timeout=2.0)  # seconds; bounded wait
 ```
 
-Each event has a persistent anonymous `distinct_id` and a process `run_id`.
-A caller-supplied `run_id` property wins. The ID is stored at
-`<MOBILERUN_USER_CONFIG_DIR>/user_id`, with migration from the legacy
-`~/.droidrun/user_id`. The first capture hands its event to a daemon thread
-that initializes the client and reads or creates the identity file. Additional
-events during initialization are dropped rather than making callers wait.
-If the process forks during initialization, the child disables telemetry to
-avoid waiting on an inherited import lock. `flush()` includes initialization in
-its time budget. Errors are ignored. If enabled,
-interpreter shutdown waits up to two seconds by default for queued events. See
-[shared settings](../config/README.md) for the destination and timing overrides.
+The first capture starts a daemon thread to initialize the client. The
+tracker copies and queues up to 16 events including the first, dropping new
+arrivals when full. It hands them to the SDK in order before startup ends.
+Failed initialization, an observed opt-out or a fork discards pending events
+in the affected process. A child forked during initialization disables
+telemetry to avoid waiting on an inherited import lock.
+
+Capture is best effort. Errors are ignored. Startup, handoff and upload
+share one `flush` deadline. Shutdown waits up to two seconds by default,
+which can add latency to the first device command of the day. See
+[shared settings](../config/README.md) for destination and timing overrides.
 Invalid timing overrides use the defaults.
 
 ## Agent add-on integration
 
-The framework sends nothing on its own. The separate `mobilerun-agents` add-on
-owns its event schemas and sends:
+The separate `mobilerun-agents` add-on owns its event payloads and sends them
+through the framework tracker:
 
-- `run_started` at startup, including the **raw task goal** and settings.
-- `app_visited` when the package or activity changes.
-- `run_finished` at the end of the run.
+- `run_started` includes the **raw task text**, model and vision settings, offered
+  tool names, step limit, timeout, planning mode, tracing and custom-prompt indicators.
+- `app_visited` includes package, activity and step when the package or activity changes.
+- `run_finished` includes success, step count and unique package and activity counts.
+- Newer versions add more fields and a `run_setup_failed` event. See the
+  [current field list](https://github.com/droidrun/mobilerun-agents/blob/main/src/mobilerun_agents/agent/analytics/README.md#product-telemetry-events).
 
-Set `DO_NOT_TRACK=1` to opt out of these events. The legacy
+Updating the framework alone does not change those payloads.
+
+Set `DO_NOT_TRACK=1` if your tasks contain sensitive text.
+
+## Opting out
+
+With `DO_NOT_TRACK=1` set from startup, no worker starts and no identity or
+day file is created. Capture, flush and the upload worker check for opt-out.
+An upload already in progress cannot be recalled.
+
+The legacy
 `MOBILERUN_TELEMETRY_ENABLED=false` and `DROIDRUN_TELEMETRY_ENABLED=false`
 opt-outs are also honored.
 An existing `config.yaml` with `telemetry: {enabled: false}` also opts out.
@@ -50,4 +91,5 @@ only inspects this key, not the validity of unrelated configuration fields.
 | File | Purpose |
 | --- | --- |
 | `__init__.py` | Public `Telemetry`, `capture`, and `flush` exports. |
+| `daily.py` | Claim the UTC date for successful CLI device commands. |
 | `tracker.py` | Lazy client, anonymous identity, capture and bounded flush. |

@@ -7,6 +7,7 @@ import os
 import stat
 import sys
 from collections.abc import Callable, Mapping
+from copy import deepcopy
 from functools import lru_cache, partial
 from importlib import import_module
 from pathlib import Path
@@ -21,9 +22,17 @@ from filelock import FileLock
 from mobilerun.config.loader import ConfigLoader
 from mobilerun.config.settings import Settings, get_settings
 from mobilerun.models.context import JSONValue
+from mobilerun.version import __version__
 
 if TYPE_CHECKING:
     from posthog import Posthog
+
+
+_STARTUP_CAPACITY = 16
+
+
+def _truthy(value: str) -> bool:
+    return value.strip().lower() in {"true", "1", "yes", "y"}
 
 
 class Telemetry:
@@ -40,6 +49,7 @@ class Telemetry:
         self._ready = Event()
         self._ready.set()
         self._cancel_initialization = False
+        self._pending: list[tuple[str, dict[str, JSONValue]]] = []
         self._trackers.add(self)
 
     @classmethod
@@ -48,8 +58,7 @@ class Telemetry:
             cls._disabled_after_fork
             or Settings.parse_do_not_track(os.environ.get("DO_NOT_TRACK", ""))
             or any(
-                (value := os.environ.get(name)) is not None
-                and value.strip().lower() not in {"true", "1", "yes", "y"}
+                (value := os.environ.get(name)) is not None and not _truthy(value)
                 for name in (
                     "MOBILERUN_TELEMETRY_ENABLED",
                     "DROIDRUN_TELEMETRY_ENABLED",
@@ -89,6 +98,13 @@ class Telemetry:
         except Exception:
             return False
 
+    def enabled(self) -> bool:
+        """Tell whether events may be sent. An opt-out discards pending events."""
+        if self._disabled():
+            self._discard()
+            return False
+        return True
+
     def capture(
         self,
         event: str,
@@ -96,35 +112,42 @@ class Telemetry:
     ) -> None:
         """Queue an event with JSON-serializable properties, unless disabled."""
         try:
-            if self._disabled():
-                self._discard()
+            if not self.enabled():
                 return
+            payload: dict[str, JSONValue] = {
+                "run_id": self._run_id,
+                "mobilerun_version": __version__,
+                "ci": _truthy(os.environ.get("CI", "")),
+                **deepcopy(dict(properties or {})),
+            }
             if not self._lock.acquire(blocking=False):
                 return
             try:
-                if not self._ready.is_set():
-                    return
-                payload = {"run_id": self._run_id, **(properties or {})}
                 client = self._client
                 identity = self._identity
-                if client is None:
+                starting = not self._ready.is_set()
+                if client is None or starting:
+                    if len(self._pending) >= _STARTUP_CAPACITY:
+                        return
+                    self._pending.append((event, payload))
+                    if starting:
+                        return
                     self._cancel_initialization = False
                     self._ready.clear()
             finally:
                 self._lock.release()
             if client is None:
                 try:
-                    Thread(
-                        target=self._initialize, args=(event, payload), daemon=True
-                    ).start()
+                    Thread(target=self._initialize, daemon=True).start()
                 except Exception:
-                    self._ready.set()
-            elif not self._disabled():
+                    self._discard(finish=True)
+            elif self.enabled():
                 client.capture(event, distinct_id=identity, properties=payload)
         except Exception:
             return
 
-    def _initialize(self, event: str, payload: dict[str, JSONValue]) -> None:
+    def _initialize(self) -> None:
+        completed = False
         try:
             if self._disabled():
                 return
@@ -153,8 +176,10 @@ class Telemetry:
                         identity = str(uuid4())
                     path.write_text(identity)
 
+            if self._disabled():
+                return
             with self._lock:
-                if self._cancel_initialization or self._disabled():
+                if self._cancel_initialization:
                     return
                 self._identity = identity
                 self._client = client
@@ -164,28 +189,41 @@ class Telemetry:
             for consumer in client.consumers:
                 consumer.request = partial(self._request, client, consumer.request)
                 consumer.start()
-            if not self._disabled():
+            while not self._disabled():
+                with self._lock:
+                    if self._cancel_initialization:
+                        break
+                    if not self._pending:
+                        # Publish readiness atomically with the last empty check.
+                        completed = True
+                        self._ready.set()
+                        return
+                    event, payload = self._pending.pop(0)
                 client.capture(event, distinct_id=identity, properties=payload)
         except Exception:
             pass
         finally:
-            self._ready.set()
+            if not completed:
+                self._discard(finish=True)
 
     def _request(
         self, client: Posthog, send: Callable[[list[Any]], None], batch: list[Any]
     ) -> None:
-        if self._client is client and not self._disabled():
-            send(batch)
+        if self.enabled() and self._client is client:
+            try:
+                send(batch)
+            except Exception:
+                # The SDK logs uncaught upload errors to the command's stderr.
+                pass
 
-    def _discard(self) -> None:
-        if not self._lock.acquire(blocking=False):
-            return
-        try:
+    def _discard(self, *, finish: bool = False) -> None:
+        with self._lock:
+            self._pending.clear()
             client = self._client
             self._client = None
             self._cancel_initialization = True
-        finally:
-            self._lock.release()
+            if finish:
+                self._ready.set()
         if client is not None:
             for consumer in client.consumers or ():
                 consumer.pause()
@@ -193,8 +231,7 @@ class Telemetry:
     def flush(self, timeout: float) -> None:
         """Wait at most timeout seconds for queued events to flush."""
         try:
-            if self._disabled():
-                self._discard()
+            if not self.enabled():
                 return
             deadline = monotonic() + max(0.0, timeout)
             if not self._ready.wait(max(0.0, deadline - monotonic())):
@@ -223,6 +260,7 @@ class Telemetry:
                 # The vanished worker may hold a Python import lock. Even a
                 # newly constructed tracker in the child must not import PostHog.
                 cls._disabled_after_fork = True
+            tracker._pending.clear()
             tracker._client = None
             tracker._lock = Lock()
             tracker._ready = Event()
@@ -258,6 +296,7 @@ class Telemetry:
 
 
 _default = Telemetry()
+tracking_enabled = _default.enabled
 capture = _default.capture
 flush = _default.flush
 atexit.register(Telemetry._flush_at_exit)

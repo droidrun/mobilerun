@@ -557,6 +557,7 @@ _SHARED_CLI_MODULES = (
     "mobilerun.cli.devices.utils.connection.default",
     "mobilerun.cli.devices.utils.connection.device",
     "mobilerun.cli.devices.utils.connection.discovery",
+    "mobilerun.cli.devices.utils.connection.telemetry",
     "mobilerun.cli.devices.utils.targets",
 )
 
