@@ -126,7 +126,7 @@ Check your pins and add-ons against the [2.0 migration table](../../CHANGELOG.md
 Core 3 removes `AsyncMobilerun`; use `Devices` or `LocalDevices` instead.
 `AsyncDevice` remains a deprecated alias of `Device`. Cloud and macro results
 store a class name in `ExecutionResult.device`, which may change between Core
-versions. Read `phone.id` for the actual identifier. [Functions bindings](../addons/README.md#functions) are optional.
+versions. Read `phone.device_id` for the actual identifier. [Functions bindings](../addons/README.md#functions) are optional.
 
 When a cloud resource accepts `client=`, the supplied SDK client selects the
 account and endpoint. Passing `api_key=` or `base_url=` alongside it emits a

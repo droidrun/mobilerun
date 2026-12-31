@@ -42,7 +42,7 @@
 - **Dec 30, 2026** · [Agents 0.2.4](https://github.com/droidrun/mobilerun-agents/releases/tag/v0.2.4) calls tools more reliably. [Agents 0.2.3](https://github.com/droidrun/mobilerun-agents/releases/tag/v0.2.3) lets you solve a CAPTCHA while the agent waits, then continues the same run.
 - **Dec 29, 2026** · [Framework 2.0](https://github.com/droidrun/mobilerun/releases/tag/v2.0.0) lets you run any installed operator from Python or the terminal.
 - **Dec 11, 2026** · [Framework 1.0](https://github.com/droidrun/mobilerun/releases/tag/v1.0.0) introduced one typed device API for local and cloud phones.
-- **Nov 3, 2026** · [Mobile Harness](https://github.com/droidrun/mobile-harness), our skills for coding agents, scores [100% on AndroidWorld and 98.34% on iOSWorld](https://mobilerun.ai/benchmark/) (mean scores).
+- **Nov 3, 2026** · [Mobile Harness](https://github.com/droidrun/mobile-harness), our skills for coding agents, scores [100% on AndroidWorld and a mean score of 98.34% on iOSWorld](https://mobilerun.ai/benchmark/).
 
 [Older releases](https://github.com/droidrun/mobilerun/releases)
 
