@@ -10,7 +10,6 @@ from functools import partial
 from mobilerun_core import Device, DeviceDisconnectedError
 
 from mobilerun.core.extensions import Extension, Tool, compile_tools
-from mobilerun.core.screen import ScreenProvider
 from mobilerun.errors.operators import ExtensionBindError
 from mobilerun.errors.tools import ToolArgumentsError, ToolCompilationError
 from mobilerun.macro.errors import (
@@ -29,6 +28,8 @@ from mobilerun.macro.replay_actions import (
 from mobilerun.macro.settings import get_macro_settings
 from mobilerun.macro.utils import compare_states
 from mobilerun.models import Fingerprint
+from mobilerun.utils.screen.fingerprint import observation_fingerprint
+from mobilerun.utils.screen.masking import selected_secrets
 
 logger = logging.getLogger("mobilerun-macro")
 
@@ -61,7 +62,6 @@ class MacroPlayer:
         self.extensions = tuple(extensions)
         self._legacy_credential_namespace = legacy_credential_namespace
         self._resources = tuple(resources)
-        self._screen: ScreenProvider | None = None
         self.delay_between_actions = (
             settings.MOBILERUN_MACRO_DELAY
             if delay_between_actions is None
@@ -85,11 +85,14 @@ class MacroPlayer:
         self.executed_steps = 0
 
     async def get_current_fingerprint(self) -> Fingerprint | None:
-        """Read the same structural guard as the screen recorder."""
+        """Read the recorder's structural guard without rendering a model prompt."""
         try:
-            if self._screen is None:
-                self._screen = ScreenProvider(self.device, resources=self._resources)
-            return (await self._screen.observe(screenshot=False)).fingerprint
+            observation = await self.device.observe(screenshot=False)
+            return await asyncio.to_thread(
+                observation_fingerprint,
+                observation,
+                secrets=selected_secrets(self._resources),
+            )
         except (DeviceDisconnectedError, OSError, NotImplementedError):
             return None
 
