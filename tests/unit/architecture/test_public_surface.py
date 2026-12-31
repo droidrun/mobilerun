@@ -54,6 +54,14 @@ def test_webhook_contract_is_exported_from_its_package():
     assert issubclass(webhooks.CloudWebhooks, webhooks.Webhooks)
 
 
+def test_tool_methods_is_exported_from_extensions():
+    from mobilerun.core import extensions
+    from mobilerun.core.extensions.resources import tool_methods
+
+    assert "tool_methods" in extensions.__all__
+    assert extensions.tool_methods is tool_methods
+
+
 def test_exact_root_and_core_exports():
     import mobilerun
     import mobilerun.core

@@ -17,7 +17,7 @@ from .tool import Tool
 # isort: split
 # Bind the decorator after the `.tool` submodule and before resources uses it.
 from .functions import tool
-from .resources import is_resource
+from .resources import is_resource, tool_methods
 
 __all__ = [
     "Extension",
@@ -37,4 +37,5 @@ __all__ = [
     "tool",
     "tool_dispatch_guard",
     "tool_hooks",
+    "tool_methods",
 ]
