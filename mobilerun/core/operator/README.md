@@ -103,10 +103,48 @@ Local statuses describe only the local operator call. A plugin that raises
 `TimeoutError` before the local deadline fails with `agent_failed`. For cloud
 task failure codes and diagnostics, use the SDK task handle directly.
 
+## Limit and stop a local agent
+
+[Install the add-on and set a default model](../../../README.md#local-agent) before running this example. The configured model may consume LLM tokens.
+
+Pass your functions directly without a decorator. This example gives the agent a function to look up an order and limits phone actions to tapping and typing. Use the same open async phone when you select actions and run the task:
+
+```python
+from mobilerun_agents import MobilerunAgent
+
+async def lookup_order(email: str) -> str:
+    """Find the newest order for an email address."""
+    return "A-17"
+
+agent = MobilerunAgent(tools=[lookup_order, phone.tap, phone.type])
+task = await agent.run(device=phone, task="Look up the newest order for qa@example.com", max_steps=10)
+result = await task.wait()
+print(result.message)
+```
+
+- `max_steps=10` limits agent steps, not elapsed time. Use `execution_timeout=` for a deadline in seconds.
+- Functions and resources alone leave all standard phone actions enabled. Naming `phone.tap` and `phone.type` limits phone actions to those two. Pass the whole `phone` to grant all actions, or `native_names=()` to disable native actions when none are selected.
+- To add an open mailbox, use `tools=[lookup_order, phone.tap, phone.type, mailbox]`. Keep the collection open until the run ends.
+- To cancel a running task, call `await task.stop()` instead of waiting for it to finish. Cancelling `task.wait()` alone does not stop the agent.
+
+The Framework command `mobilerun agent run` replaces `mobilerun run`.
+Inspect operators without a phone using `mobilerun plugins list` and
+`mobilerun agent run --help`. The default operator is `agent`. The
+[echo plugin](../../addons/README.md#add-options-to-an-installed-operator)
+works without `mobilerun-agents`. Put `--operator NAME` before plugin options:
+the CLI selects the operator first and can otherwise mistake a plugin value
+such as `-d` for a device option.
+
+Each operator controls masking. Check its help before sending sensitive data.
+Use `--no-record` to disable recording. The CLI prints the answer or failure
+reason, plus the step count and recording path when available. Success goes
+to stdout (exit 0), failure to stderr (exit 1). Ctrl-C exits with code 130.
+
 ## Cloud operator
 
 Hosted tasks can incur charges. Use one account for the cloud phone, the
 credential and the task. This example selects one login by its owner UUID.
+Set `MOBILERUN_API_KEY` for `Credentials()`; it does not use the saved account login.
 
 ```python
 from mobilerun_core import Credentials
@@ -139,12 +177,29 @@ Use `operator.do(phone, instruction, output=..., timeout=...)` for tasks and
 `operator.expect(phone, condition, timeout=...)` for a structured verdict.
 Both accept optional `llm_model`, `vision`, `reasoning`, and `execution_timeout`
 (seconds). Unset options are omitted; the API decides defaults and limits.
-`execution_timeout` controls the server run; `timeout` limits the local wait.
+`execution_timeout` controls the server run; `timeout` limits the local wait
+(`MOBILERUN_CLOUD_TASK_TIMEOUT_SECONDS`, default 1800 seconds).
 The local wait is extended when necessary to cover `execution_timeout` plus
 `MOBILERUN_CLOUD_TASK_RESPONSE_MARGIN_SECONDS` (default 60 seconds) for the
 response and final status.
 For a negative verdict or a missing verdict, `expect()` raises
 `ExpectationFailed` or `ExpectationInconclusive`, respectively.
+
+For example, on an [open async cloud phone](../PHONES.md#async-connections):
+
+```python
+from mobilerun.core.operator import CloudAgentOperator
+
+agent = CloudAgentOperator()
+result = await agent.do(phone, "Open Settings and turn on dark mode")
+print(result.success, result.answer)
+await agent.expect(phone, "Dark mode is on")
+```
+
+In the [CLI](../../cli/README.md#cloud-tasks), choose a [task model](https://docs.mobilerun.ai/tasks#model-selection)
+with `--model mobilerun/mobile-agent-fast` or add `--vision` for images.
+To repeat a task on a schedule, add it to a [Cloud routine](https://docs.mobilerun.ai/routines).
+An agent step uses a model on each run. [Macro replay](../../macro/README.md) repeats actions without one.
 
 Override `check(device)` to reject incompatible pairings during preflight.
 Local preflight validates extension pairings and required device actions,

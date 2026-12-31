@@ -1,7 +1,8 @@
 # Cloud resource helpers
 
 Use `proxy_product(row)` to return a Connect product without its credentials.
-These helpers perform no network requests.
+The projection does no I/O. `account_call` awaits a caller-supplied operation
+and strips the exception chain from mapped cloud errors.
 
 | File | Purpose |
 | --- | --- |

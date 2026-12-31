@@ -1,7 +1,7 @@
 # Device input
 
 `mobilerun device input` contains tap, long-press, swipe, type and press commands.
-Clipboard commands are cloud-only. `clipboard get` prints clipboard text;
+Clipboard commands require a supported backend. `clipboard get` prints clipboard text;
 `clipboard set TEXT` acknowledges without printing the text. Bare clipboard
 opens its menu on a terminal or shows help.
 
@@ -20,4 +20,4 @@ mobilerun device input clipboard set "hello" "$CLOUD_DEVICE_ID"
 | `tap.py`, `long_press.py`, `swipe.py` | Coordinate input |
 | [`../utils/coordinates.py`](../utils/coordinates.py) | Prompt for and validate a missing coordinate |
 | `press.py`, `type.py` | System keys and text entry |
-| [`clipboard/`](clipboard/README.md) | Cloud clipboard commands |
+| [`clipboard/`](clipboard/README.md) | Clipboard commands |

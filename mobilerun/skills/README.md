@@ -35,7 +35,8 @@ Installing an unknown bundled skill reports the same guidance.
 
 **Depends on / used by:** Uses the shared base. Independent of `macro/` and the `mobilerun_agents` add-on; only shared CLI helper `cli/base/` is allowed.
 
-Skills are discovered recursively from the `skills` submodule. Names come from
+Skills are discovered recursively from the bundled assets or the `skills`
+submodule in a source checkout. Names come from
 frontmatter, or the directory when absent. Duplicate names are errors. The names
 `bundle` and `single` are reserved for install modes.
 Named `GUIDE.md` files inside a skill are discoverable sub-skills; their

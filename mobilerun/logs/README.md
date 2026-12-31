@@ -24,8 +24,9 @@ configure_logging(debug=True, handler=CLILogHandler())
 This replaces handlers on the `mobilerun` logger and sets its level to DEBUG.
 See [configuration](../config/README.md) and [CLI commands](../cli/README.md).
 
-A core `Device` does not log its actions by default. Use the formatter
-with a hook, or with a schema-3 recording's `step.action` and `step.args`:
+A core `Device` does not log its actions by default. Use the formatter with
+a hook, with the `action` and `args` fields of a schema-3 JSON row, or with
+`step.action.name` and `step.action.arguments` on a parsed `RunStep`:
 
 ```python
 import logging
@@ -49,12 +50,11 @@ never prints hook results, exceptions, element contents or extension arguments.
 Core allows one hook pair per phone; use a single hook scope, not a second
 installer alongside an active [recording](../core/runs/README.md).
 
-Agent logging supports `quiet`, `normal` (default), `verbose`, and `debug`.
-Set `logging.level` in the configuration file or `MOBILERUN_LOG_LEVEL` in
-the environment. For `agent run`, `--quiet`, `--verbose`, `--debug`, and
-`--no-debug` override both. The legacy `logging.debug: true` selects debug
-when no environment or CLI level overrides it.
-`-q` is an alias for `--quiet`; `--verbose` has no short alias because `-v`
-continues to mean `--remote`.
+The base CLI uses INFO by default and DEBUG with the global `--debug` flag.
+With `mobilerun-agents`, `mobilerun --debug agent run …` enables agent
+debug output. Set `MOBILERUN_LOG_LEVEL=debug` to enable agent and transport
+debug output; the framework's guarded cloud requests still suppress transport
+logs. The other accepted values do not change CLI verbosity. The CLI does not
+use `logging.level` or `logging.debug` from `config.yaml` to set its log level.
 
 **Depends on / used by:** Uses Python logging and presentation dependencies; used by CLI and framework code.

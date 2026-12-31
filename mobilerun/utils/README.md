@@ -23,7 +23,7 @@ Standalone helpers for images, verification codes, timestamps and terminal check
 | `tools/` | Task-local dispatch authorization |
 | [`validation/`](validation/README.md) | Shared resource input validation |
 | `webhooks/urls.py` | Validate and canonicalize HTTPS webhook destinations |
-| `paths.py`, `prompts.py` | Resolve package paths and load prompts. Legacy `config/prompts` paths can read `mobilerun_agents/assets/prompts` without importing the add-on. |
+| `paths.py`, `prompts.py` | Resolve paths and load prompts, preferring working-directory copies over bundled assets. |
 
 Phone operations and native observations live in `mobilerun_core`. The
 framework's [screen helpers](../core/screen/) format observations for display.

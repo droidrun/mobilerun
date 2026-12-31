@@ -7,7 +7,7 @@ binds a login path and uses private, atomic writes. It keeps the permissions and
 from mobilerun.clients.local.login_store import LoginStore
 
 login = LoginStore.from_settings()
-signed_in = login.resolve_api_key() is not None
+has_api_key = login.resolve_api_key() is not None  # Presence, not validity.
 ```
 
 | File | Purpose |

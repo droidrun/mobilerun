@@ -10,7 +10,7 @@
 | --- | --- |
 | `__init__.py` | Package marker. |
 | `cloud/` | Cloud authentication and account access; resource adapters are in `cloud/resources/`. |
-| `local/` | Private login persistence and APK metadata inspection. |
+| `local/` | Private login persistence. |
 
 **Examples:**
 

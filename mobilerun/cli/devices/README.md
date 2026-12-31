@@ -11,11 +11,11 @@ mobilerun device input tap 200 200 emulator-5554
 
 Cloud devices can incur charges.
 
-Device actions accept a device ID as the last argument or via `--device`.
-Without one, the configured default is used. Otherwise local and authenticated
-cloud devices are discovered without creating a device. A single match is used
-automatically; multiple matches prompt on a terminal and require an explicit ID
-in non-interactive use. Cloud devices that are not ready are marked in the picker.
+Device actions accept a device ID as a positional argument (usually last) or via `--device`.
+Without one, `ANDROID_SERIAL` (unless a non-Android device type is selected) or the configured default is used. Otherwise, in a
+terminal, local and authenticated cloud devices are discovered without creating a
+device. A single match is used automatically; multiple matches prompt for a choice.
+Non-interactive use requires an explicit ID, `ANDROID_SERIAL`, or a configured default.
 
 `mobilerun device list` (including `--json`) shows ADB states such as `offline`
 and `unauthorized`. Listing does not require approval. These devices are marked
@@ -26,7 +26,8 @@ Run `mobilerun device set-default` to choose a default from a picker, pass a
 known device ID, or provide a network address such as `host:5555`. The picker
 also offers an address-entry option for devices not yet discovered. Run
 `mobilerun device unset-default` to clear the default; network defaults are also
-disconnected from ADB. Pass a network address to disconnect that device alone.
+disconnected from ADB. Pass a different network address to disconnect that device
+without clearing the default.
 Changing an ADB network connection requires confirmation or `--yes`.
 Choosing an existing ID or clearing a non-network default doesn't need approval.
 
@@ -47,7 +48,7 @@ mobilerun device app open https://example.com
 ```
 
 All commands use the normal device selection and accept `[DEVICE]` or `--device`.
-Clipboard get and set are cloud-only.
+Clipboard get and set require a supported backend; local Android over ADB requires Portal clipboard support.
 Support varies by backend; devices are provided by `Device`, `LocalDevices` and `LocalSetup` from `mobilerun_core`.
 Emulators retain their last fixed location; reset is unsupported, so set a new one instead.
 Reading location is supported on cloud devices; local Android, iOS and remote devices report it as unsupported. The cloud API returns coordinates without a mocked-status flag.
@@ -57,7 +58,7 @@ Reading location is supported on cloud devices; local Android, iOS and remote de
 Top-level commands: `list`, `set-default`, `unset-default`, `ping`, `setup`.
 Subgroups: `app`, `file`, `input`, `screen`, `settings`, `cloud`.
 Package directories mirror these groups, with the group entry in `__init__.py`.
-Each selected command accepts `[DEVICE]` or `--device/-d`; conflicting values fail.
+Commands that accept both `[DEVICE]` and `--device/-d` reject conflicting values.
 
 | Path | Purpose |
 | --- | --- |

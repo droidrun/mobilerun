@@ -8,6 +8,7 @@
 
 - `__init__.py` — Package marker.
 - `resources/api_keys.py` — `ApiKeys` validates account API keys.
+- `resources/identity.py` — `Identity` looks up the current workspace.
 - `billing/checkout.py` — `PaymentFlow` polls checkout and activation without presentation or automatic deletion.
 - `transport/client.py` — Shared factory for a caller-owned account SDK client.
 - `transport/device_flow.py` — `DeviceAuthorization` requests codes, polls for tokens and reads sessions outside the account SDK.
@@ -35,7 +36,8 @@ owned_numbers = await numbers.list()
 ## Cloud phones
 
 Create a phone with the CLI (`mobilerun device cloud create`) or the raw SDK;
-then open it with `Devices` using the same SDK client.
+then open it with `Devices` authenticated to the same account. The raw SDK
+example uses `MOBILERUN_API_KEY`, not the framework's saved login.
 
 ```python
 from mobilerun_core.domains.cloud import CloudClient

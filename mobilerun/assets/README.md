@@ -20,4 +20,4 @@ guidance = load_prompt_text("state/screenshot_only_guidance.md")
 
 See [prompt utilities](../utils/README.md).
 
-**Depends on / used by:** Read through shared prompt utilities; used by devices and state-related features.
+**Depends on / used by:** Read through shared prompt utilities; used by operator `expect` and screen views.
