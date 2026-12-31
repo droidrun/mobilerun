@@ -37,6 +37,7 @@ Omit `tools` or pass `None` to use hosted defaults.
 | `base.py` | Operator interface, borrowed extensions, tool compilation and context. |
 | `tasks.py` | Local task collection for one device and operator. |
 | `task.py` | Local execution, wait and cancellation. |
+| `app_task.py` | Take turns on one phone while other apps process requests. |
 | `cloud.py` | Server-side task operator. |
 | `bindings.py` | Native action grants, run facts and observations. |
 | `helpers/plugins.py` | Load installed operator classes and construct operators. |
@@ -102,6 +103,76 @@ statuses and stops execution if the waiter times out or is cancelled.
 Local statuses describe only the local operator call. A plugin that raises
 `TimeoutError` before the local deadline fails with `agent_failed`. For cloud
 task failure codes and diagnostics, use the SDK task handle directly.
+
+## Check one app while another works
+
+Use `AppTask.run_all` on a phone that your code controls exclusively. For
+example, start a build in a test app and use the waiting time to read another
+app's status. The build must continue when its app leaves the foreground.
+These example identifiers and labels belong to hypothetical test apps.
+
+```python
+from mobilerun.core.operator import AppTask
+
+
+async def check_build(phone):
+    async def start_build(device, screen):
+        buttons = screen.find_nodes(text="Start build 42")
+        if len(buttons) != 1:
+            raise RuntimeError("Expected one start button for build 42")
+        await device.tap_element(buttons[0])
+
+    async def read_status(device, screen):
+        if not screen.find_nodes(text="Service healthy"):
+            raise RuntimeError("Service health not confirmed")
+
+    def build_ready(screen):
+        if screen.find_nodes(text="Build 42 failed"):
+            raise RuntimeError("Build 42 failed")
+        return bool(screen.find_nodes(text="Build 42 succeeded"))
+
+    await AppTask.run_all(
+        phone,
+        [
+            AppTask(
+                app_id="com.example.build",
+                start=start_build,
+                ready=build_ready,
+                check_after=5,
+            ),
+            AppTask(app_id="com.example.status", start=read_status),
+        ],
+        timeout=60,
+    )
+```
+
+Each app gets one short `start(device, screen)` call. Raise on failure. To
+use an operator inside it, await the call and check its result before
+returning. A callback must finish all foreground work before yielding.
+Do not leave another task driving the device. Operator calls can incur fees.
+
+The first check is due `check_after` seconds after the start returns. If the
+status read takes three seconds, only two seconds remain before a five-second
+check. A synchronous `ready(screen)` returns `True` on success or `False`
+to schedule another check after the same interval. Match the exact job in the
+fresh UI tree. An old result or the app's home page can belong to the right
+package. Waiting again on a completed `LocalTask` only reads its saved result.
+At most one due check runs before each unstarted job. After all starts, the
+earliest due check runs first, with submission order breaking ties.
+
+The caller authorizes bringing each listed app to the foreground. Use one
+job per app and a backend that reports the foreground package or bundle ID.
+Display labels alone are insufficient. A switch
+calls `start_app`, then checks a new observation before dispatch. This does
+not restore a particular page. A slow switch, a missing identifier or an
+unexpected app between turns stops the group. Cancel the run before taking
+over the phone. There is no lock against unrelated callers or detection of
+manual navigation within the same app.
+
+The timeout covers the whole group, including switches and callbacks. Errors
+and cancellation propagate and discard pending checks. Work already started
+by an app may still finish. Nothing is persisted, and the caller owns the
+phone throughout.
 
 ## Cloud operator
 

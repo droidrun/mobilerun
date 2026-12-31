@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Use `AppTask.run_all` to work in another app while waiting to recheck
+  a result on the same phone. [Example and limits](mobilerun/core/operator/README.md#check-one-app-while-another-works).
 - After a device command succeeds, the CLI reports the platform and backend
   at most once per installation per UTC day. Set `DO_NOT_TRACK=1` to opt out.
 - Telemetry includes the framework version and CI flag and buffers up to 16
