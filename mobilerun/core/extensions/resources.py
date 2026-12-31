@@ -85,13 +85,70 @@ _EXTRA: dict[type, tuple[Callable[..., Any], ...]] = {
     Mailbox: (messages,),
     Credential: (type_field,),
     PhoneNumber: (sms_messages, wait_for_code),
+    Proxy: (status,),
 }
+_LIFECYCLE_METHODS = {"aclose", "close"}
 _INVALID_EXTENSION = (
     "tools= takes devices, mailboxes and other domain objects, "
     "their methods, or Extension instances. "
     "Use MobilerunAgent from mobilerun-agents to pass your own functions."
     " Pass the extension itself, not one of its methods."
 )
+
+
+def _tool_methods(
+    cls: type,
+    declared: Sequence[Callable[..., Any]],
+    *,
+    selected: str | None = None,
+    bound: bool = False,
+    strict: bool = True,
+) -> list[tuple[Callable[..., Any] | None, Callable[..., Any], InterfaceMethod]]:
+    definitions: list[tuple[Callable[..., Any] | None, Callable[..., Any]]] = [
+        (fn, _PROJECTIONS.get(fn, fn))
+        for fn in declared
+        if fn.__name__ not in _LIFECYCLE_METHODS
+    ]
+    if not bound:
+        definitions.extend((None, fn) for fn in _EXTRA.get(cls, ()))
+    if selected is not None:
+        definitions = [
+            (original, fn)
+            for original, fn in definitions
+            if selected == (original.__name__ if bound and original else fn.__name__)
+        ]
+    methods = []
+    for original, fn in definitions:
+        try:
+            method = InterfaceMethod.of(fn, timestamps=cls is PhoneNumber)
+        except TypeError:
+            if strict and len(definitions) == 1:
+                raise
+            continue
+        methods.append((original, fn, method))
+    return methods
+
+
+def tool_methods(cls: type) -> tuple[str, ...]:
+    """Return the unprefixed method names compiled as tools for a resource class."""
+    interface = interface_of(cls)
+    if interface.kind == "device" or Device in interface.cls.__mro__:
+        raise TypeError(f"{cls.__name__} has no resource tools")
+    names = tuple(
+        dict.fromkeys(
+            fn.__name__
+            for _, fn, _ in _tool_methods(
+                interface.cls, interface.methods, strict=False
+            )
+        )
+    )
+    if not names:
+        raise TypeError(f"{cls.__name__} has no resource tools")
+    return names
+
+
+def _is_named_grant(item: object) -> bool:
+    return isinstance(item, tuple) and len(item) == 2 and isinstance(item[1], str)
 
 
 def _credential_field(fields_by_id: dict[str, tuple[str, ...]]) -> Any:
@@ -153,6 +210,8 @@ def _operation(
 
 def is_resource(item: object) -> bool:
     """Identify resource inputs that the operator must validate."""
+    if _is_named_grant(item):
+        return True
     if inspect.ismethod(item):
         item = item.__self__
     if isinstance(item, Extension):
@@ -185,6 +244,7 @@ def _resource_tools(
     cloud_native = True
     connect_proxy_ids: set[str] = set()
     for supplied in resources:
+        named = _is_named_grant(supplied)
         applying = isinstance(supplied, partial)
         if applying:
             if (
@@ -197,6 +257,9 @@ def _resource_tools(
             supplied = supplied.args[0]
         bound = inspect.ismethod(supplied)
         item = supplied.__self__ if bound else supplied
+        selected = supplied.__name__ if bound else None
+        if named:
+            item, selected = supplied
         if isinstance(item, (type, Extension)) or inspect.isfunction(item):
             raise TypeError(_INVALID_EXTENSION)
         try:
@@ -208,30 +271,40 @@ def _resource_tools(
         ):
             raise TypeError("Expected a Core account proxy")
         kind = interface.kind
-        selected = supplied.__name__ if bound else None
-        declared = {
-            fn.__name__: fn
-            for fn in interface.methods
-            if not applying
-            and fn.__name__ not in {"aclose", "close"}
-            and (selected is None or fn.__name__ == selected)
-        }
-        if selected is not None and (
-            not declared or getattr(item, selected, None) != supplied
-        ):
+        if bound and getattr(item, supplied.__name__, None) != supplied:
             raise TypeError("Method is outside the domain interface")
         if kind == "device" or Device in interface.cls.__mro__:
+            if named or (
+                bound
+                and (
+                    selected in _LIFECYCLE_METHODS
+                    or not any(fn.__name__ == selected for fn in interface.methods)
+                )
+            ):
+                raise TypeError("Method is outside the domain interface")
             cloud_native = False
             select_device(item, selected)
             continue
-        if bound or applying or interface.cls is Tasks:
+        if named or bound or applying or interface.cls is Tasks:
             cloud_native = False
-        operations: list[tuple[Callable[..., Any], Callable[..., Any]]] = []
+        operations: list[
+            tuple[Callable[..., Any] | None, Callable[..., Any], InterfaceMethod]
+        ]
+        if applying:
+            operations = [(None, apply, InterfaceMethod.of(apply))]
+        else:
+            operations = _tool_methods(
+                interface.cls, interface.methods, selected=selected, bound=bound
+            )
+            if selected is not None and not operations:
+                raise TypeError(
+                    f"Method {selected!r} is outside the domain interface tools"
+                )
         identifier = None
         if applying:
             identifier = ref(item).id
             connect_proxy_ids.add(identifier)
-            operations.append((apply, partial(apply, ConnectProxyRef(identifier))))
+            item = ConnectProxyRef(identifier)
             context.setdefault(
                 (kind, identifier), ContextItem("extensions", kind, {"id": identifier})
             )
@@ -254,7 +327,6 @@ def _resource_tools(
                 }
             elif interface.cls is Proxy:
                 data = {"status": item.status}
-                operations.append((status, partial(status, (item, identifier))))
             else:
                 data = {
                     prop: value
@@ -272,25 +344,16 @@ def _resource_tools(
             if identifier is None:
                 raise TypeError("Expected a phone number ID")
             item = bind_number(item, identifier)
-        for key, fn in declared.items():
-            if projection := _PROJECTIONS.get(fn):
-                operations.append((projection, partial(projection, item)))
+        for original, definition, method in operations:
+            operation: Callable[..., Any]
+            if definition is status:
+                operation = partial(definition, (item, identifier))
+            elif original is definition:
+                operation = getattr(item, definition.__name__)
             else:
-                operations.append((fn, getattr(item, key)))
-        if not applying and not bound:
-            for extra in _EXTRA.get(interface.cls, ()):
-                operations.append((extra, partial(extra, item)))
-        for definition, operation in operations:
+                operation = partial(definition, item)
             name = f"{kind}_{definition.__name__}"
-            if name not in methods:
-                try:
-                    methods[name] = InterfaceMethod.of(
-                        definition, timestamps=interface.cls is PhoneNumber
-                    )
-                except TypeError:
-                    if bound or len(operations) == 1:
-                        raise
-                    continue
+            methods.setdefault(name, method)
             group = groups.setdefault(name, {})
             if identifier in group:
                 if identifier is None:
@@ -317,8 +380,8 @@ def _resource_tools(
                     if identifier in group
                 }
             )
-        operation = _operation(
+        compiled = _operation(
             name, methods[name], group, device, annotations=annotations
         )
-        setattr(namespace, name, operation)
+        setattr(namespace, name, compiled)
     return namespace, tuple(context.values()), any(m.injected for m in methods.values())

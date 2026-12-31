@@ -3,8 +3,8 @@
 Extensions provide reusable tools and context for operators.
 
 Use `is_resource(item)` from `mobilerun.core.extensions` to recognize
-extension instances, domain objects, bound domain methods, and proxy apply
-partials. Use `is_credential(item)` to identify a Core credential, credential
+extension instances, domain objects, bound domain methods, named resource grants,
+and proxy apply partials. Use `is_credential(item)` to identify a Core credential, credential
 collection or bound method of either without reading values. The operator validates which methods and proxy grants can be selected.
 
 `is_cloud` indicates eligibility for hosted Mobilerun scripts. `cloud_native`
@@ -67,6 +67,25 @@ device or a target argument fails before submission. Replay uses that same
 preflighted handle and rejects old rows containing a target. A collection
 has no resource ID, so pass only one task manager. Running a task can
 consume device time and LLM tokens.
+
+### Tool methods and named grants
+
+`tool_methods()` takes a Core domain class and returns a tuple of the
+unprefixed method names that the Framework compiles as tools for that domain.
+Devices and domains with no resource tools raise `TypeError`.
+
+For local operators, pass `(resource, method_name)` to select a single tool,
+including operations that have no bound method on the resource. Pass a method
+name from `tool_methods()` as the second item.
+
+```python
+from mobilerun_core import Mailbox
+from mobilerun.core.extensions import tool_methods
+from mobilerun.core.operator import Operator
+
+assert tool_methods(Mailbox) == ("wait_for_otp", "messages")
+operator = Operator(tools=[(mailbox, "messages"), (number, "wait_for_code")])
+```
 
 ## Mailboxes
 

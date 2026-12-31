@@ -4,10 +4,11 @@ from datetime import datetime
 from typing import ClassVar, Literal, Protocol
 
 import pytest
-from mobilerun_core import Device
+from mobilerun_core import Device, Mailbox, PhoneNumber, PhoneNumbers
 from mobilerun_core.domains import (
     Resource,
 )
+from mobilerun_core.domains.cloud import CloudClient
 from mobilerun_core.testing import FakeCredential, FakeDevice, FakeDevices, FakeMailbox
 from mobilerun_sdk import AsyncConnectProxy
 
@@ -16,6 +17,7 @@ from mobilerun.core.extensions import (
     ToolArgumentsError,
     ToolInvocationError,
     is_resource,
+    tool_methods,
 )
 from mobilerun.core.operator import Operator
 from mobilerun.core.proxy import apply_proxy
@@ -61,6 +63,7 @@ class ClosableMailbox(FakeMailbox):
         ),
         pytest.param(FakeMailbox, True, id="mailbox"),
         pytest.param(lambda: FakeMailbox().wait_for_otp, True, id="mailbox-method"),
+        pytest.param(lambda: (FakeMailbox(), "messages"), True, id="named-grant"),
         pytest.param(lambda: ClosableMailbox().aclose, True, id="mailbox-close"),
         pytest.param(Extension, True, id="extension"),
         pytest.param(lambda: Extension().context, True, id="extension-method"),
@@ -132,6 +135,101 @@ def test_two_mailboxes_and_three_credentials_give_exactly_three_tools():
         "Type one field of a saved credential into the focused input. "
         "The field must belong to the chosen credential."
     )
+
+
+def test_tool_methods_rejects_domain_without_compilable_methods():
+    class Needy(Resource, Protocol):
+        kind: ClassVar[Literal["needy"]] = "needy"
+
+        async def close(self) -> None: ...
+
+        async def ask(self, when: datetime) -> str: ...
+
+    with pytest.raises(TypeError, match="Needy has no resource tools"):
+        tool_methods(Needy)
+
+
+def test_tool_methods_rejects_device():
+    with pytest.raises(TypeError, match="Device has no resource tools"):
+        tool_methods(Device)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("domain", "names", "tools"),
+    [
+        (
+            Mailbox,
+            ("wait_for_otp", "messages"),
+            ("mailbox_wait_for_otp", "mailbox_messages"),
+        ),
+        (
+            PhoneNumber,
+            ("messages", "wait_for_code"),
+            ("phone_number_messages", "phone_number_wait_for_code"),
+        ),
+    ],
+)
+async def test_tool_methods_match_compiled_tools(domain, names, tools):
+    async with CloudClient(
+        api_key="offline", base_url="https://example.invalid"
+    ) as client:
+        handles = {
+            Mailbox: FakeMailbox(),
+            PhoneNumber: PhoneNumbers(client=client).from_id("line"),
+        }
+        compiled = tuple(tools_of(Operator(tools=[handles[domain]])))
+    assert tool_methods(domain) == names
+    assert compiled == tools
+
+
+@pytest.mark.anyio
+async def test_named_mailbox_messages_grant_only_exposes_messages():
+    mailbox = FakeMailbox(id="mail-1")
+    tools = tools_of(Operator(tools=[(mailbox, "messages")]))
+    assert list(tools) == ["mailbox_messages"]
+    assert await tools["mailbox_messages"].invoke({"id": "mail-1"}) == []
+
+
+@pytest.mark.anyio
+async def test_named_phone_number_code_grant_only_exposes_wait_for_code():
+    async with CloudClient(
+        api_key="offline", base_url="https://example.invalid"
+    ) as client:
+        number = PhoneNumbers(client=client).from_id("line")
+        tools = tools_of(Operator(tools=[(number, "wait_for_code")]))
+    assert list(tools) == ["phone_number_wait_for_code"]
+    assert (
+        tools["phone_number_wait_for_code"].input_schema["properties"]["id"]["const"]
+        == "line"
+    )
+
+
+def test_named_grants_group_only_ids_that_share_a_method():
+    first = FakeMailbox(id="mail-1")
+    second = FakeMailbox(id="mail-2")
+    third = FakeMailbox(id="mail-3")
+    tools = tools_of(
+        Operator(
+            tools=[(first, "messages"), (second, "wait_for_otp"), (third, "messages")]
+        )
+    )
+    assert set(tools) == {"mailbox_messages", "mailbox_wait_for_otp"}
+    assert tools["mailbox_messages"].input_schema["properties"]["id"]["enum"] == [
+        "mail-1",
+        "mail-3",
+    ]
+    assert (
+        tools["mailbox_wait_for_otp"].input_schema["properties"]["id"]["const"]
+        == "mail-2"
+    )
+
+
+def test_named_grant_rejects_method_outside_the_domain():
+    with pytest.raises(
+        TypeError, match="'wait_for_code' is outside the domain interface tools"
+    ):
+        Operator(tools=[(FakeMailbox(), "wait_for_code")])
 
 
 def test_credential_with_one_field_uses_const():

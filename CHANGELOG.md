@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- List a domain's tool methods with `tool_methods()` and select one
+  local resource tool with a `(resource, method_name)` pair.
 - After a device command succeeds, the CLI reports the platform and backend
   at most once per installation per UTC day. Set `DO_NOT_TRACK=1` to opt out.
 - Telemetry includes the framework version and CI flag and buffers up to 16
