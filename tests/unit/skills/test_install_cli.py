@@ -135,6 +135,34 @@ def test_unknown_name_is_reported(skill_source):
     assert "Unknown skill: missing. Run `mobilerun skills list`" in result.output
 
 
+def test_rovo_installs_personal_skills_only(skill_source, monkeypatch):
+    """Rovo uses its own user directory and has no default project target."""
+    home = skill_source.parent / "home"
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.chdir(skill_source.parent)
+    runner = CliRunner()
+    args = ["alpha", "--agent", "rovo", "--yes"]
+
+    project = runner.invoke(skills, ["install", *args, "--project"])
+    assert project.exit_code != 0
+    assert "does not support skills in project scope" in project.output
+    assert not (Path.cwd() / ".rovo").exists()
+
+    result = runner.invoke(skills, ["install", *args])
+    assert result.exit_code == 0, result.output
+    target = home / ".rovo/skills/alpha/SKILL.md"
+    assert target.is_file()
+    assert not (home / ".rovodev").exists()
+    listing = runner.invoke(skills, ["list", "--json"])
+    assert listing.exit_code == 0, listing.output
+    alpha = next(item for item in json.loads(listing.output) if item["name"] == "alpha")
+    assert alpha["installed"] == ["rovo:user"]
+
+    removed = runner.invoke(skills, ["uninstall", *args])
+    assert removed.exit_code == 0, removed.output
+    assert not target.exists()
+
+
 def test_agent_choice_reads_environment_at_invocation(monkeypatch, skill_source):
     from mobilerun.skills.cli.install import install_command
 

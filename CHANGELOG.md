@@ -138,6 +138,8 @@ rows replay against selected credentials, including custom namespaces.
 
 ### Added
 
+- Install and remove personal skills for Rovo CLI with `--agent rovo` in `~/.rovo/skills`.
+
 - Paid-action confirmations default to Yes in interactive shells; destructive confirmations default to No.
 
 - `mobilerun task list` lists cloud tasks with status filtering, a limit and JSON output.
