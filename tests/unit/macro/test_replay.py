@@ -69,6 +69,24 @@ async def test_missing_observed_evidence_cannot_pass_present_guard(guard):
 
 
 @pytest.mark.anyio
+async def test_guard_reads_fresh_trees_without_formatting_prompts(monkeypatch):
+    def reject_prompt(*args, **kwargs):
+        pytest.fail("Macro guards should not render model prompts")
+
+    monkeypatch.setattr("mobilerun.core.screen.provider.format_screen", reject_prompt)
+    driver = FakeDriver()
+    async with fake_device(driver=driver) as device:
+        player = MacroPlayer(device)
+        assert await player.get_current_fingerprint() == READY
+        driver.ui_tree = {
+            "phone_state": {"packageName": "example.done"},
+            "a11y_tree": [],
+        }
+        assert await player.get_current_fingerprint() == DONE
+    assert [call[0] for call in driver.calls] == ["get_ui_tree", "get_ui_tree"]
+
+
+@pytest.mark.anyio
 async def test_guard_polls_and_uses_saved_coordinates():
     class LoadingDriver(FakeDriver):
         async def get_ui_tree(self, *, filter: bool = True) -> dict[str, Any]:
