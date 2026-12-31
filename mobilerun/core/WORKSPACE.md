@@ -8,6 +8,14 @@ that transfer to or from a phone take a `mobilerun_core.Device`.
 
 These operations use a cloud account; uploaded storage or other resources may incur charges.
 
+```bash
+mobilerun workspace apps upload app.apk
+mobilerun workspace files upload photo.jpg
+```
+
+An upload can update an existing library app. Delete only assets this example
+created. The APK and `/sdcard` path below are Android-specific.
+
 ```python
 from pathlib import Path
 
@@ -28,7 +36,8 @@ app = await workspace.upload_app("counter.apk")
 apps = await workspace.list_apps()
 installed = await device.install_app(app.identity)
 await device.install_app(Path("counter.apk"))  # or install a local APK
-await workspace.delete_app(app.resource_id)
+# Only if this example created a new library entry:
+# await workspace.delete_app(app.resource_id)
 ```
 
 Use `app.resource_id` for workspace operations. `app.identity.app_id` is the

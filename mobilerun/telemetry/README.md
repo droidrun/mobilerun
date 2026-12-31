@@ -59,16 +59,17 @@ Invalid timing overrides use the defaults.
 
 ## Agent add-on integration
 
-The separate `mobilerun-agents` add-on owns its events and adds `agents_version`.
-It sends:
+The separate `mobilerun-agents` add-on owns its event payloads and sends them
+through the framework tracker:
 
-- `run_started` reports the **raw task text**, platform, backend, settings and
-  the names of all offered tools.
-- `app_visited` includes package and activity names when either changes.
-- `run_finished` includes duration in seconds, a termination reason and,
-  when applicable, the exception class name. Cancellation skips this event.
-- `run_setup_failed` reports the exception class name for a failure before
-  run tracking starts. Neither failure event includes the exception message.
+- `run_started` includes the **raw task text**, model and vision settings, offered
+  tool names, step limit, timeout, planning mode, tracing and custom-prompt indicators.
+- `app_visited` includes package, activity and step when the package or activity changes.
+- `run_finished` includes success, step count and unique package and activity counts.
+- Newer versions add more fields and a `run_setup_failed` event. See the
+  [current field list](https://github.com/droidrun/mobilerun-agents/blob/main/src/mobilerun_agents/agent/analytics/README.md#product-telemetry-events).
+
+Updating the framework alone does not change those payloads.
 
 Set `DO_NOT_TRACK=1` if your tasks contain sensitive text.
 

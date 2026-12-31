@@ -3,8 +3,8 @@
 Extensions provide reusable tools and context for operators.
 
 Use `is_resource(item)` from `mobilerun.core.extensions` to recognize
-extension instances, domain objects, bound domain methods, and proxy apply
-partials. Use `is_credential(item)` to identify a Core credential, credential
+extension instances, domain objects, bound domain methods, named resource grants,
+and proxy apply partials. Use `is_credential(item)` to identify a Core credential, credential
 collection or bound method of either without reading values. The operator validates which methods and proxy grants can be selected.
 
 `is_cloud` indicates eligibility for hosted Mobilerun scripts. `cloud_native`
@@ -67,6 +67,66 @@ device or a target argument fails before submission. Replay uses that same
 preflighted handle and rejects old rows containing a target. A collection
 has no resource ID, so pass only one task manager. Running a task can
 consume device time and LLM tokens.
+
+### Tool methods and named grants
+
+`tool_methods()` takes a Core domain class and returns a tuple of the
+unprefixed method names that the Framework compiles as tools for that domain.
+Devices and domains with no resource tools raise `TypeError`.
+
+For local operators, pass `(resource, method_name)` to select a single tool,
+including operations that have no bound method on the resource. Pass a method
+name from `tool_methods()` as the second item.
+
+```python
+from mobilerun_core import Mailbox
+from mobilerun.core.extensions import tool_methods
+from mobilerun.core.operator import Operator
+
+assert tool_methods(Mailbox) == ("wait_for_otp", "messages")
+operator = Operator(tools=[(mailbox, "messages"), (number, "wait_for_code")])
+```
+
+## Mailboxes
+
+Use the [mailbox CLI](../../cli/README.md#mailbox) to provision an inbox.
+Core's `Mailboxes.create()` is disabled. Creation can cost money.
+
+| Option | CLI | What it does |
+| --- | --- | --- |
+| Included first | `mailbox create --plan included` | Uses included quota, then rents. |
+| Included only | `mailbox create --plan included_only` | Uses included quota; never rents. |
+| Rent | `mailbox create --plan rent` | Always rents. |
+| Existing ID | `mailbox status MAILBOX_ID` | Inspect a mailbox before binding it. |
+
+Omitting the plan uses the server default. The [Framework mailbox
+adapter](../../clients/cloud/resources/README.md#mailbox-checkout) raises
+`PaymentRequired` by default when checkout is needed.
+
+```bash
+mobilerun mailbox create
+mobilerun mailbox status MAILBOX_ID
+mobilerun mailbox code MAILBOX_ID
+```
+
+Use the ID returned by `mailbox create` to check the address and wait for a verification code. Keep codes out of logs.
+
+For a local operator, select a mailbox or just its code lookup method.
+Set `MOBILERUN_API_KEY` for `Mailboxes()` and use the operator while the collection is open.
+
+```python
+from mobilerun_core import Mailboxes
+from mobilerun.core.operator import Operator
+
+async with Mailboxes() as mailboxes:
+    mailbox = await mailboxes.get("MAILBOX_ID")
+    code = (await mailbox.wait_for_otp(sender="Example")).code
+    agent = Operator(tools=[mailbox])  # Code lookup and message metadata
+    limited = Operator(tools=[mailbox.wait_for_otp])  # Code lookup only
+```
+
+Closing the collection does not release the mailbox. Run `mobilerun mailbox release MAILBOX_ID`
+only for an inbox you created for this example.
 
 ## Cloud task extensions
 

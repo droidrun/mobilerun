@@ -2,6 +2,8 @@
 
 ## 2.0.1
 
+- List a domain's tool methods with `tool_methods()` and select one
+  local resource tool with a `(resource, method_name)` pair.
 - Improve usage telemetry, including one daily event after a
   successful device command. Set `DO_NOT_TRACK=1` to opt out.
 

@@ -6,6 +6,7 @@ This package holds framework service contracts and account resources, not device
 
 | Topic | Public API | Framework code |
 | --- | --- | --- |
+| Phones | `BlockingDevice`, `Devices`, `LocalDevices` | [Connection guide](PHONES.md) · [End-to-end examples](EXAMPLES.md) |
 | Operators | `Operator`; call `operator.do(device, instruction)` or `operator.expect(device, condition)` | [operator/](operator/) |
 | Extensions | `Extension`, `@tool(name=…, description=…, to_atomic=…)` | [extensions/](extensions/) |
 | Credentials | Core credentials as `tools=`; local `EnvCredentials`, `FileCredentials`, `DictCredentials` | [credentials/](credentials/) |

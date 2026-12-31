@@ -5,7 +5,8 @@
 choices when no package is supplied in an interactive terminal, with manual entry.
 Every command accepts `[DEVICE]` or `--device/-d`.
 Install accepts an APK path or `--app-id` for workspace apps on a cloud phone.
-Install and uninstall ask for approval in a terminal. For automation, pass `--yes`.
+Install and uninstall ask for approval in a terminal. Installing a local APK on
+a cloud phone also asks for upload approval. For automation, pass `--yes`.
 `list --json` uses `app_id` for both Android package names and iOS bundle IDs.
 
 ```sh

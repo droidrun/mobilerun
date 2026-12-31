@@ -78,7 +78,7 @@ can read its screen.
 ## 3. Use an installed agent
 
 Install the compatible `mobilerun-agents` add-on in the same environment and
-configure its default provider and agent setup. Check `mobilerun agent configure --help`
+select a default setup that uses configured model profiles. Check `mobilerun agent configure --help`
 for options. **The agent may send screen contents to a model and incur charges.**
 Use a non-sensitive test screen.
 
@@ -134,7 +134,7 @@ with `--operator foreground`. Name the parameter `tools`. See the
 
 | Call | What happens |
 | --- | --- |
-| `await started.wait(timeout=10)` | Returns success. A failed or cancelled run raises `WaitFailureError` with the status in `.response` and the message `Local task failed: <status.message>` or `Local task was cancelled`. A `WaitTimeoutError` leaves the run active. |
+| `await started.wait(timeout=10)` | Returns the successful status. A failed or cancelled run raises `WaitFailureError` with the status in `.response`. Failure uses `Local task failed: ` followed by the status message or failure code; cancellation uses `Local task was cancelled`. A `WaitTimeoutError` leaves the run active. |
 | `await wait_or_stop(started, timeout=10)` | Returns any terminal status. If the wait times out or is cancelled, it asks the run to stop and re-raises. |
 | `await started.stop()` | Requests cancellation and waits for cleanup. |
 | `await tasks.run(task=goal, execution_timeout=30)` | Limits execution itself. Expiry produces a failed status with `failure_code="execution_timeout"`. |
