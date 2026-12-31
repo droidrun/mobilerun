@@ -4,6 +4,40 @@ The base package discovers add-ons using installed distribution entry points.
 Discovery reads metadata without importing the add-on. First-party macro, mcp,
 and skills commands use the same mechanism in the `mobilerun` distribution.
 
+## Functions
+
+A Function is a small Python script with one typed entry point that the Mobilerun
+platform runs for you, for example as a routine. Install the optional
+[`mobilerun-functions`](https://pypi.org/project/mobilerun-functions/) package
+with its device bindings:
+
+```bash
+pip install 'mobilerun[functions]'
+```
+
+The example below accepts a name and returns a greeting. If you omit the name,
+the result is `Hello, world!`.
+
+```python
+from pydantic import BaseModel
+from mobilerun_functions import script
+
+class Input(BaseModel):
+    name: str = "world"
+
+class Output(BaseModel):
+    message: str
+
+@script
+def main(input: Input) -> Output:
+    return Output(message=f"Hello, {input.name}!")
+```
+
+Import the entry point decorator from `mobilerun_functions`, not the framework.
+`@script` marks the entry point a run executes. The framework's `@tool` marks
+an agent-callable `Extension` method, never a Function entry point. Framework
+code does not import `mobilerun_functions`.
+
 ## Write a plugin
 
 To add a CLI command, install a distribution with this entry point:

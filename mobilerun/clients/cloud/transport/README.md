@@ -15,7 +15,7 @@ async with cloud_client() as client:
 
 | File | Purpose |
 | --- | --- |
-| `client.py` | Creates caller-owned account SDK clients and authenticated core sessions. |
+| `client.py` | Creates caller-owned account SDK clients; `use_cloud_client` can also borrow a supplied client. |
 | `device_flow.py` | Device authorization and session access. |
 | `presigned_transfer.py` | Raw transfer clients for signed URLs. |
 | `error_mapper.py` | Maps cloud errors into framework errors. |
