@@ -71,6 +71,8 @@ through the framework tracker:
 
 Updating the framework alone does not change those payloads.
 
+Set `DO_NOT_TRACK=1` if your tasks contain sensitive text.
+
 ## Opting out
 
 With `DO_NOT_TRACK=1` set from startup, no worker starts and no identity or
