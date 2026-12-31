@@ -12,17 +12,17 @@ python -m tests.demos.macro_demo --fake
 
 The demo records a short Settings sequence, builds a versioned `settings-demo` macro, and replays it. Use `--device ID` for a connected Android device, or omit both flags to use `ANDROID_SERIAL`, the saved device, or the interactive picker. Without a configured target in a noninteractive terminal, it runs offline. It makes no LLM calls.
 
-For a cloud vault credential on a local device, use `vault_demo --live` (cloud account required). Live credential typing needs a focused editable field on the device. To provision a temporary cloud phone and run tasks, use `task_demo --live`; **phone, proxy and tasks can cost money**.
+For a cloud vault credential on a local device, use `vault_demo --live` (cloud account required). Live credential typing needs a focused editable field on the device. To provision a temporary cloud phone and run tasks, use `task_demo --live`; it borrows an existing US proxy, and the **phone and tasks can cost money**.
 
 ## Demos
 
-Run from a source checkout with `python -m tests.demos.NAME`. Use `--fake` for the offline path and `--help` for options. Except for macro target selection, running without flags stays offline. Real-device or service demos require `--live`. Cloud demos require authentication and may change resources.
+Run from a source checkout with `python -m tests.demos.NAME`. Demos with `--fake` and `--live` flags default to offline. `macro_demo` uses `--device` or its normal target selection unless you pass `--fake`. `easy_macro_demo`, `credential_input_demo` and `vault_local_demo` require a real device and do not have a `--live` flag. Cloud demos require authentication and may change resources.
 
 | Module | What it does | Cost |
 | --- | --- | --- |
 | [intro_demo](intro_demo.py) | Introduction to device APIs | Cloud and LLM use can cost money |
 | [local_tasks_demo](local_tasks_demo.py) | [Run a local task and swap operators](LOCAL_TASKS.md) | Offline by default. A live model can incur charges. |
-| [task_demo](task_demo.py) | Temporary cloud phone, tasks and typed output | Phone, proxy and tasks cost money |
+| [task_demo](task_demo.py) | Temporary cloud phone, tasks and typed output; needs an existing US proxy | Phone and tasks can cost money |
 | [app_demo](app_demo.py) | Installs an APK on local and cloud devices and runs tasks | Cloud and LLM use can cost money |
 | [macro_demo](macro_demo.py) | Records Android actions, builds a versioned macro, and replays it | `--fake` is offline; a running cloud phone can cost money |
 | [easy_macro_demo](easy_macro_demo.py) | Smallest macro example: records a Settings macro, resets the phone, and replays it. Needs a device: `python tests/demos/easy_macro_demo.py [DEVICE]` | No LLM; a running cloud phone can cost money |
@@ -32,7 +32,7 @@ Run from a source checkout with `python -m tests.demos.NAME`. Use `--fake` for t
 | [mailbox_demo](mailbox_demo.py) | Creates a mailbox and waits for an email code without a phone | Mailbox can cost money |
 | [proxy_demo](proxy_demo.py) | Switches the proxy on a borrowed cloud phone | Buying proxy capacity with `--country` can cost money |
 
-`app_demo` and `intro_demo` accept `--serial` and `--cloud-device`; otherwise they use normal local Android selection and the saved cloud target or interactive picker. `app_demo` needs a local APK at `MOBILERUN_SMOKE_APK`. Temporary resources are released unless retained with `--keep` or borrowed. Confirm cleanup after an interrupted run.
+`app_demo` and `intro_demo` accept `--serial` and `--cloud-device`; otherwise they use normal local Android selection and the saved cloud target or interactive picker. `app_demo` needs a local APK at the default cache path `smoke/counter.apk` or at `MOBILERUN_SMOKE_APK`. Temporary resources are released unless retained with `--keep` or borrowed. Confirm cleanup after an interrupted run.
 
 ### Resource demos
 

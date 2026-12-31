@@ -54,7 +54,7 @@ from mobilerun.core.screen import ScreenProvider
 async def show_screen(serial: str):
     async with await LocalDevices().get(serial) as phone:
         snapshot = await ScreenProvider(phone).observe()
-        print(snapshot.formatted_text)
+        print(snapshot.ui.formatted_text)
 ```
 
-Use `await device.wait(seconds)` for pauses that should be recorded and replayed. Use the [root examples](../README.md#easy-examples) for cloud creation, recording and macros, or the [topic map](core/README.md#topic-map) to find a framework API.
+Use `await device.wait(seconds)` for pauses that should be recorded and replayed. Use the [root examples](../README.md#examples) for cloud creation, recording and macros, or the [topic map](core/README.md#topic-map) to find a framework API.

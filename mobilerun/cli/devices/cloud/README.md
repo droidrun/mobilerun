@@ -1,11 +1,12 @@
 # Cloud device lifecycle
 
 `mobilerun device cloud` creates phones and exposes status, resume, stop, reboot, rename and terminate for an
-existing cloud phone. These operations use a core lifecycle handle without
-attaching to the phone, so stopped phones can be resumed or inspected.
+existing cloud phone. These operations use the cloud SDK without attaching to
+the phone, so stopped phones can be resumed or inspected.
 The CLI asks for one confirmation for every change (`--yes` in automation). Status
 is read-only. Terminate permanently deletes the phone and its data.
-Missing IDs offer the cloud-device picker on a terminal.
+With no ID or saved default, lifecycle commands select from cloud inventory in a
+terminal, including stopped phones.
 
 ## Which command do I need?
 
