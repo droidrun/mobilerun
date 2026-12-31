@@ -68,6 +68,47 @@ preflighted handle and rejects old rows containing a target. A collection
 has no resource ID, so pass only one task manager. Running a task can
 consume device time and LLM tokens.
 
+## Mailboxes
+
+Use the [mailbox CLI](../../cli/README.md#mailbox) to provision an inbox.
+Core's `Mailboxes.create()` is disabled. Creation can cost money.
+
+| Option | CLI | What it does |
+| --- | --- | --- |
+| Included first | `mailbox create --plan included` | Uses included quota, then rents. |
+| Included only | `mailbox create --plan included_only` | Uses included quota; never rents. |
+| Rent | `mailbox create --plan rent` | Always rents. |
+| Existing ID | `mailbox status MAILBOX_ID` | Inspect a mailbox before binding it. |
+
+Omitting the plan uses the server default. The [Framework mailbox
+adapter](../../clients/cloud/resources/README.md#mailbox-checkout) raises
+`PaymentRequired` by default when checkout is needed.
+
+```bash
+mobilerun mailbox create
+mobilerun mailbox status MAILBOX_ID
+mobilerun mailbox code MAILBOX_ID
+```
+
+Use the ID returned by `mailbox create` to check the address and wait for a verification code. Keep codes out of logs.
+
+For a local operator, select a mailbox or just its code lookup method.
+Set `MOBILERUN_API_KEY` for `Mailboxes()` and use the operator while the collection is open.
+
+```python
+from mobilerun_core import Mailboxes
+from mobilerun.core.operator import Operator
+
+async with Mailboxes() as mailboxes:
+    mailbox = await mailboxes.get("MAILBOX_ID")
+    code = (await mailbox.wait_for_otp(sender="Example")).code
+    agent = Operator(tools=[mailbox])  # Code lookup and message metadata
+    limited = Operator(tools=[mailbox.wait_for_otp])  # Code lookup only
+```
+
+Closing the collection does not release the mailbox. Run `mobilerun mailbox release MAILBOX_ID`
+only for an inbox you created for this example.
+
 ## Cloud task extensions
 
 Hosted tasks accept Core cloud credentials in `tools=` or from a cloud-native

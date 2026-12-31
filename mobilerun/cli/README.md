@@ -24,7 +24,7 @@ mobilerun
 ├── account: login, logout, status
 ├── agent: run, configure (add-on), profiles (add-on), providers (add-on)
 ├── completion
-├── credentials: manage cloud vault or local credentials for agents and macros
+├── credentials: delete, list, path, save, update
 ├── device
 │   ├── list, set-default, unset-default, ping, setup
 │   ├── app: install, list, open, start, stop, uninstall
@@ -34,7 +34,7 @@ mobilerun
 │   ├── screen: screenshot, ui
 │   └── settings: language (get, set), location (get, reset, set), timezone (get, set)
 ├── doctor
-├── macro: list, replay
+├── macro: list, path, replay
 ├── mailbox: code, create, included, list, messages, release, status
 ├── mcp: install, uninstall, list
 ├── number: code, countries, create, included, list, messages, release, send, status
@@ -48,15 +48,17 @@ mobilerun
 
 `agent run` selects the installed operator named `agent` by default. See the [operator plugin example](../addons/README.md#add-options-to-an-installed-operator) for custom flags and the [macro guide](../macro/README.md#agent-assisted-replay) for agent-assisted replay.
 
-Cloud resources and agent runs can incur charges. Device commands select an explicit
-device first, then a saved default or a discovered device; see [device commands](devices/README.md).
-Overwriting an existing credential requires an interactive confirmation.
+Cloud resources and agent runs can incur charges. Device actions use an explicit
+target first, then `ANDROID_SERIAL` when applicable, then the saved default.
+Interactive discovery is the fallback; see [device commands](devices/README.md).
+Saving over an existing credential requires an interactive confirmation.
 
 The CLI confirms chargeable actions, including proxy, number and mailbox creation,
 SMS, tasks, uploads and metered phone create/resume. These prompts default to Yes;
-`--yes` skips them and is required in non-interactive shells. Number and mailbox
-`--plan included_only` also require confirmation, though they cannot rent.
-Destructive actions require separate confirmation and default to No.
+`--yes` skips those prompts and is required in non-interactive shells. Number
+and mailbox `--plan included_only` also require confirmation, though they cannot
+rent. Destructive actions default to No. Installing a local APK on a cloud phone
+asks separately for upload and installation approval.
 
 ## Contents
 
@@ -78,8 +80,9 @@ Destructive actions require separate confirmation and default to No.
 Cloud agent tasks use the vault. Log in with `mobilerun account login`.
 Local credentials are stored in a private YAML file and used by local devices;
 they are not sent to cloud tasks. `MOBILERUN_CREDENTIALS_FILE` overrides the
-local path. New files and their newly created parent directories are private;
-existing files must have no group or world permissions (`chmod 600 FILE`).
+local path. New credential files are private. On POSIX, the credential directory
+is created with owner-only permissions if missing, and existing credential files
+must have no group or world permissions (`chmod 600 FILE`).
 
 ```sh
 mobilerun credentials list                    # vault and local metadata
@@ -98,21 +101,20 @@ mobilerun credentials delete com.example.app default --yes
 ```
 
 Only package, name, field names and source are listed. JSON input is an object
-mapping supported field names to string values. Prompts hide input. Save confirms
-before modifying an existing credential; deletion also requires confirmation
+mapping supported field names to string values. Prompts hide secret values.
+Save confirms before modifying an existing credential; deletion also requires confirmation
 unless `--yes` is supplied. Interactive update and delete can select missing
 identifiers. Protect any secret input files and remove them when no longer needed.
 Listing and editing do not require a phone. Interactive save can suggest apps
-from the configured local Android phone through a borrowed core connection;
-otherwise choose a package manually.
+from the configured local Android phone, or offer saved packages or manual entry.
 
 `credentials path` shows the resolved local file and whether it exists. Its JSON
 output also reports whether the path source is `env` or `default`. Relative
 overrides resolve from the current working directory; `~` is expanded.
 
-Cloud stores dotted package names as dashed identifiers. Some existing dashed
-names cannot be reversed unambiguously, so they may be shown as stored. Dotted
-names are accepted for lookups.
+The vault can return dashed package identifiers for dotted package names.
+Unfiltered listings show identifiers as returned; dotted names are accepted for
+lookups.
 
 See [configuration](../config/README.md).
 
@@ -153,10 +155,11 @@ Plans: `included` uses included capacity first, then paid checkout; `included_on
 never rents; `rent` skips included capacity. All require confirmation or `--yes`
 in non-interactive shells. `included_only` fails when no included capacity remains.
 Without `--country`, `number included` lists the remaining included quota for all
-countries. Interactive `number create` shows the included quota alongside each
-in-stock country; quota is a snapshot, not a reservation.
-If a country's quota cannot be fetched, it is shown as unavailable and named
-in a warning. The JSON result uses `null` for that country's remaining count.
+countries. The `number create` country picker shows the included quota alongside
+each in-stock country; quota is a snapshot, not a reservation. In these
+multi-country lookups, individual quota failures are warned about and shown as
+unavailable (`null` in `number included --json`); authentication and permission
+errors fail the command.
 
 `number status NUMBER` shows the number, lifecycle state and bound device.
 `number messages NUMBER` lists SMS history; `number countries` lists supported
@@ -224,8 +227,10 @@ in a terminal to select one. `--model`, `--vision/--no-vision`,
 optional; the API decides defaults and limits. The task ID goes to stderr;
 `--json` reserves stdout for the result.
 
-`list` shows recent tasks and supports `--status`, `--limit`, and `--json`; the API does not expose a device filter. `status` shows the current state and available results. `stop` asks for
-confirmation in a terminal and requires `--yes` in automation. It reports
+`list` shows recent tasks and supports `--status`, `--limit`, and `--json`; the
+CLI does not offer a device filter. `status` shows the current state and
+available results. `stop` asks for confirmation in a terminal and requires
+`--yes` in automation. It reports
 whether a stop was requested or the task was already finished. `trajectory`
 shows recorded events and optionally downloads screenshots to `--out DIR`.
 These commands support `--json` and do not make purchases. Trajectories and
@@ -257,8 +262,9 @@ See the [core API](../core/webhooks/README.md).
 
 `mobilerun workspace current` shows the current credential's workspace owner ID
 and user ID; `--json` also includes its authentication method and optional API
-key ID. `mobilerun account status` shows the same workspace owner ID. The API
-does not provide workspace names or API-key names and permissions here.
+key ID. `mobilerun account status` shows the same workspace owner ID. The identity
+output does not include workspace names, API-key names, or permissions.
+`account status` can show permissions saved during scoped login.
 
 `mobilerun workspace files` and `mobilerun workspace apps` each offer `list`,
 `upload`, and removal. Files use `rm` (with a hidden `remove` alias); apps use `remove`. File downloads use `files download FILE_ID [DEST]`. Removal requires interactive confirmation or `--yes`.
@@ -275,8 +281,9 @@ require confirmation. Pass `--yes` for non-interactive approval. Installing from
 local APK onto a cloud phone also requires confirmation because it uploads to the
 app library. Local-device installs and `--app-id` installs do not upload.
 
-File upload accepts multiple paths; with `--json` it returns an array of uploaded
-files. File download and removal, and app upload and removal, also accept `--json`.
+File upload accepts multiple paths; with `--json` it returns an array of per-file
+results, including failures. File download and removal, and app upload and removal,
+also accept `--json`.
 Progress and confirmations are written to stderr.
 
 `workspace files rm ID...` (also `remove`) and `workspace apps remove ID...` accept multiple IDs and return arrays of per-ID results with `--json`.

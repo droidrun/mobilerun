@@ -46,12 +46,13 @@ The `mobilerun-agents` add-on owns its own settings file and legacy import.
 `device.serial` stores the default target: an Android serial, a cloud phone ID,
 or a URL. An explicit CLI target takes precedence. For a saved URL, `device.platform`
 helps select Android or iOS Portal; `device.control_backend: visual-remote`
-selects the visual backend and `device.id` supplies its ID (default `auto`).
+selects the visual backend and `device.device_id` supplies its ID (default `auto`).
 
 For Android ADB, `device.use_tcp` defaults to `false`, `device.portal_mode`
 defaults to `auto` (`required` and `disabled` are also accepted), and
-`device.auto_setup` defaults to `true`. Auto-setup only runs for commands that
-allow it and when Portal is not disabled. For Portal HTTP, the CLI passes
+`device.auto_setup` defaults to `true`. `macro replay` uses it for ADB targets
+when Portal is not disabled; it asks for approval unless `--yes` was supplied.
+For Portal HTTP, the CLI passes
 `MOBILERUN_DEVICE_TOKEN` or the saved `device.auth_token` for the matching platform
 to core, in that order. Android Portal HTTP requires a token.
 
@@ -120,18 +121,18 @@ case-sensitive environment names.
 
 For cloud API URLs, an explicit `base_url` (or `--base-url` on commands that
 offer it) takes precedence over `MOBILERUN_CLOUD_BASE_URL`. When that setting is
-unset or empty, the default is `https://api.mobilerun.ai/v1`. The old
-`MOBILERUN_BASE_URL` and `MOBILERUN_API_BASE_URL` names were CLI option aliases;
-they do not configure shared authenticated clients.
+unset or empty, the default is `https://api.mobilerun.ai/v1`. Neither
+`MOBILERUN_BASE_URL` nor `MOBILERUN_API_BASE_URL` configures the shared framework client.
 
 | Section | Environment variables |
 | --- | --- |
-| Paths | `MOBILERUN_USER_CONFIG_DIR`, `MOBILERUN_CONFIG`, `MOBILERUN_CREDENTIALS_FILE`, `MOBILERUN_MACRO_DIRECTORY` (macro list; defaults to `<MOBILERUN_USER_CONFIG_DIR>/macros`), `MOBILERUN_LOG_LEVEL` |
+| Paths | `MOBILERUN_USER_CONFIG_DIR`, `MOBILERUN_CONFIG`, `MOBILERUN_CREDENTIALS_FILE`, `MOBILERUN_MACRO_DIRECTORY` (published macros, named replay and listing; defaults to `<MOBILERUN_USER_CONFIG_DIR>/macros`) |
+| Agent CLI logging | `MOBILERUN_LOG_LEVEL=debug` enables agent and transport debug output with `mobilerun-agents`; see [logging](../logs/README.md). |
 | Telemetry | `DO_NOT_TRACK` (default `false`; set to `1` to disable [telemetry](../telemetry/README.md)). |
 | Telemetry destination | `MOBILERUN_POSTHOG_HOST` (default `https://eu.i.posthog.com`), `MOBILERUN_POSTHOG_PROJECT_API_KEY` (public project key). |
 | Telemetry timing | `MOBILERUN_TELEMETRY_EXIT_TIMEOUT` and `MOBILERUN_TELEMETRY_REQUEST_TIMEOUT` (default `2.0` seconds), `MOBILERUN_TELEMETRY_FLUSH_INTERVAL` (default `0.5` seconds). |
 | Run recording | `MOBILERUN_RUNS_DIR` (unset or empty: `<MOBILERUN_USER_CONFIG_DIR>/runs`, resolved by `get_settings().runs_dir`), `MOBILERUN_RUN_SETTLE_SECONDS` (default `0.25`, full capture only) |
-| Cloud | `MOBILERUN_CLOUD_PROXY_COUNTRY` (default `us`), `MOBILERUN_CLOUD_PROXY_SMART_IP`, `MOBILERUN_CLOUD_BASE_URL`, `MOBILERUN_CLOUD_API_TIMEOUT`, `MOBILERUN_CLOUD_NUMBER_READY_TIMEOUT_SECONDS`, `MOBILERUN_CLOUD_TASK_TIMEOUT_SECONDS`, `MOBILERUN_CLOUD_TASK_POLL_INTERVAL_SECONDS` |
+| Cloud | `MOBILERUN_CLOUD_BASE_URL`, `MOBILERUN_CLOUD_API_TIMEOUT`, `MOBILERUN_CLOUD_NUMBER_READY_TIMEOUT_SECONDS`, `MOBILERUN_CLOUD_TASK_TIMEOUT_SECONDS`, `MOBILERUN_CLOUD_TASK_POLL_INTERVAL_SECONDS` |
 | Cloud webhooks | `MOBILERUN_WEBHOOK_PAGE_SIZE` (default `100`, from `1` to `100`), `MOBILERUN_WEBHOOK_PING_TIMEOUT` (default `15` seconds, greater than `0` and at most `60`) |
 | Account login (OAuth device flow) | `MOBILERUN_AUTH_URL`, `MOBILERUN_DEVICE_AUTH_REQUEST_TIMEOUT`, `MOBILERUN_DEVICE_AUTH_MIN_POLL_INTERVAL`, `MOBILERUN_DEVICE_AUTH_SLOW_DOWN_BUMP` |
 | Screen presentation | `MOBILERUN_MODEL_SCREENSHOT_MAX_SIDE`, `MOBILERUN_SCREEN_CONCISE_MIN_ELEMENT_SIZE`, `MOBILERUN_SCREEN_DETAILED_MIN_VISIBILITY` |
@@ -144,8 +145,9 @@ See [masking limits](../core/credentials/README.md#limits).
 
 `MOBILERUN_AGENTS` overrides the agent registry as a JSON object. Each agent has `skills` and `mcp` user/project path pairs and can supply an `mcp_format` override. Hints can use `{server_name}`. Set an unsupported integration to `null`. MCP-specific environment settings are documented in [mcp/](../mcp/README.md).
 
-Additional non-prefixed settings: `ANDROID_HOME` and `ANDROID_SDK_ROOT` select
-Android SDK installations. `MOBILERUN_SMOKE_APK` selects the demo APK.
+`ANDROID_HOME` and `ANDROID_SDK_ROOT` select Android SDK installations.
+`MOBILERUN_SMOKE_APK` selects the demo APK. `MOBILERUN_CLOUD_PROXY_COUNTRY`
+(default `us`) is used by `intro_demo` when it creates a phone.
 Phoenix tracing settings are owned by the optional `mobilerun-agents` package.
 
 ## Secrets
@@ -155,8 +157,8 @@ These case-sensitive environment variables are read on demand:
 - `MOBILERUN_API_KEY` — Cloud API credential, read as Pydantic `SecretStr` in settings. Takes precedence over a saved login.
 - `MOBILERUN_DEVICE_TOKEN` — Portal HTTP authentication token override.
 
-Provider and tracing credentials live in `AgentSecrets` under
-the `mobilerun-agents` package, not in the base configuration package.
+The `mobilerun-agents` add-on resolves provider API keys from the environment
+or its provider credential store. Its `AgentSecrets` holds Langfuse keys.
 
 `get_settings().local_credentials_path` resolves `MOBILERUN_CREDENTIALS_FILE`
 or `<MOBILERUN_USER_CONFIG_DIR>/credentials.yaml`, expanding `~` in either path.
